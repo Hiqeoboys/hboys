@@ -6,6 +6,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../../core/utils/connectivity_utils.dart';
 import '../../../infrastructure/database/app_database.dart';
 import '../../../infrastructure/database/database_connection.dart';
 import '../../../infrastructure/database/repositories/drift_tracking_repository.dart';
@@ -60,8 +61,7 @@ class SupabaseCloudBackupService implements CloudBackupRepository {
       final results = await Connectivity()
           .checkConnectivity()
           .timeout(const Duration(seconds: 2));
-      final hasNet = results.any((r) => r != ConnectivityResult.none);
-      if (!hasNet) return false;
+      if (!hasInternetTransport(results)) return false;
       if (wifiOnly) return results.contains(ConnectivityResult.wifi);
       return true;
     } catch (_) {
@@ -140,7 +140,12 @@ class SupabaseCloudBackupService implements CloudBackupRepository {
           .timeout(const Duration(seconds: 10));
 
       final localSessions = await repo.watchSessions().first;
-      final localIds = <String>{for (final s in localSessions) s.id};
+      final localIds = <String>{
+        for (final s in localSessions) ...<String>[
+          s.id,
+          s.effectiveLocalUuid,
+        ],
+      };
       final remoteIds = <String>{};
       final devicesByName = <String, BackupDevice>{};
       final currentDeviceName = await _deviceName();
@@ -172,7 +177,10 @@ class SupabaseCloudBackupService implements CloudBackupRepository {
           final decoded = await Isolate.run(() => decodeSessionBundle(b64));
           if (decoded != null) {
             await repo.saveSession(
-              decoded.session.copyWith(ownerUserId: user.id),
+              decoded.session.copyWith(
+                ownerUserId: user.id,
+                syncStatus: TrackingSession.syncStatusSynced,
+              ),
             );
             for (final pt in decoded.points) {
               await repo.addPoint(decoded.session.id, pt);

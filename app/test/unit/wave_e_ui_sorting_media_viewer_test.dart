@@ -18,10 +18,6 @@ import 'package:nama_app/features/auth/application/account_controller.dart';
 import 'package:nama_app/features/auth/domain/auth_service.dart';
 import 'package:nama_app/features/auth/domain/profile_repository.dart';
 import 'package:nama_app/features/auth/presentation/account_page.dart';
-import 'package:nama_app/features/chat/presentation/chat_page.dart';
-import 'package:nama_app/features/chat/domain/group_chat_models.dart';
-import 'package:nama_app/features/groups/domain/group.dart';
-import 'package:nama_app/features/groups/domain/group_remote_service.dart';
 import 'package:nama_app/features/history/presentation/history_page.dart';
 import 'package:nama_app/features/profile/presentation/other_user_profile_page.dart';
 import 'package:nama_app/features/profile/presentation/profil_page.dart';
@@ -32,7 +28,6 @@ import 'package:nama_app/features/social/presentation/social_community_tab.dart'
 import 'package:nama_app/features/tracking/domain/track_point.dart';
 import 'package:nama_app/features/tracking/domain/tracking_repository.dart';
 import 'package:nama_app/features/tracking/domain/tracking_session.dart';
-import 'package:nama_app/infrastructure/offgrid/off_grid_chat_local_store.dart';
 import 'package:nama_app/infrastructure/power/power_profile_manager.dart';
 import 'package:nama_app/infrastructure/storage/avatar_image_processor.dart';
 import 'package:nama_app/infrastructure/storage/r2_media_service.dart';
@@ -285,8 +280,7 @@ void main() {
     );
   });
 
-  group('Wave E #10 — Urutan dinamis Grup & Komunitas berdasarkan pesan terbaru',
-      () {
+  group('Wave E #10 — Urutan dinamis Komunitas berdasarkan pesan terbaru', () {
     test(
       'compareRoomsByLatestActivity mengutamakan last_message_at DESC NULLS LAST lalu fallback created_at DESC',
       () {
@@ -320,58 +314,15 @@ void main() {
     );
 
     test(
-      'SocialUnreadStore.recordGroupActivity & recordCommunityActivity mempertahankan stempel Mesh lebih baru dan mengabaikan event lama',
-      () async {
-        final serverAt = DateTime.utc(2026, 11, 20, 8, 0);
+      'SocialUnreadStore.recordCommunityActivity mempertahankan stempel lebih baru dan mengabaikan event lama',
+      () {
         final meshNewerAt = DateTime.utc(2026, 11, 20, 9, 30);
         final staleAt = DateTime.utc(2026, 11, 20, 7, 0);
 
         final store = SocialUnreadStore(
           currentUserIdProvider: () => 'u-me',
-          fetcher: () async => <Map<String, dynamic>>[
-            <String, dynamic>{
-              'room_kind': 'group',
-              'room_id': 'g-1',
-              'message_id': 'm-srv',
-              'sender_id': 'u-other',
-              'message_type': 'text',
-              'ciphertext': 'cipher',
-              'key_version': 1,
-              'created_at': serverAt.toIso8601String(),
-            },
-          ],
-          decryptor: ({
-            required String kind,
-            required String groupId,
-            required String recordId,
-            required int keyVersion,
-            required String ciphertextBase64,
-          }) async =>
-              <String, dynamic>{'sender_name': 'Budi', 'text': 'Server msg'},
+          fetcher: () async => const <Map<String, dynamic>>[],
         );
-
-        store.recordGroupActivity(
-          groupId: 'g-1',
-          createdAtUtc: meshNewerAt,
-          snippet: 'Raka: Posisi aman via Mesh',
-          senderId: 'u-other',
-          messageId: 'mesh-1',
-          markUnread: true,
-        );
-
-        // Event lebih lama tidak boleh menimpa timestamp terbaru.
-        store.recordGroupActivity(
-          groupId: 'g-1',
-          createdAtUtc: staleAt,
-          snippet: 'Pesan lama',
-          senderId: 'u-other',
-        );
-        expect(store.groupPreview('g-1')?.createdAtUtc, meshNewerAt);
-        expect(store.groupPreview('g-1')?.snippet, 'Raka: Posisi aman via Mesh');
-
-        // refresh() dari server tidak menurunkan timestamp Mesh offline yang lebih baru.
-        await store.refresh();
-        expect(store.groupPreview('g-1')?.createdAtUtc, meshNewerAt);
 
         store.recordCommunityActivity(
           communityId: 'c-1',
@@ -380,145 +331,15 @@ void main() {
           senderId: 'u-dina',
           markUnread: true,
         );
+        store.recordCommunityActivity(
+          communityId: 'c-1',
+          createdAtUtc: staleAt,
+          snippet: 'Pesan lama',
+          senderId: 'u-dina',
+        );
         expect(store.communityPreview('c-1')?.createdAtUtc, meshNewerAt);
+        expect(store.communityPreview('c-1')?.snippet, 'Dina: Jalur licin');
         expect(store.communityPreview('c-1')?.hasUnread, isTrue);
-      },
-    );
-
-    testWidgets(
-      'Daftar Grup di ChatPage otomatis menempatkan grup dengan pesan terbaru di paling atas saat pesan tiba',
-      (tester) async {
-        tester.view.physicalSize = const Size(390, 844);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-
-        final tCreated = DateTime.utc(2026, 11, 1);
-        final g1 = GroupCardData(
-          remote: RemoteGroup(
-            group: Group(
-              id: 'grp-lama',
-              name: 'Grup Lawas',
-              ownerId: 'u-1',
-              createdAtUtc: tCreated,
-            ),
-            role: GroupRole.owner,
-          ),
-          memberCount: 3,
-          lastMessageSnippet: 'Sudah lama',
-          lastMessageAtUtc: DateTime.utc(2026, 11, 10, 8, 0),
-        );
-        final g2 = GroupCardData(
-          remote: RemoteGroup(
-            group: Group(
-              id: 'grp-baru',
-              name: 'Grup Aktif',
-              ownerId: 'u-1',
-              createdAtUtc: tCreated,
-            ),
-            role: GroupRole.owner,
-          ),
-          memberCount: 2,
-          lastMessageSnippet: 'Kemarin',
-          lastMessageAtUtc: DateTime.utc(2026, 11, 15, 8, 0),
-        );
-
-        final auth = FakeAuthService(
-          currentUser: const AuthUser(
-            id: 'u-1',
-            email: 'a@example.com',
-            provider: AuthProviderKind.google,
-          ),
-        );
-        final controller = AccountController(
-          authService: auth,
-          profileRepository: FakeProfileRepository(),
-          keyDirectory: FakeKeyDirectory(),
-          identity: FakeIdentity(Uint8List.fromList(List<int>.filled(32, 3))),
-          clock: FakeClock(DateTime.utc(2026, 11, 22)),
-        );
-        final localStore = OffGridChatLocalStore();
-
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: hiqeoLightTheme,
-            home: ChatPage(
-              accountController: controller,
-              localStore: localStore,
-              initialOnline: true,
-              initialLocalGroups: <GroupCardData>[g1, g2],
-            ),
-          ),
-        );
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 200));
-
-        // Awalnya grp-baru di atas grp-lama.
-        final yBaruInitial = tester
-            .getTopLeft(find.byKey(const ValueKey<String>('group-card-grp-baru')))
-            .dy;
-        final yLamaInitial = tester
-            .getTopLeft(find.byKey(const ValueKey<String>('group-card-grp-lama')))
-            .dy;
-        expect(yBaruInitial, lessThan(yLamaInitial));
-
-        // Ada pesan baru masuk di grp-lama -> langsung loncat ke paling atas!
-        SocialUnreadStore.instance.recordGroupActivity(
-          groupId: 'grp-lama',
-          createdAtUtc: DateTime.utc(2026, 11, 22, 12, 0),
-          snippet: 'Andi: Baru saja naik',
-          senderId: 'u-andi',
-          markUnread: true,
-        );
-        await tester.pump();
-
-        final yLamaAfter = tester
-            .getTopLeft(find.byKey(const ValueKey<String>('group-card-grp-lama')))
-            .dy;
-        final yBaruAfter = tester
-            .getTopLeft(find.byKey(const ValueKey<String>('group-card-grp-baru')))
-            .dy;
-        expect(yLamaAfter, lessThan(yBaruAfter));
-
-        await tester.pumpWidget(const SizedBox());
-        await localStore.dispose();
-        controller.dispose();
-        await auth.close();
-      },
-    );
-
-    test(
-      'OffGridChatLocalStore.latestMessagePerGroup mengembalikan pesan terbaru per grup',
-      () async {
-        final store = OffGridChatLocalStore();
-        addTearDown(store.dispose);
-
-        await store.insertMessageIfAbsent(
-          GroupMessageRecord(
-            clientMsgId: 'm-old',
-            groupId: 'g-alpha',
-            senderId: 'u-1',
-            senderName: 'Budi',
-            messageType: GroupMessageType.text,
-            content: 'Pesan lama',
-            clientCreatedAtUtc: DateTime.utc(2026, 11, 1, 9, 0),
-          ),
-        );
-        await store.insertMessageIfAbsent(
-          GroupMessageRecord(
-            clientMsgId: 'm-new',
-            groupId: 'g-alpha',
-            senderId: 'u-2',
-            senderName: 'Siti',
-            messageType: GroupMessageType.text,
-            content: 'Pesan paling baru',
-            clientCreatedAtUtc: DateTime.utc(2026, 11, 1, 10, 30),
-          ),
-        );
-
-        final latest = await store.latestMessagePerGroup();
-        expect(latest['g-alpha']?.clientMsgId, 'm-new');
-        expect(latest['g-alpha']?.content, 'Pesan paling baru');
       },
     );
 

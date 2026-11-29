@@ -75,15 +75,17 @@ void main() {
       findsNothing,
     );
 
-    await tester.tap(find.text('Bagikan ke grup'));
+    await tester.tap(find.text('Bagikan itinerary'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(sharer.calls, 1);
     expect(sharer.lastSubject, 'Estimasi Rute Uji');
-    expect(sharer.lastText, contains('Estimasi Rute Uji (Hiqeo)'));
+    expect(sharer.lastText, contains('Itinerary Rute Uji (Hiqeo)'));
+    expect(sharer.lastText, contains('Kebutuhan air:'));
+    expect(sharer.lastText, contains('Kebutuhan kalori:'));
     expect(
-      find.text('Ringkasan siap dibagikan ke grup.'),
+      find.text('Ringkasan itinerary siap dibagikan.'),
       findsOneWidget,
     );
   });
@@ -109,7 +111,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Mulai pendakian'), findsOneWidget);
-    expect(find.text('Bagikan ke grup'), findsNothing);
+    expect(find.text('Bagikan itinerary'), findsNothing);
   });
 
   testWidgets('rute terlalu pendek dijelaskan tanpa tindakan', (tester) async {
@@ -129,7 +131,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Mulai pendakian'), findsNothing);
-    expect(find.text('Bagikan ke grup'), findsNothing);
+    expect(find.text('Bagikan itinerary'), findsNothing);
   });
 
   testWidgets('rute tanpa jalur tidak membaca riwayat pendakian',
@@ -221,7 +223,7 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('Bagikan ke grup'));
+    await tester.tap(find.text('Bagikan itinerary'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 

@@ -13,6 +13,7 @@ val hasReleaseKeystore = keystorePropertiesFile.exists()
 if (hasReleaseKeystore) {
     FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
 }
+val isSplitPerAbi = project.findProperty("split-per-abi")?.toString()?.toBoolean() == true
 
 // Aktifkan Google Services otomatis bila google-services.json sudah diletakkan di android/app/.
 if (file("google-services.json").exists()) {
@@ -68,9 +69,29 @@ android {
             }
             isMinifyEnabled = true
             isShrinkResources = true
+            if (!isSplitPerAbi) {
+                ndk {
+                    abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+                }
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
+            )
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+        resources {
+            excludes += setOf(
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "DebugProbesKt.bin",
             )
         }
     }

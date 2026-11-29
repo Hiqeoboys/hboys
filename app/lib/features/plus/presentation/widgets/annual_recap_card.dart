@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../../core/brand/app_brand.dart';
+import '../../../../core/ui/prism/prism.dart';
 import '../../../../design/tokens.dart';
 import '../../../../design/typography.dart';
-import '../../../../design/widgets/line_icons.dart';
 import '../../domain/annual_recap.dart';
 import '../../domain/plus_format.dart';
 
@@ -15,76 +16,100 @@ class AnnualRecapCard extends StatelessWidget {
     required this.recap,
     required this.hideLocations,
     required this.peakBadgesEnabled,
+    this.compactForStory = false,
+    this.transparentCanvas = false,
   });
 
   final AnnualRecap recap;
   final bool hideLocations;
   final bool peakBadgesEnabled;
+  final bool compactForStory;
+  final bool transparentCanvas;
 
   static const HiqeoColors _dark = HiqeoColors.dark;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final gapMd = compactForStory ? 10.0 : HiqeoSpacing.md;
+    final gapLg = compactForStory ? 12.0 : HiqeoSpacing.lg;
     return Container(
-      color: _dark.background,
-      padding: const EdgeInsets.fromLTRB(
-        HiqeoSpacing.lg,
-        HiqeoSpacing.sm,
-        HiqeoSpacing.lg,
-        HiqeoSpacing.lg,
+      color: transparentCanvas ? Colors.transparent : _dark.background,
+      padding: EdgeInsets.fromLTRB(
+        compactForStory ? 18 : HiqeoSpacing.lg,
+        compactForStory ? 4 : HiqeoSpacing.sm,
+        compactForStory ? 18 : HiqeoSpacing.lg,
+        compactForStory ? 8 : HiqeoSpacing.lg,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text(
-            '${AppBrand.lockup} · REKAP TAHUNAN',
-            style: HiqeoTypography.overline(_dark.textSecondary).copyWith(
-              letterSpacing: 1.8,
+          HiqeoGradientCard(
+            key: const ValueKey<String>('recap-hero-card'),
+            preset: HiqeoGradientPreset.alpenglowDawn,
+            borderRadius: 24,
+            padding: EdgeInsets.all(compactForStory ? 15 : 18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Rekap ${recap.year}',
+                    maxLines: 1,
+                    style: theme.textTheme.displayLarge?.copyWith(
+                      fontSize: compactForStory ? 34 : 40,
+                      height: 1.05,
+                      letterSpacing: -1.2,
+                      color: HiqeoGradientCard.foregroundColor,
+                    ),
+                  ),
+                ),
+                SizedBox(height: compactForStory ? 14 : HiqeoSpacing.lg),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Expanded(
+                      child: _BigStat(
+                        digits: '${recap.sessionCount}',
+                        unit: '',
+                        label: 'Pendakian',
+                        semanticValue: '${recap.sessionCount}',
+                      ),
+                    ),
+                    Expanded(
+                      child: _BigStat(
+                        digits: (recap.distanceM / 1000).toStringAsFixed(1),
+                        unit: 'km',
+                        label: 'Jarak',
+                        semanticValue: formatKm(recap.distanceM),
+                      ),
+                    ),
+                    Expanded(
+                      child: _BigStat(
+                        digits: '${recap.elevationGainM.round()}',
+                        unit: 'm',
+                        label: 'Tanjakan',
+                        semanticValue: formatMeters(recap.elevationGainM),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 2),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              'Rekap ${recap.year}',
-              maxLines: 1,
-              style: theme.textTheme.displayLarge?.copyWith(
-                fontSize: 46,
-                height: 1.02,
-                letterSpacing: -1.4,
-                color: _dark.textPrimary,
-              ),
+          SizedBox(height: gapLg),
+          _ComparisonPanel(recap: recap, compact: compactForStory),
+          SizedBox(height: gapMd),
+          RepaintBoundary(
+            key: const ValueKey<String>('recap-monthly-rhythm'),
+            child: _MonthlyRhythmPanel(
+              counts: recap.monthlySessionCounts,
+              compact: compactForStory,
             ),
           ),
-          const SizedBox(height: HiqeoSpacing.lg),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Expanded(
-                child: _BigStat(
-                  value: '${recap.sessionCount}',
-                  label: 'Pendakian',
-                ),
-              ),
-              Expanded(
-                child: _BigStat(
-                  value: formatKm(recap.distanceM),
-                  label: 'Jarak',
-                ),
-              ),
-              Expanded(
-                child: _BigStat(
-                  value: formatMeters(recap.elevationGainM),
-                  label: 'Tanjakan',
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: HiqeoSpacing.lg),
-          _ComparisonPanel(recap: recap),
-          const SizedBox(height: HiqeoSpacing.md),
+          SizedBox(height: gapMd),
           IntrinsicHeight(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -99,6 +124,7 @@ class AnnualRecapCard extends StatelessWidget {
                         ? 'Altitude belum terekam'
                         : 'Titik GPS tertinggi · '
                             '${formatDayMonth(recap.highestAltitudeAtUtc!)}',
+                    compact: compactForStory,
                   ),
                 ),
                 const SizedBox(width: HiqeoSpacing.sm),
@@ -112,24 +138,29 @@ class AnnualRecapCard extends StatelessWidget {
                         ? 'Belum ada sesi selesai'
                         : '${formatKm(recap.hardestDistanceM)} · '
                             '${formatMeters(recap.hardestElevationGainM)} naik',
+                    compact: compactForStory,
                   ),
                 ),
               ],
             ),
           ),
           if (recap.route != null) ...<Widget>[
-            const SizedBox(height: HiqeoSpacing.md),
-            _RoutePanel(recap: recap, hideLocations: hideLocations),
+            SizedBox(height: gapMd),
+            _RoutePanel(
+              recap: recap,
+              hideLocations: hideLocations,
+              compact: compactForStory,
+            ),
           ],
           if (peakBadgesEnabled) ...<Widget>[
-            const SizedBox(height: HiqeoSpacing.md),
+            SizedBox(height: gapMd),
             const _PeakBadgesPanel(),
           ],
-          const SizedBox(height: HiqeoSpacing.lg),
+          SizedBox(height: compactForStory ? 12 : HiqeoSpacing.lg),
           Row(
             children: <Widget>[
-              HiqeoIcon(
-                HiqeoIcons.mountain,
+              Icon(
+                LucideIcons.mountain,
                 size: 14,
                 color: _dark.textSecondary,
               ),
@@ -149,50 +180,141 @@ class AnnualRecapCard extends StatelessWidget {
   }
 }
 
-class _BigStat extends StatelessWidget {
-  const _BigStat({required this.value, required this.label});
+/// Kanvas ekspor Story 9:16 (360x640 logis -> 1080x1920 px pada rasio 3x)
+/// dengan ruang aman atas (~120 px) dan bawah (~168 px) agar tidak terpotong UI Story.
+class AnnualRecapStoryExportCanvas extends StatelessWidget {
+  const AnnualRecapStoryExportCanvas({
+    super.key,
+    required this.recap,
+    required this.hideLocations,
+    required this.peakBadgesEnabled,
+  });
 
-  final String value;
+  final AnnualRecap recap;
+  final bool hideLocations;
+  final bool peakBadgesEnabled;
+
+  static const double logicalWidth = 360.0;
+  static const double logicalHeight = 640.0;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      key: const ValueKey<String>('recap-story-export-canvas'),
+      width: logicalWidth,
+      height: logicalHeight,
+      child: ColoredBox(
+        color: AnnualRecapCard._dark.background,
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            const Positioned.fill(
+              child: HiqeoMicroDotGrid(dotColor: Color(0x1AF5F7FA)),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(0, 40, 0, 56),
+              child: Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.center,
+                  child: SizedBox(
+                    width: logicalWidth,
+                    child: AnnualRecapCard(
+                      recap: recap,
+                      hideLocations: hideLocations,
+                      peakBadgesEnabled: peakBadgesEnabled,
+                      compactForStory: true,
+                      transparentCanvas: true,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BigStat extends StatelessWidget {
+  const _BigStat({
+    required this.digits,
+    required this.unit,
+    required this.label,
+    required this.semanticValue,
+  });
+
+  final String digits;
+  final String unit;
   final String label;
+  final String semanticValue;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Text(
-            value,
-            maxLines: 1,
-            style: theme.textTheme.displaySmall?.copyWith(
-              fontSize: 30,
-              height: 1.05,
-              letterSpacing: -0.8,
-              color: AnnualRecapCard._dark.textPrimary,
+    return Semantics(
+      label: '$semanticValue $label',
+      excludeSemantics: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          SizedBox(
+            height: 28,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: <Widget>[
+                  DotMatrixText(
+                    digits,
+                    dotSize: 2.35,
+                    dotGap: 0.85,
+                    letterSpacing: 2.0,
+                    color: HiqeoGradientCard.foregroundColor,
+                    inactiveDotColor: HiqeoGradientCard.foregroundColor
+                        .withValues(alpha: 0.16),
+                  ),
+                  if (unit.isNotEmpty) ...<Widget>[
+                    const SizedBox(width: 4),
+                    Text(
+                      unit,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: HiqeoGradientCard.foregroundColor
+                            .withValues(alpha: 0.85),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          label,
-          maxLines: 1,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: AnnualRecapCard._dark.textSecondary,
+          const SizedBox(height: 4),
+          Text(
+            label,
+            maxLines: 1,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: HiqeoGradientCard.foregroundColor.withValues(alpha: 0.84),
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
 
 class _ComparisonPanel extends StatelessWidget {
-  const _ComparisonPanel({required this.recap});
+  const _ComparisonPanel({
+    required this.recap,
+    this.compact = false,
+  });
 
   final AnnualRecap recap;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -201,8 +323,13 @@ class _ComparisonPanel extends StatelessWidget {
     final previousDistance = recap.previousDistanceM;
     final distanceMax =
         currentDistance > previousDistance ? currentDistance : previousDistance;
+    final subtitleStyle = theme.textTheme.bodySmall?.copyWith(
+      fontSize: 10.5,
+      fontWeight: FontWeight.w600,
+      color: AnnualRecapCard._dark.textSecondary.withValues(alpha: 0.88),
+    );
     return _RecapPanel(
-      padding: const EdgeInsets.all(HiqeoSpacing.md),
+      padding: EdgeInsets.all(compact ? 12 : HiqeoSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -225,7 +352,9 @@ class _ComparisonPanel extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: HiqeoSpacing.sm),
+          SizedBox(height: compact ? 7 : HiqeoSpacing.sm),
+          Text('Pendakian', style: subtitleStyle),
+          const SizedBox(height: 4),
           _ComparisonRow(
             year: recap.previousYear,
             value: '${recap.previousSessionCount}',
@@ -234,7 +363,7 @@ class _ComparisonPanel extends StatelessWidget {
               recap.sessionCount.toDouble(),
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 5),
           _ComparisonRow(
             year: recap.year,
             value: _sessionValue(recap),
@@ -244,13 +373,15 @@ class _ComparisonPanel extends StatelessWidget {
             ),
             active: true,
           ),
-          const SizedBox(height: HiqeoSpacing.sm),
+          SizedBox(height: compact ? 7 : HiqeoSpacing.sm),
+          Text('Jarak', style: subtitleStyle),
+          const SizedBox(height: 4),
           _ComparisonRow(
             year: recap.previousYear,
-            value: previousDistance <= 0 ? '—' : formatKm(previousDistance),
+            value: previousDistance <= 0 ? '-' : formatKm(previousDistance),
             fraction: AnnualRecap.barFraction(previousDistance, distanceMax),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 5),
           _ComparisonRow(
             year: recap.year,
             value: formatKm(currentDistance),
@@ -259,7 +390,7 @@ class _ComparisonPanel extends StatelessWidget {
           ),
           if (recap.previousSessionCount == 0 &&
               recap.previousDistanceM <= 0) ...<Widget>[
-            const SizedBox(height: HiqeoSpacing.sm),
+            SizedBox(height: compact ? 6 : HiqeoSpacing.sm),
             Text(
               'Belum ada sesi ${recap.previousYear} di HP ini.',
               style: theme.textTheme.bodySmall?.copyWith(
@@ -358,18 +489,20 @@ class _HighlightPanel extends StatelessWidget {
     required this.label,
     required this.value,
     required this.detail,
+    this.compact = false,
   });
 
   final String label;
   final String value;
   final String detail;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = AnnualRecapCard._dark;
     return _RecapPanel(
-      padding: const EdgeInsets.all(HiqeoSpacing.md),
+      padding: EdgeInsets.all(compact ? 12 : HiqeoSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -380,7 +513,7 @@ class _HighlightPanel extends StatelessWidget {
               letterSpacing: 1.1,
             ),
           ),
-          const SizedBox(height: HiqeoSpacing.sm),
+          SizedBox(height: compact ? 5 : HiqeoSpacing.sm),
           Text(
             value,
             maxLines: 2,
@@ -409,10 +542,15 @@ class _HighlightPanel extends StatelessWidget {
 }
 
 class _RoutePanel extends StatelessWidget {
-  const _RoutePanel({required this.recap, required this.hideLocations});
+  const _RoutePanel({
+    required this.recap,
+    required this.hideLocations,
+    this.compact = false,
+  });
 
   final AnnualRecap recap;
   final bool hideLocations;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -420,10 +558,10 @@ class _RoutePanel extends StatelessWidget {
     final colors = AnnualRecapCard._dark;
     final route = recap.route!;
     return _RecapPanel(
-      padding: const EdgeInsets.fromLTRB(
-        HiqeoSpacing.md,
+      padding: EdgeInsets.fromLTRB(
+        compact ? 12 : HiqeoSpacing.md,
         HiqeoSpacing.sm,
-        HiqeoSpacing.md,
+        compact ? 12 : HiqeoSpacing.md,
         HiqeoSpacing.sm,
       ),
       child: Column(
@@ -452,7 +590,7 @@ class _RoutePanel extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           SizedBox(
-            height: 92,
+            height: compact ? 74 : 92,
             child: LayoutBuilder(
               builder: (context, constraints) {
                 const padding = 10.0;
@@ -598,8 +736,8 @@ class _PeakBadgesPanel extends StatelessWidget {
                     child: CustomPaint(
                       painter: const _DashedCirclePainter(),
                       child: Center(
-                        child: HiqeoIcon(
-                          HiqeoIcons.lock,
+                        child: Icon(
+                          LucideIcons.lock,
                           size: 16,
                           color: colors.textSecondary,
                         ),
@@ -679,6 +817,97 @@ class _RecapPanel extends StatelessWidget {
         border: Border.all(color: colors.glassBorder),
       ),
       child: child,
+    );
+  }
+}
+
+class _MonthlyRhythmPanel extends StatelessWidget {
+  const _MonthlyRhythmPanel({
+    required this.counts,
+    this.compact = false,
+  });
+
+  final List<int> counts;
+  final bool compact;
+
+  static const List<String> _monthLetters = <String>[
+    'J',
+    'F',
+    'M',
+    'A',
+    'M',
+    'J',
+    'J',
+    'A',
+    'S',
+    'O',
+    'N',
+    'D',
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = AnnualRecapCard._dark;
+    var maxCount = 1;
+    for (var i = 0; i < 12; i++) {
+      final v = i < counts.length ? counts[i] : 0;
+      if (v > maxCount) maxCount = v;
+    }
+    return _RecapPanel(
+      padding: EdgeInsets.all(compact ? 12 : HiqeoSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            'RITME BULANAN',
+            style: HiqeoTypography.overline(colors.textSecondary).copyWith(
+              fontSize: 10,
+              letterSpacing: 1.4,
+            ),
+          ),
+          SizedBox(height: compact ? 6 : HiqeoSpacing.sm),
+          SizedBox(
+            height: compact ? 44 : 54,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: <Widget>[
+                for (var i = 0; i < 12; i++)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: <Widget>[
+                          Container(
+                            height: (compact ? 5.0 : 6.0) +
+                                (compact ? 22.0 : 28.0) *
+                                    ((i < counts.length ? counts[i] : 0) /
+                                        maxCount),
+                            decoration: BoxDecoration(
+                              color: (i < counts.length ? counts[i] : 0) > 0
+                                  ? colors.primary
+                                  : colors.hairline.withValues(alpha: 0.4),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            _monthLetters[i],
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontSize: 9.5,
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

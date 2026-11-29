@@ -2,13 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../design/glass/hiqeo_liquid_glass.dart';
+import '../../core/ui/prism/dot_matrix_text.dart';
+import '../../core/ui/prism/hiqeo_prism_theme.dart';
+import '../../core/ui/prism/hiqeo_user_avatar.dart';
 import '../../design/layout.dart';
 import '../../design/tokens.dart';
-import '../../design/typography.dart';
 import '../../design/widgets/account_badges.dart';
-import '../../design/widgets/hiqeo_button.dart';
 import '../../design/widgets/line_icons.dart';
 import '../../infrastructure/auth/active_account_scope.dart';
 import '../../infrastructure/database/app_database.dart';
@@ -17,7 +18,6 @@ import '../../infrastructure/database/repositories/drift_tracking_repository.dar
 import '../../infrastructure/supabase/supabase_services.dart';
 import '../auth/application/account_controller.dart';
 import '../auth/domain/username_policy.dart';
-import '../groups/application/group_key_manager.dart';
 import '../kartu/domain/kartu_data.dart';
 import '../notifications/data/user_notifications_service.dart';
 import '../plus/application/plus_navigation.dart';
@@ -33,40 +33,26 @@ import '../tracking/domain/tracking_repository.dart';
 import '../tracking/domain/tracking_session.dart';
 import 'beginner_guide_home_card.dart';
 import 'expandable_features_card.dart';
+import 'home_route_weather_card.dart';
 import 'last_trip_summary_card.dart';
 
 /// Pilihan set fitur untuk grid 2x2 "Fitur Utama" di Beranda.
-///
-/// - [standard]: Hiqeo Plus, SOS, Peta offline, Kontak darurat.
-/// - [withPreparation]: mengganti Kontak darurat dengan Persiapan pendakian.
 enum HomeFeatureSet { standard, withPreparation }
 
 /// Konstanta tunggal pemilih set fitur utama Beranda.
 const HomeFeatureSet kHomeFeatureSet = HomeFeatureSet.standard;
 
-/// Sapaan menurut jam lokal perangkat (bukan waktu domain).
+/// Aturan sapaan menurut jam lokal perangkat:
+/// - 18:00 s.d. 02:59 -> Selamat malam (tidak berganti saat tengah malam 00:00)
+/// - 03:00 s.d. 10:59 -> Selamat pagi
+/// - 11:00 s.d. 14:59 -> Selamat siang
+/// - 15:00 s.d. 17:59 -> Selamat sore
 String greetingForHour(int hour) {
-  if (hour < 11) return 'Selamat pagi';
-  if (hour < 15) return 'Selamat siang';
-  if (hour < 18) return 'Selamat sore';
-  return 'Selamat malam';
-}
-
-/// Ringkasan yang hanya memuat keadaan yang benar-benar diketahui.
-String nextHikeMeta(GroupKeyStatus? status) {
-  final parts = <String>[];
-  final memberCount = status?.memberCount ?? 0;
-  if (memberCount > 0) parts.add('$memberCount anggota');
-  if (status == null) {
-    parts.add('kunci grup belum dimuat');
-  } else if (status.availability == GroupKeyAvailability.ready) {
-    parts.add('kunci v${status.keyVersion} siap');
-  } else {
-    parts.add('menunggu kunci v${status.keyVersion}');
-  }
-  final joined = parts.join(' · ');
-  if (joined.isEmpty) return joined;
-  return joined[0].toUpperCase() + joined.substring(1);
+  final h = hour % 24;
+  if (h >= 18 || h < 3) return 'Selamat malam';
+  if (h < 11) return 'Selamat pagi';
+  if (h < 15) return 'Selamat siang';
+  return 'Selamat sore';
 }
 
 class BerandaPage extends StatefulWidget {
@@ -166,6 +152,7 @@ class _BerandaPageState extends State<BerandaPage> {
   StreamSubscription<List<TrackingSession>>? _sessions;
   TrackingSession? _summarySession;
   KartuData? _summary;
+  double? _highestElevationM;
   String? _summaryError;
 
   @override
@@ -190,6 +177,8 @@ class _BerandaPageState extends State<BerandaPage> {
       if (preloaded != null) {
         _summarySession = preloaded.session;
         _summary = preloaded.data;
+        _highestElevationM = preloaded.data?.maxElevationM ??
+            preloaded.session?.maxElevationM;
       }
     }
     DriftTrackingRepository.historyRevision.addListener(_onHistoryRevisionChanged);
@@ -217,6 +206,7 @@ class _BerandaPageState extends State<BerandaPage> {
     setState(() {
       _summarySession = null;
       _summary = null;
+      _highestElevationM = null;
       _summaryError = null;
     });
     _onHistoryRevisionChanged();
@@ -287,10 +277,22 @@ class _BerandaPageState extends State<BerandaPage> {
       setState(() {
         _summarySession = null;
         _summary = null;
+        _highestElevationM = null;
         _summaryError = null;
       });
       return;
     }
+
+    double? peakM;
+    for (final s in completed) {
+      final ele = s.maxElevationM;
+      if (ele != null && ele.isFinite && ele > 0) {
+        if (peakM == null || ele > peakM) {
+          peakM = ele;
+        }
+      }
+    }
+
     final session = completed.first;
     if (session.id == _summarySession?.id &&
         session.endedAtUtc == _summarySession?.endedAtUtc &&
@@ -298,15 +300,25 @@ class _BerandaPageState extends State<BerandaPage> {
         session.movingSeconds == _summarySession?.movingSeconds &&
         session.elevationGainM == _summarySession?.elevationGainM &&
         _summary != null) {
+      if (peakM != null && peakM != _highestElevationM && mounted) {
+        setState(() => _highestElevationM = peakM);
+      }
       return;
     }
     try {
       final points = await repository.points(session.id);
       final data = KartuData.fromSession(session, points);
+      final latestPeak = data?.maxElevationM;
+      if (latestPeak != null &&
+          latestPeak.isFinite &&
+          (peakM == null || latestPeak > peakM)) {
+        peakM = latestPeak;
+      }
       if (!mounted) return;
       setState(() {
         _summarySession = session;
         _summary = data;
+        _highestElevationM = peakM;
         _summaryError = null;
       });
     } catch (_) {
@@ -317,18 +329,11 @@ class _BerandaPageState extends State<BerandaPage> {
     }
   }
 
-  /// Nama gunung dari metadata sesi lokal terlebih dahulu, lalu grup terkait.
+  /// Nama gunung dari metadata sesi lokal.
   String? _mountainOf(TrackingSession? session) {
     if (session == null || session.isJogging) return null;
     final direct = session.mountainName?.trim();
     if (direct != null && direct.isNotEmpty) return direct;
-    final groupId = session.groupId;
-    if (groupId == null) return null;
-    for (final remote in _account.groups) {
-      if (remote.group.id == groupId) {
-        return remote.group.mountain ?? remote.group.name;
-      }
-    }
     return null;
   }
 
@@ -337,62 +342,59 @@ class _BerandaPageState extends State<BerandaPage> {
         ? FeatureEntry(
             tileKey: const ValueKey<String>('home-feature-persiapan'),
             icon: HiqeoIcons.compass,
+            lucideIcon: LucideIcons.compass,
             title: 'Persiapan pendakian',
             onTap: () => context.push('/siap-naik'),
           )
         : FeatureEntry(
-            tileKey: const ValueKey<String>('home-feature-kontak-darurat'),
-            icon: HiqeoIcons.phone,
-            title: 'Kontak darurat',
-            onTap: () => unawaited(
-              openDeviceEmergencyContactsSheet(
-                context,
-                userId: _account.user?.id,
-                safetyRepository: widget.safetyRepository,
-              ),
-            ),
+            tileKey: const ValueKey<String>('home-feature-sos'),
+            icon: HiqeoIcons.warning,
+            lucideIcon: LucideIcons.siren,
+            title: 'SOS Darurat',
+            onTap: () => context.push('/sos'),
           );
 
     return <FeatureEntry>[
-      // Kiri atas: Hiqeo Plus
       FeatureEntry(
         tileKey: const ValueKey<String>('home-feature-plus'),
         icon: HiqeoIcons.mountain,
+        lucideIcon: LucideIcons.crown,
         title: 'Hiqeo Plus',
-        onTap: () {
-          final plus = PlusScope.maybeOf(context);
-          final hasPlus = plus?.hasPlus ?? false;
-          final everPurchased = plus?.access.planId != null;
-          if (hasPlus || everPurchased) {
-            context.push(PlusRoutes.manage);
-          } else {
-            openPlusPaywall(context);
-          }
-        },
+        onTap: () => openPlusPaywall(context),
       ),
-      // Kanan atas: SOS (kartu krem)
       FeatureEntry(
-        tileKey: const ValueKey<String>('home-feature-sos'),
-        icon: HiqeoIcons.warning,
-        title: 'SOS',
-        onTap: () => context.push('/sos'),
-        emphasis: true,
+        tileKey: const ValueKey<String>('home-feature-kontak-darurat'),
+        icon: HiqeoIcons.phone,
+        lucideIcon: LucideIcons.phone,
+        title: 'Kontak Darurat',
+        onTap: () => unawaited(
+          openDeviceEmergencyContactsSheet(
+            context,
+            userId: _account.user?.id,
+            safetyRepository: widget.safetyRepository,
+          ),
+        ),
       ),
-      // Kiri bawah: Panduan Keselamatan & P3K (100% offline)
       FeatureEntry(
         tileKey: const ValueKey<String>('home-feature-p3k'),
         icon: HiqeoIcons.firstAid,
-        title: 'Panduan keselamatan & P3K',
+        lucideIcon: LucideIcons.shieldAlert,
+        title: 'Panduan Keselamatan',
         onTap: () => context.push('/p3k'),
       ),
-      // Kanan bawah: Kontak darurat (atau Persiapan pendakian via kHomeFeatureSet)
       fourthTile,
     ];
   }
 
+  String? _formatLastDistanceKm(KartuData? summary) {
+    if (summary == null || summary.distanceM <= 0) return null;
+    final km = summary.distanceM / 1000.0;
+    return km >= 100 ? km.round().toString() : km.toStringAsFixed(1);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final colors = HiqeoColors.of(context);
+    final prism = HiqeoPrismTheme.of(context);
     final theme = Theme.of(context);
     final sessionId = _summarySession?.id;
     return SafeArea(
@@ -407,20 +409,10 @@ class _BerandaPageState extends State<BerandaPage> {
           ],
         ),
         builder: (context, _) {
-          final groupPlan = _planStore.activePlan;
           final soloPlan = _planStore.soloPlan;
-          final showGroupPlan =
-              groupPlan != null && groupPlan.hasOtherMemberReady;
-          final heroTitle = showGroupPlan
-              ? groupPlan.mountainName
-              : (soloPlan != null
-                  ? soloPlan.mountainName
-                  : 'Belum ada pendakian');
-          final heroMeta = showGroupPlan
-              ? '${groupPlan.readyCount} dari ${groupPlan.memberCount} anggota siap · ${groupPlan.groupName}'
-              : (soloPlan != null
-                  ? 'Pendakian solo'
-                  : 'Pilih gunung dan atur persiapan sebelum berangkat');
+          final preparedMountain = soloPlan?.mountainName;
+          final preparedTrail = soloPlan?.trailName;
+
           final profile = _account.profile;
           final plus = PlusScope.maybeOf(context);
           final plusAccess = plus?.access;
@@ -431,55 +423,90 @@ class _BerandaPageState extends State<BerandaPage> {
               UsernamePolicy.isOfficialUsername(profile?.username);
           final greetingName = profile?.fullName?.trim().isNotEmpty == true
               ? profile!.fullName!.trim()
-              : (_account.user?.displayName?.trim().isNotEmpty == true
-                  ? _account.user!.displayName!.trim()
-                  : (profile?.username?.trim().isNotEmpty == true
-                      ? profile!.username!.trim()
+              : (profile?.username?.trim().isNotEmpty == true
+                  ? profile!.username!.trim()
+                  : (_account.user?.displayName?.trim().isNotEmpty == true
+                      ? _account.user!.displayName!.trim()
                       : 'Pendaki'));
+          final greetingLabel = greetingForHour(_now().hour);
+          final isHomeActive = HiqeoShell.activeBranchIndex.value == 0;
+
+          final maxEleInt =
+              (_highestElevationM ?? _summary?.maxElevationM)?.round();
+          final maxEleText =
+              (maxEleInt != null && maxEleInt > 0) ? '$maxEleInt' : '-';
+          final lastDistanceText = _formatLastDistanceKm(_summary) ?? '-';
+
           return ListView(
             padding: EdgeInsets.fromLTRB(
               HiqeoSpacing.lg,
-              HiqeoSpacing.xl,
+              14,
               HiqeoSpacing.lg,
               AppLayout.bottomInset(context),
             ),
             children: <Widget>[
+              // Header: Avatar (kiri) + Sapaan jam & Nama + Notifikasi (kanan), tanpa tombol SOS
               Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: <Widget>[
+                  HiqeoUserAvatar(
+                    key: const ValueKey<String>('beranda-user-avatar'),
+                    userId: _account.user?.id,
+                    avatarUrl: profile?.avatarUrl ?? _account.user?.avatarUrl,
+                    localAvatarPath:
+                        profile?.localAvatarPath ?? _account.localAvatarPath,
+                    displayName: greetingName,
+                    size: 44,
+                    resolveFromCurrentUser: true,
+                    hasPlusRimOverride:
+                        profile?.hasPlusRim == true ? true : null,
+                    plusPlanIdOverride: profile?.effectiveBorderPlanId,
+                    backgroundColor: prism.cardSurface,
+                    textColor: prism.textPrimary,
+                    semanticLabel: 'Buka profil',
+                    onTap: () => context.go('/profil'),
+                  ),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
                         Text(
-                          greetingForHour(_now().hour),
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: colors.brightness == Brightness.dark
-                                ? colors.textPrimary.withValues(alpha: 0.90)
-                                : colors.textSecondary,
+                          greetingLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                            color: prism.textSecondary,
                           ),
                         ),
-                        const SizedBox(height: HiqeoSpacing.xs),
+                        const SizedBox(height: 1),
                         Row(
                           children: <Widget>[
                             Flexible(
                               child: Text(
-                                'Halo, $greetingName',
+                                greetingName,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.displaySmall,
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontSize: 16.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: prism.textPrimary,
+                                ),
                               ),
                             ),
                             if (isOfficial) ...<Widget>[
                               const SizedBox(width: 6),
-                              const OfficialVerifiedBadge(size: 20),
+                              const OfficialVerifiedBadge(size: 18),
                             ],
                           ],
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(width: HiqeoSpacing.md),
+                  const SizedBox(width: HiqeoSpacing.sm),
                   _BerandaNotificationButton(
                     hasUnread: _notifications.hasUnreadNotifications,
                     onTap: () {
@@ -490,42 +517,98 @@ class _BerandaPageState extends State<BerandaPage> {
                 ],
               ),
               if (showPlusWarning) ...<Widget>[
-                const SizedBox(height: HiqeoSpacing.lg),
+                const SizedBox(height: HiqeoSpacing.md),
                 PlusGraceWarningCard(
                   access: plusAccess,
                   graceDays: plusGraceDays,
                   onSubscribeAgain: () => context.push(PlusRoutes.paywall),
                 ),
               ],
-              const SizedBox(height: HiqeoSpacing.xl),
-              RepaintBoundary(
-                child: _HeroCard(
-                  title: heroTitle,
-                  meta: heroMeta,
-                  onPrepare: () => context.push('/siap-naik'),
+              const SizedBox(height: 20),
+
+              // Judul Utama langsung tanpa eyebrow
+              Text(
+                'Siap Menuju\nPuncak Berikutnya',
+                style: theme.textTheme.displaySmall?.copyWith(
+                  fontSize: 27,
+                  height: 1.14,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.6,
+                  color: prism.textPrimary,
                 ),
               ),
-              const SizedBox(height: HiqeoSpacing.xl),
-              RepaintBoundary(
-                child: LastTripSummaryCard(
-                  data: _summary,
-                  mountain: _mountainOf(_summarySession),
-                  unavailableReason: _summaryError,
-                  isActive: HiqeoShell.activeBranchIndex.value == 0,
-                  onViewKartu: sessionId == null
-                      ? null
-                      : () => context.push(
-                            '/kartu?sesi=${Uri.encodeQueryComponent(sessionId)}',
-                          ),
+              const SizedBox(height: 20),
+
+              // Baris 1: Pendakian Berikutnya + Elevasi Maks
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Expanded(
+                      child: _NextHikeCard(
+                        mountainName: preparedMountain,
+                        trailName: preparedTrail,
+                        onTap: () => context.push('/siap-naik'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _MaxElevationCard(
+                        elevationDigits: maxEleText,
+                        hasValue: maxEleInt != null && maxEleInt > 0,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: HiqeoSpacing.xl),
+              const SizedBox(height: 12),
+
+              // Baris 2: Hiking Terakhir + Lihat Kartu
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Expanded(
+                      child: _LastHikeCard(
+                        distanceDigits: lastDistanceText,
+                        hasValue: _summary != null && _summary!.distanceM > 0,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: HomeViewKartuCard(
+                        data: _summary,
+                        mountain: _mountainOf(_summarySession),
+                        unavailableReason: _summaryError,
+                        isActive: isHomeActive,
+                        onViewKartu: sessionId == null
+                            ? null
+                            : () => context.push(
+                                  '/kartu?sesi=${Uri.encodeQueryComponent(sessionId)}',
+                                ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // Fitur Utama (dropdown tertutup awal)
               ExpandableFeaturesCard(features: _features(context)),
-              const SizedBox(height: HiqeoSpacing.xl),
+              const SizedBox(height: 16),
+
+              // Panduan Pemula
               RepaintBoundary(
                 child: BeginnerGuideHomeCard(
                   onOpenAll: () => context.push('/panduan-pemula'),
                 ),
+              ),
+              const SizedBox(height: 16),
+
+              // Kartu Cuaca Rute paling bawah (loop antar gunung)
+              HomeRouteWeatherCard(
+                key: const ValueKey<String>('beranda-route-weather'),
+                isActive: isHomeActive,
               ),
             ],
           );
@@ -535,55 +618,284 @@ class _BerandaPageState extends State<BerandaPage> {
   }
 }
 
-class _HeroCard extends StatelessWidget {
-  const _HeroCard({
-    required this.title,
-    required this.meta,
-    required this.onPrepare,
+class _NextHikeCard extends StatelessWidget {
+  const _NextHikeCard({
+    this.mountainName,
+    this.trailName,
+    required this.onTap,
   });
 
-  final String title;
-  final String meta;
-  final VoidCallback onPrepare;
+  final String? mountainName;
+  final String? trailName;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final colors = HiqeoColors.of(context);
-    final theme = Theme.of(context);
-    final muted = colors.onPrimary.withValues(alpha: 0.74);
-    return Container(
-      padding: const EdgeInsets.all(HiqeoSpacing.xl),
-      decoration: BoxDecoration(
-        color: colors.primary,
-        borderRadius: BorderRadius.circular(HiqeoRadius.hero),
+    final prism = HiqeoPrismTheme.of(context);
+    final cleanMountain = mountainName?.trim();
+    final hasMountain = cleanMountain != null && cleanMountain.isNotEmpty;
+    final cleanTrail = trailName
+        ?.trim()
+        .replaceFirst(RegExp(r'^via\s+', caseSensitive: false), '')
+        .trim();
+    final shortMountain = hasMountain
+        ? cleanMountain
+            .replaceFirst(
+              RegExp(r'^(?:Gunung|Gn\.?|Mt\.?)\s+', caseSensitive: false),
+              '',
+            )
+            .trim()
+        : null;
+
+    return HiqeoTelemetrySurface(
+      key: const ValueKey<String>('beranda-next-hike-card'),
+      borderRadius: 26,
+      padding: const EdgeInsets.all(15),
+      semanticLabel: hasMountain
+          ? 'Pendakian berikutnya $cleanMountain, Siapkan pendakian'
+          : 'Pendakian berikutnya, Siapkan pendakian',
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 150),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: prism.cardBorderSubtle.withValues(
+                        alpha: prism.isDark ? 0.35 : 0.25,
+                      ),
+                      width: 1.0,
+                    ),
+                  ),
+                  child: Center(
+                    child: Icon(
+                      LucideIcons.chevronRight,
+                      size: 16,
+                      color: prism.textPrimary,
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  'BERIKUTNYA',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.0,
+                    color: prism.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            hasMountain
+                ? Text.rich(
+                    TextSpan(
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        height: 1.38,
+                        color: prism.textSecondary,
+                      ),
+                      children: <InlineSpan>[
+                        TextSpan(
+                          text: shortMountain?.isNotEmpty == true
+                              ? shortMountain
+                              : cleanMountain,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: prism.textPrimary,
+                          ),
+                        ),
+                        TextSpan(
+                          text: cleanTrail != null && cleanTrail.isNotEmpty
+                              ? ' via $cleanTrail siap dimulai.'
+                              : ' siap dimulai.',
+                        ),
+                      ],
+                    ),
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  )
+                : Text(
+                    'Atur gunung, jalur, dan perlengkapanmu.',
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      height: 1.38,
+                      color: prism.textSecondary,
+                    ),
+                  ),
+            const SizedBox(height: 14),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Siapkan pendakian',
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.15,
+                    color: prism.textPrimary,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(
-            'PENDAKIAN BERIKUTNYA',
-            style: HiqeoTypography.overline(muted),
-          ),
-          const SizedBox(height: HiqeoSpacing.sm),
-          Text(
-            title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.displayMedium
-                ?.copyWith(color: colors.onPrimary),
-          ),
-          const SizedBox(height: HiqeoSpacing.xs),
-          Text(
-            meta,
-            style: theme.textTheme.bodyMedium?.copyWith(color: muted),
-          ),
-          const SizedBox(height: HiqeoSpacing.xl),
-          HiqeoButton(
-            label: 'Siapkan pendakian',
-            variant: HiqeoButtonVariant.inverse,
-            onPressed: onPrepare,
-          ),
-        ],
+    );
+  }
+}
+
+/// Kartu Elevasi Maks (`alpenglowDawn` + blooming glow). TIDAK DAPAT DIKLIK.
+class _MaxElevationCard extends StatelessWidget {
+  const _MaxElevationCard({
+    required this.elevationDigits,
+    required this.hasValue,
+  });
+
+  final String elevationDigits;
+  final bool hasValue;
+
+  @override
+  Widget build(BuildContext context) {
+    return HiqeoGradientCard(
+      key: const ValueKey<String>('beranda-max-elevation-card'),
+      preset: HiqeoGradientPreset.alpenglowDawn,
+      borderRadius: 26,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
+      semanticLabel: hasValue
+          ? 'Elevasi Maks $elevationDigits mdpl'
+          : 'Elevasi Maks belum tercatat',
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 146),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            const Icon(
+              LucideIcons.mountain,
+              size: 23,
+              color: HiqeoGradientCard.foregroundColor,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Elevasi Maks',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: HiqeoGradientCard.foregroundColor,
+              ),
+            ),
+            const SizedBox(height: 10),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: DotMatrixText(
+                elevationDigits,
+                dotSize: 2.9,
+                dotGap: 0.9,
+                letterSpacing: 2.6,
+                color: HiqeoGradientCard.foregroundColor,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'MDPL',
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.2,
+                color: HiqeoGradientCard.foregroundColor
+                    .withValues(alpha: 0.90),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Kartu Hiking Terakhir (`glacialPine` + blooming glow, tanpa lingkaran radial,
+/// ikon jejak kaki `footprints` di atas judul). TIDAK DAPAT DIKLIK.
+class _LastHikeCard extends StatelessWidget {
+  const _LastHikeCard({
+    required this.distanceDigits,
+    required this.hasValue,
+  });
+
+  final String distanceDigits;
+  final bool hasValue;
+
+  @override
+  Widget build(BuildContext context) {
+    return HiqeoGradientCard(
+      key: const ValueKey<String>('beranda-last-hike-card'),
+      preset: HiqeoGradientPreset.glacialPine,
+      borderRadius: 26,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
+      semanticLabel: hasValue
+          ? 'Hiking Terakhir $distanceDigits kilometer'
+          : 'Hiking Terakhir belum ada riwayat',
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 146),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            const Icon(
+              LucideIcons.footprints,
+              size: 23,
+              color: HiqeoGradientCard.foregroundColor,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Hiking Terakhir',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: HiqeoGradientCard.foregroundColor,
+              ),
+            ),
+            const SizedBox(height: 10),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: DotMatrixText(
+                distanceDigits,
+                dotSize: 2.9,
+                dotGap: 0.9,
+                letterSpacing: 2.6,
+                color: HiqeoGradientCard.foregroundColor,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'KILOMETER',
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.2,
+                color: HiqeoGradientCard.foregroundColor
+                    .withValues(alpha: 0.90),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -601,6 +913,7 @@ class _BerandaNotificationButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = HiqeoColors.of(context);
+    final prism = HiqeoPrismTheme.of(context);
     return SizedBox(
       width: 48,
       height: 48,
@@ -608,23 +921,38 @@ class _BerandaNotificationButton extends StatelessWidget {
         child: Stack(
           clipBehavior: Clip.none,
           children: <Widget>[
-            HiqeoGlassCircleButton(
+            Semantics(
               key: const ValueKey<String>('beranda-notif-button'),
-              semanticsLabel: hasUnread
+              button: true,
+              label: hasUnread
                   ? 'Notifikasi, ada pemberitahuan baru'
                   : 'Notifikasi',
-              size: 44,
-              onTap: onTap,
-              child: HiqeoIcon(
-                HiqeoIcons.bell,
-                size: 20,
-                color: colors.textPrimary,
+              child: Material(
+                color: prism.cardSurface,
+                shape: CircleBorder(
+                  side: BorderSide(color: prism.cardBorderSubtle),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: onTap,
+                  child: SizedBox(
+                    width: 44,
+                    height: 44,
+                    child: Center(
+                      child: Icon(
+                        LucideIcons.bell,
+                        size: 20,
+                        color: prism.textPrimary,
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
             if (hasUnread)
               Positioned(
-                top: 1,
-                right: 1,
+                top: 2,
+                right: 2,
                 child: IgnorePointer(
                   child: Container(
                     key: const ValueKey<String>('beranda-notif-red-dot'),
@@ -634,7 +962,7 @@ class _BerandaNotificationButton extends StatelessWidget {
                       color: colors.notificationBadge,
                       shape: BoxShape.circle,
                       border: Border.all(
-                        color: colors.background,
+                        color: prism.canvasColor,
                         width: 1.5,
                       ),
                     ),

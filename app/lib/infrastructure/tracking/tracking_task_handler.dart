@@ -52,6 +52,10 @@ class TrackingTaskHandler extends TaskHandler {
         (rawOwnerUserId != null && rawOwnerUserId.trim().isNotEmpty)
             ? rawOwnerUserId.trim()
             : null;
+    final allowForegroundOnly = await FlutterForegroundTask.getData<bool>(
+          key: TrackingTaskProtocol.allowForegroundOnlyKey,
+        ) ??
+        false;
 
     try {
       _database = openAppDatabase(File(path));
@@ -61,7 +65,9 @@ class TrackingTaskHandler extends TaskHandler {
       );
       const location = RealLocationSource();
       final access = await location.checkAccess();
-      if (access != TrackingAccess.granted) {
+      final allowed = access == TrackingAccess.granted ||
+          (allowForegroundOnly && access == TrackingAccess.whileInUse);
+      if (!allowed) {
         await _failStart(TrackingAccessException(access).message);
         return;
       }
@@ -78,6 +84,7 @@ class TrackingTaskHandler extends TaskHandler {
         battery: DeviceBatteryReader(),
         onUpdate: _onUpdate,
         onError: (error) => _sendError(error.message, fatal: error.fatal),
+        allowForegroundOnly: allowForegroundOnly,
       );
       _runtime = runtime;
       await runtime.start();

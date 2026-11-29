@@ -17,7 +17,7 @@ import '../../../design/widgets/persistent_media_image.dart';
 import '../../../infrastructure/cache/hiqeo_media_cache_service.dart';
 import '../../../infrastructure/network/hiqeo_http_overrides.dart';
 import '../../../infrastructure/storage/media_url_normalizer.dart';
-import '../../chat/presentation/chat_room_chrome.dart';
+import 'chat_room_chrome.dart';
 import '../data/community_media_tools.dart';
 import '../data/community_service.dart';
 import '../data/moderation_service.dart';

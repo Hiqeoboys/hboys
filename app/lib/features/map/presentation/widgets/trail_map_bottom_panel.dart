@@ -1,29 +1,209 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:geo_utils/geo_utils.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../../../design/glass/glass_surface.dart';
-import '../../../../design/tokens.dart';
+import '../../../trails/domain/track_route.dart';
 import '../../domain/map_package.dart';
+import 'map_liquid_glass.dart';
 
-/// Panel bawah kaca di layar peta jalur sesuai spesifikasi prompt.
+/// Progres posisi GPS pengguna menuju pos/tujuan berikutnya di jalur.
+@immutable
+class NextPostProgress {
+  const NextPostProgress({
+    required this.nextPostName,
+    required this.percent,
+    required this.fraction,
+  });
+
+  final String nextPostName;
+  final int percent;
+  final double fraction;
+}
+
+/// Menghitung nama pos tujuan berikutnya serta persentase jarak (0..100%)
+/// berdasarkan proyeksi posisi GPS pengguna ke sepanjang poliline [route].
+NextPostProgress computeNextPostProgress({
+  required TrackRoute? route,
+  required LatLng? userPosition,
+  required bool isDescentMode,
+  List<TrackWaypoint>? ascentWaypoints,
+}) {
+  final fallbackName = isDescentMode ? 'Basecamp' : 'Puncak';
+  if (route == null || route.points.length < 2) {
+    return NextPostProgress(
+      nextPostName: fallbackName,
+      percent: 0,
+      fraction: 0.0,
+    );
+  }
+
+  final pts = route.points;
+  final totalDistM = route.totalDistanceM > 0
+      ? route.totalDistanceM
+      : computeHaversineDistanceM(pts);
+  if (totalDistM <= 1.0 || userPosition == null) {
+    final firstWptName = _firstOrderedCheckpointName(
+      route: route,
+      isDescentMode: isDescentMode,
+      ascentWaypoints: ascentWaypoints,
+      totalDistM: totalDistM,
+    );
+    return NextPostProgress(
+      nextPostName: firstWptName ?? fallbackName,
+      percent: 0,
+      fraction: 0.0,
+    );
+  }
+
+  final userDistM = _projectDistanceAlongRouteM(pts, userPosition);
+  final checkpoints = _orderedCheckpoints(
+    route: route,
+    isDescentMode: isDescentMode,
+    ascentWaypoints: ascentWaypoints,
+    totalDistM: totalDistM,
+    fallbackName: fallbackName,
+  );
+
+  var prevDistM = 0.0;
+  for (final cp in checkpoints) {
+    if (cp.distanceM > userDistM + 15.0) {
+      final span = cp.distanceM - prevDistM;
+      final frac =
+          span <= 1.0 ? 1.0 : ((userDistM - prevDistM) / span).clamp(0.0, 1.0);
+      return NextPostProgress(
+        nextPostName: cp.name,
+        percent: (frac * 100).round().clamp(0, 100),
+        fraction: frac,
+      );
+    }
+    prevDistM = cp.distanceM;
+  }
+
+  final lastCp = checkpoints.last;
+  return NextPostProgress(
+    nextPostName: lastCp.name,
+    percent: 100,
+    fraction: 1.0,
+  );
+}
+
+String? _firstOrderedCheckpointName({
+  required TrackRoute route,
+  required bool isDescentMode,
+  required List<TrackWaypoint>? ascentWaypoints,
+  required double totalDistM,
+}) {
+  final wpts = (ascentWaypoints != null && ascentWaypoints.isNotEmpty)
+      ? ascentWaypoints
+      : route.waypoints;
+  if (wpts.isEmpty) return null;
+  final mapped = <({String name, double distanceM})>[];
+  for (final w in wpts) {
+    final name = w.name.trim();
+    if (name.isEmpty) continue;
+    final d = w.distanceFromStartM > 0
+        ? (isDescentMode
+            ? (totalDistM - w.distanceFromStartM).clamp(0.0, totalDistM)
+            : w.distanceFromStartM.clamp(0.0, totalDistM))
+        : _projectDistanceAlongRouteM(route.points, LatLng(w.lat, w.lon));
+    if (d <= 25.0) continue;
+    mapped.add((name: name, distanceM: d));
+  }
+  if (mapped.isEmpty) return null;
+  mapped.sort((a, b) => a.distanceM.compareTo(b.distanceM));
+  return mapped.first.name;
+}
+
+List<({String name, double distanceM})> _orderedCheckpoints({
+  required TrackRoute route,
+  required bool isDescentMode,
+  required List<TrackWaypoint>? ascentWaypoints,
+  required double totalDistM,
+  required String fallbackName,
+}) {
+  final rawWpts = (ascentWaypoints != null && ascentWaypoints.isNotEmpty)
+      ? ascentWaypoints
+      : route.waypoints;
+  final checkpoints = <({String name, double distanceM})>[];
+  for (final w in rawWpts) {
+    final name = w.name.trim();
+    if (name.isEmpty) continue;
+    final d = w.distanceFromStartM > 0
+        ? (isDescentMode
+            ? (totalDistM - w.distanceFromStartM).clamp(0.0, totalDistM)
+            : w.distanceFromStartM.clamp(0.0, totalDistM))
+        : _projectDistanceAlongRouteM(route.points, LatLng(w.lat, w.lon));
+    if (d <= 25.0) continue; // Lewati titik awal pos 0 meter.
+    checkpoints.add((name: name, distanceM: d));
+  }
+  checkpoints.sort((a, b) => a.distanceM.compareTo(b.distanceM));
+  if (checkpoints.isEmpty ||
+      (totalDistM - checkpoints.last.distanceM) > 120.0) {
+    checkpoints.add((name: fallbackName, distanceM: totalDistM));
+  }
+  return checkpoints;
+}
+
+double _projectDistanceAlongRouteM(
+  List<TrackRoutePoint> points,
+  LatLng user,
+) {
+  var cumulativeM = 0.0;
+  var bestProjectedM = 0.0;
+  var bestDistSq = double.infinity;
+
+  for (var i = 0; i < points.length - 1; i++) {
+    final a = points[i].position;
+    final b = points[i + 1].position;
+    final segLen = distanceMeters(a, b);
+    final midLatRad = ((a.lat + b.lat) * 0.5) * math.pi / 180.0;
+    final cosLat = math.cos(midLatRad).clamp(0.1, 1.0);
+    final abx = (b.lon - a.lon) * cosLat;
+    final aby = b.lat - a.lat;
+    final apx = (user.lon - a.lon) * cosLat;
+    final apy = user.lat - a.lat;
+    final abLenSq = abx * abx + aby * aby;
+    final t = abLenSq < 1e-16
+        ? 0.0
+        : ((apx * abx + apy * aby) / abLenSq).clamp(0.0, 1.0);
+    final projX = abx * t;
+    final projY = aby * t;
+    final dx = apx - projX;
+    final dy = apy - projY;
+    final distSq = dx * dx + dy * dy;
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      bestProjectedM = cumulativeM + segLen * t;
+    }
+    cumulativeM += segLen;
+  }
+  return bestProjectedM;
+}
+
+/// Kartu bawah mode Pratinjau Peta Jalur (Liquid Glass):
+/// Nama gunung, jalur, ELEVASI / JARAK / TANJAKAN, serta tombol Naik & Turun.
 class TrailMapBottomPanel extends StatefulWidget {
   const TrailMapBottomPanel({
     super.key,
+    this.mountainName = '',
     required this.trails,
     required this.selectedTrail,
     required this.onSelectTrail,
     required this.onStartTracking,
     this.onStartDescent,
     this.showStartTracking = true,
-    this.startButtonLabel = 'Mulai tracking',
+    this.startButtonLabel = 'Naik',
     this.isSelectionOpen = false,
     this.onToggleSelection,
     this.isTrackingLocked = false,
     this.trackingLockNote,
   });
 
+  final String mountainName;
   final List<MapTrail> trails;
   final MapTrail? selectedTrail;
   final ValueChanged<MapTrail> onSelectTrail;
@@ -43,14 +223,9 @@ class TrailMapBottomPanel extends StatefulWidget {
 class TrailMapBottomPanelState extends State<TrailMapBottomPanel>
     with SingleTickerProviderStateMixin {
   late bool _isOpen;
-  late AnimationController _controller;
-  late Animation<double> _heightAnimation;
-  late Animation<double> _opacityAnimation;
-  late Animation<double> _chevronAnimation;
-
-  bool _isJalurPressed = false;
-  bool _isStartPressed = false;
-  bool _isDescentPressed = false;
+  late final AnimationController _controller;
+  late final Animation<double> _heightAnimation;
+  late final Animation<double> _opacityAnimation;
 
   @override
   void initState() {
@@ -58,45 +233,26 @@ class TrailMapBottomPanelState extends State<TrailMapBottomPanel>
     _isOpen = widget.isSelectionOpen;
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 320),
+      duration: const Duration(milliseconds: 280),
+      value: _isOpen ? 1.0 : 0.0,
     );
-
-    // Wadah tinggi 0 saat tertutup dan 56 dp saat terbuka (12 dp pad atas + 32 chip + 12 jarak ke tombol)
-    _heightAnimation = Tween<double>(begin: 0.0, end: 56.0).animate(
-      CurvedAnimation(
-        parent: _controller,
-        curve: const Cubic(0.2, 0.8, 0.2, 1.0),
-      ),
+    _heightAnimation = Tween<double>(begin: 0.0, end: 48.0).animate(
+      CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic),
     );
-
-    // Opasitas 240 ms
     _opacityAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(
         parent: _controller,
-        curve: const Interval(0.0, 0.75, curve: Curves.easeIn),
+        curve: const Interval(0.0, 0.8, curve: Curves.easeIn),
       ),
     );
-
-    // Chevron berputar 180 derajat (math.pi rad) 320 ms
-    _chevronAnimation = Tween<double>(begin: 0.0, end: math.pi).animate(
-      CurvedAnimation(
-        parent: _controller,
-        curve: const Cubic(0.2, 0.8, 0.2, 1.0),
-      ),
-    );
-
-    if (_isOpen) {
-      _controller.value = 1.0;
-    }
   }
 
   @override
   void didUpdateWidget(TrailMapBottomPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.isSelectionOpen != oldWidget.isSelectionOpen) {
-      if (widget.isSelectionOpen != _isOpen) {
-        toggleSelection();
-      }
+    if (widget.isSelectionOpen != oldWidget.isSelectionOpen &&
+        widget.isSelectionOpen != _isOpen) {
+      toggleSelection();
     }
   }
 
@@ -119,99 +275,108 @@ class TrailMapBottomPanelState extends State<TrailMapBottomPanel>
   }
 
   void closeSelection() {
-    if (_isOpen) {
-      setState(() {
-        _isOpen = false;
-        _controller.reverse();
-      });
-      widget.onToggleSelection?.call();
-    }
+    if (!_isOpen) return;
+    setState(() {
+      _isOpen = false;
+      _controller.reverse();
+    });
+    widget.onToggleSelection?.call();
   }
 
-  static String _formatDecimal(double val) {
-    return val.toStringAsFixed(1).replaceAll('.', ',');
-  }
-
-  static String _formatGrouped(int val) {
-    final digits = val.abs().toString();
-    final buffer = StringBuffer();
-    for (var i = 0; i < digits.length; i++) {
-      if (i > 0 && (digits.length - i) % 3 == 0) buffer.write('.');
-      buffer.write(digits[i]);
-    }
-    return val < 0 ? '-$buffer' : buffer.toString();
+  static String _formatDistanceNumber(double meters) {
+    final km = (meters / 1000.0).clamp(0.0, 9999.0);
+    return km.toStringAsFixed(1);
   }
 
   @override
   Widget build(BuildContext context) {
-    final colors = HiqeoColors.of(context);
     final hasMultipleTrails = widget.trails.length > 1;
-
-    // Nilai statistik dari jalur terpilih
     final trail = widget.selectedTrail;
     final distM = trail?.distanceM ?? trail?.effectiveDistanceM ?? 4400;
-    final gainM = (trail?.elevationGainM ?? 1101).round();
-    final maxElevM = (trail?.maxElevationM ?? 3078).round();
+    final gainM = (trail?.elevationGainM ?? 778).round();
+    final maxElevM = (trail?.maxElevationM ?? 3124).round();
+    final title = widget.mountainName.trim().isNotEmpty
+        ? widget.mountainName.trim()
+        : (trail?.name ?? 'Jalur Gunung');
+    final trailSubtitle = trail?.name ?? 'Pilih jalur';
 
-    final distText = '${_formatDecimal(distM / 1000)} km';
-    final gainText = '+${_formatGrouped(gainM)} m';
-    final maxElevText = '${_formatGrouped(maxElevM)} mdpl';
-
-    return GlassSurface(
-      tier: GlassTier.overMap,
+    return MapLiquidGlass(
       borderRadius: 28,
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // 1. Baris Statistik (3 kolom sama lebar, crossfade 260 ms)
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 260),
-            child: Row(
-              key: ValueKey<String>('${trail?.id}_$distText'),
-              children: [
-                Expanded(
-                  child: _StatColumn(
-                    label: 'Jarak',
-                    value: distText,
-                    colors: colors,
-                  ),
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 26,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.5,
+                        height: 1.1,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    GestureDetector(
+                      key: const ValueKey<String>('map-trail-switcher'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: hasMultipleTrails ? toggleSelection : null,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Flexible(
+                            child: Text(
+                              trailSubtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w500,
+                                color: Colors.white.withValues(alpha: 0.85),
+                              ),
+                            ),
+                          ),
+                          if (hasMultipleTrails) ...<Widget>[
+                            const SizedBox(width: 4),
+                            Icon(
+                              _isOpen
+                                  ? LucideIcons.chevronUp
+                                  : LucideIcons.chevronDown,
+                              size: 15,
+                              color: Colors.white.withValues(alpha: 0.85),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _StatColumn(
-                    label: 'Tanjakan',
-                    value: gainText,
-                    colors: colors,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _StatColumn(
-                    label: 'Elevasi maks',
-                    value: maxElevText,
-                    colors: colors,
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
 
-          // 2. Bagian Pilihan Jalur (hanya bila >1 jalur, di ATAS baris tombol)
           if (hasMultipleTrails)
             AnimatedBuilder(
               animation: _controller,
               builder: (context, _) {
                 final h = _heightAnimation.value;
                 if (h <= 0.0) return const SizedBox.shrink();
-
                 return SizedBox(
                   height: h,
                   child: Opacity(
                     opacity: _opacityAnimation.value,
                     child: Padding(
-                      padding: const EdgeInsets.only(top: 6, bottom: 6),
+                      padding: const EdgeInsets.only(top: 10),
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
                         itemCount: widget.trails.length,
@@ -222,37 +387,30 @@ class TrailMapBottomPanelState extends State<TrailMapBottomPanel>
                           return GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTap: () {
-                              HapticFeedback.selectionClick();
+                              unawaited(HapticFeedback.selectionClick());
                               widget.onSelectTrail(t);
                             },
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(
-                                minWidth: 44,
-                                minHeight: 44,
+                            child: Container(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 12),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(
+                                  alpha: isSelected ? 0.28 : 0.12,
+                                ),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: Colors.white.withValues(
+                                    alpha: isSelected ? 0.65 : 0.24,
+                                  ),
+                                ),
                               ),
-                              child: Center(
-                                child: Container(
-                                  height: 32,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                  ),
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: isSelected
-                                        ? colors.primary
-                                        : colors.hairline,
-                                    borderRadius: BorderRadius.circular(16),
-                                  ),
-                                  child: Text(
-                                    t.name,
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: isSelected
-                                          ? colors.onPrimary
-                                          : colors.textSecondary,
-                                    ),
-                                  ),
+                              child: Text(
+                                t.name,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white,
                                 ),
                               ),
                             ),
@@ -265,251 +423,95 @@ class TrailMapBottomPanelState extends State<TrailMapBottomPanel>
               },
             ),
 
-          // Jarak ke baris tombol (8 dp untuk mengimbangi area sentuh 44 dp)
-          const SizedBox(height: 8),
+          const SizedBox(height: 16),
 
-          // 3. Baris pilihan jalur (jika >1 jalur) agar tombol "Mulai tracking"
-          //    dan "Mulai turun" selalu lega berdampingan.
-          if (hasMultipleTrails) ...[
-            Align(
-              alignment: Alignment.centerLeft,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTapDown: (_) => setState(() => _isJalurPressed = true),
-                onTapUp: (_) => setState(() => _isJalurPressed = false),
-                onTapCancel: () => setState(() => _isJalurPressed = false),
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  toggleSelection();
-                },
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    minWidth: 44,
-                    minHeight: 44,
-                  ),
-                  child: Center(
-                    widthFactor: 1.0,
-                    child: AnimatedScale(
-                      scale: _isJalurPressed ? 0.97 : 1.0,
-                      duration: const Duration(milliseconds: 100),
-                      child: Container(
-                        height: 36,
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        decoration: BoxDecoration(
-                          color: colors.hairline,
-                          borderRadius: BorderRadius.circular(18),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Flexible(
-                              child: Text(
-                                trail?.name ?? 'Pilih Jalur',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: colors.textPrimary,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            AnimatedBuilder(
-                              animation: _chevronAnimation,
-                              builder: (context, _) => Transform.rotate(
-                                angle: _chevronAnimation.value,
-                                child: Icon(
-                                  Icons.keyboard_arrow_down_rounded,
-                                  size: 18,
-                                  color: colors.textPrimary,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+          // Baris 3 kolom: ELEVASI · JARAK · TANJAKAN
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            child: Row(
+              key: ValueKey<String>('${trail?.id}_$distM'),
+              children: <Widget>[
+                Expanded(
+                  child: _PreviewMetricCol(
+                    label: 'ELEVASI',
+                    value: '$maxElevM',
+                    unit: 'mdpl',
                   ),
                 ),
-              ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _PreviewMetricCol(
+                    label: 'JARAK',
+                    value: _formatDistanceNumber(distM),
+                    unit: 'km',
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _PreviewMetricCol(
+                    label: 'TANJAKAN',
+                    value: '$gainM',
+                    unit: 'm',
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 6),
-          ],
+          ),
 
           if (widget.showStartTracking &&
               widget.isTrackingLocked &&
               widget.trackingLockNote != null &&
-              widget.trackingLockNote!.trim().isNotEmpty) ...[
+              widget.trackingLockNote!.trim().isNotEmpty) ...<Widget>[
+            const SizedBox(height: 12),
             Container(
-              key: const ValueKey('map-tracking-lock-note'),
-              padding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 8,
-              ),
+              key: const ValueKey<String>('map-tracking-lock-note'),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
-                color: colors.warning.withValues(alpha: 0.12),
+                color: Colors.white.withValues(alpha: 0.14),
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: colors.warning.withValues(alpha: 0.30),
-                ),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.30)),
               ),
               child: Row(
-                children: [
-                  Icon(
-                    Icons.lock_clock_outlined,
-                    size: 16,
-                    color: colors.warningText,
-                  ),
+                children: <Widget>[
+                  const Icon(LucideIcons.lock, size: 15, color: Colors.white),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       widget.trackingLockNote!,
-                      style: TextStyle(
+                      style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
-                        color: colors.warningText,
+                        color: Colors.white,
                       ),
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 10),
           ],
 
-          // 4. Baris Tombol Aksi: saat dibuka dari Siapkan Pendakian menampilkan
-          //    tombol mulai pendakian + turun; dari tab Peta hanya "Mulai turun".
+          const SizedBox(height: 16),
+
+          // Dua tombol Liquid Glass: Naik & Turun
           Row(
-            children: [
-              if (widget.showStartTracking) ...[
-                // Tombol Utama ("Mulai tracking" / "Mulai pendakian")
-                Expanded(
-                  child: GestureDetector(
-                    key: const ValueKey('map-start-tracking-button'),
-                    onTapDown: widget.isTrackingLocked
-                        ? null
-                        : (_) => setState(() => _isStartPressed = true),
-                    onTapUp: widget.isTrackingLocked
-                        ? null
-                        : (_) => setState(() => _isStartPressed = false),
-                    onTapCancel: widget.isTrackingLocked
-                        ? null
-                        : () => setState(() => _isStartPressed = false),
-                    onTap:
-                        widget.isTrackingLocked ? null : widget.onStartTracking,
-                    child: AnimatedScale(
-                      scale: !widget.isTrackingLocked && _isStartPressed
-                          ? 0.97
-                          : 1.0,
-                      duration: const Duration(milliseconds: 100),
-                      child: Container(
-                        height: 52,
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: widget.isTrackingLocked
-                              ? colors.secondary
-                              : colors.primary,
-                          border: widget.isTrackingLocked
-                              ? Border.all(color: colors.hairline)
-                              : null,
-                          borderRadius: BorderRadius.circular(26),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              widget.isTrackingLocked
-                                  ? Icons.lock_outline_rounded
-                                  : Icons.directions_walk_rounded,
-                              size: 19,
-                              color: widget.isTrackingLocked
-                                  ? colors.textPrimary.withValues(alpha: 0.88)
-                                  : colors.onPrimary,
-                            ),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                widget.startButtonLabel,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: widget.isTrackingLocked
-                                      ? colors.textPrimary.withValues(alpha: 0.88)
-                                      : colors.onPrimary,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
+            children: <Widget>[
+              Expanded(
+                child: MapLiquidGlassPillButton(
+                  key: const ValueKey<String>('map-ascent-button'),
+                  label: 'Naik',
+                  primary: true,
+                  enabled:
+                      !(widget.showStartTracking && widget.isTrackingLocked),
+                  onTap: widget.onStartTracking,
                 ),
-                if (widget.onStartDescent != null) const SizedBox(width: 8),
-              ],
-              if (widget.onStartDescent != null) ...[
-                // Tombol "Mulai turun" (membalik jalur GPX, tanpa merekam)
+              ),
+              if (widget.onStartDescent != null) ...<Widget>[
+                const SizedBox(width: 12),
                 Expanded(
-                  child: GestureDetector(
-                    key: const ValueKey('map-start-descent-button'),
-                    onTapDown: (_) => setState(() => _isDescentPressed = true),
-                    onTapUp: (_) => setState(() => _isDescentPressed = false),
-                    onTapCancel: () =>
-                        setState(() => _isDescentPressed = false),
+                  child: MapLiquidGlassPillButton(
+                    key: const ValueKey<String>('map-descent-button'),
+                    label: 'Turun',
                     onTap: widget.onStartDescent,
-                    child: AnimatedScale(
-                      scale: _isDescentPressed ? 0.97 : 1.0,
-                      duration: const Duration(milliseconds: 100),
-                      child: Container(
-                        height: 52,
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: widget.showStartTracking
-                              ? colors.hairline
-                              : colors.primary,
-                          borderRadius: BorderRadius.circular(26),
-                          border: widget.showStartTracking
-                              ? Border.all(
-                                  color: colors.primary.withValues(alpha: 0.25),
-                                )
-                              : null,
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.trending_down_rounded,
-                              size: 19,
-                              color: widget.showStartTracking
-                                  ? colors.textPrimary
-                                  : colors.onPrimary,
-                            ),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                'Mulai turun',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: widget.showStartTracking
-                                      ? colors.textPrimary
-                                      : colors.onPrimary,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
                   ),
                 ),
               ],
@@ -521,46 +523,223 @@ class TrailMapBottomPanelState extends State<TrailMapBottomPanel>
   }
 }
 
-class _StatColumn extends StatelessWidget {
-  const _StatColumn({
+class _PreviewMetricCol extends StatelessWidget {
+  const _PreviewMetricCol({
     required this.label,
     required this.value,
-    required this.colors,
+    required this.unit,
   });
 
   final String label;
   final String value;
-  final HiqeoColors colors;
+  final String unit;
 
   @override
   Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
+      children: <Widget>[
         Text(
           label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(
-            fontSize: 11.5,
-            color: colors.textSecondary,
-            fontWeight: FontWeight.w500,
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 1.0,
+            color: Colors.white.withValues(alpha: 0.78),
           ),
         ),
         const SizedBox(height: 4),
         FittedBox(
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,
-          child: Text(
-            value,
-            maxLines: 1,
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: colors.textPrimary,
-              fontFeatures: const [FontFeature.tabularFigures()],
+          child: Text.rich(
+            TextSpan(
+              text: value,
+              style: const TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w500,
+                color: Colors.white,
+                fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+              ),
+              children: <InlineSpan>[
+                TextSpan(
+                  text: ' $unit',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    color: Colors.white.withValues(alpha: 0.86),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
       ],
     );
   }
+}
+
+/// Kartu bawah mode Hiking / Turun Aktif (Liquid Glass):
+/// Nama gunung, teks `Next: [Pos Berikutnya]`, persentase progres GPS, bilah
+/// progres putih, serta tombol logo Hiqeo di pojok kanan atas menuju Tracking.
+class ActiveTrailHudCard extends StatelessWidget {
+  const ActiveTrailHudCard({
+    super.key,
+    required this.mountainName,
+    required this.progress,
+    required this.onOpenTracking,
+  });
+
+  final String mountainName;
+  final NextPostProgress progress;
+  final VoidCallback onOpenTracking;
+
+  @override
+  Widget build(BuildContext context) {
+    final pct = progress.percent.clamp(0, 100);
+    return MapLiquidGlass(
+      borderRadius: 28,
+      padding: const EdgeInsets.fromLTRB(20, 18, 18, 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      mountainName.trim().isNotEmpty
+                          ? mountainName.trim()
+                          : 'Pendakian Aktif',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 26,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.5,
+                        height: 1.1,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      'Next: ${progress.nextPostName}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: Colors.white.withValues(alpha: 0.88),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Semantics(
+                button: true,
+                label: 'Buka layar tracking',
+                child: GestureDetector(
+                  key: const ValueKey<String>('map-go-tracking-button'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onOpenTracking,
+                  child: const SizedBox(
+                    width: 44,
+                    height: 44,
+                    child: Center(
+                      child: CustomPaint(
+                        size: Size(28, 20),
+                        painter: _HiqeoPeakLogoPainter(color: Colors.white),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: <Widget>[
+              Text(
+                '$pct',
+                style: const TextStyle(
+                  fontSize: 50,
+                  fontWeight: FontWeight.w300,
+                  height: 1.0,
+                  letterSpacing: -1.5,
+                  color: Colors.white,
+                  fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(width: 2),
+              Text(
+                '%',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w400,
+                  color: Colors.white.withValues(alpha: 0.90),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: Container(
+              height: 4,
+              color: Colors.white.withValues(alpha: 0.24),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: FractionallySizedBox(
+                  widthFactor: progress.fraction.clamp(0.0, 1.0),
+                  child: Container(color: Colors.white),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HiqeoPeakLogoPainter extends CustomPainter {
+  const _HiqeoPeakLogoPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final path = Path()
+      ..moveTo(w * 0.06, h * 0.90)
+      ..lineTo(w * 0.34, h * 0.16)
+      ..lineTo(w * 0.56, h * 0.56)
+      ..lineTo(w * 0.72, h * 0.24)
+      ..lineTo(w * 0.94, h * 0.90)
+      ..close();
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.4
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _HiqeoPeakLogoPainter oldDelegate) =>
+      oldDelegate.color != color;
 }

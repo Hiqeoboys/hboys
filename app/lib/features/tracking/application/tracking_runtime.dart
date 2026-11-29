@@ -87,6 +87,7 @@ class TrackingRuntime {
     required void Function(TrackingRuntimeError error) onError,
     PowerProfileManager? power,
     this.batteryPollInterval = const Duration(minutes: 1),
+    this.allowForegroundOnly = false,
   })  : _recording = recording,
         _location = location,
         _battery = battery,
@@ -101,6 +102,7 @@ class TrackingRuntime {
   final void Function(TrackingRuntimeError error) _onError;
   final PowerProfileManager _power;
   final Duration batteryPollInterval;
+  final bool allowForegroundOnly;
 
   StreamSubscription<TrackPoint>? _subscription;
   Timer? _batteryTimer;
@@ -117,7 +119,9 @@ class TrackingRuntime {
   Future<void> start() async {
     if (_started) return;
     final access = await _location.checkAccess();
-    if (access != TrackingAccess.granted) {
+    final allowed = access == TrackingAccess.granted ||
+        (allowForegroundOnly && access == TrackingAccess.whileInUse);
+    if (!allowed) {
       throw TrackingAccessException(access);
     }
     await _refreshBattery();

@@ -3,19 +3,16 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../../design/background/app_background.dart';
-import '../../../design/background/page_background.dart';
-import '../../../design/gooey/gooey_selector.dart';
-import '../../../design/tokens.dart';
+import '../../../core/ui/prism/dot_matrix_text.dart';
+import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../design/widgets/hiqeo_back_button.dart';
-import '../../../design/widgets/hiqeo_button.dart';
 import '../../../design/widgets/hiqeo_state_view.dart';
 import '../../../infrastructure/auth/active_account_scope.dart';
 import '../../../infrastructure/database/app_database.dart';
 import '../../../infrastructure/database/database_connection.dart';
 import '../../../infrastructure/database/repositories/drift_tracking_repository.dart';
-import '../../../infrastructure/location/pedometer_step_counter.dart';
 import '../../analytics/domain/sport_science_analytics.dart';
 import '../../analytics/presentation/widgets/sport_science_charts.dart';
 import '../../kartu/domain/kartu_data.dart';
@@ -27,18 +24,20 @@ import '../../tracking/domain/track_point.dart';
 import '../../tracking/domain/tracking_repository.dart';
 import '../../tracking/domain/tracking_session.dart';
 import '../../tracking/presentation/tracking_view_data.dart';
-import '../../tracking/presentation/widgets/live_route_polyline_view.dart';
+import 'history_fullscreen_map_page.dart';
+import 'widgets/history_route_tile_preview.dart';
 
-/// Tab jenis aktivitas pada halaman Riwayat.
-enum _HistoryTab {
+/// Filter jenis aktivitas di halaman Riwayat.
+enum _HistoryFilter {
+  all('Semua'),
   hiking('Pendakian'),
   jogging('Jogging');
 
-  const _HistoryTab(this.label);
+  const _HistoryFilter(this.label);
   final String label;
 }
 
-/// Halaman Riwayat (Pendakian & Riwayat Jogging, 100% bekerja offline dari SQLite lokal).
+/// Halaman Riwayat (Hiking & Jogging offline SQLite) bergaya Prism.
 class HistoryPage extends StatefulWidget {
   const HistoryPage({
     super.key,
@@ -56,9 +55,7 @@ class _HistoryPageState extends State<HistoryPage> {
   TrackingRepository? _repo;
   StreamSubscription<List<TrackingSession>>? _sub;
   List<TrackingSession> _sessions = const <TrackingSession>[];
-  final Map<String, List<Offset>> _joggingRoutes = <String, List<Offset>>{};
-  final Set<String> _loadingRoutes = <String>{};
-  _HistoryTab _selectedTab = _HistoryTab.hiking;
+  _HistoryFilter _selectedFilter = _HistoryFilter.all;
   bool _loading = true;
   String? _error;
 
@@ -66,11 +63,13 @@ class _HistoryPageState extends State<HistoryPage> {
   void initState() {
     super.initState();
     ActiveAccountScope.activeUserId.addListener(_onAccountChanged);
+    DriftTrackingRepository.historyRevision.addListener(_onHistoryRevision);
     unawaited(_open());
   }
 
   @override
   void dispose() {
+    DriftTrackingRepository.historyRevision.removeListener(_onHistoryRevision);
     ActiveAccountScope.activeUserId.removeListener(_onAccountChanged);
     unawaited(_sub?.cancel());
     final db = _database;
@@ -81,13 +80,30 @@ class _HistoryPageState extends State<HistoryPage> {
     super.dispose();
   }
 
+  void _onHistoryRevision() {
+    if (!mounted) return;
+    unawaited(_reloadOnce());
+  }
+
+  Future<void> _reloadOnce() async {
+    final repo = _repo;
+    if (repo == null) return;
+    try {
+      final list = await repo.watchSessions().first;
+      final completed = list.where(isMeaningfulCompletedSession).toList()
+        ..sort((a, b) => b.startedAtUtc.compareTo(a.startedAtUtc));
+      if (!mounted) return;
+      setState(() {
+        _sessions = completed;
+        _loading = false;
+        _error = null;
+      });
+    } catch (_) {}
+  }
+
   void _onAccountChanged() {
     if (!mounted) return;
-    setState(() {
-      _sessions = const <TrackingSession>[];
-      _joggingRoutes.clear();
-      _loadingRoutes.clear();
-    });
+    setState(() => _sessions = const <TrackingSession>[]);
     unawaited(_open());
   }
 
@@ -113,9 +129,7 @@ class _HistoryPageState extends State<HistoryPage> {
       _repo = repo;
       _sub = repo.watchSessions().listen(
         (list) {
-          final completed = list
-              .where(isMeaningfulCompletedSession)
-              .toList()
+          final completed = list.where(isMeaningfulCompletedSession).toList()
             ..sort((a, b) => b.startedAtUtc.compareTo(a.startedAtUtc));
           if (!mounted) return;
           setState(() {
@@ -123,7 +137,6 @@ class _HistoryPageState extends State<HistoryPage> {
             _loading = false;
             _error = null;
           });
-          unawaited(_prefetchJoggingRoutes(completed));
         },
         onError: (Object e) {
           if (kDebugMode) {
@@ -132,7 +145,7 @@ class _HistoryPageState extends State<HistoryPage> {
           if (!mounted) return;
           setState(() {
             _loading = false;
-            _error = 'Riwayat pendakian di perangkat ini belum bisa dimuat.';
+            _error = 'Riwayat di perangkat ini belum bisa dimuat.';
           });
         },
       );
@@ -148,414 +161,352 @@ class _HistoryPageState extends State<HistoryPage> {
     }
   }
 
-  Future<void> _prefetchJoggingRoutes(List<TrackingSession> sessions) async {
-    final repo = _repo;
-    if (repo == null) return;
-    for (final s in sessions) {
-      if (!s.isJogging) continue;
-      if (_joggingRoutes.containsKey(s.id) || _loadingRoutes.contains(s.id)) {
-        continue;
-      }
-      _loadingRoutes.add(s.id);
-      try {
-        final pts = await repo.points(s.id);
-        final route = KartuData.fromSession(s, pts)?.route;
-        if (route != null && route.length >= 2 && mounted) {
-          setState(() => _joggingRoutes[s.id] = route);
-        }
-      } catch (_) {
-      } finally {
-        _loadingRoutes.remove(s.id);
-      }
-    }
-  }
-
   String _formatDate(DateTime utc) {
     const months = <String>[
-      'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
-      'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'Mei',
+      'Jun',
+      'Jul',
+      'Agu',
+      'Sep',
+      'Okt',
+      'Nov',
+      'Des',
     ];
     final local = utc.toLocal();
     return '${local.day} ${months[local.month - 1]} ${local.year}';
   }
 
-  String _formatTime(DateTime utc) {
-    final local = utc.toLocal();
-    return '${local.hour.toString().padLeft(2, '0')}:'
-        '${local.minute.toString().padLeft(2, '0')}';
-  }
-
-  String _formatDuration(int seconds) {
+  String _formatHms(int seconds) {
     final safe = seconds < 0 ? 0 : seconds;
     final h = safe ~/ 3600;
     final m = (safe % 3600) ~/ 60;
-    if (h > 0) return '${h}j ${m}m';
-    return '$m mnt';
+    final s = safe % 60;
+    return '${h.toString().padLeft(2, '0')}:'
+        '${m.toString().padLeft(2, '0')}:'
+        '${s.toString().padLeft(2, '0')}';
   }
 
   @override
   Widget build(BuildContext context) {
-    final colors = HiqeoColors.of(context);
-    final isJoggingTab = _selectedTab == _HistoryTab.jogging;
-    final visibleSessions = _sessions
-        .where((s) => isJoggingTab ? s.isJogging : !s.isJogging)
-        .toList(growable: false);
+    final prism = HiqeoPrismTheme.of(context);
+    final theme = Theme.of(context);
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    final visibleSessions = switch (_selectedFilter) {
+      _HistoryFilter.all => _sessions,
+      _HistoryFilter.hiking =>
+        _sessions.where((s) => !s.isJogging).toList(growable: false),
+      _HistoryFilter.jogging =>
+        _sessions.where((s) => s.isJogging).toList(growable: false),
+    };
 
-    return PageBackground(
-      page: AppBackgroundPage.profil,
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          leading: const HiqeoBackButton(inAppBar: true),
-          leadingWidth: HiqeoBackButton.appBarWidth,
-          title: const Text('Riwayat'),
-        ),
-        body: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : _error != null
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: HiqeoStateView(
-                        icon: Icons.error_outline_rounded,
-                        title: 'Riwayat belum bisa dibuka',
-                        message: _error!,
-                        isError: true,
-                        actionLabel: 'Coba lagi',
-                        onAction: () => unawaited(_open()),
-                      ),
-                    ),
-                  )
-                : Column(
+    return Scaffold(
+      backgroundColor: prism.canvasColor,
+      body: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          const Positioned.fill(child: HiqeoMicroDotGrid()),
+          SafeArea(
+            bottom: false,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
+                  child: Row(
                     children: <Widget>[
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-                        child: Container(
-                          padding: const EdgeInsets.all(4),
-                          decoration: BoxDecoration(
-                            color: colors.surface,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: colors.hairline),
-                          ),
-                          child: GooeySelector<_HistoryTab>(
-                            key: const ValueKey<String>('history-tab-selector'),
-                            axis: Axis.horizontal,
-                            expandItems: true,
-                            gap: 4,
-                            borderRadius: 16,
-                            indicatorColor: colors.primary,
-                            itemPadding: const EdgeInsets.symmetric(
-                              vertical: 11,
-                              horizontal: 8,
-                            ),
-                            selected: _selectedTab,
-                            onChanged: (tab) {
-                              if (_selectedTab == tab) return;
-                              setState(() => _selectedTab = tab);
-                            },
-                            items: <GooeySelectorItem<_HistoryTab>>[
-                              for (final tab in _HistoryTab.values)
-                                GooeySelectorItem<_HistoryTab>(
-                                  value: tab,
-                                  semanticsLabel: tab.label,
-                                  builder: (context, state) => Center(
-                                    key: ValueKey<String>(
-                                      'history-tab-${tab.name}',
-                                    ),
-                                    child: Text(
-                                      tab.label,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700,
-                                        color: Color.lerp(
-                                          colors.textSecondary,
-                                          colors.onPrimary,
-                                          state.coverage,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
+                      const HiqeoBackButton(),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'Riwayat',
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.4,
+                            color: prism.textPrimary,
                           ),
                         ),
                       ),
-                      Expanded(
-                        child: visibleSessions.isEmpty
-                            ? Center(
-                                child: Padding(
-                                  padding: const EdgeInsets.all(28),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: <Widget>[
-                                      Icon(
-                                        isJoggingTab
-                                            ? Icons.directions_run_rounded
-                                            : Icons.terrain_outlined,
-                                        size: 48,
-                                        color: colors.textSecondary,
-                                      ),
-                                      const SizedBox(height: 12),
-                                      Text(
-                                        isJoggingTab
-                                            ? 'Belum ada riwayat jogging'
-                                            : 'Belum ada riwayat pendakian',
-                                        style: TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w700,
-                                          color: colors.textPrimary,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        isJoggingTab
-                                            ? 'Mulai mode Jogging dari tab Lacak untuk merekam statistik dan rute lari kamu.'
-                                            : 'Semua sesi tracking yang selesai tersimpan 100% offline di HP ini.',
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(
-                                          color: colors.textSecondary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              )
-                            : ListView.separated(
-                                padding: EdgeInsets.fromLTRB(
-                                  16,
-                                  4,
-                                  16,
-                                  24 + MediaQuery.paddingOf(context).bottom,
-                                ),
-                                itemCount: visibleSessions.length,
-                                separatorBuilder: (_, __) =>
-                                    const SizedBox(height: 10),
-                                itemBuilder: (context, index) {
-                                  final session = visibleSessions[index];
-                                  return isJoggingTab
-                                      ? _buildJoggingItem(
-                                          context,
-                                          session,
-                                          colors,
-                                        )
-                                      : _buildHikingItem(
-                                          context,
-                                          session,
-                                          colors,
-                                        );
-                                },
-                              ),
-                      ),
                     ],
                   ),
-      ),
-    );
-  }
-
-  Widget _buildHikingItem(
-    BuildContext context,
-    TrackingSession session,
-    HiqeoColors colors,
-  ) {
-    final title = session.mountainName?.trim().isNotEmpty == true
-        ? session.mountainName!
-        : 'Pendakian ${_formatDate(session.startedAtUtc)}';
-    final trailSubtitle = session.trailName?.trim().isNotEmpty == true
-        ? '${session.trailName} · ${_formatDate(session.startedAtUtc)}'
-        : _formatDate(session.startedAtUtc);
-    return Material(
-      color: colors.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(color: colors.hairline),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        key: ValueKey('history-item-${session.id}'),
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => HistoryDetailPage(
-              session: session,
-              repository: _repo,
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: <Widget>[
+                        for (final f in _HistoryFilter.values) ...<Widget>[
+                          if (f != _HistoryFilter.values.first)
+                            const SizedBox(width: 8),
+                          Material(
+                            color: _selectedFilter == f
+                                ? prism.ctaBackground
+                                : prism.cardSurface,
+                            shape: StadiumBorder(
+                              side: BorderSide(
+                                color: _selectedFilter == f
+                                    ? prism.ctaBackground
+                                    : prism.cardBorderSubtle,
+                              ),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              key: ValueKey<String>('history-tab-${f.name}'),
+                              customBorder: const StadiumBorder(),
+                              onTap: () => setState(() => _selectedFilter = f),
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  minWidth: 44,
+                                  minHeight: 40,
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                  ),
+                                  child: Center(
+                                    widthFactor: 1.0,
+                                    child: Text(
+                                      f.label,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: _selectedFilter == f
+                                            ? prism.ctaForeground
+                                            : prism.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: _loading
+                      ? const Center(child: CircularProgressIndicator())
+                      : _error != null
+                          ? Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(20),
+                                child: HiqeoStateView(
+                                  icon: LucideIcons.triangleAlert,
+                                  title: 'Riwayat belum bisa dibuka',
+                                  message: _error!,
+                                  isError: true,
+                                  actionLabel: 'Coba lagi',
+                                  onAction: () => unawaited(_open()),
+                                ),
+                              ),
+                            )
+                          : visibleSessions.isEmpty
+                              ? Center(
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(28),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: <Widget>[
+                                        Icon(
+                                          _selectedFilter ==
+                                                  _HistoryFilter.jogging
+                                              ? LucideIcons.footprints
+                                              : LucideIcons.mountain,
+                                          size: 44,
+                                          color: prism.textSecondary,
+                                        ),
+                                        const SizedBox(height: 12),
+                                        Text(
+                                          _selectedFilter ==
+                                                  _HistoryFilter.jogging
+                                              ? 'Belum ada riwayat jogging'
+                                              : 'Belum ada riwayat aktivitas',
+                                          style: TextStyle(
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w700,
+                                            color: prism.textPrimary,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          'Semua sesi tracking yang selesai tersimpan 100% offline di HP ini.',
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                            color: prism.textSecondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                )
+                              : ListView.separated(
+                                  padding: EdgeInsets.fromLTRB(
+                                    20,
+                                    4,
+                                    20,
+                                    24 + safeBottom,
+                                  ),
+                                  itemCount: visibleSessions.length,
+                                  separatorBuilder: (_, __) =>
+                                      const SizedBox(height: 12),
+                                  itemBuilder: (context, index) {
+                                    final session = visibleSessions[index];
+                                    return _buildHistoryCard(
+                                      context,
+                                      session,
+                                      prism,
+                                    );
+                                  },
+                                ),
+                ),
+              ],
             ),
           ),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: colors.textPrimary,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  _SummitBadge(
-                    reachedSummit: session.reachedSummit,
-                    colors: colors,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                trailSubtitle,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: colors.textSecondary,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: _MiniMetric(
-                      label: 'Jarak',
-                      value: '${(session.distanceM / 1000).toStringAsFixed(2)} km',
-                      colors: colors,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _MiniMetric(
-                      label: 'Tanjakan',
-                      value:
-                          '+${formatElevationValue(canonicalSessionElevationGain(session))} m',
-                      colors: colors,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _MiniMetric(
-                      label: 'Waktu',
-                      value: _formatDuration(session.movingSeconds),
-                      colors: colors,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
+        ],
       ),
     );
   }
 
-  Widget _buildJoggingItem(
+  Widget _buildHistoryCard(
     BuildContext context,
     TrackingSession session,
-    HiqeoColors colors,
+    HiqeoPrismTheme prism,
   ) {
+    final isJogging = session.isJogging;
     final avgPaceSec = PaceEstimator.computeAveragePaceSecPerKm(
       distanceM: session.distanceM,
       movingSeconds: session.movingSeconds,
     );
-    final route = _joggingRoutes[session.id] ?? const <Offset>[];
-    return Material(
-      color: colors.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(color: colors.hairline),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        key: ValueKey('history-item-${session.id}'),
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => HistoryDetailPage(
-              session: session,
-              repository: _repo,
-            ),
+    final paceText =
+        avgPaceSec == null ? '- /km' : '${formatPaceValue(avgPaceSec)} /km';
+    final distText =
+        '${(session.distanceM / 1000).toStringAsFixed(1).replaceAll('.', ',')} km';
+    final eleVal = session.maxElevationM != null && session.maxElevationM! > 0
+        ? '${formatElevationValue(session.maxElevationM!)} mdpl'
+        : '+${formatElevationValue(canonicalSessionElevationGain(session))} m';
+
+    final title = isJogging
+        ? 'Jogging'
+        : (session.mountainName?.trim().isNotEmpty == true
+            ? session.mountainName!
+            : 'Pendakian');
+    final subtitle = isJogging
+        ? 'Lari & kebugaran'
+        : (session.trailName?.trim().isNotEmpty == true
+            ? session.trailName!
+            : 'Jalur pendakian');
+
+    final pillBg = prism.isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : const Color(0xFFF1F5F9);
+
+    return HiqeoTelemetrySurface(
+      key: ValueKey<String>('history-item-${session.id}'),
+      borderRadius: 24,
+      padding: const EdgeInsets.all(18),
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => HistoryDetailPage(
+            session: session,
+            repository: _repo,
           ),
         ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
             children: <Widget>[
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      'Jogging ${_formatDate(session.startedAtUtc)}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: colors.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${_formatDate(session.startedAtUtc)} · ${_formatTime(session.startedAtUtc)}',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: colors.textSecondary,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 14,
-                      runSpacing: 6,
-                      children: <Widget>[
-                        _MiniMetric(
-                          label: 'Jarak',
-                          value:
-                              '${(session.distanceM / 1000).toStringAsFixed(2)} km',
-                          colors: colors,
-                        ),
-                        _MiniMetric(
-                          label: 'Pace',
-                          value: avgPaceSec == null
-                              ? '—'
-                              : '${formatPaceValue(avgPaceSec)} /km',
-                          colors: colors,
-                        ),
-                        _MiniMetric(
-                          label: 'Waktu',
-                          value: _formatDuration(session.movingSeconds),
-                          colors: colors,
-                        ),
-                      ],
-                    ),
-                  ],
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: pillBg,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  isJogging ? 'JOGGING' : 'HIKING',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.0,
+                    color: prism.textSecondary,
+                  ),
                 ),
               ),
-              const SizedBox(width: 12),
-              Container(
-                key: ValueKey('history-jogging-route-preview-${session.id}'),
-                width: 76,
-                height: 76,
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                  color: colors.secondary,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: colors.hairline),
-                ),
-                child: LiveRoutePolylineView(
-                  routePoints: route,
-                  isLive: false,
-                  compact: true,
+              const Spacer(),
+              Text(
+                _formatDate(session.startedAtUtc),
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                  color: prism.textSecondary,
                 ),
               ),
             ],
           ),
-        ),
+          const SizedBox(height: 12),
+          Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: prism.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13.5,
+              color: prism.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 16,
+            runSpacing: 6,
+            children: <Widget>[
+              Text(
+                distText,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: prism.textPrimary,
+                ),
+              ),
+              Text(
+                isJogging ? paceText : eleVal,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: prism.textPrimary,
+                ),
+              ),
+              Text(
+                _formatHms(session.movingSeconds),
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: prism.textPrimary,
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -577,8 +528,10 @@ class HistoryDetailPage extends StatefulWidget {
 
 class _HistoryDetailPageState extends State<HistoryDetailPage> {
   List<TrackPoint> _points = const <TrackPoint>[];
+  List<KartuGeoPoint> _fallbackGeoPoints = const <KartuGeoPoint>[];
   late SessionSportScienceReport _sportReport;
   bool _loading = true;
+  bool _previewOffline = false;
 
   @override
   void initState() {
@@ -592,25 +545,38 @@ class _HistoryDetailPageState extends State<HistoryDetailPage> {
   }
 
   Future<void> _loadPoints() async {
+    List<TrackPoint> pts = const <TrackPoint>[];
+    List<KartuGeoPoint> fallbackGeo = const <KartuGeoPoint>[];
     try {
       final repo = widget.repository;
       if (repo != null) {
-        final pts = await repo.points(widget.session.id);
-        if (mounted) {
-          setState(() {
-            _points = pts;
-            _sportReport = SessionSportScienceReport.fromSession(
-              session: widget.session,
-              points: pts,
-              weightKg: BodyMetricsStore.instance.effectiveWeightKg,
-            );
-            _loading = false;
-          });
-          return;
+        pts = await repo.points(widget.session.id);
+      }
+      if (pts.length < 2 && !widget.session.isJogging) {
+        final fb = await KartuData.resolveFallbackRoutePoints(widget.session);
+        if (fb != null && fb.length >= 2) {
+          fallbackGeo = <KartuGeoPoint>[
+            for (final p in fb)
+              KartuGeoPoint(
+                lat: p.lat,
+                lon: p.lon,
+                altitudeM: p.ele,
+              ),
+          ];
         }
       }
     } catch (_) {}
-    if (mounted) setState(() => _loading = false);
+    if (!mounted) return;
+    setState(() {
+      _points = pts;
+      _fallbackGeoPoints = fallbackGeo;
+      _sportReport = SessionSportScienceReport.fromSession(
+        session: widget.session,
+        points: pts,
+        weightKg: BodyMetricsStore.instance.effectiveWeightKg,
+      );
+      _loading = false;
+    });
   }
 
   String _formatDuration(int seconds) {
@@ -623,348 +589,391 @@ class _HistoryDetailPageState extends State<HistoryDetailPage> {
         '${s.toString().padLeft(2, '0')}';
   }
 
+  List<KartuGeoPoint> _resolveGeoPoints() {
+    if (_points.length >= 2) {
+      return <KartuGeoPoint>[
+        for (final p in _points)
+          KartuGeoPoint(
+            lat: p.lat,
+            lon: p.lon,
+            altitudeM: p.altitudeM,
+          ),
+      ];
+    }
+    return _fallbackGeoPoints;
+  }
+
+  Future<void> _openFullscreenMap({
+    required List<KartuGeoPoint> geoPoints,
+    required double? maxElevationM,
+    required double? avgPaceSecPerKm,
+  }) async {
+    if (_loading) return;
+    await Navigator.of(context, rootNavigator: true).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => HistoryFullscreenMapPage(
+          session: widget.session,
+          points: geoPoints,
+          maxElevationM: maxElevationM,
+          avgPaceSecPerKm: avgPaceSecPerKm,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final colors = HiqeoColors.of(context);
+    final prism = HiqeoPrismTheme.of(context);
+    final theme = Theme.of(context);
     final s = widget.session;
     final isJogging = s.isJogging;
-    final kartu = KartuData.fromSession(s, _points);
+    final kartu = KartuData.fromSession(s, _points, ensureFallback: true);
     final avgPaceSec = PaceEstimator.computeAveragePaceSecPerKm(
       distanceM: s.distanceM,
       movingSeconds: s.movingSeconds,
     );
     final body = BodyMetricsStore.instance;
-    final estSteps = estimateStepsFromDistance(
-      distanceM: s.distanceM,
-      heightCm: body.heightCm ?? 170.0,
-    );
     final estKcal = estimateKcal(
       weightKg: body.weightKg ?? 65.0,
       movingTime: Duration(seconds: s.movingSeconds),
     );
-    double? maxEle;
+    double? maxEle = s.maxElevationM != null &&
+            s.maxElevationM!.isFinite &&
+            s.maxElevationM! > 0
+        ? s.maxElevationM
+        : null;
     for (final pt in _points) {
       final a = pt.altitudeM;
-      if (a == null) continue;
+      if (a == null || !a.isFinite) continue;
       if (maxEle == null || a > maxEle) maxEle = a;
     }
 
-    final dateText = kartu?.dateText ?? '';
-    return PageBackground(
-      page: AppBackgroundPage.profil,
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          leading: const HiqeoBackButton(inAppBar: true),
-          leadingWidth: HiqeoBackButton.appBarWidth,
-          title: Text(
-            isJogging ? 'Detail jogging' : (s.mountainName ?? 'Detail pendakian'),
-          ),
-        ),
-        body: SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(
-            16,
-            16,
-            16,
-            16 + MediaQuery.paddingOf(context).bottom,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          isJogging
-                              ? (dateText.isNotEmpty
-                                  ? 'Jogging $dateText'
-                                  : 'Catatan Jogging')
-                              : (s.mountainName ?? 'Catatan Pendakian'),
-                          style: TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.bold,
-                            color: colors.textPrimary,
-                          ),
-                        ),
-                        if (!isJogging &&
-                            s.trailName != null &&
-                            s.trailName!.isNotEmpty)
-                          Text(
-                            s.trailName!,
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              color: colors.textSecondary,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  if (!isJogging)
-                    _SummitBadge(reachedSummit: s.reachedSummit, colors: colors),
-                ],
+    final distKm = (s.distanceM / 1000).clamp(0.0, 999.0);
+    final dateUpper = (kartu?.dateLabel ?? '').toUpperCase();
+    final headerTitle = isJogging
+        ? 'Detail Jogging'
+        : (s.mountainName?.trim().isNotEmpty == true
+            ? s.mountainName!
+            : 'Detail Pendakian');
+    final geoPoints = _resolveGeoPoints();
+
+    return Scaffold(
+      backgroundColor: prism.canvasColor,
+      body: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          const Positioned.fill(child: HiqeoMicroDotGrid()),
+          SafeArea(
+            bottom: false,
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                10,
+                20,
+                24 + MediaQuery.paddingOf(context).bottom,
               ),
-              const SizedBox(height: 16),
-              if (isJogging &&
-                  !_loading &&
-                  kartu?.route != null &&
-                  kartu!.route!.length >= 2) ...<Widget>[
-                Container(
-                  key: const ValueKey<String>('history-jogging-route'),
-                  height: 180,
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: colors.surface,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: colors.hairline),
-                  ),
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    const HiqeoBackButton(),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        headerTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.4,
+                          color: prism.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+
+                // Hero Card Gradien + Blooming Glow
+                HiqeoGradientCard(
+                  preset: isJogging
+                      ? HiqeoGradientPreset.glacialPine
+                      : HiqeoGradientPreset.alpenglowDawn,
+                  borderRadius: 28,
+                  padding: const EdgeInsets.all(20),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Text(
-                        'Rute jogging',
+                        isJogging
+                            ? 'CATATAN JOGGING'
+                            : '${(s.trailName ?? 'Pendakian').toUpperCase()} · $dateUpper',
                         style: TextStyle(
-                          fontSize: 12.5,
+                          fontSize: 11.5,
                           fontWeight: FontWeight.w700,
-                          color: colors.textSecondary,
+                          letterSpacing: 1.3,
+                          color: HiqeoGradientCard.foregroundColor
+                              .withValues(alpha: 0.90),
                         ),
                       ),
-                      const SizedBox(height: 8),
-                      Expanded(
-                        child: LiveRoutePolylineView(
-                          routePoints: kartu.route!,
-                          isLive: false,
+                      const SizedBox(height: 12),
+                      DotMatrixText(
+                        isJogging
+                            ? distKm.toStringAsFixed(1)
+                            : '${(maxEle ?? 0).round()}',
+                        dotSize: 3.4,
+                        dotGap: 1.2,
+                        letterSpacing: 3.2,
+                        color: HiqeoGradientCard.foregroundColor,
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        isJogging
+                            ? 'Jarak tempuh (km)'
+                            : (s.reachedSummit
+                                ? 'Elevasi maksimal (mdpl) · Puncak tercapai'
+                                : 'Elevasi maksimal (mdpl)'),
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          color: HiqeoGradientCard.foregroundColor
+                              .withValues(alpha: 0.90),
                         ),
                       ),
                     ],
                   ),
                 ),
                 const SizedBox(height: 16),
-              ],
-              GridView.count(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                crossAxisCount: 2,
-                mainAxisSpacing: 10,
-                crossAxisSpacing: 10,
-                childAspectRatio: 2.1,
-                children: <Widget>[
-                  _DetailStatBox(
-                    label: 'Jarak tempuh',
-                    value: '${(s.distanceM / 1000).toStringAsFixed(2)} km',
-                    colors: colors,
-                  ),
-                  _DetailStatBox(
-                    label: 'Waktu bergerak',
-                    value: _formatDuration(s.movingSeconds),
-                    colors: colors,
-                  ),
-                  _DetailStatBox(
-                    label: 'Tanjakan',
-                    value:
-                        '+${formatElevationValue(canonicalSessionElevationGain(s))} m',
-                    colors: colors,
-                  ),
-                  _DetailStatBox(
-                    label: 'Turunan',
-                    value: '-${formatElevationValue(s.elevationLossM)} m',
-                    colors: colors,
-                  ),
-                  _DetailStatBox(
-                    label: 'Elevasi maks',
-                    value: maxEle != null ? '${maxEle.round()} mdpl' : '—',
-                    colors: colors,
-                  ),
-                  _DetailStatBox(
-                    label: 'Pace rata-rata',
-                    value: '${formatPaceValue(avgPaceSec)} /km',
-                    colors: colors,
-                  ),
-                  _DetailStatBox(
-                    label: 'Perkiraan langkah',
-                    value: '$estSteps',
-                    colors: colors,
-                  ),
-                  _DetailStatBox(
-                    label: 'Perkiraan kalori',
-                    value: '${estKcal.round()} kkal',
-                    colors: colors,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              if (!_loading &&
-                  kartu?.profile != null &&
-                  kartu!.profile!.length >= 2)
-                Container(
-                  height: 150,
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: colors.surface,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: colors.hairline),
-                  ),
+
+                // Peta 2D (pratinjau ringan -> ketuk untuk buka layar penuh)
+                HiqeoTelemetrySurface(
+                  key: const ValueKey<String>('history-detail-3d-card'),
+                  borderRadius: 26,
+                  padding: const EdgeInsets.all(16),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
                       Text(
-                        'Profil elevasi',
+                        'Peta',
                         style: TextStyle(
-                          fontSize: 12.5,
+                          fontSize: 15,
                           fontWeight: FontWeight.w700,
-                          color: colors.textSecondary,
+                          color: prism.textPrimary,
                         ),
                       ),
-                      const SizedBox(height: 8),
-                      Expanded(
-                        child: CustomPaint(
-                          size: Size.infinite,
-                          painter: _SimpleProfilePainter(
-                            points: kartu.profile!,
-                            color: colors.primary,
+                      const SizedBox(height: 12),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(18),
+                        child: ColoredBox(
+                          color: prism.isDark
+                              ? const Color(0xFF0E1624)
+                              : const Color(0xFFE8EEF5),
+                          child: SizedBox(
+                            height: 235,
+                            child: _loading
+                                ? Center(
+                                    child: CircularProgressIndicator(
+                                      color: prism.isDark
+                                          ? Colors.white
+                                          : prism.textPrimary,
+                                    ),
+                                  )
+                                : Stack(
+                                    fit: StackFit.expand,
+                                    children: <Widget>[
+                                      IgnorePointer(
+                                        child: HistoryRouteTilePreview(
+                                          key: const ValueKey<String>(
+                                            'history-detail-3d-map',
+                                          ),
+                                          points: geoPoints,
+                                          isJogging: isJogging,
+                                          onOfflineChanged: (offline) {
+                                            if (mounted &&
+                                                _previewOffline != offline) {
+                                              setState(() =>
+                                                  _previewOffline = offline);
+                                            }
+                                          },
+                                        ),
+                                      ),
+                                      if (_previewOffline)
+                                        Positioned(
+                                          left: 10,
+                                          top: 10,
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 9,
+                                              vertical: 4,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xBF0F172A),
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                            ),
+                                            child: const Text(
+                                              'Offline · Memuat jalur lokal',
+                                              style: TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: Colors.white,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      Positioned(
+                                        right: 10,
+                                        bottom: 10,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 5,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xBA0F172A),
+                                            borderRadius:
+                                                BorderRadius.circular(14),
+                                            border: Border.all(
+                                              color: Colors.white
+                                                  .withValues(alpha: 0.18),
+                                            ),
+                                          ),
+                                          child: const Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: <Widget>[
+                                              Icon(
+                                                LucideIcons.maximize2,
+                                                size: 12.5,
+                                                color: Colors.white,
+                                              ),
+                                              SizedBox(width: 5),
+                                              Text(
+                                                'Layar penuh',
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: Colors.white,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                      Positioned.fill(
+                                        child: Material(
+                                          color: Colors.transparent,
+                                          child: InkWell(
+                                            key: const ValueKey<String>(
+                                              'history-detail-map-open-fullscreen',
+                                            ),
+                                            onTap: () => unawaited(
+                                              _openFullscreenMap(
+                                                geoPoints: geoPoints,
+                                                maxElevationM: maxEle,
+                                                avgPaceSecPerKm: avgPaceSec,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                           ),
                         ),
                       ),
                     ],
                   ),
                 ),
-              const SizedBox(height: 16),
-              TerrainDistributionCard(distribution: _sportReport.terrain),
-              const SizedBox(height: 12),
-              KmPaceSplitCard(splitReport: _sportReport.kmSplits),
-              const SizedBox(height: 12),
-              RecoveryHydrationCard(recovery: _sportReport.recovery),
-              const SizedBox(height: 10),
-              const SportScienceDisclaimerBanner(),
-              const SizedBox(height: 18),
-              HiqeoButton(
-                label: isJogging ? 'Lihat kartu' : 'Lihat kartu pendakian',
-                onPressed: () => context.push(
-                  '/kartu?sesi=${Uri.encodeQueryComponent(s.id)}',
+                const SizedBox(height: 16),
+
+                // Ringkasan Baris Telemetri
+                HiqeoTelemetrySurface(
+                  borderRadius: 24,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 14,
+                  ),
+                  child: Column(
+                    children: <Widget>[
+                      _SummaryRow(
+                        label: 'Jarak tempuh',
+                        value:
+                            '${distKm.toStringAsFixed(1).replaceAll('.', ',')} km',
+                        prism: prism,
+                      ),
+                      const Divider(height: 18),
+                      if (isJogging)
+                        _SummaryRow(
+                          label: 'Pace rata-rata',
+                          value: avgPaceSec == null
+                              ? '- /km'
+                              : '${formatPaceValue(avgPaceSec)} /km',
+                          prism: prism,
+                        )
+                      else
+                        _SummaryRow(
+                          label: 'Elevasi maks',
+                          value: maxEle != null
+                              ? '${formatElevationValue(maxEle)} mdpl'
+                              : '-',
+                          prism: prism,
+                        ),
+                      const Divider(height: 18),
+                      _SummaryRow(
+                        label: 'Waktu bergerak',
+                        value: _formatDuration(s.movingSeconds),
+                        prism: prism,
+                      ),
+                      const Divider(height: 18),
+                      _SummaryRow(
+                        label: 'Tanjakan',
+                        value:
+                            '+${formatElevationValue(canonicalSessionElevationGain(s))} m',
+                        prism: prism,
+                      ),
+                      const Divider(height: 18),
+                      _SummaryRow(
+                        label: 'Perkiraan kalori',
+                        value: '${estKcal.round()} kkal',
+                        prism: prism,
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
+                const SizedBox(height: 16),
 
-class _SummitBadge extends StatelessWidget {
-  const _SummitBadge({
-    required this.reachedSummit,
-    required this.colors,
-  });
+                TerrainDistributionCard(distribution: _sportReport.terrain),
+                const SizedBox(height: 12),
+                KmPaceSplitCard(splitReport: _sportReport.kmSplits),
+                const SizedBox(height: 12),
+                RecoveryHydrationCard(recovery: _sportReport.recovery),
+                const SizedBox(height: 10),
+                const SportScienceDisclaimerBanner(),
+                const SizedBox(height: 18),
 
-  final bool reachedSummit;
-  final HiqeoColors colors;
-
-  @override
-  Widget build(BuildContext context) {
-    final bg = reachedSummit
-        ? colors.success.withValues(alpha: 0.16)
-        : colors.hairline;
-    final fg = reachedSummit ? colors.successText : colors.textSecondary;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(HiqeoRadius.pill),
-      ),
-      child: Text(
-        reachedSummit ? 'Sampai puncak' : 'Belum sampai puncak',
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          color: fg,
-        ),
-      ),
-    );
-  }
-}
-
-class _MiniMetric extends StatelessWidget {
-  const _MiniMetric({
-    required this.label,
-    required this.value,
-    required this.colors,
-  });
-
-  final String label;
-  final String value;
-  final HiqeoColors colors;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 11, color: colors.textSecondary),
-        ),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Text(
-            value,
-            maxLines: 1,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: colors.textPrimary,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _DetailStatBox extends StatelessWidget {
-  const _DetailStatBox({
-    required this.label,
-    required this.value,
-    required this.colors,
-  });
-
-  final String label;
-  final String value;
-  final HiqeoColors colors;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: colors.hairline),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: <Widget>[
-          Text(
-            label,
-            style: TextStyle(fontSize: 11.5, color: colors.textSecondary),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 15.5,
-              fontWeight: FontWeight.w700,
-              color: colors.textPrimary,
+                SizedBox(
+                  height: 54,
+                  child: FilledButton(
+                    key: const ValueKey<String>('history-detail-make-card'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: prism.ctaBackground,
+                      foregroundColor: prism.ctaForeground,
+                      elevation: 0,
+                      shape: const StadiumBorder(),
+                    ),
+                    onPressed: () => context.push(
+                      '/kartu?sesi=${Uri.encodeQueryComponent(s.id)}',
+                    ),
+                    child: const Text(
+                      'Buat Kartu Bagikan',
+                      style: TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -973,45 +982,43 @@ class _DetailStatBox extends StatelessWidget {
   }
 }
 
-class _SimpleProfilePainter extends CustomPainter {
-  const _SimpleProfilePainter({required this.points, required this.color});
+class _SummaryRow extends StatelessWidget {
+  const _SummaryRow({
+    required this.label,
+    required this.value,
+    required this.prism,
+  });
 
-  final List<KartuProfilePoint> points;
-  final Color color;
+  final String label;
+  final String value;
+  final HiqeoPrismTheme prism;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    if (points.length < 2) return;
-    var minAlt = points.first.altitudeM;
-    var maxAlt = points.first.altitudeM;
-    for (final p in points) {
-      if (p.altitudeM < minAlt) minAlt = p.altitudeM;
-      if (p.altitudeM > maxAlt) maxAlt = p.altitudeM;
-    }
-    final span = (maxAlt - minAlt).abs() < 1 ? 1.0 : (maxAlt - minAlt);
-    final path = Path();
-    for (var i = 0; i < points.length; i++) {
-      final x = points[i].fraction.clamp(0.0, 1.0) * size.width;
-      final y =
-          size.height - ((points[i].altitudeM - minAlt) / span) * size.height;
-      if (i == 0) {
-        path.moveTo(x, y);
-      } else {
-        path.lineTo(x, y);
-      }
-    }
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = color
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.4
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round,
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: <Widget>[
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w500,
+            color: prism.textSecondary,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Flexible(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            style: TextStyle(
+              fontSize: 14.5,
+              fontWeight: FontWeight.w700,
+              color: prism.textPrimary,
+            ),
+          ),
+        ),
+      ],
     );
   }
-
-  @override
-  bool shouldRepaint(covariant _SimpleProfilePainter oldDelegate) =>
-      oldDelegate.points != points || oldDelegate.color != color;
 }

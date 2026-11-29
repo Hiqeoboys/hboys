@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:video_player/video_player.dart';
 
+import '../data/community_media_tools.dart';
 import '../data/community_service.dart';
 
 enum CameraCaptureMode { photo, video }
@@ -175,6 +176,12 @@ class _CommunityCameraPageState extends State<CommunityCameraPage>
     }
   }
 
+  bool get _isFrontCamera =>
+      _cameras.isNotEmpty &&
+      _cameraIndex >= 0 &&
+      _cameraIndex < _cameras.length &&
+      _cameras[_cameraIndex].lensDirection == CameraLensDirection.front;
+
   Future<void> _flipCamera() async {
     if (_cameras.length < 2 || _isRecording || _busy) return;
     _cameraIndex = (_cameraIndex + 1) % _cameras.length;
@@ -186,12 +193,23 @@ class _CommunityCameraPageState extends State<CommunityCameraPage>
     if (controller == null || !controller.value.isInitialized || _busy) return;
 
     if (_mode == CameraCaptureMode.photo) {
+      final isFront = _isFrontCamera;
       setState(() => _busy = true);
       try {
         final xfile = await controller.takePicture();
+        var outputPath = xfile.path;
+        if (isFront) {
+          final mirroredPath = await compute(
+            mirrorFrontCameraPhotoFile,
+            xfile.path,
+          );
+          if (mirroredPath != null && mirroredPath.isNotEmpty) {
+            outputPath = mirroredPath;
+          }
+        }
         if (!mounted) return;
         Navigator.of(context).pop(
-          CapturedMediaResult(file: File(xfile.path), isVideo: false),
+          CapturedMediaResult(file: File(outputPath), isVideo: false),
         );
       } catch (e) {
         if (kDebugMode) {
@@ -258,6 +276,8 @@ class _CommunityCameraPageState extends State<CommunityCameraPage>
   Future<void> _stopVideoRecording() async {
     final controller = _controller;
     if (controller == null || !_isRecording) return;
+    final isFront = _isFrontCamera;
+    final previewSize = controller.value.previewSize;
     _recordTimer?.cancel();
     _recordTimer = null;
     setState(() => _busy = true);
@@ -267,6 +287,33 @@ class _CommunityCameraPageState extends State<CommunityCameraPage>
         1,
         CommunityService.maxVideoDurationSec,
       );
+      var outputPath = xfile.path;
+      // camera_android_camerax merekam VideoCapture tanpa mirror preview;
+      // camera_avfoundation di iOS sudah menerapkan isVideoMirrored pada stream video.
+      if (isFront && !kIsWeb && Platform.isAndroid) {
+        final profile = computeVideoCompressionProfile(
+          durationSec: duration,
+          sourceWidth: previewSize?.width.round(),
+          sourceHeight: previewSize?.height.round(),
+        );
+        final mirroredPath = await CommunityMediaChannel.compressVideo(
+          xfile.path,
+          maxHeight: profile.targetShortSidePx,
+          bitrateBps: profile.targetVideoBitrateBps,
+          maxBytes: profile.maxBytes,
+          mirrorHorizontal: true,
+        );
+        if (mirroredPath != null && mirroredPath.isNotEmpty) {
+          final mirroredFile = File(mirroredPath);
+          if (await mirroredFile.exists() &&
+              mirroredFile.path != xfile.path) {
+            outputPath = mirroredFile.path;
+            try {
+              await File(xfile.path).delete();
+            } catch (_) {}
+          }
+        }
+      }
       if (!mounted) return;
       setState(() {
         _isRecording = false;
@@ -274,7 +321,7 @@ class _CommunityCameraPageState extends State<CommunityCameraPage>
       });
       Navigator.of(context).pop(
         CapturedMediaResult(
-          file: File(xfile.path),
+          file: File(outputPath),
           isVideo: true,
           durationSec: duration,
         ),
@@ -525,6 +572,20 @@ class _CommunityCameraPageState extends State<CommunityCameraPage>
                               ),
                             ),
                             margin: EdgeInsets.all(_isRecording ? 14 : 2),
+                            child: (_busy && !_isRecording)
+                                ? Center(
+                                    child: SizedBox(
+                                      width: 24,
+                                      height: 24,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.5,
+                                        color: isVideo
+                                            ? Colors.white
+                                            : Colors.black87,
+                                      ),
+                                    ),
+                                  )
+                                : null,
                           ),
                         ),
                       ),

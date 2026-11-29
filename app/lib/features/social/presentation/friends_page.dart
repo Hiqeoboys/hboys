@@ -2,14 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../../design/background/app_background.dart';
-import '../../../design/background/page_background.dart';
+import '../../../core/ui/prism/hiqeo_prism_theme.dart';
+import '../../../core/ui/prism/hiqeo_user_avatar.dart';
 import '../../../design/tokens.dart';
 import '../../../design/widgets/account_badges.dart';
 import '../../../design/widgets/hiqeo_back_button.dart';
 import '../../../design/widgets/hiqeo_state_view.dart';
-import '../../../design/widgets/persistent_avatar_image.dart';
 import '../../../infrastructure/cache/public_profile_cache_service.dart';
 import '../../profile/presentation/other_user_profile_page.dart';
 import '../data/friends_service.dart';
@@ -163,7 +163,7 @@ class _FriendsPageState extends State<FriendsPage> {
   }
 
   void _openUserProfile(FriendRecord record) {
-    Navigator.of(context).push(
+    Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute<void>(
         builder: (_) => OtherUserProfilePage(
           userId: record.userId,
@@ -181,177 +181,174 @@ class _FriendsPageState extends State<FriendsPage> {
     final incoming = _service.incomingRequests;
     final friends = _service.friends;
 
-    return PageBackground(
-      page: AppBackgroundPage.profil,
-      child: Scaffold(
+    final prism = HiqeoPrismTheme.of(context);
+    return Scaffold(
+      backgroundColor: prism.canvasColor,
+      extendBodyBehindAppBar: true,
+      appBar: AppBar(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          leading: const HiqeoBackButton(inAppBar: true),
-          leadingWidth: HiqeoBackButton.appBarWidth,
-          title: const Text('Daftar teman'),
-        ),
-        body: RefreshIndicator(
-          onRefresh: _service.refresh,
-          child: _service.isLoading && friends.isEmpty && incoming.isEmpty
-              ? const Center(child: CircularProgressIndicator())
-              : ListView(
-                  padding: EdgeInsets.fromLTRB(
-                    16,
-                    16,
-                    16,
-                    16 + MediaQuery.paddingOf(context).bottom,
-                  ),
-                  children: <Widget>[
-                    TextField(
-                      key: const ValueKey<String>('friends-username-search'),
-                      controller: _searchCtrl,
-                      maxLength: 21,
-                      onChanged: _onSearchChanged,
-                      textInputAction: TextInputAction.search,
-                      decoration: InputDecoration(
-                        hintText: 'Cari @username pendaki…',
-                        counterText: '',
-                        prefixIcon: const Icon(Icons.search_rounded),
-                        suffixIcon: _searchCtrl.text.isEmpty
-                            ? null
-                            : IconButton(
-                                onPressed: () {
-                                  _searchCtrl.clear();
-                                  _onSearchChanged('');
-                                },
-                                icon: const Icon(Icons.close_rounded),
-                              ),
-                        filled: true,
-                        fillColor: colors.surface,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(18),
-                          borderSide: BorderSide(color: colors.hairline),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(18),
-                          borderSide: BorderSide(color: colors.hairline),
-                        ),
+        elevation: 0,
+        leading: const HiqeoBackButton(inAppBar: true),
+        leadingWidth: HiqeoBackButton.appBarWidth,
+        title: const Text('Daftar teman'),
+      ),
+      body: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          const Positioned.fill(child: HiqeoMicroDotGrid()),
+          SafeArea(
+            child: RefreshIndicator(
+              onRefresh: _service.refresh,
+              child: _service.isLoading && friends.isEmpty && incoming.isEmpty
+                  ? const Center(child: CircularProgressIndicator())
+                  : ListView(
+                      padding: EdgeInsets.fromLTRB(
+                        16,
+                        16,
+                        16,
+                        16 + MediaQuery.paddingOf(context).bottom,
                       ),
-                    ),
-                    if (_searchCtrl.text
-                        .trim()
-                        .replaceFirst(RegExp(r'^@+'), '')
-                        .isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 12),
-                      if (_searching)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 16),
-                          child: Center(child: CircularProgressIndicator()),
-                        )
-                      else if (_searchError != null)
-                        Container(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 10,
+                      children: <Widget>[
+                        TextField(
+                          key: const ValueKey<String>(
+                            'friends-username-search',
                           ),
-                          decoration: BoxDecoration(
-                            color: colors.surface,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: colors.warning.withValues(alpha: 0.4),
+                          controller: _searchCtrl,
+                          maxLength: 21,
+                          onChanged: _onSearchChanged,
+                          textInputAction: TextInputAction.search,
+                          decoration: InputDecoration(
+                            hintText: 'Cari @username pendaki…',
+                            counterText: '',
+                            prefixIcon: const Icon(LucideIcons.search),
+                            suffixIcon: _searchCtrl.text.isEmpty
+                                ? null
+                                : IconButton(
+                                    onPressed: () {
+                                      _searchCtrl.clear();
+                                      _onSearchChanged('');
+                                    },
+                                    icon: const Icon(LucideIcons.x),
+                                  ),
+                            filled: true,
+                            fillColor: colors.surface,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(18),
+                              borderSide: BorderSide(color: colors.hairline),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(18),
+                              borderSide: BorderSide(color: colors.hairline),
                             ),
                           ),
-                          child: Row(
-                            children: <Widget>[
-                              Expanded(
-                                child: Text(
-                                  _searchError!,
-                                  style: TextStyle(color: colors.warningText),
+                        ),
+                        if (_searchCtrl.text
+                            .trim()
+                            .replaceFirst(RegExp(r'^@+'), '')
+                            .isNotEmpty) ...<Widget>[
+                          const SizedBox(height: 12),
+                          if (_searching)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 16),
+                              child: Center(
+                                child: CircularProgressIndicator(),
+                              ),
+                            )
+                          else if (_searchError != null)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: HiqeoTelemetrySurface(
+                                borderRadius: 18,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 10,
                                 ),
-                              ),
-                              TextButton(
-                                onPressed: () {
-                                  final q = _searchCtrl.text
-                                      .trim()
-                                      .replaceFirst(RegExp(r'^@+'), '');
-                                  if (q.isNotEmpty) {
-                                    unawaited(_runSearch(q));
-                                  }
-                                },
-                                child: const Text('Coba lagi'),
-                              ),
-                            ],
-                          ),
-                        )
-                      else if (_searchResults.isEmpty)
-                        Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: colors.surface,
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(color: colors.hairline),
-                          ),
-                          child: Text(
-                            'Tidak ada akun dengan awalan "@${_searchCtrl.text.trim().replaceFirst(RegExp(r'^@+'), '')}".',
-                            style: TextStyle(color: colors.textSecondary),
-                          ),
-                        )
-                      else
-                        for (final found in _searchResults)
-                          _buildSearchResultTile(found, colors),
-                    ],
-                    const SizedBox(height: 14),
-                    if (_service.error != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: HiqeoStateView(
-                          icon: Icons.wifi_off_rounded,
-                          title: 'Daftar teman belum bisa dimuat',
-                          message: _service.error!,
-                          isError: true,
-                          actionLabel: 'Coba lagi',
-                          onAction: () => unawaited(_service.refresh()),
-                        ),
-                      ),
-                    if (incoming.isNotEmpty) ...<Widget>[
-                      Text(
-                        'Permintaan pertemanan (${incoming.length})',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: colors.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      for (final req in incoming)
-                        Container(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: colors.surface,
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(color: colors.hairline),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: <Widget>[
-                                Row(
-                                children: <Widget>[
-                                  GestureDetector(
-                                    onTap: () => _openUserProfile(req),
-                                    child: PersistentAvatarImage(
-                                      cacheKey: req.userId,
-                                      avatarUrl: req.avatarUrl,
-                                      size: 44,
-                                      backgroundColor: colors.hairline,
-                                      fallback: Center(
-                                        child: Text(
-                                          req.label[0].toUpperCase(),
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.w700,
-                                            color: colors.textPrimary,
-                                          ),
+                                borderColor:
+                                    colors.warning.withValues(alpha: 0.4),
+                                child: Row(
+                                  children: <Widget>[
+                                    Expanded(
+                                      child: Text(
+                                        _searchError!,
+                                        style: TextStyle(
+                                          color: colors.warningText,
                                         ),
                                       ),
                                     ),
+                                    TextButton(
+                                      onPressed: () {
+                                        final q = _searchCtrl.text
+                                            .trim()
+                                            .replaceFirst(RegExp(r'^@+'), '');
+                                        if (q.isNotEmpty) {
+                                          unawaited(_runSearch(q));
+                                        }
+                                      },
+                                      child: const Text('Coba lagi'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            )
+                          else if (_searchResults.isEmpty)
+                            HiqeoTelemetrySurface(
+                              borderRadius: 18,
+                              padding: const EdgeInsets.all(16),
+                              child: Text(
+                                'Tidak ada akun dengan awalan "@${_searchCtrl.text.trim().replaceFirst(RegExp(r'^@+'), '')}".',
+                                style: TextStyle(color: colors.textSecondary),
+                              ),
+                            )
+                          else
+                            for (final found in _searchResults)
+                              _buildSearchResultTile(found, colors),
+                        ],
+                        const SizedBox(height: 14),
+                        if (_service.error != null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: HiqeoStateView(
+                              icon: LucideIcons.wifiOff,
+                              title: 'Daftar teman belum bisa dimuat',
+                              message: _service.error!,
+                              isError: true,
+                              actionLabel: 'Coba lagi',
+                              onAction: () => unawaited(_service.refresh()),
+                            ),
+                          ),
+                        if (incoming.isNotEmpty) ...<Widget>[
+                          Text(
+                            'Permintaan pertemanan (${incoming.length})',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          for (final req in incoming)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: HiqeoTelemetrySurface(
+                                borderRadius: 18,
+                                padding: const EdgeInsets.all(12),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: <Widget>[
+                                    Row(
+                                children: <Widget>[
+                                  HiqeoUserAvatar(
+                                    key: ValueKey<String>(
+                                      'friend-request-avatar-${req.userId}',
+                                    ),
+                                    userId: req.userId,
+                                    avatarUrl: req.avatarUrl,
+                                    displayName: req.label,
+                                    size: 44,
+                                    backgroundColor: colors.hairline,
+                                    textColor: colors.textPrimary,
+                                    onTap: () => _openUserProfile(req),
                                   ),
                                   const SizedBox(width: 12),
                                   Expanded(
@@ -456,6 +453,7 @@ class _FriendsPageState extends State<FriendsPage> {
                             ],
                           ),
                         ),
+                      ),
                       const SizedBox(height: 16),
                     ],
                     Text(
@@ -468,13 +466,9 @@ class _FriendsPageState extends State<FriendsPage> {
                     ),
                     const SizedBox(height: 8),
                     if (friends.isEmpty)
-                      Container(
+                      HiqeoTelemetrySurface(
+                        borderRadius: 18,
                         padding: const EdgeInsets.all(24),
-                        decoration: BoxDecoration(
-                          color: colors.surface,
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(color: colors.hairline),
-                        ),
                         child: Text(
                           'Belum ada teman. Tambahkan pendaki dari ruang chat Komunitas.',
                           textAlign: TextAlign.center,
@@ -483,14 +477,12 @@ class _FriendsPageState extends State<FriendsPage> {
                       )
                     else
                       for (final friend in friends)
-                        Container(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          decoration: BoxDecoration(
-                            color: colors.surface,
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(color: colors.hairline),
-                          ),
-                          child: ListenableBuilder(
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: HiqeoTelemetrySurface(
+                            borderRadius: 18,
+                            padding: EdgeInsets.zero,
+                            child: ListenableBuilder(
                             listenable: PublicProfileCacheService.instance,
                             builder: (context, _) {
                               final cache = PublicProfileCacheService.instance;
@@ -506,25 +498,18 @@ class _FriendsPageState extends State<FriendsPage> {
                                 friend.userId,
                                 fallback: friend.avatarUrl,
                               );
-                              final initial = resolvedName.isNotEmpty
-                                  ? resolvedName[0].toUpperCase()
-                                  : '?';
                               return ListTile(
                                 onTap: () => _openUserProfile(friend),
-                                leading: PersistentAvatarImage(
-                                  cacheKey: friend.userId,
+                                leading: HiqeoUserAvatar(
+                                  key: ValueKey<String>(
+                                    'friend-list-avatar-${friend.userId}',
+                                  ),
+                                  userId: friend.userId,
                                   avatarUrl: resolvedAvatar,
+                                  displayName: resolvedName,
                                   size: 40,
                                   backgroundColor: colors.hairline,
-                                  fallback: Center(
-                                    child: Text(
-                                      initial,
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        color: colors.textPrimary,
-                                      ),
-                                    ),
-                                  ),
+                                  textColor: colors.textPrimary,
                                 ),
                                 title: Row(
                                   children: <Widget>[
@@ -563,7 +548,7 @@ class _FriendsPageState extends State<FriendsPage> {
                                 trailing: IconButton(
                                   onPressed: () => _confirmRemove(friend),
                                   icon: Icon(
-                                    Icons.person_remove_outlined,
+                                    LucideIcons.trash2,
                                     color: colors.warning,
                                   ),
                                   tooltip: 'Hapus teman',
@@ -572,9 +557,12 @@ class _FriendsPageState extends State<FriendsPage> {
                             },
                           ),
                         ),
+                      ),
                   ],
                 ),
         ),
+      ),
+        ],
       ),
     );
   }
@@ -612,15 +600,11 @@ class _FriendsPageState extends State<FriendsPage> {
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
-        color: colors.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: BorderSide(color: colors.hairline),
-        ),
-        clipBehavior: Clip.antiAlias,
+      child: HiqeoTelemetrySurface(
+        borderRadius: 18,
+        padding: EdgeInsets.zero,
         child: ListTile(
-          onTap: () => Navigator.of(context).push(
+          onTap: () => Navigator.of(context, rootNavigator: true).push(
             MaterialPageRoute<void>(
               builder: (_) => OtherUserProfilePage(
                 userId: found.userId,
@@ -630,20 +614,14 @@ class _FriendsPageState extends State<FriendsPage> {
               ),
             ),
           ),
-          leading: PersistentAvatarImage(
-            cacheKey: found.userId,
+          leading: HiqeoUserAvatar(
+            key: ValueKey<String>('friend-search-avatar-${found.userId}'),
+            userId: found.userId,
             avatarUrl: found.avatarUrl,
+            displayName: found.label,
             size: 40,
             backgroundColor: colors.hairline,
-            fallback: Center(
-              child: Text(
-                found.label[0].toUpperCase(),
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: colors.textPrimary,
-                ),
-              ),
-            ),
+            textColor: colors.textPrimary,
           ),
           title: Row(
             children: <Widget>[

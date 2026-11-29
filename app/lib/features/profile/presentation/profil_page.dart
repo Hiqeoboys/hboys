@@ -1,21 +1,20 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/config/supabase_config.dart';
-import '../../../design/glass/hiqeo_liquid_glass.dart';
+import '../../../core/ui/prism/prism.dart';
 import '../../../design/layout.dart';
 import '../../../design/theme_mode_controller.dart';
 import '../../../design/tokens.dart';
 import '../../../design/widgets/account_badges.dart';
 import '../../../design/widgets/fullscreen_avatar_viewer_page.dart';
 import '../../../design/widgets/hiqeo_button.dart';
-import '../../../design/widgets/line_icons.dart';
-import '../../../design/widgets/persistent_media_image.dart';
 import '../../../infrastructure/auth/active_account_scope.dart';
+import '../../../infrastructure/cache/avatar_disk_cache.dart';
 import '../../../infrastructure/database/app_database.dart';
 import '../../../infrastructure/database/database_connection.dart';
 import '../../../infrastructure/database/repositories/drift_tracking_repository.dart';
@@ -30,6 +29,7 @@ import '../../plus/application/plus_navigation.dart';
 import '../../plus/application/plus_scope.dart';
 import '../../social/presentation/friends_page.dart';
 import '../../tracking/domain/tracking_repository.dart';
+import '../../tracking/domain/tracking_session.dart';
 import '../domain/profile_summary.dart';
 import 'settings_page.dart';
 
@@ -69,6 +69,7 @@ class ProfilPage extends StatefulWidget {
 class _ProfilPageState extends State<ProfilPage> {
   AppDatabase? _database;
   TrackingRepository? _tracking;
+  StreamSubscription<List<TrackingSession>>? _sessionsSub;
 
   late final AccountController _account;
   late final bool _ownsAccount;
@@ -97,6 +98,7 @@ class _ProfilPageState extends State<ProfilPage> {
   void dispose() {
     ActiveAccountScope.activeUserId.removeListener(_onAccountChanged);
     DriftTrackingRepository.historyRevision.removeListener(_loadSummary);
+    unawaited(_sessionsSub?.cancel());
     if (_ownsAccount) _account.dispose();
     final database = _database;
     if (database != null) {
@@ -137,6 +139,18 @@ class _ProfilPageState extends State<ProfilPage> {
         _summaryFailed = true;
       });
     } else {
+      await _sessionsSub?.cancel();
+      _sessionsSub = _tracking!.watchSessions().listen(
+        (sessions) {
+          if (!mounted) return;
+          setState(() {
+            _summary = ProfileSummary.fromSessions(sessions);
+            _summaryLoading = false;
+            _summaryFailed = false;
+          });
+        },
+        onError: (_) {},
+      );
       await _loadSummary();
     }
   }
@@ -233,9 +247,31 @@ class _ProfilPageState extends State<ProfilPage> {
                 bottomInset,
               ),
               children: <Widget>[
-                Text(
-                  'Profil',
-                  style: Theme.of(context).textTheme.displaySmall,
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        'Profil',
+                        style: Theme.of(context).textTheme.displaySmall,
+                      ),
+                    ),
+                    Semantics(
+                      button: true,
+                      label: 'Buka Pengaturan',
+                      child: HiqeoTelemetrySurface(
+                        key: const ValueKey<String>('profil-settings-button'),
+                        borderRadius: 22,
+                        padding: const EdgeInsets.all(10),
+                        onTap: _openSettings,
+                        child: Icon(
+                          LucideIcons.settings,
+                          size: 20,
+                          color: HiqeoColors.of(context).textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 20),
                 if (signedIn) ..._signedIn() else ..._guest(),
@@ -294,7 +330,6 @@ class _ProfilPageState extends State<ProfilPage> {
       ),
       const SizedBox(height: 12),
       _PlusAndSettingsSection(
-        onOpenSettings: _openSettings,
         onOpenHistory: _openHistory,
         showAccountRow: false,
       ),
@@ -332,8 +367,8 @@ class _ProfilPageState extends State<ProfilPage> {
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12),
         child: Text(
-          'Isi pesanmu tidak dibaca server. Lokasi hanya tersimpan di HP ini '
-          'kecuali kamu menyalakan berbagi lokasi di grup.',
+          'Jejak pendakianmu tersimpan di perangkat ini dan dicadangkan '
+          'aman saat kamu masuk.',
           key: const ValueKey<String>('guest-privacy-footnote'),
           textAlign: TextAlign.center,
           style: theme.textTheme.bodySmall?.copyWith(
@@ -351,19 +386,28 @@ class _ProfilPageState extends State<ProfilPage> {
     final profile = _account.profile;
     final name = profile?.fullName?.trim().isNotEmpty == true
         ? profile!.fullName!.trim()
-        : (user.displayName?.trim().isNotEmpty == true
-            ? user.displayName!.trim()
-            : (profile?.username ?? 'Pendaki'));
+        : (profile?.username?.trim().isNotEmpty == true
+            ? profile!.username!.trim()
+            : (user.displayName?.trim().isNotEmpty == true
+                ? user.displayName!.trim()
+                : 'Pendaki'));
     final avatarUrl = profile?.avatarUrl?.trim().isNotEmpty == true
         ? profile!.avatarUrl!.trim()
         : user.avatarUrl;
-    final localAvatarPath = profile?.localAvatarPath ?? _account.localAvatarPath;
+    var localAvatarPath = profile?.localAvatarPath ?? _account.localAvatarPath;
+    if ((localAvatarPath == null || localAvatarPath.trim().isEmpty) &&
+        avatarUrl != null &&
+        avatarUrl.trim().isNotEmpty) {
+      localAvatarPath =
+          AvatarDiskCache.instance.cachedFileFor(user.id, avatarUrl)?.path;
+    }
     final hasUsername =
-        profile?.username != null && profile!.username!.isNotEmpty;
-    final profileCompleted = hasUsername || (profile?.isProfileComplete ?? false);
+        profile?.username != null && profile!.username!.trim().isNotEmpty;
+    final profileCompleted =
+        hasUsername || (profile?.isProfileComplete ?? false);
     final handle = hasUsername
         ? '@${profile.username}'
-        : (profileCompleted || _account.isLoading
+        : (profileCompleted || _account.isLoading || !_account.isOnline
             ? ''
             : 'Username belum dibuat');
 
@@ -381,6 +425,10 @@ class _ProfilPageState extends State<ProfilPage> {
     return <Widget>[
       // 1. Identitas (avatar 84 dp, nama, @username)
       _ProfileAvatar(
+        userId: user.id,
+        displayName: name,
+        hasPlusRimOverride: profile?.hasPlusRim == true ? true : null,
+        plusPlanIdOverride: profile?.effectiveBorderPlanId,
         initial: _initialOf(name),
         avatarUrl: avatarUrl,
         localAvatarPath: localAvatarPath,
@@ -441,15 +489,6 @@ class _ProfilPageState extends State<ProfilPage> {
           ),
         ),
       ],
-      if (_account.deviceKeyMismatch) ...<Widget>[
-        const SizedBox(height: 8),
-        Text(
-          'Kunci perangkat berbeda dari direktori. Buka Akun untuk '
-          'mendaftarkan ulang kunci.',
-          textAlign: TextAlign.center,
-          style: theme.textTheme.bodySmall?.copyWith(color: colors.warningText),
-        ),
-      ],
       const SizedBox(height: 20),
 
       // 2. Kartu statistik
@@ -460,9 +499,8 @@ class _ProfilPageState extends State<ProfilPage> {
       ),
       const SizedBox(height: 12),
 
-      // 3. Hiqeo Plus -> Akun -> Riwayat -> Daftar teman -> Pengaturan
+      // 3. Menu Profil bersih & minimal: Hiqeo Plus -> Akun -> Riwayat -> Daftar Teman
       _PlusAndSettingsSection(
-        onOpenSettings: _openSettings,
         onOpenHistory: _openHistory,
         onOpenFriends: _openFriends,
         showAccountRow: true,
@@ -487,6 +525,10 @@ String _initialOf(String name) {
 
 class _ProfileAvatar extends StatelessWidget {
   const _ProfileAvatar({
+    this.userId,
+    this.displayName,
+    this.hasPlusRimOverride,
+    this.plusPlanIdOverride,
     this.initial,
     this.avatarUrl,
     this.localAvatarPath,
@@ -494,6 +536,10 @@ class _ProfileAvatar extends StatelessWidget {
     this.onTap,
   });
 
+  final String? userId;
+  final String? displayName;
+  final bool? hasPlusRimOverride;
+  final String? plusPlanIdOverride;
   final String? initial;
   final String? avatarUrl;
   final String? localAvatarPath;
@@ -506,101 +552,46 @@ class _ProfileAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = HiqeoColors.of(context);
     final signedIn = initial != null;
-    final fallbackChild = Center(
-      child: signedIn
-          ? Text(
-              initial!,
-              style: Theme.of(context).textTheme.displaySmall?.copyWith(
-                    color: colors.onPrimary,
-                    fontWeight: FontWeight.w800,
-                  ),
-            )
-          : HiqeoIcon(
-              HiqeoIcons.user,
+
+    if (!signedIn) {
+      return Center(
+        child: Container(
+          width: _size,
+          height: _size,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: colors.surface,
+            border: Border.all(color: colors.glassBorder, width: 1.5),
+          ),
+          child: Center(
+            child: Icon(
+              LucideIcons.user,
               size: 36,
               color: colors.textPrimary,
             ),
-    );
-
-    final File? cachedFile =
-        AccountController.cachedLocalAvatarFile(localAvatarPath);
-
-    final Widget imageOrFallback;
-    if (cachedFile != null) {
-      imageOrFallback = ClipOval(
-        child: Image.file(
-          cachedFile,
-          key: const ValueKey<String>('profil-avatar-local-file'),
-          width: _size,
-          height: _size,
-          cacheWidth: 256,
-          fit: BoxFit.cover,
-          errorBuilder: (context, error, stackTrace) {
-            if (avatarUrl != null && avatarUrl!.trim().isNotEmpty) {
-              return PersistentMediaImage(
-                url: avatarUrl!,
-                width: _size,
-                height: _size,
-                cacheWidth: 256,
-                fit: BoxFit.cover,
-                enableRetryOnTap: false,
-                placeholder: fallbackChild,
-                errorBuilder: (_) => fallbackChild,
-              );
-            }
-            return fallbackChild;
-          },
+          ),
         ),
       );
-    } else if (avatarUrl != null && avatarUrl!.trim().isNotEmpty) {
-      imageOrFallback = ClipOval(
-        child: PersistentMediaImage(
-          url: avatarUrl!,
-          width: _size,
-          height: _size,
-          cacheWidth: 256,
-          fit: BoxFit.cover,
-          enableRetryOnTap: false,
-          placeholder: fallbackChild,
-          errorBuilder: (_) => fallbackChild,
-        ),
-      );
-    } else {
-      imageOrFallback = fallbackChild;
     }
 
-    Widget avatarBox = Container(
-      width: _size,
-      height: _size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: signedIn ? colors.primary : colors.surface,
-        border: Border.all(
-          color: colors.glassBorder,
-          width: 1.5,
-        ),
+    return Center(
+      child: HiqeoUserAvatar(
+        key: onTap != null ? const ValueKey<String>('profil-avatar-tap') : null,
+        userId: userId,
+        avatarUrl: avatarUrl,
+        localAvatarPath: localAvatarPath,
+        displayName: displayName ?? initial,
+        size: _size,
+        resolveFromCurrentUser: true,
+        hasPlusRimOverride: hasPlusRimOverride,
+        plusPlanIdOverride: plusPlanIdOverride,
+        backgroundColor: colors.primary,
+        textColor: colors.onPrimary,
+        heroTag: heroTag,
+        semanticLabel: 'Lihat foto profil',
+        onTap: onTap,
       ),
-      child: imageOrFallback,
     );
-    if (heroTag != null) {
-      avatarBox = Hero(
-        tag: heroTag!,
-        child: avatarBox,
-      );
-    }
-    if (onTap != null) {
-      avatarBox = Semantics(
-        button: true,
-        label: 'Lihat foto profil',
-        child: GestureDetector(
-          key: const ValueKey<String>('profil-avatar-tap'),
-          onTap: onTap,
-          child: avatarBox,
-        ),
-      );
-    }
-
-    return Center(child: avatarBox);
   }
 }
 
@@ -624,40 +615,38 @@ class _StatsCard extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        HiqeoGlassCard(
-          borderRadius: 24,
-          padding: const EdgeInsets.symmetric(
-            horizontal: HiqeoSpacing.sm,
-            vertical: 20,
-          ),
-          child: Row(
-            children: <Widget>[
-              Expanded(
-                child: _Stat(
-                  key: const ValueKey<String>('profil-stat-pendakian'),
-                  value: summary?.hikeCountLabel ?? '—',
-                  label: 'Pendakian',
-                  loading: showLoadingSkeleton,
-                ),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: _PrismStatCard(
+                key: const ValueKey<String>('profil-stat-pendakian'),
+                preset: HiqeoGradientPreset.alpenglowDawn,
+                value: summary?.hikeCountLabel ?? '0',
+                label: 'Pendakian',
+                loading: showLoadingSkeleton,
               ),
-              Expanded(
-                child: _Stat(
-                  key: const ValueKey<String>('profil-stat-jarak'),
-                  value: summary?.distanceLabel ?? '—',
-                  label: 'Jarak',
-                  loading: showLoadingSkeleton,
-                ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _PrismStatCard(
+                key: const ValueKey<String>('profil-stat-jarak'),
+                preset: HiqeoGradientPreset.glacialPine,
+                value: summary?.distanceKmDigits ?? '0,0',
+                label: 'Km Jarak',
+                loading: showLoadingSkeleton,
               ),
-              Expanded(
-                child: _Stat(
-                  key: const ValueKey<String>('profil-stat-tanjakan'),
-                  value: summary?.elevationGainLabel ?? '—',
-                  label: 'Tanjakan',
-                  loading: showLoadingSkeleton,
-                ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _PrismStatCard(
+                key: const ValueKey<String>('profil-stat-elevasi'),
+                preset: HiqeoGradientPreset.mistSlate,
+                value: summary?.maxElevationDigits ?? '0',
+                label: 'Maks mdpl',
+                loading: showLoadingSkeleton,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
         if (failed)
           Padding(
@@ -675,53 +664,61 @@ class _StatsCard extends StatelessWidget {
   }
 }
 
-class _Stat extends StatelessWidget {
-  const _Stat({
+class _PrismStatCard extends StatelessWidget {
+  const _PrismStatCard({
     super.key,
+    required this.preset,
     required this.value,
     required this.label,
     this.loading = false,
   });
 
+  final HiqeoGradientPreset preset;
   final String value;
   final String label;
   final bool loading;
 
   @override
   Widget build(BuildContext context) {
-    final colors = HiqeoColors.of(context);
-    final theme = Theme.of(context);
-    return Column(
-      children: <Widget>[
-        if (loading)
-          Container(
-            width: 44,
-            height: 26,
-            margin: const EdgeInsets.symmetric(vertical: 3),
-            decoration: BoxDecoration(
-              color: colors.hairline.withValues(alpha: 0.65),
-              borderRadius: BorderRadius.circular(8),
-            ),
-          )
-        else
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              value,
-              style: theme.textTheme.headlineMedium?.copyWith(
-                fontWeight: FontWeight.w800,
+    return HiqeoGradientCard(
+      preset: preset,
+      borderRadius: 22,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 16),
+      glowIntensity: 0.72,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          SizedBox(
+            height: 28,
+            child: Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: DotMatrixText(
+                  loading ? '..' : value,
+                  dotSize: 2.35,
+                  dotGap: 0.85,
+                  letterSpacing: 2.0,
+                  color: HiqeoGradientCard.foregroundColor,
+                  inactiveDotColor:
+                      HiqeoGradientCard.foregroundColor.withValues(alpha: 0.16),
+                ),
               ),
             ),
           ),
-        const SizedBox(height: 2),
-        Text(
-          label,
-          textAlign: TextAlign.center,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: colors.textSecondary,
+          const SizedBox(height: 6),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color:
+                      HiqeoGradientCard.foregroundColor.withValues(alpha: 0.86),
+                  fontWeight: FontWeight.w600,
+                ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -730,16 +727,16 @@ class _GuestBenefitsCard extends StatelessWidget {
   const _GuestBenefitsCard();
 
   static const List<String> _benefits = <String>[
-    'Grup dan obrolan terenkripsi',
+    'Komunitas pendaki & leaderboard',
+    'Pencadangan riwayat pendakian',
     'Undang teman lewat username',
-    'Berbagi lokasi terakhir saat mendaki',
   ];
 
   @override
   Widget build(BuildContext context) {
     final colors = HiqeoColors.of(context);
     final theme = Theme.of(context);
-    return HiqeoGlassCard(
+    return HiqeoTelemetrySurface(
       key: const ValueKey<String>('guest-benefits-card'),
       borderRadius: 24,
       padding: const EdgeInsets.all(16),
@@ -756,8 +753,8 @@ class _GuestBenefitsCard extends StatelessWidget {
                 children: <Widget>[
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
-                    child: HiqeoIcon(
-                      HiqeoIcons.check,
+                    child: Icon(
+                      LucideIcons.check,
                       size: 18,
                       color: colors.textPrimary,
                     ),
@@ -837,17 +834,15 @@ class _AuthButtons extends StatelessWidget {
   }
 }
 
-/// Baris menu Hiqeo Plus, Akun, Riwayat, Daftar teman, dan Pengaturan.
+/// Daftar menu Profil minimal tanpa warna gradien: Hiqeo Plus, Akun, Riwayat, Daftar Teman.
 class _PlusAndSettingsSection extends StatelessWidget {
   const _PlusAndSettingsSection({
-    required this.onOpenSettings,
     required this.onOpenHistory,
     required this.showAccountRow,
     this.onOpenFriends,
     this.onOpenAccount,
   });
 
-  final VoidCallback onOpenSettings;
   final VoidCallback onOpenHistory;
   final VoidCallback? onOpenFriends;
   final bool showAccountRow;
@@ -855,50 +850,54 @@ class _PlusAndSettingsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        const RepaintBoundary(
-          key: ValueKey<String>('profil-plus-card-boundary'),
-          child: _HiqeoPlusRow(),
-        ),
-        if (showAccountRow && onOpenAccount != null) ...<Widget>[
-          const SizedBox(height: 8),
-          _ProfilRow(
-            key: const ValueKey<String>('profil-row-akun'),
-            icon: HiqeoIcons.user,
-            title: 'Akun',
-            subtitle: 'Username dan akun Google',
-            onTap: onOpenAccount!,
+    final prism = HiqeoPrismTheme.of(context);
+    final divider = Divider(
+      height: 1,
+      thickness: 1,
+      indent: 66,
+      endIndent: 16,
+      color: prism.cardBorderSubtle,
+    );
+
+    return HiqeoTelemetrySurface(
+      key: const ValueKey<String>('profil-menu-card'),
+      borderRadius: 24,
+      padding: EdgeInsets.zero,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          const _HiqeoPlusRow(),
+          if (showAccountRow && onOpenAccount != null) ...<Widget>[
+            divider,
+            _MinimalProfileMenuRow(
+              key: const ValueKey<String>('profil-row-akun'),
+              icon: LucideIcons.user,
+              title: 'Akun',
+              subtitle: 'Informasi akun',
+              onTap: onOpenAccount!,
+            ),
+          ],
+          divider,
+          _MinimalProfileMenuRow(
+            key: const ValueKey<String>('profil-row-riwayat'),
+            icon: LucideIcons.history,
+            title: 'Riwayat',
+            subtitle: 'Catatan & detail',
+            onTap: onOpenHistory,
           ),
+          if (showAccountRow && onOpenFriends != null) ...<Widget>[
+            divider,
+            _MinimalProfileMenuRow(
+              key: const ValueKey<String>('profil-row-teman'),
+              icon: LucideIcons.users,
+              title: 'Daftar Teman',
+              subtitle: 'Teman dan permintaan pertemanan',
+              onTap: onOpenFriends!,
+            ),
+          ],
         ],
-        const SizedBox(height: 8),
-        _ProfilRow(
-          key: const ValueKey<String>('profil-row-riwayat'),
-          icon: HiqeoIcons.clock,
-          title: 'Riwayat',
-          subtitle: 'Catatan & detail pendakian offline',
-          onTap: onOpenHistory,
-        ),
-        if (showAccountRow && onOpenFriends != null) ...<Widget>[
-          const SizedBox(height: 8),
-          _ProfilRow(
-            key: const ValueKey<String>('profil-row-teman'),
-            icon: HiqeoIcons.group,
-            title: 'Daftar teman',
-            subtitle: 'Teman dan permintaan pertemanan',
-            onTap: onOpenFriends!,
-          ),
-        ],
-        const SizedBox(height: 8),
-        _ProfilRow(
-          key: const ValueKey<String>('profil-row-pengaturan'),
-          icon: HiqeoIcons.more,
-          title: 'Pengaturan',
-          subtitle: 'Izin, tema, privasi, dan cache',
-          onTap: onOpenSettings,
-        ),
-      ],
+      ),
     );
   }
 }
@@ -927,24 +926,18 @@ class _HiqeoPlusRow extends StatelessWidget {
     } else {
       subtitle = 'Cuaca rute, estimasi, analitik, dan rekap';
     }
-    return _ProfilRow(
+    return _MinimalProfileMenuRow(
       key: const ValueKey<String>('profil-row-plus'),
-      icon: HiqeoIcons.mountain,
+      icon: LucideIcons.crown,
       title: 'Hiqeo Plus',
       subtitle: subtitle,
-      onTap: () {
-        if (hasPlus || everPurchased) {
-          context.push(PlusRoutes.manage);
-        } else {
-          openPlusPaywall(context);
-        }
-      },
+      onTap: () => openPlusPaywall(context),
     );
   }
 }
 
-class _ProfilRow extends StatelessWidget {
-  const _ProfilRow({
+class _MinimalProfileMenuRow extends StatelessWidget {
+  const _MinimalProfileMenuRow({
     super.key,
     required this.icon,
     required this.title,
@@ -952,70 +945,80 @@ class _ProfilRow extends StatelessWidget {
     required this.onTap,
   });
 
-  final HiqeoIconData icon;
+  final IconData icon;
   final String title;
   final String subtitle;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final colors = HiqeoColors.of(context);
-    final theme = Theme.of(context);
+    final prism = HiqeoPrismTheme.of(context);
+    final iconBg = prism.isDark
+        ? Colors.white.withValues(alpha: 0.06)
+        : Colors.black.withValues(alpha: 0.04);
+
     return Semantics(
       button: true,
-      label: '$title. $subtitle',
-      child: HiqeoGlassCard(
-        borderRadius: 24,
-        child: Material(
-          type: MaterialType.transparency,
-          borderRadius: BorderRadius.circular(24),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(24),
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                children: <Widget>[
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: colors.secondary,
-                    ),
-                    child: Center(
-                      child: HiqeoIcon(
-                        icon,
-                        size: 22,
-                        color: colors.textPrimary,
-                      ),
+      label: '$title, $subtitle',
+      child: InkWell(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 62),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Row(
+              children: <Widget>[
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: iconBg,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Center(
+                    child: Icon(
+                      icon,
+                      size: 19,
+                      color: prism.textPrimary,
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(title, style: theme.textTheme.titleMedium),
-                        const SizedBox(height: 2),
-                        Text(
-                          subtitle,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: colors.textSecondary,
-                          ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: prism.textPrimary,
                         ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: prism.textSecondary,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  HiqeoIcon(
-                    HiqeoIcons.chevronRight,
-                    size: 18,
-                    color: colors.textSecondary,
-                  ),
-                ],
-              ),
+                ),
+                const SizedBox(width: 8),
+                Icon(
+                  LucideIcons.chevronRight,
+                  size: 18,
+                  color: prism.textSecondary,
+                ),
+              ],
             ),
           ),
         ),

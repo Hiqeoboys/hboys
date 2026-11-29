@@ -14,7 +14,6 @@ import '../../../infrastructure/database/database_connection.dart';
 import '../../../infrastructure/database/repositories/drift_safety_repository.dart';
 import '../../social/data/friends_service.dart';
 import '../application/emergency_contact_sync_service.dart';
-import '../application/sos_sms_service.dart';
 import '../domain/emergency_contact.dart';
 import '../domain/phone_validator.dart';
 import '../domain/safety_repository.dart';
@@ -209,7 +208,6 @@ Future<void> openDeviceEmergencyContactsSheet(
   String? userId,
   SafetyRepository? safetyRepository,
   ContactPicker? contactPicker,
-  SosSmsSender? smsSender,
   bool startInAddMode = false,
   VoidCallback? onChanged,
 }) async {
@@ -233,7 +231,6 @@ Future<void> openDeviceEmergencyContactsSheet(
       ownerUserId: userId ?? kLocalEmergencyContactOwnerId,
       safetyRepository: repo,
       contactPicker: contactPicker ?? const MethodChannelContactPicker(),
-      smsSender: smsSender ?? const MethodChannelSosSmsSender(),
       startInAddMode: startInAddMode,
       onChanged: onChanged,
     );
@@ -250,7 +247,6 @@ Future<void> showEmergencyContactsSheet(
   required String ownerUserId,
   required SafetyRepository? safetyRepository,
   ContactPicker contactPicker = const MethodChannelContactPicker(),
-  SosSmsSender smsSender = const MethodChannelSosSmsSender(),
   bool startInAddMode = false,
   VoidCallback? onChanged,
   Future<List<UserSearchResult>> Function(String query)? searchHiqeoUsers,
@@ -264,7 +260,6 @@ Future<void> showEmergencyContactsSheet(
       ownerUserId: ownerUserId,
       safetyRepository: safetyRepository,
       contactPicker: contactPicker,
-      smsSender: smsSender,
       startInAddMode: startInAddMode,
       onChanged: onChanged,
       searchHiqeoUsers: searchHiqeoUsers,
@@ -279,7 +274,6 @@ class _EmergencyContactsSheetContent extends StatefulWidget {
     required this.ownerUserId,
     required this.safetyRepository,
     required this.contactPicker,
-    required this.smsSender,
     required this.startInAddMode,
     this.onChanged,
     this.searchHiqeoUsers,
@@ -288,7 +282,6 @@ class _EmergencyContactsSheetContent extends StatefulWidget {
   final String ownerUserId;
   final SafetyRepository? safetyRepository;
   final ContactPicker contactPicker;
-  final SosSmsSender smsSender;
   final bool startInAddMode;
   final VoidCallback? onChanged;
   final Future<List<UserSearchResult>> Function(String query)? searchHiqeoUsers;
@@ -472,11 +465,8 @@ class _EmergencyContactsSheetContentState
       setState(() {
         _saving = false;
         _adding = false;
-        _notice = 'Kontak darurat langsung aktif untuk SMS/WhatsApp SOS.';
+        _notice = 'Kontak darurat langsung aktif untuk WhatsApp & SMS SOS.';
       });
-      unawaited(
-        promptEmergencySmsPermission(context, sender: widget.smsSender),
-      );
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -1007,7 +997,7 @@ class _EmergencyContactsSheetContentState
 
                 // Catatan informasi 12,5 sp
                 Text(
-                  'Kontak nomor HP langsung aktif untuk WhatsApp/SMS darurat saat SOS. '
+                  'Kontak nomor HP langsung aktif untuk WhatsApp & SMS darurat saat SOS. '
                   'Akun Hiqeo menerima permintaan persetujuan lewat notifikasi.',
                   style: TextStyle(
                     fontFamily: HiqeoTypography.family,

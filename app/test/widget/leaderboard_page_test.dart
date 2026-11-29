@@ -75,9 +75,9 @@ void main() {
     expect(find.text('Grup'), findsOneWidget);
     expect(find.text('Total gunung'), findsOneWidget);
     expect(find.text('Total jarak'), findsOneWidget);
-    expect(find.text('Mingguan'), findsOneWidget);
-    expect(find.text('Bulanan'), findsOneWidget);
-    expect(find.text('Tahunan'), findsOneWidget);
+    expect(find.text('Mingguan'), findsNothing);
+    expect(find.text('Bulanan'), findsNothing);
+    expect(find.text('Tahunan'), findsNothing);
 
     expect(find.text('Dimas A.'), findsOneWidget);
     expect(find.text('Sari W.'), findsOneWidget);
@@ -116,13 +116,6 @@ void main() {
     expect(repository.loads.last.period, LeaderboardPeriod.monthly);
     expect(repository.loads.last.scope, LeaderboardScope.national);
     expect(find.text('128 km'), findsOneWidget);
-    expect(find.text('Nasional'), findsOneWidget);
-
-    await tester.tap(find.text('Tahunan'));
-    await tester.pumpAndSettle();
-
-    expect(repository.loads.last.period, LeaderboardPeriod.yearly);
-    expect(repository.loads.last.metric, LeaderboardMetric.totalDistance);
     expect(find.text('Nasional'), findsOneWidget);
     expect(find.text('Grup'), findsOneWidget);
   });

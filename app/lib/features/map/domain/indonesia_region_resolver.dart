@@ -17,175 +17,374 @@ class _RegionBox {
       lat >= south && lat <= north && lon >= west && lon <= east;
 }
 
-/// Menentukan label wilayah (Kabupaten/Provinsi/Pulau di Indonesia) secara
-/// 100% offline dari koordinat GPS titik awal jalur GPX, disertai fallback
-/// `<region>` dan `<desc>` pada metadata GPX.
+/// Menentukan nama Provinsi di Indonesia secara 100% offline dari koordinat GPS
+/// titik awal jalur GPX, disertai normalisasi `<region>` dan `<desc>` pada metadata GPX
+/// agar gunung tidak memecah filter berdasarkan nama kabupaten/kota.
 class IndonesiaRegionResolver {
   const IndonesiaRegionResolver._();
 
-  static const List<_RegionBox> _specificZones = <_RegionBox>[
-    // Jawa Barat
+  static const List<String> _canonicalProvinces = <String>[
+    'Nusa Tenggara Barat',
+    'Nusa Tenggara Timur',
+    'Daerah Istimewa Yogyakarta',
+    'DI Yogyakarta',
+    'DKI Jakarta',
+    'Kalimantan Selatan',
+    'Kalimantan Tengah',
+    'Kalimantan Timur',
+    'Kalimantan Barat',
+    'Kalimantan Utara',
+    'Sulawesi Tenggara',
+    'Sulawesi Selatan',
+    'Sulawesi Tengah',
+    'Sulawesi Barat',
+    'Sulawesi Utara',
+    'Sumatera Selatan',
+    'Sumatera Barat',
+    'Sumatera Utara',
+    'Kepulauan Bangka Belitung',
+    'Kepulauan Riau',
+    'Papua Barat Daya',
+    'Papua Pegunungan',
+    'Papua Tengah',
+    'Papua Selatan',
+    'Papua Barat',
+    'Maluku Utara',
+    'Jawa Tengah',
+    'Jawa Timur',
+    'Jawa Barat',
+    'Gorontalo',
+    'Bengkulu',
+    'Lampung',
+    'Banten',
+    'Jambi',
+    'Maluku',
+    'Papua',
+    'Aceh',
+    'Riau',
+    'Bali',
+  ];
+
+  static const Map<String, String> _provinceAliases = <String, String>{
+    'diy': 'DI Yogyakarta',
+    'yogyakarta': 'DI Yogyakarta',
+    'daerah istimewa yogyakarta': 'DI Yogyakarta',
+    'dki': 'DKI Jakarta',
+    'jakarta': 'DKI Jakarta',
+    'jabar': 'Jawa Barat',
+    'jateng': 'Jawa Tengah',
+    'jatim': 'Jawa Timur',
+    'ntb': 'Nusa Tenggara Barat',
+    'ntt': 'Nusa Tenggara Timur',
+    'sumut': 'Sumatera Utara',
+    'sumbar': 'Sumatera Barat',
+    'sumsel': 'Sumatera Selatan',
+    'sulsel': 'Sulawesi Selatan',
+    'sulteng': 'Sulawesi Tengah',
+    'sultra': 'Sulawesi Tenggara',
+    'sulbar': 'Sulawesi Barat',
+    'sulut': 'Sulawesi Utara',
+    'kalbar': 'Kalimantan Barat',
+    'kalteng': 'Kalimantan Tengah',
+    'kalsel': 'Kalimantan Selatan',
+    'kaltim': 'Kalimantan Timur',
+    'kalut': 'Kalimantan Utara',
+    'kaltara': 'Kalimantan Utara',
+    'malut': 'Maluku Utara',
+    'babel': 'Kepulauan Bangka Belitung',
+    'kepri': 'Kepulauan Riau',
+  };
+
+  /// Menormalkan teks wilayah (mis. `'Garut, Jawa Barat'` atau `'NTB'`) menjadi
+  /// nama Provinsi standar tanpa kabupaten/kota. Mengembalikan `null` jika tidak
+  /// dikenali sebagai provinsi di Indonesia.
+  static String? normalizeProvince(String? raw) {
+    final trimmed = raw?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+
+    final lower = trimmed.toLowerCase();
+    for (final province in _canonicalProvinces) {
+      if (lower.contains(province.toLowerCase())) {
+        return province == 'Daerah Istimewa Yogyakarta'
+            ? 'DI Yogyakarta'
+            : province;
+      }
+    }
+
+    final parts = trimmed
+        .split(RegExp(r'[,/|\-()]+'))
+        .map((p) => p.trim().toLowerCase())
+        .where((p) => p.isNotEmpty);
+    for (final part in parts) {
+      final aliasMatch = _provinceAliases[part];
+      if (aliasMatch != null) return aliasMatch;
+    }
+
+    final exactAlias = _provinceAliases[lower];
+    if (exactAlias != null) return exactAlias;
+    return null;
+  }
+
+  static const List<_RegionBox> _provinceZones = <_RegionBox>[
+    // Jawa (urutan spesifik sebelum area luas)
     _RegionBox(
-      south: -7.42,
-      west: 107.68,
-      north: -7.08,
-      east: 108.05,
-      label: 'Garut, Jawa Barat',
+      south: -8.21,
+      west: 110.00,
+      north: -7.54,
+      east: 110.84,
+      label: 'DI Yogyakarta',
     ),
     _RegionBox(
-      south: -6.98,
-      west: 108.30,
-      north: -6.82,
-      east: 108.50,
-      label: 'Kuningan, Jawa Barat',
+      south: -6.40,
+      west: 106.68,
+      north: -6.08,
+      east: 106.98,
+      label: 'DKI Jakarta',
     ),
     _RegionBox(
-      south: -6.88,
-      west: 106.88,
-      north: -6.68,
-      east: 107.12,
-      label: 'Cianjur, Jawa Barat',
+      south: -7.10,
+      west: 105.05,
+      north: -5.85,
+      east: 106.45,
+      label: 'Banten',
     ),
     _RegionBox(
-      south: -7.25,
-      west: 107.25,
-      north: -6.70,
-      east: 107.75,
-      label: 'Bandung, Jawa Barat',
-    ),
-    // Jawa Tengah
-    _RegionBox(
-      south: -7.44,
-      west: 109.85,
-      north: -7.14,
-      east: 110.16,
-      label: 'Wonosobo, Jawa Tengah',
+      south: -7.85,
+      west: 106.35,
+      north: -5.90,
+      east: 108.85,
+      label: 'Jawa Barat',
     ),
     _RegionBox(
-      south: -7.60,
-      west: 110.34,
-      north: -7.40,
-      east: 110.55,
-      label: 'Boyolali, Jawa Tengah',
+      south: -8.25,
+      west: 108.85,
+      north: -6.40,
+      east: 111.25,
+      label: 'Jawa Tengah',
     ),
     _RegionBox(
-      south: -7.32,
-      west: 109.12,
-      north: -7.16,
-      east: 109.36,
-      label: 'Purbalingga, Jawa Tengah',
-    ),
-    _RegionBox(
-      south: -7.72,
-      west: 111.08,
-      north: -7.56,
-      east: 111.26,
-      label: 'Karanganyar, Jawa Tengah',
-    ),
-    // Jawa Timur
-    _RegionBox(
-      south: -8.18,
-      west: 112.82,
-      north: -7.88,
-      east: 113.06,
-      label: 'Lumajang, Jawa Timur',
-    ),
-    _RegionBox(
-      south: -7.96,
-      west: 112.38,
-      north: -7.66,
-      east: 112.74,
-      label: 'Malang, Jawa Timur',
-    ),
-    _RegionBox(
-      south: -8.28,
-      west: 113.45,
-      north: -7.88,
-      east: 114.38,
-      label: 'Banyuwangi, Jawa Timur',
+      south: -8.85,
+      west: 111.18,
+      north: -6.75,
+      east: 114.65,
+      label: 'Jawa Timur',
     ),
     // Sumatera
     _RegionBox(
-      south: -1.86,
-      west: 101.16,
-      north: -1.58,
-      east: 101.38,
-      label: 'Kerinci, Jambi',
+      south: 2.30,
+      west: 95.00,
+      north: 5.95,
+      east: 98.25,
+      label: 'Aceh',
     ),
     _RegionBox(
-      south: -4.18,
-      west: 103.02,
-      north: -3.92,
-      east: 103.24,
-      label: 'Pagar Alam, Sumatera Selatan',
+      south: -0.65,
+      west: 97.50,
+      north: 4.30,
+      east: 100.35,
+      label: 'Sumatera Utara',
     ),
     _RegionBox(
-      south: -1.15,
-      west: 100.22,
-      north: -0.25,
-      east: 100.78,
+      south: -1.65,
+      west: 98.50,
+      north: 0.90,
+      east: 101.60,
       label: 'Sumatera Barat',
     ),
     _RegionBox(
-      south: 3.05,
-      west: 98.28,
-      north: 3.35,
-      east: 98.62,
-      label: 'Karo, Sumatera Utara',
+      south: -2.65,
+      west: 101.10,
+      north: -1.05,
+      east: 104.50,
+      label: 'Jambi',
+    ),
+    _RegionBox(
+      south: -1.10,
+      west: 100.05,
+      north: 2.55,
+      east: 103.85,
+      label: 'Riau',
+    ),
+    _RegionBox(
+      south: -4.95,
+      west: 102.85,
+      north: -1.60,
+      east: 106.20,
+      label: 'Sumatera Selatan',
+    ),
+    _RegionBox(
+      south: -5.50,
+      west: 101.00,
+      north: -2.25,
+      east: 103.75,
+      label: 'Bengkulu',
+    ),
+    _RegionBox(
+      south: -6.15,
+      west: 103.55,
+      north: -3.70,
+      east: 106.10,
+      label: 'Lampung',
     ),
     // Bali & Nusa Tenggara
     _RegionBox(
-      south: -8.52,
-      west: 116.32,
-      north: -8.26,
-      east: 116.62,
-      label: 'Lombok Timur, Nusa Tenggara Barat',
-    ),
-    _RegionBox(
-      south: -8.40,
-      west: 117.88,
-      north: -8.12,
-      east: 118.18,
-      label: 'Dompu, Nusa Tenggara Barat',
-    ),
-    _RegionBox(
-      south: -8.65,
-      west: 114.95,
-      north: -8.10,
-      east: 115.72,
+      south: -8.85,
+      west: 114.40,
+      north: -8.00,
+      east: 115.75,
       label: 'Bali',
+    ),
+    _RegionBox(
+      south: -9.15,
+      west: 115.75,
+      north: -8.00,
+      east: 119.25,
+      label: 'Nusa Tenggara Barat',
+    ),
+    _RegionBox(
+      south: -11.05,
+      west: 119.25,
+      north: -8.00,
+      east: 125.20,
+      label: 'Nusa Tenggara Timur',
+    ),
+    // Kalimantan
+    _RegionBox(
+      south: -3.05,
+      west: 108.80,
+      north: 2.10,
+      east: 114.20,
+      label: 'Kalimantan Barat',
+    ),
+    _RegionBox(
+      south: -3.60,
+      west: 110.70,
+      north: 0.80,
+      east: 115.85,
+      label: 'Kalimantan Tengah',
+    ),
+    _RegionBox(
+      south: -4.25,
+      west: 114.20,
+      north: -1.30,
+      east: 116.65,
+      label: 'Kalimantan Selatan',
+    ),
+    _RegionBox(
+      south: -2.40,
+      west: 113.80,
+      north: 2.60,
+      east: 119.00,
+      label: 'Kalimantan Timur',
+    ),
+    _RegionBox(
+      south: 1.15,
+      west: 114.50,
+      north: 4.45,
+      east: 118.20,
+      label: 'Kalimantan Utara',
     ),
     // Sulawesi
     _RegionBox(
-      south: -5.58,
-      west: 119.75,
-      north: -3.20,
-      east: 120.32,
-      label: 'Sulawesi Selatan',
-    ),
-    _RegionBox(
-      south: 1.02,
-      west: 124.65,
-      north: 1.60,
-      east: 125.15,
+      south: 0.30,
+      west: 123.10,
+      north: 2.10,
+      east: 125.45,
       label: 'Sulawesi Utara',
     ),
-  ];
-
-  static const List<_RegionBox> _broadZones = <_RegionBox>[
-    _RegionBox(south: -7.10, west: 105.05, north: -5.85, east: 106.45, label: 'Banten'),
-    _RegionBox(south: -7.85, west: 106.45, north: -5.90, east: 108.85, label: 'Jawa Barat'),
-    _RegionBox(south: -8.25, west: 108.85, north: -6.40, east: 111.65, label: 'Jawa Tengah'),
-    _RegionBox(south: -8.85, west: 111.00, north: -6.75, east: 114.70, label: 'Jawa Timur'),
-    _RegionBox(south: 1.80, west: 95.00, north: 5.95, east: 98.20, label: 'Aceh'),
-    _RegionBox(south: -6.00, west: 95.00, north: 5.95, east: 106.05, label: 'Sumatera'),
-    _RegionBox(south: -8.85, west: 114.40, north: -8.00, east: 115.75, label: 'Bali'),
-    _RegionBox(south: -9.15, west: 115.75, north: -8.00, east: 119.25, label: 'Nusa Tenggara Barat'),
-    _RegionBox(south: -11.05, west: 119.25, north: -8.00, east: 125.20, label: 'Nusa Tenggara Timur'),
-    _RegionBox(south: -4.25, west: 108.80, north: 4.45, east: 119.00, label: 'Kalimantan'),
-    _RegionBox(south: -5.85, west: 118.70, north: 2.10, east: 125.45, label: 'Sulawesi'),
-    _RegionBox(south: -8.40, west: 125.45, north: 2.85, east: 135.00, label: 'Maluku'),
-    _RegionBox(south: -9.20, west: 129.00, north: 0.55, east: 141.05, label: 'Papua'),
+    _RegionBox(
+      south: 0.25,
+      west: 121.10,
+      north: 1.15,
+      east: 123.55,
+      label: 'Gorontalo',
+    ),
+    _RegionBox(
+      south: -2.40,
+      west: 119.40,
+      north: 1.40,
+      east: 124.20,
+      label: 'Sulawesi Tengah',
+    ),
+    _RegionBox(
+      south: -3.60,
+      west: 118.70,
+      north: -0.80,
+      east: 119.90,
+      label: 'Sulawesi Barat',
+    ),
+    _RegionBox(
+      south: -5.75,
+      west: 120.75,
+      north: -2.75,
+      east: 124.65,
+      label: 'Sulawesi Tenggara',
+    ),
+    _RegionBox(
+      south: -6.10,
+      west: 118.95,
+      north: -1.85,
+      east: 121.85,
+      label: 'Sulawesi Selatan',
+    ),
+    // Maluku
+    _RegionBox(
+      south: -2.50,
+      west: 124.20,
+      north: 2.85,
+      east: 129.90,
+      label: 'Maluku Utara',
+    ),
+    _RegionBox(
+      south: -8.40,
+      west: 125.45,
+      north: -2.50,
+      east: 135.00,
+      label: 'Maluku',
+    ),
+    // Papua
+    _RegionBox(
+      south: -4.90,
+      west: 135.00,
+      north: -2.85,
+      east: 138.65,
+      label: 'Papua Tengah',
+    ),
+    _RegionBox(
+      south: -5.30,
+      west: 138.00,
+      north: -3.10,
+      east: 141.05,
+      label: 'Papua Pegunungan',
+    ),
+    _RegionBox(
+      south: -9.20,
+      west: 137.00,
+      north: -5.00,
+      east: 141.05,
+      label: 'Papua Selatan',
+    ),
+    _RegionBox(
+      south: -2.55,
+      west: 130.00,
+      north: 0.55,
+      east: 133.20,
+      label: 'Papua Barat Daya',
+    ),
+    _RegionBox(
+      south: -4.30,
+      west: 132.00,
+      north: -0.70,
+      east: 135.20,
+      label: 'Papua Barat',
+    ),
+    _RegionBox(
+      south: -3.50,
+      west: 135.00,
+      north: -0.80,
+      east: 141.05,
+      label: 'Papua',
+    ),
   ];
 
   static String resolve({
@@ -194,26 +393,20 @@ class IndonesiaRegionResolver {
     String? regionHint,
     String? description,
   }) {
-    final hint = regionHint?.trim();
-    if (hint != null && hint.isNotEmpty) {
-      return hint;
+    final normalizedHint = normalizeProvince(regionHint);
+    if (normalizedHint != null) {
+      return normalizedHint;
     }
 
     if (lat.isFinite && lon.isFinite) {
-      for (final zone in _specificZones) {
-        if (zone.contains(lat, lon)) return zone.label;
-      }
-      for (final zone in _broadZones) {
+      for (final zone in _provinceZones) {
         if (zone.contains(lat, lon)) return zone.label;
       }
     }
 
-    final desc = description?.trim();
-    if (desc != null && desc.isNotEmpty) {
-      final firstLine = desc.split('\n').first.trim();
-      if (firstLine.isNotEmpty && firstLine.length <= 48) {
-        return firstLine;
-      }
+    final normalizedDesc = normalizeProvince(description);
+    if (normalizedDesc != null) {
+      return normalizedDesc;
     }
     return 'Indonesia';
   }

@@ -5,9 +5,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../../core/ui/prism/hiqeo_prism_theme.dart';
+import '../../../core/ui/prism/hiqeo_user_avatar.dart';
 import '../../../design/glass/glass_surface.dart';
 import '../../../design/glass/hiqeo_liquid_glass.dart';
 import '../../../design/tokens.dart';
@@ -23,9 +26,9 @@ import '../../../infrastructure/network/hiqeo_http_overrides.dart';
 import '../../../infrastructure/notifications/fcm_notification_service.dart';
 import '../../../infrastructure/storage/media_url_normalizer.dart';
 import '../../../infrastructure/supabase/supabase_services.dart';
-import '../../chat/presentation/chat_media_preview_page.dart';
-import '../../chat/presentation/chat_mute_sheet.dart';
-import '../../chat/presentation/chat_room_chrome.dart';
+import 'chat_media_preview_page.dart';
+import 'chat_mute_sheet.dart';
+import 'chat_room_chrome.dart';
 import '../../plus/application/plus_navigation.dart';
 import '../../plus/application/plus_scope.dart';
 import '../data/chat_mute_service.dart';
@@ -34,13 +37,14 @@ import '../data/community_service.dart';
 import '../data/friends_service.dart';
 import '../data/moderation_service.dart';
 import '../data/social_unread_store.dart';
+import '../../profile/presentation/other_user_profile_page.dart';
 import 'community_camera_page.dart';
 import 'community_media_viewer_page.dart';
 import 'widgets/community_chat_interactions.dart';
 
 /// Ruang obrolan Komunitas (Online-Only) dengan tata letak Stack penuh layar,
 /// Header & Bilah Input Liquid Glass, latar kontur topografi `#242B40`,
-/// dropdown kanan-atas selaras Grup, toast galat di atas, dan tanpa double inset.
+/// dropdown kanan-atas, toast galat di atas, dan tanpa double inset.
 class CommunityChatPage extends StatefulWidget {
   const CommunityChatPage({
     super.key,
@@ -87,7 +91,8 @@ class CommunityChatPage extends StatefulWidget {
 
 class _CommunityChatPageState extends State<CommunityChatPage> {
   final TextEditingController _textController = TextEditingController();
-  final ScrollController _scrollController = ScrollController();
+  final ScrollController _scrollController =
+      ScrollController(keepScrollOffset: false);
   final FocusNode _composerFocusNode = FocusNode();
 
   late CommunitySummary _community;
@@ -123,8 +128,14 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
   int? _firstUnreadIndex;
   int _unreadDividerCount = 0;
   bool _initialScrollDone = false;
+  bool _hasViewedLatestMessage = false;
+  bool _userInteractedWithScroll = false;
+  bool _remoteSyncApplied = false;
+  String? _lastSyncedReadMessageId;
   double _lastKeyboardInset = 0.0;
   double _lastViewportHeight = 0.0;
+  final ValueNotifier<bool> _showJumpToBottom = ValueNotifier<bool>(false);
+  final ValueNotifier<int> _pendingNewMessages = ValueNotifier<int>(0);
 
   String? get _currentUserId =>
       widget.currentUserIdOverride ??
@@ -159,6 +170,7 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
   void initState() {
     super.initState();
     _textController.addListener(_onTextChanged);
+    _scrollController.addListener(_onScrollChanged);
     _community = widget.community;
     _firstEnteredAtUtc = widget.firstEnteredAtOverride?.toUtc();
     NavBarVisibilityController.instance.setRoomChatOpen(true);
@@ -187,6 +199,7 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
       unawaited(_initLoadWithCursor());
       _channel = CommunityService.instance.subscribeMessages(
         communityId: _community.id,
+        onSenderActivity: _hydrateRealtimeSenderProfile,
         onChange: () => unawaited(_loadMessages(silent: true)),
       );
     }
@@ -201,18 +214,27 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
       type: 'community',
       id: _community.id,
     );
-    final latestMsg = _messages.isNotEmpty ? _messages.last : null;
-    final nowUtc = DateTime.now().toUtc();
-    final readAt = latestMsg != null && latestMsg.createdAt.isAfter(nowUtc)
-        ? latestMsg.createdAt
-        : nowUtc;
-    unawaited(
-      SocialUnreadStore.instance.markCommunityRead(
-        _community.id,
-        at: readAt,
-        lastMessageId: latestMsg?.id,
-      ),
-    );
+    final isAtBottomNow = _scrollController.hasClients &&
+        _scrollController.position.hasContentDimensions &&
+        (_scrollController.position.maxScrollExtent -
+                _scrollController.position.pixels) <=
+            80;
+    final shouldMarkReadOnExit = _messages.isNotEmpty &&
+        (_hasViewedLatestMessage || isAtBottomNow || _unreadDividerCount == 0);
+    if (shouldMarkReadOnExit) {
+      final latestMsg = _messages.last;
+      final nowUtc = DateTime.now().toUtc();
+      final readAt = latestMsg.createdAt.isAfter(nowUtc)
+          ? latestMsg.createdAt
+          : nowUtc;
+      unawaited(
+        SocialUnreadStore.instance.markCommunityRead(
+          _community.id,
+          at: readAt,
+          lastMessageId: latestMsg.id,
+        ),
+      );
+    }
     final channel = _channel;
     if (channel != null) {
       unawaited(SupabaseServices.clientOrNull?.removeChannel(channel));
@@ -222,8 +244,45 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
       ..dispose();
     _mentionSuggestionsNotifier.dispose();
     _composerFocusNode.dispose();
-    _scrollController.dispose();
+    _scrollController
+      ..removeListener(_onScrollChanged)
+      ..dispose();
+    _showJumpToBottom.dispose();
+    _pendingNewMessages.dispose();
     super.dispose();
+  }
+
+  void _onScrollChanged() {
+    if (!_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    if (!pos.hasContentDimensions) return;
+    final dist = pos.maxScrollExtent - pos.pixels;
+    if (dist > 220) {
+      if (!_showJumpToBottom.value) {
+        _showJumpToBottom.value = true;
+      }
+    } else if (dist <= 80) {
+      if (_showJumpToBottom.value) {
+        _showJumpToBottom.value = false;
+      }
+      if (_pendingNewMessages.value != 0) {
+        _pendingNewMessages.value = 0;
+      }
+      if (_messages.isNotEmpty) {
+        _hasViewedLatestMessage = true;
+        _syncReadStateToLatest();
+      }
+    }
+  }
+
+  void _onTapJumpToBottom() {
+    unawaited(HapticFeedback.selectionClick());
+    _userInteractedWithScroll = false;
+    _hasViewedLatestMessage = true;
+    _pendingNewMessages.value = 0;
+    _showJumpToBottom.value = false;
+    _scrollToBottom(immediate: false);
+    _syncReadStateToLatest();
   }
 
   Future<void> _loadCommunityMembers() async {
@@ -237,61 +296,86 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
     } catch (_) {}
   }
 
-  Future<void> _initLoadWithCursor() async {
-    _firstEnteredAtUtc ??=
-        await CommunityService.instance.recordFirstEntry(_community.id);
-    _initialReadCursor =
-        await SocialUnreadStore.instance.getCommunityReadCursor(_community.id);
-    if (!mounted) return;
-    await _loadMessages();
+  void _hydrateRealtimeSenderProfile(String senderId) {
+    final clean = senderId.trim();
+    if (clean.isEmpty) return;
+    final cached = PublicProfileCacheService.instance.getCached(clean);
+    if (cached == null || cached.isTierStale(DateTime.now().toUtc())) {
+      unawaited(
+        PublicProfileCacheService.instance.fetchProfiles(
+          <String>[clean],
+          forceRefresh: true,
+        ),
+      );
+    }
   }
 
-  Future<void> _resolveInitialCursorAndScroll() async {
-    _initialReadCursor ??=
-        await SocialUnreadStore.instance.getCommunityReadCursor(_community.id);
-    if (!mounted || _messages.isEmpty) return;
-    _applyCursorAndScrollOnMessages();
+  void _refreshActiveSenderProfiles(
+    List<CommunityMessage> messages, {
+    bool forceRefresh = false,
+  }) {
+    if (messages.isEmpty) return;
+    final senderIds = messages
+        .map((m) => m.senderId.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    if (senderIds.isEmpty) return;
+    if (forceRefresh) {
+      unawaited(
+        PublicProfileCacheService.instance.fetchProfiles(
+          senderIds,
+          forceRefresh: true,
+        ),
+      );
+      return;
+    }
+    final nowUtc = DateTime.now().toUtc();
+    final staleOrMissing = senderIds.where((id) {
+      final cached = PublicProfileCacheService.instance.getCached(id);
+      return cached == null || cached.isTierStale(nowUtc);
+    }).toList(growable: false);
+    if (staleOrMissing.isNotEmpty) {
+      unawaited(
+        PublicProfileCacheService.instance.fetchProfiles(
+          staleOrMissing,
+          forceRefresh: true,
+        ),
+      );
+    }
   }
 
-  void _applyCursorAndScrollOnMessages() {
-    if (!mounted || _messages.isEmpty) return;
-    if (!_initialScrollDone) {
-      _initialScrollDone = true;
-      final targetId = widget.initialTargetMessageId;
-      if (targetId != null && targetId.isNotEmpty) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _jumpToAndHighlightMessage(targetId);
+  RoomReadCursor _mergeNewerCursor(RoomReadCursor? a, RoomReadCursor? b) {
+    if (a == null) return b ?? const RoomReadCursor();
+    if (b == null) return a;
+    final aMs = a.lastReadAtUtc?.toUtc().millisecondsSinceEpoch ?? 0;
+    final bMs = b.lastReadAtUtc?.toUtc().millisecondsSinceEpoch ?? 0;
+    if (bMs > aMs) return b;
+    if (aMs > bMs) return a;
+    final cleanA = a.lastReadMessageId?.trim();
+    if (cleanA != null && cleanA.isNotEmpty) return a;
+    return b;
+  }
+
+  void _syncReadStateToLatest({
+    bool clearUnreadDivider = false,
+    bool force = false,
+  }) {
+    if (clearUnreadDivider &&
+        (_firstUnreadIndex != null || _unreadDividerCount > 0)) {
+      if (mounted) {
+        setState(() {
+          _firstUnreadIndex = null;
+          _unreadDividerCount = 0;
         });
       } else {
-        final marker = computeUnreadMarker<CommunityMessage>(
-          messages: _messages,
-          cursor: _initialReadCursor ?? const RoomReadCursor(),
-          currentUserId: _currentUserId ?? '',
-          idOf: (m) => m.id,
-          senderIdOf: (m) => m.senderId,
-          createdAtOf: (m) => m.createdAt,
-        );
-        if (marker.unreadCount > 0 && marker.firstUnreadIndex != null) {
-          setState(() {
-            _firstUnreadIndex = marker.firstUnreadIndex;
-            _unreadDividerCount = marker.unreadCount;
-          });
-          _scrollToUnreadDivider(marker.firstUnreadIndex!);
-        } else {
-          _scrollToBottom(immediate: true);
-        }
-      }
-    } else {
-      final nearBottom = !_scrollController.hasClients ||
-          (_scrollController.position.maxScrollExtent -
-                  _scrollController.position.pixels) <
-              180;
-      if (_messages.last.senderId == _currentUserId || nearBottom) {
-        _scrollToBottom();
+        _firstUnreadIndex = null;
+        _unreadDividerCount = 0;
       }
     }
-
+    if (_messages.isEmpty) return;
     final latest = _messages.last;
+    if (!force && _lastSyncedReadMessageId == latest.id) return;
+    _lastSyncedReadMessageId = latest.id;
     final nowUtc = DateTime.now().toUtc();
     final readAt =
         latest.createdAt.isAfter(nowUtc) ? latest.createdAt : nowUtc;
@@ -302,6 +386,127 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
         lastMessageId: latest.id,
       ),
     );
+  }
+
+  Future<void> _initLoadWithCursor() async {
+    _firstEnteredAtUtc ??=
+        await CommunityService.instance.recordFirstEntry(_community.id);
+    final localCursor =
+        await SocialUnreadStore.instance.getCommunityReadCursor(_community.id);
+    if (!mounted) return;
+    _initialReadCursor = _mergeNewerCursor(_initialReadCursor, localCursor);
+    final cached = await CommunityService.instance.loadCachedMessages(
+      _community.id,
+      sinceUtc: _firstEnteredAtUtc,
+    );
+    if (!mounted) return;
+    if (cached.isNotEmpty) {
+      setState(() {
+        _messages = cached;
+        _hasMoreOlderMessages = cached.length >= 40;
+        _loading = false;
+      });
+      _applyCursorAndScrollOnMessages(isInitialAuthoritative: false);
+      _refreshActiveSenderProfiles(cached, forceRefresh: true);
+      unawaited(
+        _loadMessages(
+          silent: true,
+          forceProfileRefresh: true,
+          isInitialSync: true,
+        ),
+      );
+      return;
+    }
+    await _loadMessages(
+      silent: false,
+      forceProfileRefresh: true,
+      isInitialSync: true,
+    );
+  }
+
+  Future<void> _resolveInitialCursorAndScroll() async {
+    _initialReadCursor ??=
+        await SocialUnreadStore.instance.getCommunityReadCursor(_community.id);
+    if (!mounted || _messages.isEmpty) return;
+    _applyCursorAndScrollOnMessages(isInitialAuthoritative: true);
+  }
+
+  void _applyCursorAndScrollOnMessages({bool isInitialAuthoritative = false}) {
+    if (!mounted || _messages.isEmpty) return;
+    final shouldApplyInitialPlacement = !_initialScrollDone ||
+        (isInitialAuthoritative &&
+            !_remoteSyncApplied &&
+            !_userInteractedWithScroll);
+    if (shouldApplyInitialPlacement) {
+      _initialScrollDone = true;
+      if (isInitialAuthoritative) {
+        _remoteSyncApplied = true;
+      }
+      final targetId = widget.initialTargetMessageId;
+      if (targetId != null && targetId.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _jumpToAndHighlightMessage(targetId);
+        });
+        return;
+      }
+      final marker = computeUnreadMarker<CommunityMessage>(
+        messages: _messages,
+        cursor: _initialReadCursor ?? const RoomReadCursor(),
+        currentUserId: _currentUserId ?? '',
+        idOf: (m) => m.id,
+        senderIdOf: (m) => m.senderId,
+        createdAtOf: (m) => m.createdAt,
+      );
+      if (marker.unreadCount > 0 && marker.firstUnreadIndex != null) {
+        if (_firstUnreadIndex != marker.firstUnreadIndex ||
+            _unreadDividerCount != marker.unreadCount) {
+          setState(() {
+            _firstUnreadIndex = marker.firstUnreadIndex;
+            _unreadDividerCount = marker.unreadCount;
+          });
+        }
+        _hasViewedLatestMessage = false;
+        _scrollToUnreadDivider(marker.firstUnreadIndex!);
+      } else {
+        if (_firstUnreadIndex != null || _unreadDividerCount != 0) {
+          setState(() {
+            _firstUnreadIndex = null;
+            _unreadDividerCount = 0;
+          });
+        }
+        _scrollToBottom(immediate: true);
+        if (isInitialAuthoritative) {
+          _hasViewedLatestMessage = true;
+          _syncReadStateToLatest(force: true);
+        }
+      }
+      return;
+    }
+
+    if (isInitialAuthoritative) {
+      _remoteSyncApplied = true;
+    }
+    final nearBottom = !_scrollController.hasClients ||
+        (_scrollController.position.maxScrollExtent -
+                _scrollController.position.pixels) <
+            180;
+    if (_messages.last.senderId == _currentUserId || nearBottom) {
+      _hasViewedLatestMessage = true;
+      _scrollToBottom();
+      _syncReadStateToLatest(
+        clearUnreadDivider: _messages.last.senderId == _currentUserId,
+      );
+    }
+  }
+
+  void _syncIfUnreadScrollReachedBottom() {
+    if (!mounted || !_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    if (!pos.hasContentDimensions) return;
+    if ((pos.maxScrollExtent - pos.pixels) <= 80 && _messages.isNotEmpty) {
+      _hasViewedLatestMessage = true;
+      _syncReadStateToLatest();
+    }
   }
 
   void _scrollToUnreadDivider(int targetIndex) {
@@ -315,7 +520,7 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOutCubic,
             alignment: 0.15,
-          ),
+          ).whenComplete(_syncIfUnreadScrollReachedBottom),
         );
         return;
       }
@@ -332,8 +537,10 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                 duration: const Duration(milliseconds: 180),
                 curve: Curves.easeOutCubic,
                 alignment: 0.15,
-              ),
+              ).whenComplete(_syncIfUnreadScrollReachedBottom),
             );
+          } else {
+            _syncIfUnreadScrollReachedBottom();
           }
         });
       }
@@ -397,7 +604,11 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
     });
   }
 
-  Future<void> _loadMessages({bool silent = false}) async {
+  Future<void> _loadMessages({
+    bool silent = false,
+    bool forceProfileRefresh = false,
+    bool isInitialSync = false,
+  }) async {
     if (!silent) {
       setState(() {
         _loading = true;
@@ -407,15 +618,37 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
     try {
       _firstEnteredAtUtc ??=
           await CommunityService.instance.recordFirstEntry(_community.id);
+      final serverCursorFuture = isInitialSync
+          ? SocialUnreadStore.instance.getCommunityReadCursor(
+              _community.id,
+              syncFromServer: true,
+            )
+          : null;
       final page = await CommunityService.instance.fetchMessagesPage(
         _community.id,
         limit: 40,
         sinceUtc: _firstEnteredAtUtc,
       );
+      if (serverCursorFuture != null) {
+        final serverCursor = await serverCursorFuture;
+        _initialReadCursor = _mergeNewerCursor(
+          _initialReadCursor,
+          serverCursor,
+        );
+      }
       if (!mounted) return;
+      _refreshActiveSenderProfiles(
+        page.messages,
+        forceRefresh: forceProfileRefresh,
+      );
       final List<CommunityMessage> nextList;
       final bool hasMore;
+      var newOtherCount = 0;
       if (silent && _messages.isNotEmpty) {
+        final prevIds = _messages.map((m) => m.id).toSet();
+        newOtherCount = page.messages
+            .where((m) => !prevIds.contains(m.id) && m.senderId != _currentUserId)
+            .length;
         final byId = <String, CommunityMessage>{
           for (final m in _messages) m.id: m,
           for (final m in page.messages) m.id: m,
@@ -426,6 +659,9 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
       } else {
         nextList = page.messages;
         hasMore = page.hasMore;
+      }
+      if (silent && _showJumpToBottom.value && newOtherCount > 0) {
+        _pendingNewMessages.value += newOtherCount;
       }
       final bound = _firstEnteredAtUtc;
       final reachedBound = nextList.isEmpty ||
@@ -455,17 +691,26 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
           markUnread: false,
         );
       }
-      _applyCursorAndScrollOnMessages();
+      _applyCursorAndScrollOnMessages(isInitialAuthoritative: isInitialSync);
     } catch (e) {
       if (kDebugMode) {
         debugPrint('CommunityChatPage._loadMessages failed: $e');
       }
       if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _error =
-            'Pesan komunitas belum bisa dimuat. Periksa sinyal lalu coba lagi.';
-      });
+      if (isInitialSync && !_remoteSyncApplied) {
+        _remoteSyncApplied = true;
+        if (_messages.isNotEmpty && _unreadDividerCount == 0) {
+          _hasViewedLatestMessage = true;
+          _syncReadStateToLatest();
+        }
+      }
+      if (!silent || _messages.isEmpty) {
+        setState(() {
+          _loading = false;
+          _error =
+              'Pesan komunitas belum bisa dimuat. Periksa sinyal lalu coba lagi.';
+        });
+      }
     }
   }
 
@@ -501,6 +746,7 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
       final olderUnique = page.messages
           .where((m) => !existingIds.contains(m.id))
           .toList(growable: false);
+      _refreshActiveSenderProfiles(olderUnique);
       final combined = <CommunityMessage>[...olderUnique, ..._messages];
       final reachedBound = combined.isEmpty ||
           (bound != null && !combined.first.createdAt.isAfter(bound));
@@ -575,19 +821,49 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
   }
 
   void _scrollToBottom({bool immediate = false}) {
+    if (immediate) {
+      _settleScrollToBottom(remainingPasses: 4);
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scrollController.hasClients) return;
       final maxExt = _scrollController.position.maxScrollExtent;
-      if (immediate) {
+      unawaited(
+        _scrollController.animateTo(
+          maxExt,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+        ),
+      );
+    });
+  }
+
+  void _settleScrollToBottom({required int remainingPasses}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _userInteractedWithScroll ||
+          !_scrollController.hasClients) {
+        return;
+      }
+      final pos = _scrollController.position;
+      if (!pos.hasContentDimensions) {
+        if (remainingPasses > 1) {
+          _settleScrollToBottom(remainingPasses: remainingPasses - 1);
+        }
+        return;
+      }
+      final maxExt = pos.maxScrollExtent;
+      final dist = (maxExt - pos.pixels).abs();
+      if (dist > 1.0) {
         _scrollController.jumpTo(maxExt);
-      } else {
-        unawaited(
-          _scrollController.animateTo(
-            maxExt,
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOut,
-          ),
-        );
+        if (remainingPasses > 1) {
+          _settleScrollToBottom(remainingPasses: remainingPasses - 1);
+        }
+        return;
+      }
+      // Satu konfirmasi frame tambahan setelah ukuran item bawah terukur SliverList.
+      if (remainingPasses > 2 && maxExt > 0) {
+        _settleScrollToBottom(remainingPasses: 2);
       }
     });
   }
@@ -640,14 +916,25 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
       }
       _textController.clear();
       if (mounted) {
+        _userInteractedWithScroll = false;
+        _hasViewedLatestMessage = true;
         _activeMentionMatch = null;
         _mentionSuggestionsNotifier.value = const <CommunityMemberEntry>[];
-        if (_replyingTo != null) {
-          setState(() => _replyingTo = null);
+        if (_replyingTo != null ||
+            _firstUnreadIndex != null ||
+            _unreadDividerCount != 0) {
+          setState(() {
+            _replyingTo = null;
+            _firstUnreadIndex = null;
+            _unreadDividerCount = 0;
+          });
         }
       }
       if (widget.onSendTextWithMeta == null && widget.onSendText == null) {
         await _loadMessages(silent: true);
+      } else {
+        _syncReadStateToLatest(clearUnreadDivider: true, force: true);
+        _scrollToBottom(immediate: false);
       }
     } catch (e) {
       if (kDebugMode) {
@@ -709,8 +996,18 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
           mentionedUserIds: mentionedIds,
         );
       }
-      if (mounted && _replyingTo != null) {
-        setState(() => _replyingTo = null);
+      if (mounted) {
+        _userInteractedWithScroll = false;
+        _hasViewedLatestMessage = true;
+        if (_replyingTo != null ||
+            _firstUnreadIndex != null ||
+            _unreadDividerCount != 0) {
+          setState(() {
+            _replyingTo = null;
+            _firstUnreadIndex = null;
+            _unreadDividerCount = 0;
+          });
+        }
       }
       await _loadMessages(silent: true);
     } catch (e) {
@@ -736,12 +1033,15 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
       backgroundColor: Colors.transparent,
       useSafeArea: true,
       builder: (ctx) {
+        final chatTheme = ChatRoomTheme.of(ctx);
         final safeBottom = MediaQuery.paddingOf(ctx).bottom;
         return Padding(
           padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + safeBottom),
           child: HiqeoLiquidGlassSurface(
             key: const ValueKey<String>('community-own-msg-sheet'),
             borderRadius: 24,
+            fillColor: chatTheme.surfaceOverlayFill,
+            borderColor: chatTheme.surfaceOverlayBorder,
             padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -750,21 +1050,21 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                   width: 36,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: ChatRoomPalette.textSecondary.withValues(alpha: 0.4),
+                    color: chatTheme.textSecondary.withValues(alpha: 0.4),
                     borderRadius: BorderRadius.circular(HiqeoRadius.pill),
                   ),
                 ),
                 const SizedBox(height: 8),
                 ListTile(
                   key: const ValueKey<String>('community-msg-action-delete'),
-                  leading: const Icon(
+                  leading: Icon(
                     Icons.delete_outline_rounded,
-                    color: ChatRoomPalette.destructiveRed,
+                    color: chatTheme.destructiveRed,
                   ),
-                  title: const Text(
+                  title: Text(
                     'Hapus pesan',
                     style: TextStyle(
-                      color: ChatRoomPalette.destructiveRed,
+                      color: chatTheme.destructiveRed,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
@@ -780,27 +1080,30 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        key: const ValueKey<String>('community-msg-delete-dialog'),
-        title: const Text('Hapus pesan?'),
-        content: const Text(
-          'Pesan ini akan dihapus untuk semua anggota komunitas.',
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Batal'),
+      builder: (ctx) {
+        final dialogTheme = ChatRoomTheme.of(ctx);
+        return AlertDialog(
+          key: const ValueKey<String>('community-msg-delete-dialog'),
+          title: const Text('Hapus pesan?'),
+          content: const Text(
+            'Pesan ini akan dihapus untuk semua anggota komunitas.',
           ),
-          FilledButton(
-            key: const ValueKey<String>('community-msg-delete-confirm-btn'),
-            style: FilledButton.styleFrom(
-              backgroundColor: ChatRoomPalette.destructiveRed,
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Batal'),
             ),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Hapus'),
-          ),
-        ],
-      ),
+            FilledButton(
+              key: const ValueKey<String>('community-msg-delete-confirm-btn'),
+              style: FilledButton.styleFrom(
+                backgroundColor: dialogTheme.destructiveRed,
+              ),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Hapus'),
+            ),
+          ],
+        );
+      },
     );
     if (confirmed != true || !mounted) return;
 
@@ -1276,17 +1579,33 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
     final colors = HiqeoColors.of(context);
     final relation =
         FriendsService.instance.relationshipStatusFor(msg.senderId);
+    final cache = PublicProfileCacheService.instance;
+    final resolvedName = cache.resolveDisplayName(
+      msg.senderId,
+      fallback: msg.senderName,
+    );
+    final resolvedUsername = cache.resolveUsername(
+      msg.senderId,
+      fallback: msg.senderUsername,
+    );
+    final resolvedAvatar = cache.resolveAvatarUrl(
+      msg.senderId,
+      fallback: msg.senderAvatarUrl,
+    );
     final action = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: Colors.transparent,
       useSafeArea: true,
       builder: (ctx) {
+        final chatTheme = ChatRoomTheme.of(ctx);
         final safeBottom = MediaQuery.paddingOf(ctx).bottom;
         return Padding(
           padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + safeBottom),
           child: HiqeoLiquidGlassSurface(
             key: const ValueKey<String>('community-sender-action-sheet'),
             borderRadius: 28,
+            fillColor: chatTheme.surfaceOverlayFill,
+            borderColor: chatTheme.surfaceOverlayBorder,
             padding: const EdgeInsets.fromLTRB(0, 10, 0, 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -1302,71 +1621,60 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                 const SizedBox(height: 8),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                  child: () {
-                    final cache = PublicProfileCacheService.instance;
-                    final resolvedName = cache.resolveDisplayName(
-                      msg.senderId,
-                      fallback: msg.senderName,
-                    );
-                    final resolvedUsername = cache.resolveUsername(
-                      msg.senderId,
-                      fallback: msg.senderUsername,
-                    );
-                    final resolvedAvatar = cache.resolveAvatarUrl(
-                      msg.senderId,
-                      fallback: msg.senderAvatarUrl,
-                    );
-                    final initial = resolvedName.isNotEmpty
-                        ? resolvedName[0].toUpperCase()
-                        : '?';
-                    final fallbackAvatar = Center(
-                      child: Text(
-                        initial,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          color: colors.textPrimary,
+                  child: Row(
+                    children: <Widget>[
+                      HiqeoUserAvatar(
+                        key: ValueKey<String>(
+                          'sender-sheet-avatar-${msg.senderId}',
                         ),
+                        userId: msg.senderId,
+                        avatarUrl: resolvedAvatar,
+                        displayName: resolvedName,
+                        size: 40,
+                        backgroundColor: colors.hairline,
+                        textColor: colors.textPrimary,
                       ),
-                    );
-                    return Row(
-                      children: <Widget>[
-                        PersistentAvatarImage(
-                          cacheKey: msg.senderId,
-                          avatarUrl: resolvedAvatar,
-                          size: 40,
-                          backgroundColor: colors.hairline,
-                          fallback: fallbackAvatar,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              resolvedName,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: colors.textPrimary,
+                              ),
+                            ),
+                            if (resolvedUsername != null &&
+                                resolvedUsername.isNotEmpty)
                               Text(
-                                resolvedName,
+                                '@$resolvedUsername',
                                 style: TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  color: colors.textPrimary,
+                                  fontSize: 12.5,
+                                  color: colors.textSecondary,
                                 ),
                               ),
-                              if (resolvedUsername != null &&
-                                  resolvedUsername.isNotEmpty)
-                                Text(
-                                  '@$resolvedUsername',
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    color: colors.textSecondary,
-                                  ),
-                                ),
-                            ],
-                          ),
+                          ],
                         ),
-                      ],
-                    );
-                  }(),
+                      ),
+                    ],
+                  ),
                 ),
                 Divider(color: colors.hairline, height: 1),
+                ListTile(
+                  key: const ValueKey<String>('sender-action-view-profile'),
+                  leading: Icon(LucideIcons.user, size: 20, color: colors.textPrimary),
+                  title: Text(
+                    'Cek profil',
+                    style: TextStyle(
+                      color: colors.textPrimary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  onTap: () => Navigator.of(ctx).pop('view_profile'),
+                ),
                 if (hasFullSocialAccess)
                   ListTile(
                     key: const ValueKey('sender-action-add-friend'),
@@ -1414,6 +1722,19 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
     );
 
     if (!mounted || action == null) return;
+    if (action == 'view_profile') {
+      await Navigator.of(context, rootNavigator: true).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => OtherUserProfilePage(
+            userId: msg.senderId,
+            initialName: resolvedName,
+            initialUsername: resolvedUsername,
+            initialAvatarUrl: resolvedAvatar,
+          ),
+        ),
+      );
+      return;
+    }
     if (action == 'add_friend') {
       try {
         await FriendsService.instance.sendFriendRequest(msg.senderId);
@@ -1492,6 +1813,8 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
 
   @override
   Widget build(BuildContext context) {
+    final prism = HiqeoPrismTheme.of(context);
+    final chatTheme = ChatRoomTheme.of(context);
     final topPad = MediaQuery.paddingOf(context).top;
     final safeBottom = MediaQuery.paddingOf(context).bottom;
     final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
@@ -1543,7 +1866,7 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                         title: 'Pesan belum bisa dimuat',
                         message: _error!,
                         isError: true,
-                        darkRoom: true,
+                        darkRoom: chatTheme.isDark,
                         actionLabel: 'Coba lagi',
                         onAction: () => unawaited(_loadMessages()),
                       ),
@@ -1557,16 +1880,16 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                           24,
                           composerBottom + composerHeight + 24,
                         ),
-                        child: const Column(
+                        child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
-                            ChatDateDividerPill(label: 'Hari ini'),
-                            SizedBox(height: 16),
+                            const ChatDateDividerPill(label: 'Hari ini'),
+                            const SizedBox(height: 16),
                             Text(
                               'Belum ada pesan di komunitas ini.',
                               textAlign: TextAlign.center,
                               style: TextStyle(
-                                color: ChatRoomPalette.textSecondary,
+                                color: chatTheme.textSecondary,
                                 fontSize: 13.5,
                               ),
                             ),
@@ -1619,6 +1942,10 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
 
                         return NotificationListener<ScrollNotification>(
                           onNotification: (notification) {
+                            if (notification is ScrollStartNotification &&
+                                notification.dragDetails != null) {
+                              _userInteractedWithScroll = true;
+                            }
                             if (notification.metrics.pixels <= 40 &&
                                 showLoadOlder) {
                               unawaited(_loadOlderMessages());
@@ -1628,42 +1955,42 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                           child: RepaintBoundary(
                             child: ListView.builder(
                               controller: _scrollController,
-                            padding: EdgeInsets.fromLTRB(
-                              14,
-                              ChatRoomHeaderBar.listTopPadding(topPad),
-                              14,
-                              composerBottom + composerHeight + 56 + extraBottom,
-                            ),
-                            itemCount:
-                                _messages.length + (showLoadOlder ? 1 : 0),
-                            itemBuilder: (context, rawIndex) {
-                              if (showLoadOlder && rawIndex == 0) {
-                                return Padding(
-                                  padding: const EdgeInsets.only(bottom: 8),
-                                  child: Center(
-                                    child: _loadingOlderMessages
-                                        ? const SizedBox(
-                                            width: 18,
-                                            height: 18,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                              color: ChatRoomPalette
-                                                  .textPrimary,
+                              padding: EdgeInsets.fromLTRB(
+                                14,
+                                ChatRoomHeaderBar.listTopPadding(topPad),
+                                14,
+                                composerBottom + composerHeight + 12 + extraBottom,
+                              ),
+                              itemCount:
+                                  _messages.length + (showLoadOlder ? 1 : 0),
+                              itemBuilder: (context, rawIndex) {
+                                if (showLoadOlder && rawIndex == 0) {
+                                  return Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: Center(
+                                      child: _loadingOlderMessages
+                                          ? SizedBox(
+                                              width: 18,
+                                              height: 18,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                                color: chatTheme.textPrimary,
+                                              ),
+                                            )
+                                          : TextButton(
+                                              key: const ValueKey<String>(
+                                                'community-load-older-btn',
+                                              ),
+                                              onPressed: () => unawaited(
+                                                _loadOlderMessages(),
+                                              ),
+                                              child: const Text(
+                                                'Muat pesan sebelumnya',
+                                              ),
                                             ),
-                                          )
-                                        : TextButton(
-                                            key: const ValueKey<String>(
-                                              'community-load-older-btn',
-                                            ),
-                                            onPressed: () =>
-                                                unawaited(_loadOlderMessages()),
-                                            child: const Text(
-                                              'Muat pesan sebelumnya',
-                                            ),
-                                          ),
-                                  ),
-                                );
-                              }
+                                    ),
+                                  );
+                                }
                               final index =
                                   showLoadOlder ? rawIndex - 1 : rawIndex;
                               final msg = _messages[index];
@@ -1780,7 +2107,7 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                       },
                     ),
 
-                  // 2. Header Atas Liquid Glass melayang seragam dengan Ruang Obrolan Grup
+                  // 2. Header Atas Liquid Glass melayang
                   Positioned(
                     top: topPad + ChatRoomHeaderBar.topMargin,
                     left: 14,
@@ -1801,7 +2128,7 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                       isMuted: isMuted,
                       badgeLabel: 'Komunitas',
                       badgeIcon: Icons.public_rounded,
-                      badgeColor: ChatRoomPalette.badgeCommunityText,
+                      badgeColor: chatTheme.badgeCommunityText,
                       menuButtonKey:
                           const ValueKey('community-hamburger-button'),
                       menuSemanticsLabel: 'Menu komunitas',
@@ -1820,6 +2147,8 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                         onTap: () => setState(() => _topToastText = null),
                         child: HiqeoLiquidGlassSurface(
                           borderRadius: 18,
+                          fillColor: chatTheme.surfaceOverlayFill,
+                          borderColor: chatTheme.surfaceOverlayBorder,
                           padding: const EdgeInsets.symmetric(
                             horizontal: 14,
                             vertical: 10,
@@ -1832,24 +2161,24 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                                     : Icons.check_circle_outline_rounded,
                                 size: 18,
                                 color: _topToastIsError
-                                    ? ChatRoomPalette.destructiveRed
-                                    : ChatRoomPalette.statusOnline,
+                                    ? chatTheme.destructiveRed
+                                    : chatTheme.statusOnline,
                               ),
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
                                   _topToastText!,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 12.5,
                                     fontWeight: FontWeight.w600,
-                                    color: ChatRoomPalette.textPrimary,
+                                    color: chatTheme.textPrimary,
                                   ),
                                 ),
                               ),
-                              const Icon(
+                              Icon(
                                 Icons.close_rounded,
                                 size: 16,
-                                color: ChatRoomPalette.textSecondary,
+                                color: chatTheme.textSecondary,
                               ),
                             ],
                           ),
@@ -1881,26 +2210,28 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                                       ),
                               child: HiqeoLiquidGlassSurface(
                                 borderRadius: 26,
+                                fillColor: chatTheme.surfaceOverlayFill,
+                                borderColor: chatTheme.surfaceOverlayBorder,
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 18,
                                   vertical: 14,
                                 ),
                                 child: Center(
                                   child: _joining
-                                      ? const SizedBox(
+                                      ? SizedBox(
                                           width: 20,
                                           height: 20,
                                           child: CircularProgressIndicator(
                                             strokeWidth: 2,
-                                            color: ChatRoomPalette.textPrimary,
+                                            color: chatTheme.textPrimary,
                                           ),
                                         )
-                                      : const Text(
+                                      : Text(
                                           'Gabung / Ikuti komunitas',
                                           style: TextStyle(
                                             fontSize: 15,
                                             fontWeight: FontWeight.w700,
-                                            color: ChatRoomPalette.textPrimary,
+                                            color: chatTheme.textPrimary,
                                           ),
                                         ),
                                 ),
@@ -1978,29 +2309,26 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                                                     maxLines: 4,
                                                     maxLength: 2000,
                                                     cursorColor:
-                                                        ChatSolidComposerPill
-                                                            .textColor,
-                                                    style: const TextStyle(
+                                                        chatTheme.composerText,
+                                                    style: TextStyle(
                                                       fontSize: 14.5,
-                                                      color:
-                                                          ChatSolidComposerPill
-                                                              .textColor,
+                                                      color: chatTheme
+                                                          .composerText,
                                                     ),
-                                                    decoration:
-                                                        const InputDecoration(
+                                                    decoration: InputDecoration(
                                                       hintText:
                                                           'Tulis pesan komunitas…',
                                                       hintStyle: TextStyle(
-                                                        color:
-                                                            ChatSolidComposerPill
-                                                                .hintColor,
+                                                        color: chatTheme
+                                                            .composerHint,
                                                         fontSize: 14,
                                                       ),
                                                       counterText: '',
                                                       border: InputBorder.none,
                                                       isDense: true,
                                                       contentPadding:
-                                                          EdgeInsets.symmetric(
+                                                          const EdgeInsets
+                                                              .symmetric(
                                                         vertical: 12,
                                                       ),
                                                     ),
@@ -2019,7 +2347,7 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                                                     onTap: _sending
                                                         ? null
                                                         : _openFullScreenCamera,
-                                                    child: const SizedBox(
+                                                    child: SizedBox(
                                                       width: 44,
                                                       height: 44,
                                                       child: Center(
@@ -2027,9 +2355,8 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                                                           Icons
                                                               .camera_alt_outlined,
                                                           size: 22,
-                                                          color:
-                                                              ChatSolidComposerPill
-                                                                  .iconColor,
+                                                          color: chatTheme
+                                                              .composerIcon,
                                                         ),
                                                       ),
                                                     ),
@@ -2066,6 +2393,8 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                             : HiqeoLiquidGlassSurface(
                                 key: const ValueKey('community-glass-composer'),
                                 borderRadius: 24,
+                                fillColor: chatTheme.surfaceOverlayFill,
+                                borderColor: chatTheme.surfaceOverlayBorder,
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 14,
                                   vertical: 10,
@@ -2077,9 +2406,9 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                                         (plus?.access.isGrace ?? false)
                                             ? 'Langganan Hiqeo Plus berakhir. Obrolan Komunitas langsung terkunci selama masa tenggang.'
                                             : 'Kirim pesan komunitas khusus Hiqeo Plus Mahasiswa atau Tahunan.',
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                           fontSize: 12,
-                                          color: ChatRoomPalette.textSecondary,
+                                          color: chatTheme.textSecondary,
                                         ),
                                       ),
                                     ),
@@ -2094,15 +2423,47 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                                         (plus?.access.isGrace ?? false)
                                             ? 'Berlangganan lagi'
                                             : 'Hiqeo Plus',
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                           fontWeight: FontWeight.w700,
-                                          color: ChatRoomPalette.textPrimary,
+                                          color: chatTheme.textPrimary,
                                         ),
                                       ),
                                     ),
                                   ],
                                 ),
                               ),
+                  ),
+
+                  // 4b. Tombol "Ke Chat Terbaru" mengambang saat menggulir ke atas
+                  Positioned(
+                    right: 16,
+                    bottom: composerBottom + composerHeight + extraBottom + 12,
+                    child: RepaintBoundary(
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: _showJumpToBottom,
+                        builder: (context, visible, _) => AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 180),
+                          switchInCurve: Curves.easeOutBack,
+                          switchOutCurve: Curves.easeIn,
+                          transitionBuilder: (child, anim) => ScaleTransition(
+                            scale: anim,
+                            child: child,
+                          ),
+                          child: !visible
+                              ? const SizedBox.shrink()
+                              : ValueListenableBuilder<int>(
+                                  valueListenable: _pendingNewMessages,
+                                  builder: (context, newCount, _) =>
+                                      _CommunityJumpToBottomButton(
+                                    unreadCount: newCount,
+                                    chatTheme: chatTheme,
+                                    prism: prism,
+                                    onTap: _onTapJumpToBottom,
+                                  ),
+                                ),
+                        ),
+                      ),
+                    ),
                   ),
 
                   // 5. Overlay Menu Dropdown Melayang (Kanan Atas, tepat 12 px di bawah header)
@@ -2388,6 +2749,7 @@ class _CommunityBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chatTheme = ChatRoomTheme.of(context);
     return ListenableBuilder(
       listenable: PublicProfileCacheService.instance,
       builder: (context, _) {
@@ -2403,12 +2765,13 @@ class _CommunityBubble extends StatelessWidget {
         final senderIsOfficial = cache.resolveIsOfficial(message.senderId);
         final screenWidth = MediaQuery.sizeOf(context).width;
         final textColor =
-            isMe ? ChatRoomPalette.outgoingText : ChatRoomPalette.incomingText;
+            isMe ? chatTheme.outgoingText : chatTheme.incomingText;
         final metaColor =
-            isMe ? ChatRoomPalette.outgoingMeta : ChatRoomPalette.incomingMeta;
-        final mentionColor =
-            isMe ? const Color(0xFF1D4ED8) : const Color(0xFF7DD3FC);
-        final senderColor = ChatRoomPalette.senderPastel(message.senderId);
+            isMe ? chatTheme.outgoingMeta : chatTheme.incomingMeta;
+        final mentionColor = isMe
+            ? chatTheme.mentionColorOutgoing
+            : chatTheme.mentionColorIncoming;
+        final senderColor = chatTheme.senderNameColor(message.senderId);
         final showSenderName = !isMe && cluster.isFirstInGroup;
         final localTime = message.createdAt.toLocal();
         final hh = localTime.hour.toString().padLeft(2, '0');
@@ -2423,7 +2786,8 @@ class _CommunityBubble extends StatelessWidget {
             message.mediaUrl != null;
         final hasCaption =
             message.content != null && message.content!.trim().isNotEmpty;
-        final maxMediaWidth = screenWidth * 0.72;
+        final double mediaBubbleWidth =
+            (screenWidth * 0.68).clamp(210.0, 290.0);
         final quoteBox = isDeleted ? null : _buildQuoteBox(cache);
         final hasTopHeader = showSenderName || quoteBox != null;
 
@@ -2433,8 +2797,11 @@ class _CommunityBubble extends StatelessWidget {
             constraints: BoxConstraints(maxWidth: screenWidth * 0.76),
             child: DecoratedBox(
               key: ValueKey<String>('community-bubble-${message.id}'),
-              decoration:
-                  chatBubbleDecoration(outgoing: isMe, cluster: cluster),
+              decoration: chatBubbleDecoration(
+                outgoing: isMe,
+                cluster: cluster,
+                chatTheme: chatTheme,
+              ),
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(13, 9, 13, 8),
                 child: IntrinsicWidth(
@@ -2498,210 +2865,251 @@ class _CommunityBubble extends StatelessWidget {
           );
         } else if (isPhoto) {
           final hasFrameChrome = hasTopHeader || hasCaption;
-          bubble = ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: maxMediaWidth + (hasFrameChrome ? 4 : 0),
-            ),
-            child: DecoratedBox(
-              key: ValueKey<String>('community-bubble-${message.id}'),
-              decoration:
-                  chatBubbleDecoration(outgoing: isMe, cluster: cluster),
-              child: Padding(
-                padding:
-                    hasFrameChrome ? const EdgeInsets.all(2) : EdgeInsets.zero,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    if (showSenderName)
-                      GestureDetector(
-                        onTap: onTapSender,
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(10, 6, 10, 5),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Flexible(
-                                child: Text(
-                                  senderName,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: senderColor,
-                                  ),
-                                ),
-                              ),
-                              if (senderIsOfficial) ...<Widget>[
-                                const SizedBox(width: 4),
-                                const OfficialVerifiedBadge(size: 13),
-                              ],
-                            ],
+          final innerMaxWidth =
+              hasFrameChrome ? mediaBubbleWidth - 8 : mediaBubbleWidth;
+          final Widget photoContent = Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: hasFrameChrome
+                ? CrossAxisAlignment.stretch
+                : CrossAxisAlignment.start,
+            children: <Widget>[
+              if (showSenderName)
+                GestureDetector(
+                  onTap: onTapSender,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Flexible(
+                          child: Text(
+                            senderName,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: senderColor,
+                            ),
                           ),
                         ),
-                      ),
-                    if (quoteBox != null)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(8, 3, 8, 4),
-                        child: quoteBox,
-                      ),
-                    _AdaptiveCommunityPhoto(
-                      message: message,
-                      maxWidth: maxMediaWidth,
-                      timeStr: timeStr,
-                      isMe: isMe,
-                      hasCaption: hasCaption,
-                      onTap: () => onTapMedia(null),
+                        if (senderIsOfficial) ...<Widget>[
+                          const SizedBox(width: 4),
+                          const OfficialVerifiedBadge(size: 13),
+                        ],
+                      ],
                     ),
-                    if (hasCaption) ...<Widget>[
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(10, 8, 10, 2),
-                        child: Text.rich(
-                          TextSpan(
-                            children: buildHighlightedMentionSpans(
-                              message.content!.trim(),
-                              baseStyle: TextStyle(
-                                fontSize: 13.8,
-                                height: 1.35,
-                                color: textColor,
-                              ),
-                              mentionStyle: TextStyle(
-                                fontSize: 13.8,
-                                height: 1.35,
-                                fontWeight: FontWeight.w700,
-                                color: mentionColor,
-                              ),
+                  ),
+                ),
+              if (quoteBox != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 3, 8, 4),
+                  child: quoteBox,
+                ),
+              Padding(
+                padding: hasFrameChrome
+                    ? EdgeInsets.fromLTRB(4, 4, 4, hasCaption ? 0 : 4)
+                    : EdgeInsets.zero,
+                child: _AdaptiveCommunityPhoto(
+                  message: message,
+                  maxWidth: innerMaxWidth,
+                  fillWidth: hasFrameChrome,
+                  borderRadius: BorderRadius.circular(hasFrameChrome ? 12 : 16),
+                  timeStr: timeStr,
+                  isMe: isMe,
+                  hasCaption: hasCaption,
+                  onTap: () => onTapMedia(null),
+                ),
+              ),
+              if (hasCaption)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Text.rich(
+                        TextSpan(
+                          children: buildHighlightedMentionSpans(
+                            message.content!.trim(),
+                            baseStyle: TextStyle(
+                              fontSize: 13.8,
+                              height: 1.35,
+                              color: textColor,
+                            ),
+                            mentionStyle: TextStyle(
+                              fontSize: 13.8,
+                              height: 1.35,
+                              fontWeight: FontWeight.w700,
+                              color: mentionColor,
                             ),
                           ),
                         ),
                       ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
-                        child: Align(
-                          alignment: Alignment.centerRight,
-                          child: _CommunityMetaRow(
-                            timeStr: timeStr,
-                            isMe: isMe,
-                            metaColor: metaColor,
-                          ),
+                      const SizedBox(height: 4),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: _CommunityMetaRow(
+                          timeStr: timeStr,
+                          isMe: isMe,
+                          metaColor: metaColor,
                         ),
                       ),
                     ],
-                  ],
+                  ),
                 ),
-              ),
-            ),
+            ],
           );
+
+          final DecoratedBox decoratedPhoto = DecoratedBox(
+            key: ValueKey<String>('community-bubble-${message.id}'),
+            decoration: hasFrameChrome
+                ? chatBubbleDecoration(
+                    outgoing: isMe,
+                    cluster: cluster,
+                    chatTheme: chatTheme,
+                  )
+                : const BoxDecoration(color: Colors.transparent),
+            child: photoContent,
+          );
+
+          bubble = hasFrameChrome
+              ? SizedBox(width: mediaBubbleWidth, child: decoratedPhoto)
+              : ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: mediaBubbleWidth),
+                  child: decoratedPhoto,
+                );
         } else if (isVideo) {
           final hasFrameChrome = hasTopHeader || hasCaption;
-          bubble = ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: maxMediaWidth + (hasFrameChrome ? 4 : 0),
-            ),
-            child: DecoratedBox(
-              key: ValueKey<String>('community-bubble-${message.id}'),
-              decoration:
-                  chatBubbleDecoration(outgoing: isMe, cluster: cluster),
-              child: Padding(
-                padding:
-                    hasFrameChrome ? const EdgeInsets.all(2) : EdgeInsets.zero,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    if (showSenderName)
-                      GestureDetector(
-                        onTap: onTapSender,
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(10, 6, 10, 5),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Flexible(
-                                child: Text(
-                                  senderName,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: senderColor,
-                                  ),
-                                ),
-                              ),
-                              if (senderIsOfficial) ...<Widget>[
-                                const SizedBox(width: 4),
-                                const OfficialVerifiedBadge(size: 13),
-                              ],
-                            ],
+          final innerMaxWidth =
+              hasFrameChrome ? mediaBubbleWidth - 8 : mediaBubbleWidth;
+          final Widget videoContent = Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: hasFrameChrome
+                ? CrossAxisAlignment.stretch
+                : CrossAxisAlignment.start,
+            children: <Widget>[
+              if (showSenderName)
+                GestureDetector(
+                  onTap: onTapSender,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Flexible(
+                          child: Text(
+                            senderName,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: senderColor,
+                            ),
                           ),
                         ),
-                      ),
-                    if (quoteBox != null)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(8, 3, 8, 4),
-                        child: quoteBox,
-                      ),
-                    _InlineVideoCard(
-                      messageId: message.id,
-                      url: MediaUrlNormalizer.normalize(message.mediaUrl!) ??
-                          message.mediaUrl!,
-                      thumbnailUrl: MediaUrlNormalizer.normalize(
-                        message.mediaThumbnailUrl,
-                      ),
-                      maxWidth: maxMediaWidth,
-                      durationSec: message.mediaDurationSec,
-                      timeStr: timeStr,
-                      isMe: isMe,
-                      hasCaption: hasCaption,
-                      thumbnailCache: thumbnailCache,
-                      onOpenFullscreen: onTapMedia,
+                        if (senderIsOfficial) ...<Widget>[
+                          const SizedBox(width: 4),
+                          const OfficialVerifiedBadge(size: 13),
+                        ],
+                      ],
                     ),
-                    if (hasCaption) ...<Widget>[
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(10, 8, 10, 2),
-                        child: Text.rich(
-                          TextSpan(
-                            children: buildHighlightedMentionSpans(
-                              message.content!.trim(),
-                              baseStyle: TextStyle(
-                                fontSize: 13.8,
-                                height: 1.35,
-                                color: textColor,
-                              ),
-                              mentionStyle: TextStyle(
-                                fontSize: 13.8,
-                                height: 1.35,
-                                fontWeight: FontWeight.w700,
-                                color: mentionColor,
-                              ),
+                  ),
+                ),
+              if (quoteBox != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 3, 8, 4),
+                  child: quoteBox,
+                ),
+              Padding(
+                padding: hasFrameChrome
+                    ? EdgeInsets.fromLTRB(4, 4, 4, hasCaption ? 0 : 4)
+                    : EdgeInsets.zero,
+                child: _InlineVideoCard(
+                  messageId: message.id,
+                  url: MediaUrlNormalizer.normalize(message.mediaUrl!) ??
+                      message.mediaUrl!,
+                  thumbnailUrl: MediaUrlNormalizer.normalize(
+                    message.mediaThumbnailUrl,
+                  ),
+                  maxWidth: innerMaxWidth,
+                  fillWidth: hasFrameChrome,
+                  borderRadius: BorderRadius.circular(hasFrameChrome ? 12 : 16),
+                  durationSec: message.mediaDurationSec,
+                  timeStr: timeStr,
+                  isMe: isMe,
+                  hasCaption: hasCaption,
+                  thumbnailCache: thumbnailCache,
+                  onOpenFullscreen: onTapMedia,
+                ),
+              ),
+              if (hasCaption)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Text.rich(
+                        TextSpan(
+                          children: buildHighlightedMentionSpans(
+                            message.content!.trim(),
+                            baseStyle: TextStyle(
+                              fontSize: 13.8,
+                              height: 1.35,
+                              color: textColor,
+                            ),
+                            mentionStyle: TextStyle(
+                              fontSize: 13.8,
+                              height: 1.35,
+                              fontWeight: FontWeight.w700,
+                              color: mentionColor,
                             ),
                           ),
                         ),
                       ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
-                        child: Align(
-                          alignment: Alignment.centerRight,
-                          child: _CommunityMetaRow(
-                            timeStr: timeStr,
-                            isMe: isMe,
-                            metaColor: metaColor,
-                          ),
+                      const SizedBox(height: 4),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: _CommunityMetaRow(
+                          timeStr: timeStr,
+                          isMe: isMe,
+                          metaColor: metaColor,
                         ),
                       ),
                     ],
-                  ],
+                  ),
                 ),
-              ),
-            ),
+            ],
           );
+
+          final DecoratedBox decoratedVideo = DecoratedBox(
+            key: ValueKey<String>('community-bubble-${message.id}'),
+            decoration: hasFrameChrome
+                ? chatBubbleDecoration(
+                    outgoing: isMe,
+                    cluster: cluster,
+                    chatTheme: chatTheme,
+                  )
+                : const BoxDecoration(color: Colors.transparent),
+            child: videoContent,
+          );
+
+          bubble = hasFrameChrome
+              ? SizedBox(width: mediaBubbleWidth, child: decoratedVideo)
+              : ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: mediaBubbleWidth),
+                  child: decoratedVideo,
+                );
         } else {
           bubble = ConstrainedBox(
             constraints: BoxConstraints(maxWidth: screenWidth * 0.76),
             child: DecoratedBox(
               key: ValueKey<String>('community-bubble-${message.id}'),
-              decoration:
-                  chatBubbleDecoration(outgoing: isMe, cluster: cluster),
+              decoration: chatBubbleDecoration(
+                outgoing: isMe,
+                cluster: cluster,
+                chatTheme: chatTheme,
+              ),
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(13, 9, 13, 8),
                 child: IntrinsicWidth(
@@ -2796,7 +3204,9 @@ class _CommunityBubble extends StatelessWidget {
                 senderName: senderName,
                 avatarUrl: senderAvatarUrl,
                 avatarKey: cluster.isLastInGroup
-                    ? ValueKey<String>('community-msg-avatar-${message.id}')
+                    ? ValueKey<String>(
+                        'community-msg-avatar-${message.id}-${message.senderId}',
+                      )
                     : null,
                 onTap: cluster.isLastInGroup ? onTapSender : null,
               ),
@@ -2813,17 +3223,18 @@ class _CommunityBubble extends StatelessWidget {
               child: isHighlighted
                   ? AnimatedContainer(
                       duration: const Duration(milliseconds: 220),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 3,
-                      ),
+                      padding: const EdgeInsets.symmetric(vertical: 3),
                       decoration: BoxDecoration(
-                        color:
-                            const Color(0xFF38BDF8).withValues(alpha: 0.16),
+                        color: (chatTheme.isDark
+                                ? const Color(0xFF38BDF8)
+                                : const Color(0xFF0F766E))
+                            .withValues(alpha: 0.16),
                         borderRadius: BorderRadius.circular(18),
                         border: Border.all(
-                          color:
-                              const Color(0xFF38BDF8).withValues(alpha: 0.45),
+                          color: (chatTheme.isDark
+                                  ? const Color(0xFF38BDF8)
+                                  : const Color(0xFF0F766E))
+                              .withValues(alpha: 0.45),
                         ),
                       ),
                       child: rowContent,
@@ -2833,6 +3244,90 @@ class _CommunityBubble extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _CommunityJumpToBottomButton extends StatelessWidget {
+  const _CommunityJumpToBottomButton({
+    required this.unreadCount,
+    required this.chatTheme,
+    required this.prism,
+    required this.onTap,
+  });
+
+  final int unreadCount;
+  final ChatRoomTheme chatTheme;
+  final HiqeoPrismTheme prism;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final badgeText = unreadCount > 99 ? '99+' : '$unreadCount';
+    return Stack(
+      clipBehavior: Clip.none,
+      children: <Widget>[
+        Semantics(
+          button: true,
+          label: unreadCount > 0
+              ? 'Ke chat terbaru, $unreadCount pesan baru'
+              : 'Ke chat terbaru',
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                boxShadow: chatTheme.composerShadow,
+              ),
+              child: HiqeoLiquidGlassSurface(
+                shape: BoxShape.circle,
+                blurSigma: 10,
+                fillColor: chatTheme.headerPillFill,
+                borderColor: prism.cardSpecularTop,
+                child: InkWell(
+                  key: const ValueKey<String>('community-jump-to-bottom-btn'),
+                  customBorder: const CircleBorder(),
+                  onTap: onTap,
+                  child: Center(
+                    child: Icon(
+                      LucideIcons.chevronDown,
+                      size: 20,
+                      color: chatTheme.textPrimary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (unreadCount > 0)
+          Positioned(
+            top: -5,
+            right: -3,
+            child: IgnorePointer(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: prism.ctaBackground,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: chatTheme.canvas,
+                    width: 1.5,
+                  ),
+                ),
+                child: Text(
+                  badgeText,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    color: prism.ctaForeground,
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -2850,6 +3345,7 @@ class _CommunityMetaRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chatTheme = ChatRoomTheme.of(context);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
@@ -2864,9 +3360,10 @@ class _CommunityMetaRow extends StatelessWidget {
         if (isMe) ...<Widget>[
           const SizedBox(width: 4),
           Icon(
-            Icons.check_rounded,
+            LucideIcons.check,
+            key: const ValueKey<String>('community-bubble-status-sent'),
             size: 14,
-            color: metaColor,
+            color: chatTheme.outgoingCheck,
           ),
         ],
       ],
@@ -2878,6 +3375,8 @@ class _AdaptiveCommunityPhoto extends StatefulWidget {
   const _AdaptiveCommunityPhoto({
     required this.message,
     required this.maxWidth,
+    required this.fillWidth,
+    required this.borderRadius,
     required this.timeStr,
     required this.isMe,
     required this.hasCaption,
@@ -2886,6 +3385,8 @@ class _AdaptiveCommunityPhoto extends StatefulWidget {
 
   final CommunityMessage message;
   final double maxWidth;
+  final bool fillWidth;
+  final BorderRadius borderRadius;
   final String timeStr;
   final bool isMe;
   final bool hasCaption;
@@ -3000,12 +3501,18 @@ class _AdaptiveCommunityPhotoState extends State<_AdaptiveCommunityPhoto> {
       maxHeight: 280,
       aspectRatio: clampedAspect,
     );
-    final int decodeWidth = (box.width * MediaQuery.devicePixelRatioOf(context))
-        .round()
-        .clamp(240, 840);
+    final double mediaWidth = widget.fillWidth ? widget.maxWidth : box.width;
+    final double mediaHeight = widget.fillWidth
+        ? (widget.maxWidth / (clampedAspect ?? 1.25)).clamp(148.0, 280.0)
+        : box.height;
+    final double targetWidth = widget.fillWidth ? double.infinity : box.width;
+    final int decodeWidth =
+        (mediaWidth * MediaQuery.devicePixelRatioOf(context))
+            .round()
+            .clamp(240, 840);
     final Widget brokenFallback = SizedBox(
-      width: box.width,
-      height: box.height,
+      width: targetWidth,
+      height: mediaHeight,
       child: const Center(
         child: Icon(
           Icons.broken_image_outlined,
@@ -3017,8 +3524,8 @@ class _AdaptiveCommunityPhotoState extends State<_AdaptiveCommunityPhoto> {
         ? Image.file(
             File(url),
             fit: BoxFit.cover,
-            width: box.width,
-            height: box.height,
+            width: targetWidth,
+            height: mediaHeight,
             cacheWidth: decodeWidth,
             filterQuality: FilterQuality.low,
             gaplessPlayback: true,
@@ -3027,12 +3534,12 @@ class _AdaptiveCommunityPhotoState extends State<_AdaptiveCommunityPhoto> {
         : PersistentMediaImage(
             url: url,
             fit: BoxFit.cover,
-            width: box.width,
-            height: box.height,
+            width: targetWidth,
+            height: mediaHeight,
             cacheWidth: decodeWidth,
             placeholder: SizedBox(
-              width: box.width,
-              height: box.height,
+              width: targetWidth,
+              height: mediaHeight,
               child: const ColoredBox(
                 color: Color(0xFF1A2030),
                 child: Center(
@@ -3047,30 +3554,25 @@ class _AdaptiveCommunityPhotoState extends State<_AdaptiveCommunityPhoto> {
             errorBuilder: (_) => brokenFallback,
           );
 
-    final mediaRadius = widget.hasCaption
-        ? const BorderRadius.vertical(
-            top: Radius.circular(14),
-            bottom: Radius.circular(4),
-          )
-        : BorderRadius.circular(14);
-
     return RepaintBoundary(
       child: GestureDetector(
         onTap: widget.onTap,
         child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: widget.maxWidth,
-            minHeight: 148,
-            maxHeight: 280,
-          ),
+          constraints: widget.fillWidth
+              ? const BoxConstraints(minHeight: 148, maxHeight: 280)
+              : BoxConstraints(
+                  maxWidth: widget.maxWidth,
+                  minHeight: 148,
+                  maxHeight: 280,
+                ),
           child: ClipRRect(
             key: ValueKey<String>('community-photo-frame-${widget.message.id}'),
-            borderRadius: mediaRadius,
+            borderRadius: widget.borderRadius,
             child: ColoredBox(
               color: const Color(0xFF141926),
               child: SizedBox(
-                width: box.width,
-                height: box.height,
+                width: targetWidth,
+                height: mediaHeight,
                 child: Stack(
                   fit: StackFit.expand,
                   children: <Widget>[
@@ -3106,6 +3608,8 @@ class _InlineVideoCard extends StatefulWidget {
     required this.messageId,
     required this.url,
     required this.maxWidth,
+    required this.fillWidth,
+    required this.borderRadius,
     required this.timeStr,
     required this.isMe,
     required this.hasCaption,
@@ -3119,6 +3623,8 @@ class _InlineVideoCard extends StatefulWidget {
   final String url;
   final String? thumbnailUrl;
   final double maxWidth;
+  final bool fillWidth;
+  final BorderRadius borderRadius;
   final int? durationSec;
   final String timeStr;
   final bool isMe;
@@ -3355,34 +3861,36 @@ class _InlineVideoCardState extends State<_InlineVideoCard> {
       maxHeight: 280,
       aspectRatio: clampedAspect,
     );
+    final double mediaWidth = widget.fillWidth ? widget.maxWidth : box.width;
+    final double mediaHeight = widget.fillWidth
+        ? (widget.maxWidth / (clampedAspect ?? 1.25)).clamp(148.0, 280.0)
+        : box.height;
+    final double targetWidth = widget.fillWidth ? double.infinity : box.width;
     final showBadge = widget.durationSec != null || _initialized;
-    final int decodeWidth = (box.width * MediaQuery.devicePixelRatioOf(context))
-        .round()
-        .clamp(240, 840);
-    final videoRadius = widget.hasCaption
-        ? const BorderRadius.vertical(
-            top: Radius.circular(14),
-            bottom: Radius.circular(4),
-          )
-        : BorderRadius.circular(14);
+    final int decodeWidth =
+        (mediaWidth * MediaQuery.devicePixelRatioOf(context))
+            .round()
+            .clamp(240, 840);
 
     return RepaintBoundary(
       child: GestureDetector(
         key: ValueKey<String>('community-video-card-${widget.messageId}'),
         onTap: _handleOpenFullscreen,
         child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: widget.maxWidth,
-            minHeight: 148,
-            maxHeight: 280,
-          ),
+          constraints: widget.fillWidth
+              ? const BoxConstraints(minHeight: 148, maxHeight: 280)
+              : BoxConstraints(
+                  maxWidth: widget.maxWidth,
+                  minHeight: 148,
+                  maxHeight: 280,
+                ),
           child: ClipRRect(
-            borderRadius: videoRadius,
+            borderRadius: widget.borderRadius,
             child: ColoredBox(
               color: const Color(0xFF141926),
               child: SizedBox(
-                width: box.width,
-                height: box.height,
+                width: targetWidth,
+                height: mediaHeight,
                 child: Stack(
                   alignment: Alignment.center,
                   children: <Widget>[
@@ -3408,8 +3916,8 @@ class _InlineVideoCardState extends State<_InlineVideoCard> {
                               ? Image.memory(
                                   _thumbBytes!,
                                   fit: BoxFit.cover,
-                                  width: box.width,
-                                  height: box.height,
+                                  width: targetWidth,
+                                  height: mediaHeight,
                                   cacheWidth: decodeWidth,
                                   filterQuality: FilterQuality.low,
                                   gaplessPlayback: true,

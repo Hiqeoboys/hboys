@@ -335,7 +335,7 @@ class HikingPlanEstimate {
 
   String get summaryText {
     final buffer = StringBuffer()
-      ..writeln('Estimasi $routeName (Hiqeo)')
+      ..writeln('Itinerary $routeName (Hiqeo)')
       ..writeln(
         'Jarak naik: ${formatKm(distanceM)} · Tanjakan: +${groupDigits(elevationGainM.round())} m',
       )
@@ -345,14 +345,30 @@ class HikingPlanEstimate {
           'Tiba puncak: ${formatClock(summitArrivalLocal)} (${formatDuration(ascentTotal.inSeconds)})')
       ..writeln('Turun: ${formatDuration(descent.inSeconds)}')
       ..writeln(
-          'Total pulang-pergi: ${formatDuration(totalRoundTrip.inSeconds)} (kembali ${formatClock(returnBasecampLocal)})')
-      ..writeln(
-          'Kebutuhan air: ${formatDecimal(waterLiters)} liter · Kalori: ${groupDigits(caloriesKcal)} kkal');
+          'Total pulang-pergi: ${formatDuration(totalRoundTrip.inSeconds)} (kembali ${formatClock(returnBasecampLocal)})');
+    if (postEtas.isNotEmpty) {
+      buffer.writeln('\nEstimasi waktu per pos:');
+      for (final item in postEtas) {
+        final elev = item.elevationM != null
+            ? ' (${groupDigits(item.elevationM!.round())} mdpl)'
+            : '';
+        buffer.writeln('- ${item.name}$elev: ${formatClock(item.etaLocal)}');
+      }
+    }
+    buffer
+      ..writeln('\nKebutuhan air: ${formatDecimal(waterLiters)} liter')
+      ..writeln('Kebutuhan kalori: ${groupDigits(caloriesKcal)} kkal');
+    if (gear.isNotEmpty) {
+      buffer.writeln('\nRekomendasi perlengkapan:');
+      for (final item in gear) {
+        buffer.writeln('- $item');
+      }
+    }
     if (sunsetLocal != null) {
       buffer
-          .writeln('Perkiraan matahari terbenam: ${formatClock(sunsetLocal!)}');
+          .writeln('\nPerkiraan matahari terbenam: ${formatClock(sunsetLocal!)}');
     }
-    return buffer.toString();
+    return buffer.toString().trimRight();
   }
 }
 

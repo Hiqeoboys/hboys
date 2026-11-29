@@ -6,15 +6,16 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../../design/app_theme.dart';
-import '../../../../design/glass/glass_surface.dart';
 import '../../../../design/tokens.dart';
 import '../../../../design/widgets/line_icons.dart';
 import '../../../trails/application/recovery_guidance_service.dart';
 import '../../../trails/domain/guidance_state.dart';
 import '../../../trails/domain/heading_provider.dart';
 import '../../../trails/domain/straight_line_guidance_texts.dart';
+import 'map_liquid_glass.dart';
 
 /// Helper format jarak dengan desimal koma Indonesia.
 String formatDistanceId(double meters) {
@@ -237,10 +238,10 @@ class _DirectionsPanelState extends State<DirectionsPanel>
     }
     _entryController
         .animateBack(
-          0.0,
-          duration: const Duration(milliseconds: 260),
-          curve: Curves.easeInCubic,
-        )
+      0.0,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeInCubic,
+    )
         .then((_) {
       if (mounted) widget.onClose();
     });
@@ -372,24 +373,10 @@ class _DirectionsPanelState extends State<DirectionsPanel>
     required EdgeInsetsGeometry padding,
     required Widget child,
   }) {
-    // Panel di atas peta selalu memakai gaya gelap lokal & tier overMap:
-    // fill #313851 alfa 0,95, border krem alfa 0,2, bayangan 0 20 44 hitam
-    // alfa 0,4, highlight tepi atas krem alfa 0,25.
-    return GlassSurface(
+    return MapLiquidGlass(
       key: key,
-      tier: GlassTier.overMap,
       borderRadius: 28,
       padding: padding,
-      fillColor: _dark.background.withValues(alpha: 0.95),
-      borderColor: _dark.textPrimary.withValues(alpha: 0.20),
-      highlightColor: _dark.textPrimary.withValues(alpha: 0.25),
-      boxShadow: const <BoxShadow>[
-        BoxShadow(
-          color: Color(0x66000000),
-          blurRadius: 44,
-          offset: Offset(0, 20),
-        ),
-      ],
       child: child,
     );
   }
@@ -466,19 +453,19 @@ class _DirectionsPanelState extends State<DirectionsPanel>
     final Widget leadingIcon;
     if (state is GuidanceUnavailable) {
       leadingIcon = Icon(
-        Icons.location_off_rounded,
+        LucideIcons.mapPinOff,
         size: 18,
         color: _dark.warning,
       );
     } else if (state is GuidanceCheckingPosition) {
-      leadingIcon = Icon(Icons.my_location, size: 18, color: _dark.primary);
+      leadingIcon = Icon(LucideIcons.crosshair, size: 18, color: _dark.primary);
     } else if (state is GuidanceReturned) {
-      leadingIcon = Icon(Icons.check_rounded, size: 18, color: _dark.primary);
+      leadingIcon = Icon(LucideIcons.check, size: 18, color: _dark.primary);
     } else {
       leadingIcon = Transform.rotate(
         angle: arrowAngle,
         child: Icon(
-          Icons.navigation,
+          LucideIcons.navigation,
           size: 18,
           color: isStraight ? _dark.warning : _dark.primary,
         ),
@@ -594,7 +581,8 @@ class _DirectionsPanelState extends State<DirectionsPanel>
     };
   }
 
-  ({String title, double turnAngleRad}) _directionHeadingFor(double bearingDeg) {
+  ({String title, double turnAngleRad}) _directionHeadingFor(
+      double bearingDeg) {
     final delta = normalizeAngleDiff(bearingDeg - _currentPhoneHeading);
     final isStraightAhead = delta.abs() < 12.0;
     final title = isStraightAhead
@@ -602,7 +590,8 @@ class _DirectionsPanelState extends State<DirectionsPanel>
         : (delta > 0
             ? 'Belok kanan ${delta.round()}°'
             : 'Belok kiri ${delta.abs().round()}°');
-    final targetTurnAngleRad = isStraightAhead ? 0.0 : delta * (math.pi / 180.0);
+    final targetTurnAngleRad =
+        isStraightAhead ? 0.0 : delta * (math.pi / 180.0);
     return (title: title, turnAngleRad: targetTurnAngleRad);
   }
 
@@ -689,24 +678,29 @@ class _DirectionsPanelState extends State<DirectionsPanel>
                 key: const ValueKey<String>('map-directions-minimize'),
                 behavior: HitTestBehavior.opaque,
                 onTap: () => _setMinimized(true),
-                child: Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: _dark.hairline,
-                  ),
+                child: SizedBox(
+                  width: 44,
+                  height: 44,
                   child: Center(
-                    child: HiqeoIcon(
-                      HiqeoIcons.chevronDown,
-                      size: 18,
-                      color: _dark.textPrimary,
+                    child: Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: _dark.hairline,
+                      ),
+                      child: Center(
+                        child: HiqeoIcon(
+                          HiqeoIcons.chevronDown,
+                          size: 18,
+                          color: _dark.textPrimary,
+                        ),
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-            const SizedBox(width: 8),
             Semantics(
               button: true,
               label: 'Tutup petunjuk jalur',
@@ -714,15 +708,25 @@ class _DirectionsPanelState extends State<DirectionsPanel>
                 key: const ValueKey<String>('map-directions-close'),
                 behavior: HitTestBehavior.opaque,
                 onTap: _handleClose,
-                child: Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: _dark.hairline,
-                  ),
+                child: SizedBox(
+                  width: 44,
+                  height: 44,
                   child: Center(
-                    child: Icon(Icons.close, size: 18, color: _dark.textPrimary),
+                    child: Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: _dark.hairline,
+                      ),
+                      child: Center(
+                        child: Icon(
+                          LucideIcons.x,
+                          size: 18,
+                          color: _dark.textPrimary,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -767,6 +771,13 @@ class _DirectionsPanelState extends State<DirectionsPanel>
       mainTitle = 'Kamu masih di jalur';
     } else if (state is GuidanceCheckingPosition) {
       mainTitle = 'Memeriksa posisi';
+    } else if (state is GuidanceUnavailable) {
+      mainTitle = switch (state.reason) {
+        GuidanceUnavailableReason.needsLocation => 'Lokasi mati',
+        GuidanceUnavailableReason.needsPermission => 'Izin lokasi dibutuhkan',
+        GuidanceUnavailableReason.noRoute => 'Jalur belum dipilih',
+        GuidanceUnavailableReason.waitingGps => 'Mencari sinyal GPS',
+      };
     } else {
       mainTitle = 'Mencari sinyal GPS';
     }
@@ -851,12 +862,12 @@ class _DirectionsPanelState extends State<DirectionsPanel>
       );
     } else if (state is GuidanceUnavailable) {
       orbContent = Icon(
-        Icons.location_off_rounded,
+        LucideIcons.mapPinOff,
         size: 30,
         color: _dark.warning,
       );
     } else if (state is GuidanceCheckingPosition) {
-      orbContent = Icon(Icons.my_location, size: 30, color: _dark.primary);
+      orbContent = Icon(LucideIcons.crosshair, size: 30, color: _dark.primary);
     } else {
       orbContent = TweenAnimationBuilder<double>(
         tween: Tween<double>(begin: arrowAngleRad, end: arrowAngleRad),
@@ -867,7 +878,7 @@ class _DirectionsPanelState extends State<DirectionsPanel>
         builder: (context, angle, _) => Transform.rotate(
           angle: angle,
           child: Icon(
-            Icons.navigation,
+            LucideIcons.navigation,
             size: 32,
             color: isStraight ? _dark.warning : _dark.primary,
           ),
@@ -886,9 +897,8 @@ class _DirectionsPanelState extends State<DirectionsPanel>
           AnimatedBuilder(
             animation: _entryController,
             builder: (context, _) {
-              final animatedProgress = disableAnimations
-                  ? progress
-                  : progress * _progressRing.value;
+              final animatedProgress =
+                  disableAnimations ? progress : progress * _progressRing.value;
               return CustomPaint(
                 size: const Size(84, 84),
                 painter: _ProgressRingPainter(
@@ -1145,7 +1155,7 @@ class _DirectionsPanelState extends State<DirectionsPanel>
                           child: Row(
                             children: <Widget>[
                               Icon(
-                                Icons.warning_amber_rounded,
+                                LucideIcons.triangleAlert,
                                 size: 18,
                                 color: _dark.warningText,
                               ),
@@ -1175,7 +1185,7 @@ class _DirectionsPanelState extends State<DirectionsPanel>
                                     ? Duration.zero
                                     : const Duration(milliseconds: 200),
                                 child: Icon(
-                                  Icons.keyboard_arrow_down_rounded,
+                                  LucideIcons.chevronDown,
                                   size: 18,
                                   color: _dark.warningText,
                                 ),
@@ -1318,7 +1328,8 @@ class _DirectionsPanelState extends State<DirectionsPanel>
             onPressed: () => widget.onActionUnavailable?.call(reason),
             child: Text(
               btnLabel,
-              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+              style:
+                  const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
             ),
           ),
         ),

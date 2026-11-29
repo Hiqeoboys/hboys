@@ -3,11 +3,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nama_app/design/theme_mode_controller.dart';
 
 void main() {
-  test('bawaan adalah ikuti sistem', () async {
+  test('bawaan adalah Alpine Frost (terang)', () async {
     final controller = ThemeModeController(store: InMemoryThemeModeStore());
-    expect(controller.mode, ThemeMode.system);
+    expect(controller.mode, ThemeMode.light);
     await controller.load();
-    expect(controller.mode, ThemeMode.system);
+    expect(controller.mode, ThemeMode.light);
   });
 
   test('pilihan disimpan dan pendengar diberi tahu', () async {
@@ -37,8 +37,9 @@ void main() {
   test('nama mode dipetakan dua arah', () {
     expect(themeModeFromName('light'), ThemeMode.light);
     expect(themeModeFromName('dark'), ThemeMode.dark);
-    expect(themeModeFromName(null), ThemeMode.system);
-    expect(themeModeFromName('acak'), ThemeMode.system);
+    expect(themeModeFromName('system'), ThemeMode.system);
+    expect(themeModeFromName(null), ThemeMode.light);
+    expect(themeModeFromName('acak'), ThemeMode.light);
     expect(ThemeMode.dark.name, 'dark');
   });
 }

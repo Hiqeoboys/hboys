@@ -99,7 +99,7 @@ void openPlusPaywall(
     router.push(PlusRoutes.paywall, extra: args);
     return;
   }
-  Navigator.of(context).push(
+  Navigator.of(context, rootNavigator: true).push(
     MaterialPageRoute<void>(
       builder: (_) => PaywallPage(
         notice: notice,

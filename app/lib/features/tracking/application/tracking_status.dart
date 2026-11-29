@@ -1,4 +1,5 @@
 import '../../../infrastructure/power/power_profile_manager.dart';
+import '../domain/track_point.dart';
 import '../domain/tracking_diagnostics.dart';
 import '../domain/tracking_session.dart';
 import 'tracking_runtime.dart';
@@ -24,6 +25,11 @@ class TrackingStatus {
     this.stepCount,
     this.kcalPerKg = 0,
     this.lastValidFixAtUtc,
+    this.lastLat,
+    this.lastLon,
+    this.lastAccuracyM,
+    this.lastAltitudeM,
+    this.lastPointTimestampUtc,
     this.diagnostics,
     this.activityType = TrackingSession.activityHiking,
   });
@@ -55,6 +61,13 @@ class TrackingStatus {
   /// pernah ada fix valid (status "Mencari sinyal GPS").
   final DateTime? lastValidFixAtUtc;
 
+  /// Koordinat fix valid terakhir (termasuk saat diam) untuk peta dan Rute Jalur.
+  final double? lastLat;
+  final double? lastLon;
+  final double? lastAccuracyM;
+  final double? lastAltitudeM;
+  final DateTime? lastPointTimestampUtc;
+
   /// Hitungan diagnosa pipeline lokasi.
   final TrackingDiagnostics? diagnostics;
 
@@ -64,6 +77,22 @@ class TrackingStatus {
   bool get isJogging => activityType == TrackingSession.activityJogging;
 
   bool get hasValidFix => lastValidFixAtUtc != null;
+
+  TrackPoint? get lastValidPoint {
+    final lat = lastLat;
+    final lon = lastLon;
+    if (lat == null || lon == null) return null;
+    final ts = lastPointTimestampUtc ?? lastValidFixAtUtc;
+    if (ts == null) return null;
+    return TrackPoint(
+      lat: lat,
+      lon: lon,
+      timestampUtc: ts,
+      accuracyM: lastAccuracyM ?? 0,
+      altitudeM: lastAltitudeM,
+      receivedAtUtc: lastValidFixAtUtc ?? ts,
+    );
+  }
 
   TrackingStatus copyWith({
     String? sessionId,
@@ -84,6 +113,11 @@ class TrackingStatus {
     int? stepCount,
     double? kcalPerKg,
     DateTime? lastValidFixAtUtc,
+    double? lastLat,
+    double? lastLon,
+    double? lastAccuracyM,
+    double? lastAltitudeM,
+    DateTime? lastPointTimestampUtc,
     TrackingDiagnostics? diagnostics,
     String? activityType,
   }) {
@@ -106,6 +140,12 @@ class TrackingStatus {
       stepCount: stepCount ?? this.stepCount,
       kcalPerKg: kcalPerKg ?? this.kcalPerKg,
       lastValidFixAtUtc: lastValidFixAtUtc ?? this.lastValidFixAtUtc,
+      lastLat: lastLat ?? this.lastLat,
+      lastLon: lastLon ?? this.lastLon,
+      lastAccuracyM: lastAccuracyM ?? this.lastAccuracyM,
+      lastAltitudeM: lastAltitudeM ?? this.lastAltitudeM,
+      lastPointTimestampUtc:
+          lastPointTimestampUtc ?? this.lastPointTimestampUtc,
       diagnostics: diagnostics ?? this.diagnostics,
       activityType: activityType ?? this.activityType,
     );
@@ -135,6 +175,11 @@ class TrackingStatus {
       lastValidFixAtUtc: point == null
           ? null
           : (point.receivedAtUtc ?? point.timestampUtc),
+      lastLat: point?.lat,
+      lastLon: point?.lon,
+      lastAccuracyM: point?.accuracyM,
+      lastAltitudeM: point?.altitudeM,
+      lastPointTimestampUtc: point?.timestampUtc,
       diagnostics: update.diagnostics,
       activityType: update.session.activityType,
     );
@@ -159,6 +204,12 @@ class TrackingStatus {
         'isPaused': isPaused,
         'kcalPerKg': kcalPerKg,
         'lastValidFixAtUtc': lastValidFixAtUtc?.toUtc().toIso8601String(),
+        'lastLat': lastLat,
+        'lastLon': lastLon,
+        'lastAccuracyM': lastAccuracyM,
+        'lastAltitudeM': lastAltitudeM,
+        'lastPointTimestampUtc':
+            lastPointTimestampUtc?.toUtc().toIso8601String(),
         'diagnostics': diagnostics?.toMap(),
         'activityType': activityType,
       };
@@ -191,6 +242,7 @@ class TrackingStatus {
           throw FormatException('Status sesi tidak dikenal: $statusName'),
     );
     final fixAt = map['lastValidFixAtUtc'];
+    final ptTs = map['lastPointTimestampUtc'];
     final diag = map['diagnostics'];
 
     return TrackingStatus(
@@ -212,6 +264,12 @@ class TrackingStatus {
       kcalPerKg: optionalNumber('kcalPerKg')?.toDouble() ?? 0,
       lastValidFixAtUtc:
           fixAt is String ? DateTime.tryParse(fixAt)?.toUtc() : null,
+      lastLat: optionalNumber('lastLat')?.toDouble(),
+      lastLon: optionalNumber('lastLon')?.toDouble(),
+      lastAccuracyM: optionalNumber('lastAccuracyM')?.toDouble(),
+      lastAltitudeM: optionalNumber('lastAltitudeM')?.toDouble(),
+      lastPointTimestampUtc:
+          ptTs is String ? DateTime.tryParse(ptTs)?.toUtc() : null,
       diagnostics: diag is Map ? TrackingDiagnostics.fromMap(diag) : null,
       activityType: TrackingSession.normalizeActivityType(
         map['activityType'] as String?,

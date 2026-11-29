@@ -10,10 +10,15 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
 import '../../../core/config/supabase_config.dart';
+import '../../../core/ui/prism/hiqeo_prism_theme.dart';
+import '../../../core/ui/prism/hiqeo_user_avatar.dart';
+import '../../plus/application/plus_navigation.dart';
+import '../../plus/application/plus_scope.dart';
 import '../../../design/background/app_background.dart';
 import '../../../design/glass/glass_surface.dart';
-import '../../../design/glass/hiqeo_liquid_glass.dart';
 import '../../../design/layout.dart';
 import '../../../design/system_ui.dart';
 import '../../../design/tokens.dart';
@@ -21,7 +26,6 @@ import '../../../design/widgets/account_badges.dart';
 import '../../../design/widgets/fullscreen_avatar_viewer_page.dart';
 import '../../../design/widgets/hiqeo_button.dart';
 import '../../../design/widgets/line_icons.dart';
-import '../../../design/widgets/persistent_media_image.dart';
 import '../../../infrastructure/database/database_connection.dart';
 import '../../../infrastructure/storage/avatar_image_processor.dart';
 import '../../../infrastructure/storage/r2_uploader.dart';
@@ -236,6 +240,24 @@ class _AccountPageState extends State<AccountPage> {
     }
   }
 
+  Future<void> _openChangeBirthDate(AccountController controller) async {
+    final now = DateTime.now();
+    final initial = controller.profile?.birthDate ?? DateTime(2001, 5, 14);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(1920, 1, 1),
+      lastDate: DateTime(now.year - 10, now.month, now.day),
+      helpText: 'Pilih tanggal lahir',
+      cancelText: 'Batal',
+      confirmText: 'Simpan',
+    );
+    if (picked == null || !mounted) return;
+    final err = await controller.updateBirthDate(picked);
+    if (!mounted) return;
+    _showSnack(err ?? 'Tanggal lahir diperbarui.');
+  }
+
   Future<void> _openChangeAvatar(AccountController controller) async {
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
@@ -423,30 +445,6 @@ class _AccountPageState extends State<AccountPage> {
     } catch (_) {}
   }
 
-  Future<void> _confirmKeyReplacement(AccountController controller) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Ganti kunci perangkat?'),
-        content: const Text(
-          'Anggota grup harus membagikan ulang kunci. Pesan dan kunci grup '
-          'lama yang hanya dimiliki kunci sebelumnya tidak dapat dipulihkan.',
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Batal'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Ganti kunci'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true) await controller.registerCurrentDeviceKey();
-  }
-
   @override
   Widget build(BuildContext context) {
     final colors = HiqeoColors.of(context);
@@ -531,10 +529,10 @@ class _AccountPageState extends State<AccountPage> {
                     const SizedBox(height: 12),
                     _buildUsernameCard(context, controller, colors, theme),
                     const SizedBox(height: 12),
-                    if (controller.deviceKeyMismatch) ...<Widget>[
-                      _buildKeyMismatchCard(context, controller, colors, theme),
-                      const SizedBox(height: 12),
-                    ],
+                    _buildBirthDateCard(context, controller, colors, theme),
+                    const SizedBox(height: 12),
+                    _buildPlusStatusCard(context, colors, theme),
+                    const SizedBox(height: 12),
                     _buildProviderCard(context, controller, colors, theme),
                     const SizedBox(height: 12),
                     _buildLinkedAccountsCard(context, controller, colors, theme),
@@ -606,87 +604,43 @@ class _AccountPageState extends State<AccountPage> {
         : (user.displayName?.trim().isNotEmpty == true
             ? user.displayName!.trim()
             : (profile?.username ?? 'Pendaki'));
-    final initial = name.trim().isEmpty
-        ? 'P'
-        : String.fromCharCode(name.trim().runes.first).toUpperCase();
     final File? localFile = AccountController.cachedLocalAvatarFile(localPath);
-
-    Widget avatarChild = Center(
-      child: Text(
-        initial,
-        style: theme.textTheme.headlineSmall?.copyWith(
-          color: colors.onPrimary,
-          fontWeight: FontWeight.w800,
-        ),
-      ),
-    );
-    if (localFile != null) {
-      avatarChild = ClipOval(
-        child: Image.file(
-          localFile,
-          width: 64,
-          height: 64,
-          cacheWidth: 256,
-          fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) => avatarChild,
-        ),
-      );
-    } else if (avatarUrl != null && avatarUrl.isNotEmpty) {
-      avatarChild = ClipOval(
-        child: PersistentMediaImage(
-          url: avatarUrl,
-          width: 64,
-          height: 64,
-          cacheWidth: 256,
-          fit: BoxFit.cover,
-          enableRetryOnTap: false,
-          placeholder: avatarChild,
-          errorBuilder: (_) => avatarChild,
-        ),
-      );
-    }
-
     final hasPhoto =
         localFile != null || (avatarUrl != null && avatarUrl.isNotEmpty);
     final avatarHeroTag = profileAvatarHeroTag('account_${user.id}');
     final isOfficial = (profile?.isOfficial == true) ||
         UsernamePolicy.isOfficialUsername(profile?.username);
 
-    Widget avatarCircle = Container(
-      width: 64,
-      height: 64,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: colors.primary,
-      ),
-      child: avatarChild,
+    final avatarCircle = HiqeoUserAvatar(
+      key: hasPhoto ? const ValueKey<String>('account-avatar-tap') : null,
+      userId: user.id,
+      avatarUrl: avatarUrl,
+      localFile: localFile,
+      displayName: name,
+      size: 64,
+      resolveFromCurrentUser: true,
+      hasPlusRimOverride: profile?.hasPlusRim == true ? true : null,
+      plusPlanIdOverride: profile?.effectiveBorderPlanId,
+      backgroundColor: colors.primary,
+      textColor: colors.onPrimary,
+      heroTag: hasPhoto ? avatarHeroTag : null,
+      semanticLabel: hasPhoto ? 'Lihat foto profil $name' : null,
+      onTap: hasPhoto
+          ? () => unawaited(
+                openFullscreenAvatarViewer(
+                  context,
+                  heroTag: avatarHeroTag,
+                  displayName: name,
+                  avatarUrl: avatarUrl,
+                  localFile: localFile,
+                  cacheKey: user.id,
+                  isOfficial: isOfficial,
+                ),
+              )
+          : null,
     );
-    if (hasPhoto) {
-      avatarCircle = Semantics(
-        button: true,
-        label: 'Lihat foto profil $name',
-        child: GestureDetector(
-          key: const ValueKey<String>('account-avatar-tap'),
-          onTap: () => unawaited(
-            openFullscreenAvatarViewer(
-              context,
-              heroTag: avatarHeroTag,
-              displayName: name,
-              avatarUrl: avatarUrl,
-              localFile: localFile,
-              cacheKey: user.id,
-              isOfficial: isOfficial,
-            ),
-          ),
-          child: Hero(
-            tag: avatarHeroTag,
-            child: avatarCircle,
-          ),
-        ),
-      );
-    }
 
-    return HiqeoGlassCard(
+    return HiqeoTelemetrySurface(
       key: const ValueKey<String>('account-avatar-card'),
       borderRadius: 24,
       padding: const EdgeInsets.all(16),
@@ -755,7 +709,7 @@ class _AccountPageState extends State<AccountPage> {
                 ? profile!.username!.trim()
                 : null));
 
-    return HiqeoGlassCard(
+    return HiqeoTelemetrySurface(
       key: const ValueKey<String>('account-name-card'),
       borderRadius: 24,
       padding: const EdgeInsets.all(16),
@@ -849,7 +803,7 @@ class _AccountPageState extends State<AccountPage> {
       limitNote = 'Bisa diganti sekali tiap 7 hari.';
     }
 
-    return HiqeoGlassCard(
+    return HiqeoTelemetrySurface(
       key: const ValueKey<String>('account-username-card'),
       borderRadius: 24,
       padding: const EdgeInsets.all(16),
@@ -911,6 +865,94 @@ class _AccountPageState extends State<AccountPage> {
     );
   }
 
+  String _formatBirthDate(DateTime date) {
+    const months = <String>[
+      'Januari',
+      'Februari',
+      'Maret',
+      'April',
+      'Mei',
+      'Juni',
+      'Juli',
+      'Agustus',
+      'September',
+      'Oktober',
+      'November',
+      'Desember',
+    ];
+    return '${date.day} ${months[date.month - 1]} ${date.year}';
+  }
+
+  Widget _buildBirthDateCard(
+    BuildContext context,
+    AccountController controller,
+    HiqeoColors colors,
+    ThemeData theme,
+  ) {
+    final birthDate = controller.profile?.birthDate;
+    return HiqeoTelemetrySurface(
+      key: const ValueKey<String>('account-birth-date-card'),
+      borderRadius: 24,
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            'Tanggal lahir',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colors.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: <Widget>[
+              Icon(
+                LucideIcons.calendar,
+                size: 18,
+                color: colors.textSecondary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  birthDate != null
+                      ? _formatBirthDate(birthDate)
+                      : 'Belum diatur',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: birthDate != null
+                        ? colors.textPrimary
+                        : colors.textSecondary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              FilledButton.tonal(
+                key: const ValueKey<String>('account-change-birth-date-button'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: colors.secondary,
+                  foregroundColor: colors.textPrimary,
+                  minimumSize: const Size(76, 44),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(HiqeoRadius.pill),
+                  ),
+                ),
+                onPressed: controller.isBusy
+                    ? null
+                    : () => unawaited(_openChangeBirthDate(controller)),
+                child: Text(
+                  birthDate != null ? 'Ganti' : 'Atur',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildProviderCard(
     BuildContext context,
     AccountController controller,
@@ -922,7 +964,7 @@ class _AccountPageState extends State<AccountPage> {
     final providerLabel =
         isApple ? 'Masuk dengan Apple' : 'Masuk dengan Google';
 
-    return HiqeoGlassCard(
+    return HiqeoTelemetrySurface(
       key: const ValueKey<String>('account-provider-card'),
       borderRadius: 24,
       padding: const EdgeInsets.all(16),
@@ -1008,7 +1050,7 @@ class _AccountPageState extends State<AccountPage> {
     final linkErr = controller.linkingError;
     final linkNotice = controller.linkingNotice;
 
-    return HiqeoGlassCard(
+    return HiqeoTelemetrySurface(
       key: const ValueKey<String>('account-linked-accounts-card'),
       borderRadius: 24,
       padding: const EdgeInsets.all(16),
@@ -1095,41 +1137,80 @@ class _AccountPageState extends State<AccountPage> {
     );
   }
 
-  Widget _buildKeyMismatchCard(
+  Widget _buildPlusStatusCard(
     BuildContext context,
-    AccountController controller,
     HiqeoColors colors,
     ThemeData theme,
   ) {
-    return HiqeoGlassCard(
+    final plus = PlusScope.maybeOf(context);
+    final isUltima = plus?.isUltima ?? false;
+    final hasPlus = plus?.hasPlus ?? false;
+    final planName = isUltima
+        ? 'Hiqeo Ultima'
+        : (hasPlus
+            ? (plus?.currentPlan?.title ?? 'Hiqeo Plus Aktif')
+            : 'Paket Gratis');
+    final statusDesc = isUltima
+        ? 'Akses penuh seumur hidup'
+        : (hasPlus
+            ? (plus?.access.isGrace == true
+                ? 'Masa tenggang aktif'
+                : 'Langganan aktif')
+            : 'Ketuk untuk lihat paket Hiqeo Plus');
+
+    return HiqeoTelemetrySurface(
+      key: const ValueKey<String>('account-plus-status-card'),
       borderRadius: 24,
       padding: const EdgeInsets.all(16),
-      borderColor: colors.warning,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      onTap: () => openPlusPaywall(context),
+      child: Row(
         children: <Widget>[
-          Text(
-            'Kunci perangkat berbeda dari direktori',
-            style: theme.textTheme.titleSmall?.copyWith(
-              color: colors.warningText,
-              fontWeight: FontWeight.w700,
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: colors.primary.withValues(alpha: 0.12),
+            ),
+            child: Icon(
+              LucideIcons.crown,
+              size: 18,
+              color: colors.primary,
             ),
           ),
-          const SizedBox(height: 6),
-          Text(
-            'Kunci grup lama tidak dapat dibuka di perangkat ini. Daftarkan '
-            'ulang kunci bila perangkat lama hilang atau direset.',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: colors.textSecondary,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  'Status Hiqeo Plus',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  planName,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: colors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  statusDesc,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.textSecondary,
+                  ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 12),
-          HiqeoButton(
-            label: 'Daftarkan kunci perangkat ini',
-            variant: HiqeoButtonVariant.secondary,
-            onPressed: controller.isBusy
-                ? null
-                : () => unawaited(_confirmKeyReplacement(controller)),
+          Icon(
+            LucideIcons.chevronRight,
+            size: 18,
+            color: colors.textSecondary,
           ),
         ],
       ),
@@ -1144,7 +1225,7 @@ class _AccountPageState extends State<AccountPage> {
   ) {
     final showApple = defaultTargetPlatform != TargetPlatform.android ||
         SupabaseConfig.isAppleConfigured;
-    return HiqeoGlassCard(
+    return HiqeoTelemetrySurface(
       borderRadius: 24,
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -1213,7 +1294,7 @@ class _AccountPageState extends State<AccountPage> {
         AppLayout.bottomInset(context),
       ),
       children: <Widget>[
-        HiqeoGlassCard(
+        HiqeoTelemetrySurface(
           borderRadius: 24,
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -1614,7 +1695,7 @@ class _LinkedProviderRow extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Icon(Icons.check_rounded, size: 15, color: colors.primary),
+                const Icon(LucideIcons.check, size: 15, color: Color(0xFF0F766E)),
                 const SizedBox(width: 4),
                 Text(
                   'Terhubung',

@@ -32,6 +32,7 @@ class AndroidForegroundTrackingBackend implements TrackingBackend {
   @override
   Future<void> start({
     String activityType = TrackingSession.activityHiking,
+    bool allowForegroundOnly = false,
   }) async {
     if (await isRunning()) {
       await requestStatus();
@@ -52,6 +53,10 @@ class AndroidForegroundTrackingBackend implements TrackingBackend {
     await FlutterForegroundTask.saveData(
       key: TrackingTaskProtocol.ownerUserIdKey,
       value: ActiveAccountScope.currentUserId() ?? '',
+    );
+    await FlutterForegroundTask.saveData(
+      key: TrackingTaskProtocol.allowForegroundOnlyKey,
+      value: allowForegroundOnly,
     );
     final result = await FlutterForegroundTask.startService(
       serviceId: 4101,

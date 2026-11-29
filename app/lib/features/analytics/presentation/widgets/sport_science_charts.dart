@@ -1,8 +1,9 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../../../design/glass/glass_surface.dart';
+import '../../../../core/ui/prism/prism.dart';
 import '../../../../design/tokens.dart';
 import '../../../plus/domain/plus_format.dart';
 import '../../domain/sport_science_analytics.dart';
@@ -69,7 +70,7 @@ class SportScienceDisclaimerBanner extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Icon(
-            Icons.health_and_safety_outlined,
+            LucideIcons.shieldCheck,
             size: 16,
             color: colors.textSecondary,
           ),
@@ -100,8 +101,7 @@ class _AnalyticsSurfaceCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GlassSurface(
-      tier: GlassTier.card,
+    return HiqeoTelemetrySurface(
       borderRadius: HiqeoRadius.card,
       padding: const EdgeInsets.all(HiqeoSpacing.lg),
       child: child,
@@ -894,7 +894,7 @@ class AcwrLoadCard extends StatelessWidget {
                 ),
                 child: Text(
                   report.ratio == null
-                      ? '—'
+                      ? '-'
                       : formatDecimal(report.ratio!, digits: 2),
                   style: theme.textTheme.labelMedium?.copyWith(
                     color: statusColor,
@@ -920,19 +920,22 @@ class AcwrLoadCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: HiqeoSpacing.md),
-          HiqeoBarChart(
-            items: <BarChartItemData>[
-              for (var i = 0; i < report.weeklyBuckets.length; i++)
-                BarChartItemData(
-                  label: report.weeklyBuckets[i].label,
-                  value: report.weeklyBuckets[i].loadScore,
-                  topValueLabel:
-                      report.weeklyBuckets[i].loadScore.toStringAsFixed(0),
-                  color: i == report.weeklyBuckets.length - 1
-                      ? statusColor
-                      : colors.primary.withValues(alpha: 0.55),
-                ),
-            ],
+          RepaintBoundary(
+            key: const ValueKey<String>('acwr-chart-boundary'),
+            child: HiqeoBarChart(
+              items: <BarChartItemData>[
+                for (var i = 0; i < report.weeklyBuckets.length; i++)
+                  BarChartItemData(
+                    label: report.weeklyBuckets[i].label,
+                    value: report.weeklyBuckets[i].loadScore,
+                    topValueLabel:
+                        report.weeklyBuckets[i].loadScore.toStringAsFixed(0),
+                    color: i == report.weeklyBuckets.length - 1
+                        ? statusColor
+                        : colors.primary.withValues(alpha: 0.55),
+                  ),
+              ],
+            ),
           ),
         ],
       ),
@@ -998,7 +1001,7 @@ class EccentricDownhillCard extends StatelessWidget {
                 child: _MetricTileBox(
                   label: 'Kecepatan turun',
                   value: report.avgDescentSpeedMPerHour == null
-                      ? '—'
+                      ? '-'
                       : '${report.avgDescentSpeedMPerHour!.round()} m/jam',
                 ),
               ),
@@ -1075,15 +1078,39 @@ class AltitudeVamCard extends StatelessWidget {
                   style: theme.textTheme.titleMedium,
                 ),
               ),
-              Text(
-                report.steepVamMPerHour == null
-                    ? '—'
-                    : '${report.steepVamMPerHour!.round()} m/jam',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  color: colors.primary,
+              if (report.steepVamMPerHour == null)
+                Text(
+                  '-',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: colors.primary,
+                  ),
+                )
+              else
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: <Widget>[
+                    DotMatrixText(
+                      '${report.steepVamMPerHour!.round()}',
+                      dotSize: 2.0,
+                      dotGap: 0.75,
+                      letterSpacing: 1.8,
+                      color: colors.primary,
+                      inactiveDotColor: colors.primary.withValues(alpha: 0.16),
+                      semanticLabel:
+                          '${report.steepVamMPerHour!.round()} m/jam',
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      'm/jam',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: colors.primary,
+                      ),
+                    ),
+                  ],
                 ),
-              ),
             ],
           ),
           const SizedBox(height: 4),
@@ -1102,13 +1129,16 @@ class AltitudeVamCard extends StatelessWidget {
               ),
             )
           else
-            HiqeoDonutChart(
-              slices: slices,
-              centerValue: report.steepVamMPerHour == null
-                  ? formatDuration(report.totalAltitudeSeconds)
-                  : '${report.steepVamMPerHour!.round()}',
-              centerLabel:
-                  report.steepVamMPerHour == null ? 'Waktu GPS' : 'VAM m/jam',
+            RepaintBoundary(
+              key: const ValueKey<String>('vam-donut-boundary'),
+              child: HiqeoDonutChart(
+                slices: slices,
+                centerValue: report.steepVamMPerHour == null
+                    ? formatDuration(report.totalAltitudeSeconds)
+                    : '${report.steepVamMPerHour!.round()}',
+                centerLabel:
+                    report.steepVamMPerHour == null ? 'Waktu GPS' : 'VAM m/jam',
+              ),
             ),
         ],
       ),

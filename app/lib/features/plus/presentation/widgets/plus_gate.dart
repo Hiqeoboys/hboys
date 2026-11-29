@@ -110,7 +110,10 @@ class PlusLockedView extends StatelessWidget {
         const SizedBox(height: HiqeoSpacing.lg),
         HiqeoButton(
           label: 'Buka Hiqeo Plus',
-          onPressed: () => openPlusPaywall(context),
+          onPressed: () => openPlusPaywall(
+            context,
+            requireFullSocialPlan: requireFullPlan,
+          ),
         ),
         const SizedBox(height: HiqeoSpacing.md),
         Text(

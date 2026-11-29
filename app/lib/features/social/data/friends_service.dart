@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/ui/prism/hiqeo_avatar_border_painters.dart';
 import '../../../infrastructure/cache/avatar_disk_cache.dart';
 import '../../../infrastructure/cache/public_profile_cache_service.dart';
 import '../../../infrastructure/storage/media_url_normalizer.dart';
@@ -99,6 +100,68 @@ class UserSearchResult {
 }
 
 @immutable
+class ClimberActivityItem {
+  const ClimberActivityItem({
+    required this.id,
+    required this.activityType,
+    this.mountainName,
+    this.trailName,
+    required this.distanceM,
+    required this.movingSeconds,
+    required this.elevationGainM,
+    this.maxElevationM,
+    required this.startedAt,
+    this.endedAt,
+  });
+
+  final String id;
+  final String activityType; // hiking | jogging
+  final String? mountainName;
+  final String? trailName;
+  final double distanceM;
+  final int movingSeconds;
+  final double elevationGainM;
+  final double? maxElevationM;
+  final DateTime startedAt;
+  final DateTime? endedAt;
+
+  bool get isJogging => activityType == 'jogging';
+
+  String get title {
+    final mountain = mountainName?.trim();
+    if (mountain != null && mountain.isNotEmpty) return mountain;
+    return isJogging ? 'Catatan Jogging' : 'Pendakian Gunung';
+  }
+
+  double? get avgPaceSecPerKm =>
+      distanceM >= 50 && movingSeconds > 0 ? movingSeconds / (distanceM / 1000.0) : null;
+
+  static ClimberActivityItem? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id']?.toString() ?? '';
+    if (id.isEmpty) return null;
+    final typeRaw = raw['activity_type']?.toString().trim().toLowerCase();
+    final activityType = typeRaw == 'jogging' ? 'jogging' : 'hiking';
+    final startedAt =
+        DateTime.tryParse(raw['started_at']?.toString() ?? '')?.toUtc() ??
+            DateTime.now().toUtc();
+    final endedAt = DateTime.tryParse(raw['ended_at']?.toString() ?? '')?.toUtc();
+    return ClimberActivityItem(
+      id: id,
+      activityType: activityType,
+      mountainName: raw['mountain_name']?.toString(),
+      trailName: raw['trail_name']?.toString(),
+      distanceM: (raw['distance_m'] as num?)?.toDouble() ?? 0,
+      movingSeconds: (raw['moving_seconds'] as num?)?.toInt() ?? 0,
+      elevationGainM: (raw['elevation_gain_m'] as num?)?.toDouble() ?? 0,
+      maxElevationM: (raw['max_elevation_m'] as num?)?.toDouble(),
+      startedAt: startedAt,
+      endedAt: endedAt,
+    );
+  }
+}
+
+@immutable
 class OtherUserProfileData {
   const OtherUserProfileData({
     required this.userId,
@@ -112,6 +175,12 @@ class OtherUserProfileData {
     this.mountainsClimbed = 0,
     this.totalDistanceM = 0,
     this.totalMovingSeconds = 0,
+    this.highestElevationM = 0,
+    this.statsVisibility = 'everyone',
+    this.canViewStats = true,
+    this.isOwner = false,
+    this.isFriend = false,
+    this.recentHistory = const <ClimberActivityItem>[],
   });
 
   final String userId;
@@ -125,6 +194,12 @@ class OtherUserProfileData {
   final int mountainsClimbed;
   final double totalDistanceM;
   final int totalMovingSeconds;
+  final double highestElevationM;
+  final String statsVisibility; // everyone | friends | none
+  final bool canViewStats;
+  final bool isOwner;
+  final bool isFriend;
+  final List<ClimberActivityItem> recentHistory;
 
   /// Lencana Hiqeo Plus hanya muncul bila berlangganan Paket Mahasiswa / Tahunan.
   bool get showPlusBadge =>
@@ -378,15 +453,7 @@ class FriendsService extends ChangeNotifier {
             );
             if (res is List && res.isNotEmpty && res.first is Map) {
               final r = Map<String, dynamic>.from(res.first as Map);
-              final prof = PublicProfile(
-                userId: uid,
-                username: r['username']?.toString(),
-                fullName: (r['full_name'] ?? r['display_name'])?.toString(),
-                avatarUrl:
-                    MediaUrlNormalizer.normalize(r['avatar_url']?.toString()),
-                isOfficial: r['is_official'] == true,
-                updatedAtUtc: DateTime.now().toUtc(),
-              );
+              final prof = _publicProfileFromRow(uid, r);
               profilesById[uid] = prof;
               fallbackProfiles.add(prof);
             }
@@ -620,6 +687,92 @@ class FriendsService extends ChangeNotifier {
     if (client == null) {
       throw StateError('Koneksi Supabase tidak tersedia.');
     }
+    final callerUid = client.auth.currentUser?.id;
+
+    try {
+      final raw = await client.rpc(
+        'get_climber_public_profile',
+        params: <String, dynamic>{'p_target_user_id': userId},
+      );
+      Map<String, dynamic>? r;
+      if (raw is Map) {
+        r = Map<String, dynamic>.from(raw);
+      } else if (raw is List && raw.isNotEmpty && raw.first is Map) {
+        r = Map<String, dynamic>.from(raw.first as Map);
+      }
+      if (r != null) {
+        final tierInfo = resolveAvatarTierFromRemoteRow(r);
+        final isUltima = tierInfo.tier == HiqeoAvatarBorderTier.ultima;
+        final isPlus = tierInfo.tier != HiqeoAvatarBorderTier.none ||
+            r['has_plus_badge'] == true ||
+            r['is_plus'] == true;
+        final planId =
+            tierInfo.canonicalPlanId ?? r['plus_plan_id']?.toString();
+        _syncPublicProfileCacheFromRow(
+          r['user_id']?.toString() ?? userId,
+          r,
+          tierInfo: tierInfo,
+        );
+        final statsRaw = r['stats'];
+        final statsMap =
+            statsRaw is Map ? Map<String, dynamic>.from(statsRaw) : null;
+        final canViewStats = r['can_view_stats'] is bool
+            ? (r['can_view_stats'] as bool)
+            : statsMap != null;
+        final visibilityRaw = r['stats_visibility']?.toString().trim() ?? 'everyone';
+        final visibility = (visibilityRaw == 'friends' || visibilityRaw == 'none')
+            ? visibilityRaw
+            : 'everyone';
+
+        final history = <ClimberActivityItem>[];
+        if (canViewStats && r['recent_history'] is List) {
+          for (final item in (r['recent_history'] as List)) {
+            final parsed = ClimberActivityItem.fromJson(item);
+            if (parsed != null) history.add(parsed);
+          }
+        }
+
+        return OtherUserProfileData(
+          userId: r['user_id']?.toString() ?? userId,
+          username: r['username']?.toString() ?? 'pendaki',
+          displayName: (r['full_name'] ?? r['display_name'])?.toString(),
+          avatarUrl: r['avatar_url']?.toString(),
+          isPlus: isPlus,
+          plusPlanId: planId,
+          isUltima: isUltima,
+          isOfficial: r['is_official'] == true,
+          mountainsClimbed:
+              canViewStats ? ((statsMap?['mountains_climbed'] as num?)?.toInt() ?? 0) : 0,
+          totalDistanceM:
+              canViewStats ? ((statsMap?['total_distance_m'] as num?)?.toDouble() ?? 0) : 0,
+          totalMovingSeconds:
+              canViewStats ? ((statsMap?['total_moving_seconds'] as num?)?.toInt() ?? 0) : 0,
+          highestElevationM:
+              canViewStats ? ((statsMap?['highest_elevation_m'] as num?)?.toDouble() ?? 0) : 0,
+          statsVisibility: visibility,
+          canViewStats: canViewStats,
+          isOwner: r['is_owner'] == true || (callerUid != null && callerUid == userId),
+          isFriend: r['is_friend'] == true,
+          recentHistory: history,
+        );
+      }
+    } on PostgrestException catch (e) {
+      final msgLower = e.message.toLowerCase();
+      final missingRpc = e.code == 'PGRST202' ||
+          e.code == '42883' ||
+          msgLower.contains('get_climber_public_profile');
+      if (!missingRpc) {
+        if (kDebugMode) {
+          debugPrint('FriendsService.fetchUserProfile RPC failed: $e');
+        }
+        rethrow;
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('FriendsService.fetchUserProfile RPC fallback: $e');
+      }
+    }
+
     try {
       final rows = await client.rpc(
         'user_public_profile',
@@ -627,12 +780,21 @@ class FriendsService extends ChangeNotifier {
       );
       if (rows is List && rows.isNotEmpty && rows.first is Map) {
         final r = Map<String, dynamic>.from(rows.first as Map);
-        final isPlus = r['has_plus_badge'] == true || r['is_plus'] == true;
-        final planId = r['plus_plan_id']?.toString();
-        final isUltima = r['is_ultima'] == true ||
-            (isPlus && PlusAccess.isLifetimePlanId(planId));
+        final tierInfo = resolveAvatarTierFromRemoteRow(r);
+        final isUltima = tierInfo.tier == HiqeoAvatarBorderTier.ultima;
+        final isPlus = tierInfo.tier != HiqeoAvatarBorderTier.none ||
+            r['has_plus_badge'] == true ||
+            r['is_plus'] == true;
+        final planId =
+            tierInfo.canonicalPlanId ?? r['plus_plan_id']?.toString();
+        final resolvedUserId = r['user_id']?.toString() ?? userId;
+        _syncPublicProfileCacheFromRow(
+          resolvedUserId,
+          r,
+          tierInfo: tierInfo,
+        );
         return OtherUserProfileData(
-          userId: r['user_id']?.toString() ?? userId,
+          userId: resolvedUserId,
           username: r['username']?.toString() ?? 'pendaki',
           displayName: (r['full_name'] ?? r['display_name'])?.toString(),
           avatarUrl: r['avatar_url']?.toString(),
@@ -643,6 +805,7 @@ class FriendsService extends ChangeNotifier {
           mountainsClimbed: (r['mountains_climbed'] as num?)?.toInt() ?? 0,
           totalDistanceM: (r['total_distance_m'] as num?)?.toDouble() ?? 0,
           totalMovingSeconds: (r['total_moving_seconds'] as num?)?.toInt() ?? 0,
+          isOwner: callerUid != null && callerUid == userId,
         );
       }
     } catch (_) {
@@ -658,26 +821,44 @@ class FriendsService extends ChangeNotifier {
         .maybeSingle();
     final sessions = await client
         .from('hike_sessions')
-        .select('activity_type, mountain_name, distance_m, moving_seconds')
-        .eq('user_id', userId);
+        .select(
+          'id, activity_type, mountain_name, trail_name, distance_m, moving_seconds, elevation_gain_m, max_elevation_m, started_at, ended_at',
+        )
+        .eq('user_id', userId)
+        .order('started_at', ascending: false)
+        .limit(20);
     final mountains = <String>{};
     var dist = 0.0;
     var secs = 0;
+    var maxEle = 0.0;
+    final history = <ClimberActivityItem>[];
     for (final s in sessions) {
+      final parsed = ClimberActivityItem.fromJson(s);
+      if (parsed != null) history.add(parsed);
+      dist += (s['distance_m'] as num?)?.toDouble() ?? 0;
+      secs += (s['moving_seconds'] as num?)?.toInt() ?? 0;
+      final ele = (s['max_elevation_m'] as num?)?.toDouble() ?? 0;
+      if (ele > maxEle) maxEle = ele;
       if (s['activity_type']?.toString() == 'jogging') continue;
       final m = s['mountain_name']?.toString().trim();
       if (m != null && m.isNotEmpty) mountains.add(m.toLowerCase());
-      dist += (s['distance_m'] as num?)?.toDouble() ?? 0;
-      secs += (s['moving_seconds'] as num?)?.toInt() ?? 0;
     }
 
-    final isPlus = prof?['is_plus'] == true;
-    final planId = prof?['plus_plan_id']?.toString();
-    final expiresRaw = prof?['plus_expires_at']?.toString();
-    final isUltima = isPlus &&
-        (expiresRaw == null ||
-            expiresRaw.isEmpty ||
-            PlusAccess.isLifetimePlanId(planId));
+    final tierInfo = prof != null
+        ? resolveAvatarTierFromRemoteRow(prof)
+        : (
+            tier: HiqeoAvatarBorderTier.none,
+            hasPlusRim: false,
+            canonicalPlanId: null,
+          );
+    final isUltima = tierInfo.tier == HiqeoAvatarBorderTier.ultima;
+    final isPlus = tierInfo.tier != HiqeoAvatarBorderTier.none ||
+        prof?['is_plus'] == true;
+    final planId =
+        tierInfo.canonicalPlanId ?? prof?['plus_plan_id']?.toString();
+    if (prof != null) {
+      _syncPublicProfileCacheFromRow(userId, prof, tierInfo: tierInfo);
+    }
 
     return OtherUserProfileData(
       userId: userId,
@@ -691,6 +872,56 @@ class FriendsService extends ChangeNotifier {
       mountainsClimbed: mountains.length,
       totalDistanceM: dist,
       totalMovingSeconds: secs,
+      highestElevationM: maxEle,
+      isOwner: callerUid != null && callerUid == userId,
+      recentHistory: history,
+    );
+  }
+
+  PublicProfile _publicProfileFromRow(
+    String userId,
+    Map<String, dynamic> r, {
+    ({HiqeoAvatarBorderTier tier, bool hasPlusRim, String? canonicalPlanId})?
+        tierInfo,
+  }) {
+    final hasTierColumn = r.containsKey('has_plus_rim') ||
+        r.containsKey('plus_plan_id') ||
+        r.containsKey('subscription_tier') ||
+        r.containsKey('border_tier') ||
+        r.containsKey('is_plus') ||
+        r.containsKey('has_plus_badge') ||
+        r.containsKey('is_ultima') ||
+        r.containsKey('is_founder') ||
+        r.containsKey('is_founding');
+    final resolved = tierInfo ??
+        (hasTierColumn ? resolveAvatarTierFromRemoteRow(r) : null);
+    return PublicProfile(
+      userId: userId,
+      username: r['username']?.toString(),
+      fullName: (r['full_name'] ?? r['display_name'])?.toString(),
+      avatarUrl: MediaUrlNormalizer.normalize(r['avatar_url']?.toString()),
+      isOfficial: r['is_official'] == true,
+      hasPlusRim: resolved?.hasPlusRim,
+      plusPlanId: resolved?.canonicalPlanId,
+      updatedAtUtc: resolved != null ? DateTime.now().toUtc() : null,
+    );
+  }
+
+  void _syncPublicProfileCacheFromRow(
+    String userId,
+    Map<String, dynamic> r, {
+    required ({
+      HiqeoAvatarBorderTier tier,
+      bool hasPlusRim,
+      String? canonicalPlanId,
+    }) tierInfo,
+  }) {
+    final prof = _publicProfileFromRow(userId, r, tierInfo: tierInfo);
+    unawaited(
+      PublicProfileCacheService.instance.putAll(
+        <PublicProfile>[prof],
+        persistToDisk: true,
+      ),
     );
   }
 }

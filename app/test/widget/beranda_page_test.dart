@@ -5,11 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:nama_app/design/app_theme.dart';
 import 'package:nama_app/features/auth/application/account_controller.dart';
-import 'package:nama_app/features/auth/domain/auth_service.dart';
-import 'package:nama_app/features/auth/domain/profile_repository.dart';
-import 'package:nama_app/features/groups/application/group_key_manager.dart';
-import 'package:nama_app/features/groups/domain/group.dart';
-import 'package:nama_app/features/groups/domain/group_remote_service.dart';
 import 'package:nama_app/features/home/beranda_page.dart';
 import 'package:nama_app/features/home/expandable_features_card.dart';
 import 'package:nama_app/features/tracking/domain/track_point.dart';
@@ -92,39 +87,6 @@ class _FakeTrackingRepository implements TrackingRepository {
   }
 }
 
-class _FixedAccount extends AccountController {
-  _FixedAccount({
-    required this.fixedProfile,
-    required List<RemoteGroup> groups,
-    required Map<String, GroupKeyStatus> keyStatuses,
-  })  : _groups = groups,
-        _keyStatuses = keyStatuses,
-        super(
-          authService: FakeAuthService(
-            currentUser: const AuthUser(id: 'user-1'),
-          ),
-          profileRepository: FakeProfileRepository(),
-          keyDirectory: FakeKeyDirectory(),
-          identity: FakeIdentity(Uint8List(32)),
-        );
-
-  final UserProfile fixedProfile;
-  final List<RemoteGroup> _groups;
-  final Map<String, GroupKeyStatus> _keyStatuses;
-
-  @override
-  UserProfile? get profile => fixedProfile;
-
-  @override
-  List<RemoteGroup> get groups => _groups;
-
-  @override
-  GroupKeyStatus? keyStatusFor(String groupId) => _keyStatuses[groupId];
-
-  @override
-  void initialize() {}
-}
-
 AccountController _guestAccount() {
   final key = Uint8List.fromList(List<int>.generate(32, (i) => i + 1));
   return AccountController(
@@ -134,19 +96,6 @@ AccountController _guestAccount() {
     identity: FakeIdentity(key),
   );
 }
-
-Group _group({
-  required String id,
-  required DateTime created,
-  String? mountain,
-}) =>
-    Group(
-      id: id,
-      name: 'Rombongan $id',
-      ownerId: 'user-1',
-      createdAtUtc: created,
-      mountain: mountain,
-    );
 
 TrackingSession _session({
   String id = 'sesi-1',
@@ -270,7 +219,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Selamat pagi'), findsOneWidget);
+    expect(find.text('Selamat pagi'), findsNothing);
     expect(find.text('Halo, Pendaki'), findsOneWidget);
     expect(find.text('Belum ada pendakian'), findsOneWidget);
     expect(find.text('Fitur utama'), findsOneWidget);
@@ -285,44 +234,6 @@ void main() {
     for (final title in _featureTitles) {
       expect(find.text(title), findsOneWidget, reason: 'kartu $title hilang');
     }
-  });
-
-  testWidgets('akun dengan grup menampilkan pendakian dan status kunci nyata',
-      (tester) async {
-    _setTallPhone(tester);
-    final group = _group(
-      id: 'g1',
-      created: DateTime.utc(2026, 10, 20),
-      mountain: 'Gunung Gede',
-    );
-    final account = _FixedAccount(
-      fixedProfile: const UserProfile(
-        userId: 'user-1',
-        username: 'rani',
-        publicKeyBase64: 'kunci',
-      ),
-      groups: <RemoteGroup>[
-        RemoteGroup(group: group, role: GroupRole.owner),
-      ],
-      keyStatuses: <String, GroupKeyStatus>{
-        'g1': const GroupKeyStatus(
-          availability: GroupKeyAvailability.ready,
-          keyVersion: 2,
-          memberCount: 4,
-        ),
-      },
-    );
-    addTearDown(account.dispose);
-    final router = _router(account: account);
-
-    await tester.pumpWidget(
-      MaterialApp.router(theme: hiqeoLightTheme, routerConfig: router),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('Halo, rani'), findsOneWidget);
-    expect(find.text('Gunung Gede'), findsOneWidget);
-    expect(find.text('4 anggota · kunci v2 siap'), findsOneWidget);
   });
 
   testWidgets('kartu membuka rute yang benar setelah grid dibuka',
@@ -444,51 +355,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Tujuan Kartu baru'), findsOneWidget);
-  });
-
-  testWidgets('nama gunung ringkasan diambil dari grup sesi itu',
-      (tester) async {
-    _setTallPhone(tester);
-    final group = _group(
-      id: 'g1',
-      created: DateTime.utc(2026, 10, 20),
-      mountain: 'Gunung Gede',
-    );
-    final account = _FixedAccount(
-      fixedProfile: const UserProfile(
-        userId: 'user-1',
-        username: 'rani',
-        publicKeyBase64: 'kunci',
-      ),
-      groups: <RemoteGroup>[
-        RemoteGroup(group: group, role: GroupRole.owner),
-      ],
-      keyStatuses: <String, GroupKeyStatus>{
-        'g1': const GroupKeyStatus(
-          availability: GroupKeyAvailability.ready,
-          keyVersion: 2,
-          memberCount: 4,
-        ),
-      },
-    );
-    addTearDown(account.dispose);
-    final sessions = <TrackingSession>[_session(groupId: 'g1')];
-    final router = _router(
-      account: account,
-      repository: _FakeTrackingRepository(
-        sessions: sessions,
-        points: _tripPoints(sessions),
-      ),
-    );
-
-    await tester.pumpWidget(
-      MaterialApp.router(theme: hiqeoLightTheme, routerConfig: router),
-    );
-    await tester.pumpAndSettle();
-
-    // Sekali di kartu "Pendakian berikutnya", sekali di ringkasan terakhir.
-    expect(find.text('Gunung Gede'), findsNWidgets(2));
-    expect(find.textContaining('Pendakian '), findsNothing);
   });
 
   testWidgets('semua muat tanpa gulir di layar 844 px dengan navigasi',

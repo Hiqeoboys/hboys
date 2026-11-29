@@ -3,14 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../../core/ui/prism/hiqeo_user_avatar.dart';
 import '../../../../design/glass/hiqeo_liquid_glass.dart';
-import '../../../../design/tokens.dart';
 import '../../../../design/widgets/account_badges.dart';
-import '../../../../design/widgets/persistent_avatar_image.dart';
 import '../../../../design/widgets/persistent_media_image.dart';
 import '../../../../infrastructure/cache/public_profile_cache_service.dart';
 import '../../../../infrastructure/storage/media_url_normalizer.dart';
-import '../../../chat/presentation/chat_room_chrome.dart';
+import '../chat_room_chrome.dart';
 import '../../data/community_service.dart';
 
 /// Format tanggal penuh berbahasa Indonesia (contoh: `14 November 2026`).
@@ -248,6 +247,7 @@ class _SwipeToReplyWrapperState extends State<SwipeToReplyWrapper>
   @override
   Widget build(BuildContext context) {
     if (!widget.enabled) return widget.child;
+    final chatTheme = ChatRoomTheme.of(context);
     final progress = (_dragOffset / _triggerOffset).clamp(0.0, 1.0);
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
@@ -265,12 +265,13 @@ class _SwipeToReplyWrapperState extends State<SwipeToReplyWrapper>
                 height: 30,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: Colors.white.withValues(alpha: 0.14 * progress),
+                  color: (chatTheme.isDark ? Colors.white : Colors.black)
+                      .withValues(alpha: 0.12 * progress),
                 ),
                 child: Icon(
                   Icons.reply_rounded,
                   size: 17,
-                  color: ChatRoomPalette.textPrimary
+                  color: chatTheme.textPrimary
                       .withValues(alpha: progress.clamp(0.25, 1.0)),
                 ),
               ),
@@ -300,7 +301,7 @@ class CommunityReplyPreviewBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = HiqeoColors.of(context);
+    final chatTheme = ChatRoomTheme.of(context);
     final thumbUrl = MediaUrlNormalizer.normalize(
       replyingTo.messageType == CommunityMessageType.video
           ? replyingTo.mediaThumbnailUrl
@@ -328,7 +329,8 @@ class CommunityReplyPreviewBar extends StatelessWidget {
       key: const ValueKey<String>('community-reply-preview-bar'),
       borderRadius: 18,
       enableBlur: false,
-      fillColor: ChatRoomPalette.incomingFill,
+      fillColor: chatTheme.surfaceOverlayFill,
+      borderColor: chatTheme.surfaceOverlayBorder,
       padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
       child: Row(
         children: <Widget>[
@@ -336,7 +338,7 @@ class CommunityReplyPreviewBar extends StatelessWidget {
             width: 3,
             height: 34,
             decoration: BoxDecoration(
-              color: colors.primary,
+              color: chatTheme.replyAccent,
               borderRadius: BorderRadius.circular(2),
             ),
           ),
@@ -353,7 +355,7 @@ class CommunityReplyPreviewBar extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
-                    color: colors.primary,
+                    color: chatTheme.replyAccent,
                   ),
                 ),
                 const SizedBox(height: 1),
@@ -363,7 +365,7 @@ class CommunityReplyPreviewBar extends StatelessWidget {
                       Icon(
                         mediaIcon,
                         size: 14,
-                        color: ChatRoomPalette.textSecondary,
+                        color: chatTheme.textSecondary,
                       ),
                       const SizedBox(width: 4),
                     ],
@@ -372,9 +374,9 @@ class CommunityReplyPreviewBar extends StatelessWidget {
                         snippet,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12.5,
-                          color: ChatRoomPalette.textSecondary,
+                          color: chatTheme.textSecondary,
                         ),
                       ),
                     ),
@@ -406,10 +408,10 @@ class CommunityReplyPreviewBar extends StatelessWidget {
             child: IconButton(
               key: const ValueKey<String>('community-reply-cancel-btn'),
               onPressed: onCancel,
-              icon: const Icon(
+              icon: Icon(
                 Icons.close_rounded,
                 size: 18,
-                color: ChatRoomPalette.textSecondary,
+                color: chatTheme.textSecondary,
               ),
               tooltip: 'Batalkan balasan',
             ),
@@ -443,14 +445,16 @@ class CommunityReplyQuoteBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chatTheme = ChatRoomTheme.of(context);
     final accent =
-        outgoing ? const Color(0xFF2563EB) : ChatRoomPalette.badgeCommunityText;
+        outgoing ? chatTheme.mentionColorOutgoing : chatTheme.replyAccent;
     final boxBg = outgoing
-        ? ChatRoomPalette.outgoingText.withValues(alpha: 0.08)
-        : Colors.white.withValues(alpha: 0.09);
-    final titleColor = outgoing ? accent : accent;
+        ? chatTheme.outgoingText.withValues(alpha: 0.10)
+        : (chatTheme.isDark ? Colors.white : Colors.black)
+            .withValues(alpha: 0.06);
+    final titleColor = accent;
     final bodyColor =
-        outgoing ? ChatRoomPalette.outgoingMeta : ChatRoomPalette.incomingMeta;
+        outgoing ? chatTheme.outgoingMeta : chatTheme.incomingMeta;
     final normalizedThumb = MediaUrlNormalizer.normalize(thumbnailUrl);
 
     return GestureDetector(
@@ -553,11 +557,13 @@ class CommunityMentionSuggestionsOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (suggestions.isEmpty) return const SizedBox.shrink();
+    final chatTheme = ChatRoomTheme.of(context);
     return HiqeoLiquidGlassSurface(
       key: const ValueKey<String>('community-mention-suggestions'),
       borderRadius: 18,
       enableBlur: false,
-      fillColor: ChatRoomPalette.incomingFill,
+      fillColor: chatTheme.surfaceOverlayFill,
+      borderColor: chatTheme.surfaceOverlayBorder,
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 220),
@@ -570,7 +576,6 @@ class CommunityMentionSuggestionsOverlay extends StatelessWidget {
             final name = member.fullName.trim().isNotEmpty
                 ? member.fullName.trim()
                 : member.username;
-            final initial = name.isNotEmpty ? name[0].toUpperCase() : '?';
             return InkWell(
               key: ValueKey<String>(
                 'community-mention-item-${member.username}',
@@ -584,21 +589,15 @@ class CommunityMentionSuggestionsOverlay extends StatelessWidget {
                 ),
                 child: Row(
                   children: <Widget>[
-                    PersistentAvatarImage(
-                      cacheKey: member.userId,
+                    HiqeoUserAvatar(
+                      key: ValueKey<String>('mention-avatar-${member.userId}'),
+                      userId: member.userId,
                       avatarUrl: member.avatarUrl,
+                      displayName: name,
                       size: 32,
-                      backgroundColor: Colors.white.withValues(alpha: 0.14),
-                      fallback: Center(
-                        child: Text(
-                          initial,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: ChatRoomPalette.textPrimary,
-                          ),
-                        ),
-                      ),
+                      gapColor: chatTheme.surfaceOverlayFill,
+                      backgroundColor: chatTheme.badgeSurface,
+                      textColor: chatTheme.textPrimary,
                     ),
                     const SizedBox(width: 10),
                     Expanded(
@@ -613,10 +612,10 @@ class CommunityMentionSuggestionsOverlay extends StatelessWidget {
                                   name,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 13.5,
                                     fontWeight: FontWeight.w700,
-                                    color: ChatRoomPalette.textPrimary,
+                                    color: chatTheme.textPrimary,
                                   ),
                                 ),
                               ),
@@ -635,9 +634,9 @@ class CommunityMentionSuggestionsOverlay extends StatelessWidget {
                             '@${member.username}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 11.5,
-                              color: ChatRoomPalette.textSecondary,
+                              color: chatTheme.textSecondary,
                             ),
                           ),
                         ],

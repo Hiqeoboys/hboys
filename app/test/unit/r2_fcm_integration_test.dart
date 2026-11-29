@@ -123,23 +123,7 @@ void main() {
     test('anti-spam ruang aktif & normalisasi tipe notifikasi baru + JSON payload',
         () {
       final service = PushNotificationService.instance;
-      final groupMsg = InAppPushNotification.fromRemoteData(
-        title: 'Tim Semeru',
-        body: 'Ada pesan terenkripsi baru di grup.',
-        data: <String, dynamic>{
-          'type': 'group_chat',
-          'target_id': 'grp-1',
-        },
-      );
-      expect(groupMsg.type, 'group_chat');
-      expect(groupMsg.groupId, 'grp-1');
-      expect(groupMsg.route, '/grup');
-      expect(service.shouldShowForegroundBanner(groupMsg), isTrue);
-
-      service.setActiveRoom(type: 'group', id: 'grp-1');
-      expect(service.shouldShowForegroundBanner(groupMsg), isFalse);
-
-      // Ruang komunitas lain tetap menampilkan banner
+      // Ruang komunitas menampilkan banner saat tidak sedang dibuka
       final commMsg = InAppPushNotification.fromRemoteData(
         title: 'Pendaki Nusantara',
         body: 'Raka: Foto baru',
@@ -150,6 +134,9 @@ void main() {
       );
       expect(commMsg.communityId, 'comm-9');
       expect(service.shouldShowForegroundBanner(commMsg), isTrue);
+
+      service.setActiveRoom(type: 'community', id: 'comm-9');
+      expect(service.shouldShowForegroundBanner(commMsg), isFalse);
 
       // Payload JSON local notification round-trip utuh
       final roundTrip =
@@ -280,34 +267,24 @@ void main() {
         expect(visited, contains('/teman'));
         expect(NavBarVisibilityController.instance.isHidden, isFalse);
 
-        // 3. Ketuk notifikasi group_ready -> /grup dengan intent groupRoom
+        // 3. Ketuk notifikasi sos terdekat -> membuka overlay peta SOS terdekat
         PushNotificationService.instance.emitTapForTesting(
           InAppPushNotification.fromRemoteData(
             data: <String, dynamic>{
-              'type': 'group_ready',
-              'target_id': 'grp-77',
-            },
-          ),
-        );
-        await tester.pumpAndSettle();
-        final readyIntent = PushNotificationService.instance.consumeSocialIntent();
-        expect(readyIntent?.kind, SocialNavigationTargetKind.groupRoom);
-        expect(readyIntent?.targetId, 'grp-77');
-
-        // 4. Ketuk notifikasi sos grup -> /grup dengan intent groupLastLocation
-        PushNotificationService.instance.emitTapForTesting(
-          InAppPushNotification.fromRemoteData(
-            data: <String, dynamic>{
-              'type': 'sos',
+              'type': 'sos_nearby',
               'target_id': 'sos-9',
-              'group_id': 'grp-77',
+              'lat': '-7.45',
+              'lon': '110.44',
             },
           ),
         );
         await tester.pumpAndSettle();
-        final sosIntent = PushNotificationService.instance.consumeSocialIntent();
-        expect(sosIntent?.kind, SocialNavigationTargetKind.groupLastLocation);
-        expect(sosIntent?.targetId, 'grp-77');
+        expect(
+          find.byKey(const ValueKey<String>('nearby-sos-modal-card')),
+          findsOneWidget,
+        );
+        expect(find.text('Sinyal SOS Terdekat'), findsOneWidget);
+        expect(PushNotificationService.instance.consumeSocialIntent(), isNull);
       },
     );
   });

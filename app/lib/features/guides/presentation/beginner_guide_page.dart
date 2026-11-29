@@ -3,10 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../design/background/app_background.dart';
 import '../../../design/background/page_background.dart';
-import '../../../design/glass/hiqeo_liquid_glass.dart';
 import '../../../design/tokens.dart';
 import '../../../design/typography.dart';
 import '../../../design/widgets/hiqeo_back_button.dart';
@@ -183,7 +184,7 @@ class _BeginnerGuidePageState extends State<BeginnerGuidePage> {
                     _BottomShortcutCard(
                       cardKey:
                           const ValueKey<String>('beginner-shortcut-siap-naik'),
-                      icon: Icons.checklist_rounded,
+                      icon: LucideIcons.listChecks,
                       title: 'Siapkan Pendakian',
                       subtitle:
                           'Cek daftar perlengkapan, gunung tujuan, dan kesiapan rombongan.',
@@ -192,7 +193,7 @@ class _BeginnerGuidePageState extends State<BeginnerGuidePage> {
                     const SizedBox(height: 10),
                     _BottomShortcutCard(
                       cardKey: const ValueKey<String>('beginner-shortcut-safety'),
-                      icon: Icons.health_and_safety_outlined,
+                      icon: LucideIcons.shieldAlert,
                       title: 'Panduan Keselamatan & Survival',
                       subtitle:
                           'Pelajari P3K gunung, hipotermia, petir, dan protokol tersesat.',
@@ -288,7 +289,7 @@ class _BeginnerTopicCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = HiqeoColors.of(context);
+    final prism = HiqeoPrismTheme.of(context);
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 250);
@@ -299,8 +300,9 @@ class _BeginnerTopicCard extends StatelessWidget {
         ? tentSetupSummary(selectedTentType, selectedTentSize)
         : null;
 
-    return HiqeoGlassCard(
+    return HiqeoTelemetrySurface(
       borderRadius: 20,
+      padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -325,7 +327,7 @@ class _BeginnerTopicCard extends StatelessWidget {
                             style: TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w800,
-                              color: colors.textPrimary,
+                              color: prism.textPrimary,
                             ),
                           ),
                           const SizedBox(height: 3),
@@ -335,7 +337,7 @@ class _BeginnerTopicCard extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 12.5,
-                              color: colors.textSecondary,
+                              color: prism.textSecondary,
                             ),
                           ),
                         ],
@@ -350,8 +352,9 @@ class _BeginnerTopicCard extends StatelessWidget {
                       duration: duration,
                       curve: Curves.easeInOutCubic,
                       child: Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        color: colors.textSecondary,
+                        LucideIcons.chevronDown,
+                        size: 20,
+                        color: prism.textSecondary,
                       ),
                     ),
                   ],
@@ -389,6 +392,7 @@ class _BeginnerTopicCard extends StatelessWidget {
                             ),
                             deckKeyPrefix: 'beginner-${topic.id}',
                             sectionTitle: 'Langkah Teknis Bergambar',
+                            sectionIcon: LucideIcons.compass,
                             steps: steps,
                           ),
                         ],
@@ -482,20 +486,20 @@ class _TentConfigSelector extends StatelessWidget {
             runSpacing: 6,
             children: <Widget>[
               _SpecTag(
-                icon: Icons.group_outlined,
+                icon: LucideIcons.users,
                 label: summary.crewLabel,
               ),
               _SpecTag(
-                icon: Icons.push_pin_outlined,
+                icon: LucideIcons.mapPin,
                 label: 'Min. ${summary.stakesLabel}',
               ),
               _SpecTag(
-                icon: Icons.straighten_rounded,
+                icon: LucideIcons.ruler,
                 label: summary.guylineLabel,
               ),
               if (summary.ridgePoleNote != null)
                 _SpecTag(
-                  icon: Icons.architecture_rounded,
+                  icon: LucideIcons.compass,
                   label: summary.ridgePoleNote!,
                   accent: colors.successText,
                 ),
@@ -621,9 +625,10 @@ class _BottomShortcutCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = HiqeoColors.of(context);
-    return HiqeoGlassCard(
+    final prism = HiqeoPrismTheme.of(context);
+    return HiqeoTelemetrySurface(
       borderRadius: 20,
+      padding: EdgeInsets.zero,
       child: Semantics(
         button: true,
         label: title,
@@ -639,10 +644,10 @@ class _BottomShortcutCard extends StatelessWidget {
                   width: 44,
                   height: 44,
                   decoration: BoxDecoration(
-                    color: colors.primary.withValues(alpha: 0.12),
+                    color: prism.ctaBackground.withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(14),
                   ),
-                  child: Icon(icon, size: 22, color: colors.primary),
+                  child: Icon(icon, size: 20, color: prism.textPrimary),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -654,7 +659,7 @@ class _BottomShortcutCard extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 14.5,
                           fontWeight: FontWeight.w800,
-                          color: colors.textPrimary,
+                          color: prism.textPrimary,
                         ),
                       ),
                       const SizedBox(height: 2),
@@ -662,7 +667,7 @@ class _BottomShortcutCard extends StatelessWidget {
                         subtitle,
                         style: TextStyle(
                           fontSize: 12.2,
-                          color: colors.textSecondary,
+                          color: prism.textSecondary,
                         ),
                       ),
                     ],
@@ -670,8 +675,9 @@ class _BottomShortcutCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 Icon(
-                  Icons.chevron_right_rounded,
-                  color: colors.textSecondary,
+                  LucideIcons.chevronRight,
+                  size: 18,
+                  color: prism.textSecondary,
                 ),
               ],
             ),

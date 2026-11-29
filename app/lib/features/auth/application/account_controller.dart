@@ -1,13 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show File;
-import 'dart:math' as math;
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/monitoring/sentry_service.dart';
 import '../../../core/utils/clock.dart';
+import '../../../core/utils/connectivity_utils.dart';
 import '../../../infrastructure/auth/active_account_scope.dart';
 import '../../../infrastructure/cache/hiqeo_media_cache_service.dart';
 import '../../../infrastructure/cache/offline_account_cache.dart';
@@ -21,13 +22,6 @@ import '../../../infrastructure/storage/r2_media_service.dart';
 import '../../../infrastructure/storage/r2_uploader.dart';
 import '../../../infrastructure/supabase/app_presence_service.dart';
 import '../../../infrastructure/supabase/supabase_services.dart';
-import '../../chat/application/group_auto_location_service.dart';
-import '../../groups/application/group_key_manager.dart';
-import '../../groups/application/group_selection.dart';
-import '../../groups/domain/group.dart';
-import '../../groups/domain/group_remote_service.dart';
-import '../../groups/domain/invitation.dart';
-import '../../groups/domain/username.dart';
 import '../../home/beranda_page.dart';
 import '../../notifications/data/user_notifications_service.dart';
 import '../../plus/application/plus_controller.dart';
@@ -39,6 +33,7 @@ import '../../social/data/chat_mute_service.dart';
 import '../../social/data/community_service.dart';
 import '../../social/data/friends_service.dart';
 import '../../social/data/social_unread_store.dart';
+import '../../tracking/application/hike_sync_outbox_worker.dart';
 import '../../tracking/application/tracking_controller.dart';
 import '../domain/auth_service.dart';
 import '../domain/profile_repository.dart';
@@ -50,24 +45,15 @@ class AccountController extends ChangeNotifier {
     required ProfileRepository profileRepository,
     required KeyDirectory keyDirectory,
     required IdentityService identity,
-    GroupRemoteService? groupRemote,
-    GroupKeyManager? groupKeyManager,
     OfflineAccountCache? cache,
-    GroupRealtimeService? realtimeService,
     PlusController? plusController,
-    SocialGroupsStore? groupsStore,
     Stream<bool>? connectivityStream,
     Clock clock = const SystemClock(),
   })  : _auth = authService,
         _profiles = profileRepository,
-        _directory = keyDirectory,
         _identity = identity,
-        _groupRemote = groupRemote,
-        _groupKeys = groupKeyManager,
         _cache = cache,
-        _realtimeService = realtimeService,
         _plusController = plusController,
-        _injectedGroupsStore = groupsStore,
         _injectedConnectivityStream = connectivityStream,
         _clock = clock;
 
@@ -95,57 +81,28 @@ class AccountController extends ChangeNotifier {
 
   final AuthService _auth;
   final ProfileRepository _profiles;
-  final KeyDirectory _directory;
   final IdentityService _identity;
-  final GroupRemoteService? _groupRemote;
-  final GroupKeyManager? _groupKeys;
   final OfflineAccountCache? _cache;
-  final GroupRealtimeService? _realtimeService;
   final PlusController? _plusController;
-  final SocialGroupsStore? _injectedGroupsStore;
   final Stream<bool>? _injectedConnectivityStream;
   final Clock _clock;
 
-  SocialGroupsStore get _groupsStore =>
-      _injectedGroupsStore ?? SocialGroupsStore.instance;
-
   StreamSubscription<AuthUser?>? _authSubscription;
   StreamSubscription<bool>? _connectivitySubscription;
-  StreamSubscription<GroupRealtimeEvent>? _realtimeSubscription;
-  final StreamController<IncomingInvitation> _incomingInvitationsCtrl =
-      StreamController<IncomingInvitation>.broadcast();
-  final StreamController<String> _groupKeyReadyCtrl =
-      StreamController<String>.broadcast();
-  final Set<String> _keySyncInFlight = <String>{};
-  final Map<String, Timer> _membershipKeyTimers = <String, Timer>{};
-  DateTime? _lastGroupRefreshAtUtc;
 
   bool _initialized = false;
   bool _disposed = false;
   int _generation = 0;
-  bool _hasHydratedInvitations = false;
-  bool _hasSyncedGroupsFromServer = false;
-  bool _refreshingGroups = false;
   bool _isOnline = true;
   bool _syncingOnReconnect = false;
-  String? _realtimeSubscribedUserId;
-  String? _realtimeGroupSignature;
   String? _cloudBackupSyncedUserId;
 
   AuthUser? _user;
   UserProfile? _profile;
-  bool _deviceKeyMismatch = false;
-  List<IncomingInvitation> _invitations = const <IncomingInvitation>[];
-  List<RemoteGroup> _groups = const <RemoteGroup>[];
-  Map<String, int> _memberCounts = const <String, int>{};
-  Map<String, List<MemberDirectoryEntry>> _membersByGroup =
-      const <String, List<MemberDirectoryEntry>>{};
-  Map<String, GroupKeyStatus> _keyStatuses = const <String, GroupKeyStatus>{};
-  Map<String, String> _keyErrors = const <String, String>{};
-  final Set<String> _knownInvitationIds = <String>{};
   bool _loading = false;
   bool _busy = false;
   bool _profileResolved = false;
+  bool _verifiedProfileIncompleteOnline = false;
   List<LinkedIdentity> _linkedIdentities = const <LinkedIdentity>[];
   AuthProviderKind? _linkingProvider;
   String? _linkingError;
@@ -154,8 +111,6 @@ class AccountController extends ChangeNotifier {
   String? _notice;
 
   bool get isConfigured => _auth.isConfigured;
-  bool get groupsEnabled => _groupRemote != null && _groupKeys != null;
-  bool get hasSyncedGroupsFromServer => _hasSyncedGroupsFromServer;
   bool get isLoading => _loading;
   bool get isBusy => _busy;
   bool get isOnline => _isOnline;
@@ -175,23 +130,28 @@ class AccountController extends ChangeNotifier {
     return _user?.provider == provider;
   }
 
-  /// True jika user sudah login dan profil belum lengkap (username atau nama
-  /// tampilan belum diisi). Pengguna lama yang sudah memiliki keduanya akan
-  /// langsung melewati onboarding.
+  /// True jika user sudah login dan profil terverifikasi online belum lengkap
+  /// (username atau nama tampilan belum diisi). Tidak pernah memicu ulang alur
+  /// onboarding ketika perangkat sedang offline atau data cache sudah lengkap.
   bool get needsProfileOnboarding {
-    if (_user == null || _loading || !_profileResolved) return false;
+    if (_user == null || _loading || !_profileResolved || !_isOnline) {
+      return false;
+    }
     final p = _profile;
+    if (p?.isProfileComplete == true) return false;
+    if (!_verifiedProfileIncompleteOnline) return false;
     final hasUsername = p?.username?.trim().isNotEmpty == true;
     final hasFullName = p?.fullName?.trim().isNotEmpty == true;
     return !hasUsername || !hasFullName;
   }
 
   bool get needsUsername {
-    if (_user == null || _loading) return false;
+    if (_user == null || _loading || !_isOnline) return false;
     final p = _profile;
-    if (p == null) return true;
+    if (p == null) return _verifiedProfileIncompleteOnline;
     if (p.isProfileComplete) return false;
-    return p.username == null || p.username!.isEmpty;
+    return _verifiedProfileIncompleteOnline &&
+        (p.username == null || p.username!.isEmpty);
   }
 
   bool get hasNonCompliantUsername {
@@ -206,93 +166,8 @@ class AccountController extends ChangeNotifier {
         currentUsername: _profile?.username,
       );
 
-  bool get deviceKeyMismatch => _deviceKeyMismatch;
-  List<IncomingInvitation> get invitations => _invitations;
-  int get pendingInvitationCount => _invitations.length;
-  List<RemoteGroup> get groups => _groups;
   String? get error => _error;
   String? get notice => _notice;
-
-  /// Stream undangan grup baru yang masuk secara realtime untuk menampilkan
-  /// banner melayang di dalam aplikasi (bukan push notification sistem).
-  Stream<IncomingInvitation> get onIncomingInvitation =>
-      _incomingInvitationsCtrl.stream;
-
-  /// Memancarkan `groupId` segera setelah kunci enkripsi E2EE grup tersedia
-  /// atau diperbarui di perangkat (termasuk lewat Realtime `group_key_blobs`)
-  /// sehingga ruang obrolan dan layanan lokasi bisa langsung mendekripsi ulang.
-  Stream<String> get onGroupKeyReady => _groupKeyReadyCtrl.stream;
-
-  void _emitGroupKeyReady(String groupId) {
-    if (_disposed || _groupKeyReadyCtrl.isClosed || groupId.isEmpty) return;
-    _groupKeyReadyCtrl.add(groupId);
-  }
-
-  GroupKeyStatus? keyStatusFor(String groupId) => _keyStatuses[groupId];
-  String? keyErrorFor(String groupId) => _keyErrors[groupId];
-
-  /// Jumlah anggota terbaru untuk [groupId] (dari `group_members` server,
-  /// pembaruan Supabase Realtime, atau cache lokal SQLite saat offline).
-  int memberCountFor(String groupId) {
-    final explicit = _memberCounts[groupId];
-    if (explicit != null && explicit > 0) return explicit;
-    final cachedList = _membersByGroup[groupId];
-    if (cachedList != null && cachedList.isNotEmpty) return cachedList.length;
-    final keyCount = _keyStatuses[groupId]?.memberCount ?? 0;
-    if (keyCount > 0) return keyCount;
-    return 1;
-  }
-
-  /// Daftar anggota dari cache memori/lokal secara sinkron (tanpa delay saat offline).
-  List<MemberDirectoryEntry> cachedMembersOf(String groupId) =>
-      List<MemberDirectoryEntry>.unmodifiable(
-        _membersByGroup[groupId] ?? const <MemberDirectoryEntry>[],
-      );
-
-  /// Daftar anggota grup: mengambil dari server bila tersedia dan menyimpan ke
-  /// cache lokal, atau otomatis jatuh ke cache lokal saat offline/gagal jaringan.
-  Future<List<MemberDirectoryEntry>> membersOf(String groupId) async {
-    if (!groupsEnabled) {
-      final cached = _membersByGroup[groupId];
-      if (cached != null && cached.isNotEmpty) return cached;
-      return (await _cache?.readMembers(groupId)) ??
-          const <MemberDirectoryEntry>[];
-    }
-    try {
-      final remote = await _groupRemote!.membersOf(groupId);
-      if (remote.isNotEmpty) {
-        _seedPublicProfilesFromMembers(remote);
-        _membersByGroup = <String, List<MemberDirectoryEntry>>{
-          ..._membersByGroup,
-          groupId: List<MemberDirectoryEntry>.unmodifiable(remote),
-        };
-        _memberCounts = <String, int>{
-          ..._memberCounts,
-          groupId: remote.length,
-        };
-        unawaited(_cache?.writeMembers(groupId, remote));
-        await _persistGroupsToCache();
-        _notify();
-      }
-      return remote;
-    } catch (_) {
-      final inMem = _membersByGroup[groupId];
-      if (inMem != null && inMem.isNotEmpty) return inMem;
-      final disk = await _cache?.readMembers(groupId);
-      if (disk != null && disk.isNotEmpty) {
-        _membersByGroup = <String, List<MemberDirectoryEntry>>{
-          ..._membersByGroup,
-          groupId: List<MemberDirectoryEntry>.unmodifiable(disk),
-        };
-        _memberCounts = <String, int>{
-          ..._memberCounts,
-          groupId: math.max(_memberCounts[groupId] ?? 1, disk.length),
-        };
-        return disk;
-      }
-      return const <MemberDirectoryEntry>[];
-    }
-  }
 
   /// Hidrasi dari cache SQLite lokal SAJA tanpa panggilan jaringan.
   /// Dipakai saat startup offline-first agar Beranda langsung terisi pada frame pertama.
@@ -325,14 +200,12 @@ class AccountController extends ChangeNotifier {
     BerandaPage.clearAccountCaches();
     SocialUnreadStore.instance.clearForAccountChange();
     CommunityService.instance.clearForAccountChange();
-    _groupsStore.clearLocalGroups();
     TrackingController.instance.resetForAccountChange();
     unawaited(DeviceNotificationGroupStore.instance.clearAll());
     await Future.wait<void>(<Future<void>>[
       PackingListStore.instance.resetForAccountChange(),
       GroupHikePlanStore.instance.resetForAccountChange(),
       BodyMetricsStore.instance.resetForAccountChange(),
-      _groupsStore.resetForAccountChange(),
     ]);
     DriftTrackingRepository.notifyExternalChange();
   }
@@ -352,12 +225,12 @@ class AccountController extends ChangeNotifier {
         try {
           final current = await connectivity.checkConnectivity();
           if (!_disposed) {
-            _isOnline = current.any((r) => r != ConnectivityResult.none);
+            _isOnline = hasInternetTransport(current);
           }
         } catch (_) {}
       }());
       _connectivitySubscription = connectivity.onConnectivityChanged
-          .map((results) => results.any((r) => r != ConnectivityResult.none))
+          .map(hasInternetTransport)
           .listen(_handleConnectivityChanged, onError: (_) {});
     } catch (_) {
       // Abaikan bila plugin connectivity atau binding Flutter belum aktif.
@@ -394,8 +267,9 @@ class AccountController extends ChangeNotifier {
     final gen = _generation;
     try {
       await _fetchProfileFromServer(_user!, gen);
-      await _refreshGroupsInternal(gen, allowRealtimeNotify: true);
-      _ensureRealtimeSubscribed();
+      if (SupabaseServices.isAvailable) {
+        unawaited(HikeSyncOutboxWorker.instance.syncBidirectional());
+      }
     } finally {
       _syncingOnReconnect = false;
       _notify();
@@ -414,10 +288,17 @@ class AccountController extends ChangeNotifier {
         _notice =
             'Selesaikan login di browser. Aplikasi akan terbuka kembali otomatis.';
       }
-    } catch (error) {
+    } catch (error, stackTrace) {
       if (error is AccountException && error.code == 'AUTH_CANCELLED') {
         // Pengguna membatalkan alur login; jangan tampilkan pesan kesalahan.
       } else {
+        unawaited(
+          HiqeoMonitoring.captureException(
+            error,
+            stackTrace,
+            context: 'auth.sign_in',
+          ),
+        );
         _error = _friendly(error);
       }
     } finally {
@@ -436,12 +317,18 @@ class AccountController extends ChangeNotifier {
     _notify();
     final prevUserId = _user?.id;
     try {
+      if (_isOnline && SupabaseServices.isAvailable && prevUserId != null) {
+        try {
+          await HikeSyncOutboxWorker.instance
+              .flushPending()
+              .timeout(const Duration(seconds: 6));
+        } catch (_) {}
+      }
       await _auth.switchAccount(provider);
       final afterUser = _auth.currentUser;
       if (afterUser?.id != prevUserId) {
         if (SupabaseServices.isAvailable) {
           AppPresenceService.instance.stop();
-          GroupAutoLocationService.instance.stop();
           unawaited(ChatMuteService.instance.setActiveUser(afterUser?.id));
           UserNotificationsService.instance.clear();
           FriendsService.instance.clear();
@@ -449,10 +336,17 @@ class AccountController extends ChangeNotifier {
         _cloudBackupSyncedUserId = null;
         await _resetLocalAccountState(nextUserId: afterUser?.id);
       }
-    } catch (error) {
+    } catch (error, stackTrace) {
       if (error is AccountException && error.code == 'AUTH_CANCELLED') {
         // Pengguna membatalkan pemilihan akun; tidak menampilkan galat.
       } else {
+        unawaited(
+          HiqeoMonitoring.captureException(
+            error,
+            stackTrace,
+            context: 'auth.switch_account',
+          ),
+        );
         _error = _friendly(error);
       }
     } finally {
@@ -498,9 +392,7 @@ class AccountController extends ChangeNotifier {
         if (_user?.id != userId) return null;
         _profile = _mergeWithLocalProfile(registered, authUser: _user);
         await _persistProfileAndPlus(_profile!);
-        _deviceKeyMismatch = false;
         _notice = 'Username @${registered.username} berhasil disimpan.';
-        await _refreshGroupsInternal(_generation);
         return null;
       }
 
@@ -510,7 +402,15 @@ class AccountController extends ChangeNotifier {
       await _persistProfileAndPlus(_profile!);
       _notice = 'Username berhasil diganti menjadi @${updated.username}.';
       return null;
-    } catch (error) {
+    } catch (error, stackTrace) {
+      debugPrint('[HiqeoAuth] changeUsername failed: $error\n$stackTrace');
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'account.change_username',
+        ),
+      );
       final String msg;
       if (error is AccountException) {
         final mapped = UsernamePolicy.mapServerError(error.code);
@@ -542,7 +442,20 @@ class AccountController extends ChangeNotifier {
     }
     try {
       return await _profiles.checkUsernameAvailability(validation.normalized);
-    } catch (_) {
+    } catch (error, stackTrace) {
+      debugPrint(
+        '[HiqeoAuth] checkUsernameAvailability failed for "${validation.normalized}": '
+        '$error\n$stackTrace',
+      );
+      if (_isOnline) {
+        unawaited(
+          HiqeoMonitoring.captureException(
+            error,
+            stackTrace,
+            context: 'account.check_username',
+          ),
+        );
+      }
       return const UsernameAvailabilityResult(
         available: false,
         reason: 'network_error',
@@ -555,6 +468,7 @@ class AccountController extends ChangeNotifier {
   Future<String?> completeOnboardingProfile({
     required String fullName,
     required String username,
+    DateTime? birthDate,
     Uint8List? avatarWebpBytes,
     R2Uploader? avatarUploader,
   }) async {
@@ -589,6 +503,18 @@ class AccountController extends ChangeNotifier {
       savedProfile = await _profiles.updateFullName(fullName.trim());
       if (_user?.id != user.id) return null;
 
+      DateTime? normalizedBirthDate;
+      if (birthDate != null) {
+        normalizedBirthDate =
+            DateTime(birthDate.year, birthDate.month, birthDate.day);
+        try {
+          savedProfile = await _profiles.updateBirthDate(normalizedBirthDate);
+        } catch (_) {
+          // Simpan di cache lokal meski migrasi kolom server belum diterapkan.
+        }
+        if (_user?.id != user.id) return null;
+      }
+
       String? uploadedUrl = savedProfile.avatarUrl;
       String? localAvatarPath = savedProfile.localAvatarPath;
       if (avatarWebpBytes != null && avatarWebpBytes.isNotEmpty) {
@@ -618,6 +544,7 @@ class AccountController extends ChangeNotifier {
       _profile = _mergeWithLocalProfile(savedProfile, authUser: user).copyWith(
         username: usernameVal.normalized,
         fullName: fullName.trim(),
+        birthDate: normalizedBirthDate ?? savedProfile.birthDate,
         avatarUrl: uploadedUrl,
         localAvatarPath: localAvatarPath,
         isProfileComplete: true,
@@ -626,10 +553,18 @@ class AccountController extends ChangeNotifier {
                 usernameVal.normalized == UsernamePolicy.officialUsername),
       );
       _profileResolved = true;
+      _verifiedProfileIncompleteOnline = false;
       await _persistProfileAndPlus(_profile!);
-      await _refreshGroupsInternal(_generation);
       return null;
-    } catch (error) {
+    } catch (error, stackTrace) {
+      debugPrint('[HiqeoAuth] completeOnboardingProfile failed: $error\n$stackTrace');
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'account.complete_onboarding',
+        ),
+      );
       final String msg;
       if (error is AccountException) {
         final mapped = UsernamePolicy.mapServerError(error.code);
@@ -798,6 +733,36 @@ class AccountController extends ChangeNotifier {
     }
   }
 
+  /// Memperbarui tanggal lahir pengguna (`profiles.birth_date`) sekaligus cache lokal.
+  Future<String?> updateBirthDate(DateTime birthDate) async {
+    final user = _user;
+    if (user == null) return 'Masuk ke akun terlebih dahulu.';
+    if (_busy) return 'Sedang memproses permintaan lain.';
+
+    final normalized = DateTime(birthDate.year, birthDate.month, birthDate.day);
+    _busy = true;
+    _error = null;
+    _notice = null;
+    _notify();
+    try {
+      final updated = await _profiles.updateBirthDate(normalized);
+      if (_user?.id != user.id) return null;
+      _profile = _mergeWithLocalProfile(updated, authUser: user).copyWith(
+        birthDate: normalized,
+      );
+      await _persistProfileAndPlus(_profile!);
+      _notice = 'Tanggal lahir berhasil diperbarui.';
+      return null;
+    } catch (error) {
+      final msg = error is AccountException ? error.message : _friendly(error);
+      _error = msg;
+      return msg;
+    } finally {
+      _busy = false;
+      _notify();
+    }
+  }
+
   Future<void> signOut() async {
     if (_busy) return;
     _busy = true;
@@ -805,16 +770,22 @@ class AccountController extends ChangeNotifier {
     _notify();
     try {
       final prevUserId = _user?.id;
+      if (_isOnline && SupabaseServices.isAvailable) {
+        // Dorong seluruh outbox lokal yang masih pending sebelum sesi auth dihapus.
+        try {
+          await HikeSyncOutboxWorker.instance
+              .flushPending()
+              .timeout(const Duration(seconds: 6));
+        } catch (_) {}
+      }
       if (SupabaseServices.isAvailable) {
         AppPresenceService.instance.stop();
-        GroupAutoLocationService.instance.stop();
         unawaited(ChatMuteService.instance.clearLocal(userId: prevUserId));
         UserNotificationsService.instance.clear();
         FriendsService.instance.clear();
       }
       await PushNotificationService.instance.clearTokenForCurrentUser();
       await _auth.signOut();
-      await _stopRealtime();
       await EmergencyContactSyncService.instance.disposeChannel();
       _cloudBackupSyncedUserId = null;
       if (prevUserId != null) {
@@ -829,19 +800,9 @@ class AccountController extends ChangeNotifier {
       _linkingProvider = null;
       _linkingError = null;
       _linkingNotice = null;
-      _deviceKeyMismatch = false;
-      _invitations = const <IncomingInvitation>[];
-      _groups = const <RemoteGroup>[];
-      _memberCounts = const <String, int>{};
-      _membersByGroup = const <String, List<MemberDirectoryEntry>>{};
-      _keyStatuses = const <String, GroupKeyStatus>{};
-      _keyErrors = const <String, String>{};
-      _knownInvitationIds.clear();
-      _hasHydratedInvitations = false;
-      _hasSyncedGroupsFromServer = false;
-      _groupsStore.clearLocalGroups();
       await _resetLocalAccountState(nextUserId: null);
-      _notice = 'Sudah keluar. Kunci identitas tetap tersimpan di perangkat.';
+      HiqeoMonitoring.clearUserContext();
+      _notice = 'Sudah keluar.';
     } catch (error) {
       _error = _friendly(error);
     } finally {
@@ -861,14 +822,12 @@ class AccountController extends ChangeNotifier {
       final prevUserId = _user?.id;
       if (SupabaseServices.isAvailable) {
         AppPresenceService.instance.stop();
-        GroupAutoLocationService.instance.stop();
         unawaited(ChatMuteService.instance.clearLocal(userId: prevUserId));
         UserNotificationsService.instance.clear();
         FriendsService.instance.clear();
       }
       await PushNotificationService.instance.clearTokenForCurrentUser();
       await _auth.deleteAccount();
-      await _stopRealtime();
       await EmergencyContactSyncService.instance.disposeChannel();
       _cloudBackupSyncedUserId = null;
       if (prevUserId != null) {
@@ -883,18 +842,8 @@ class AccountController extends ChangeNotifier {
       _linkingProvider = null;
       _linkingError = null;
       _linkingNotice = null;
-      _deviceKeyMismatch = false;
-      _invitations = const <IncomingInvitation>[];
-      _groups = const <RemoteGroup>[];
-      _memberCounts = const <String, int>{};
-      _membersByGroup = const <String, List<MemberDirectoryEntry>>{};
-      _keyStatuses = const <String, GroupKeyStatus>{};
-      _keyErrors = const <String, String>{};
-      _knownInvitationIds.clear();
-      _hasHydratedInvitations = false;
-      _hasSyncedGroupsFromServer = false;
-      _groupsStore.clearLocalGroups();
       await _resetLocalAccountState(nextUserId: null);
+      HiqeoMonitoring.clearUserContext();
       _notice = 'Akun dan seluruh data berhasil dihapus.';
       return true;
     } catch (error) {
@@ -928,37 +877,7 @@ class AccountController extends ChangeNotifier {
       if (_user?.id != userId) return;
       _profile = _mergeWithLocalProfile(profile);
       await _persistProfileAndPlus(_profile!);
-      _deviceKeyMismatch = false;
       _notice = 'Username @${profile.username} terdaftar.';
-      await _refreshGroupsInternal(_generation);
-    } catch (error) {
-      _error = _friendly(error);
-    } finally {
-      _busy = false;
-      _notify();
-    }
-  }
-
-  /// Mendaftarkan ulang kunci perangkat saat kunci lokal berbeda dari direktori.
-  /// Kunci grup yang dibungkus untuk kunci lama tidak dapat dipulihkan.
-  Future<void> registerCurrentDeviceKey() async {
-    final profile = _profile;
-    if (_busy || profile == null || profile.username == null) return;
-    _busy = true;
-    _error = null;
-    _notify();
-    try {
-      final publicKey = await _identity.publicKey();
-      final updated = await _profiles.registerProfile(
-        username: profile.username!,
-        publicKeyBase64: base64Encode(publicKey),
-      );
-      _profile = _mergeWithLocalProfile(updated);
-      await _persistProfileAndPlus(_profile!);
-      _deviceKeyMismatch = false;
-      _notice =
-          'Kunci perangkat diperbarui. Kunci grup lama tidak dapat dibuka.';
-      await _refreshGroupsInternal(_generation);
     } catch (error) {
       _error = _friendly(error);
     } finally {
@@ -976,402 +895,10 @@ class AccountController extends ChangeNotifier {
       if (_user != null) {
         await _fetchProfileFromServer(_user!, _generation);
       }
-      await _refreshGroupsInternal(_generation, allowRealtimeNotify: true);
-      _ensureRealtimeSubscribed();
     } finally {
       _busy = false;
       _notify();
     }
-  }
-
-  /// Menyinkronkan daftar grup aktif langsung dari server (`my_groups` -> join
-  /// `group_members` & `groups`) dan merekonsiliasi cache lokal secara penuh.
-  Future<void> refreshGroups({bool force = false}) async {
-    if (!groupsEnabled || _user == null || _refreshingGroups) return;
-    final nowUtc = _clock.nowUtc();
-    if (!force &&
-        _lastGroupRefreshAtUtc != null &&
-        nowUtc.difference(_lastGroupRefreshAtUtc!) <
-            const Duration(seconds: 5)) {
-      return;
-    }
-    _lastGroupRefreshAtUtc = nowUtc;
-    _refreshingGroups = true;
-    try {
-      await _refreshGroupsInternal(_generation, allowRealtimeNotify: true);
-      _ensureRealtimeSubscribed();
-    } finally {
-      _refreshingGroups = false;
-      _notify();
-    }
-  }
-
-  Future<bool> createGroup(String name, {String? mountain}) =>
-      createGroupWithOptions(name: name, mountain: mountain);
-
-  Future<bool> createGroupWithOptions({
-    required String name,
-    String? mountain,
-    File? avatarFile,
-    Future<String> Function(Uint8List webpBytes, String groupId)?
-        avatarUploader,
-  }) async {
-    if (!groupsEnabled || _busy) return false;
-    final trimmed = name.trim();
-    if (trimmed.isEmpty || trimmed.length > 60) {
-      _error = 'Nama grup harus 1-60 karakter.';
-      _notify();
-      return false;
-    }
-    _busy = true;
-    _error = null;
-    _notify();
-    var created = false;
-    try {
-      final prepFuture = avatarFile != null
-          ? R2MediaService.instance
-              .prepareAvatarWebp(avatarFile)
-              .catchError((_) => Uint8List(0))
-          : Future<Uint8List?>.value(null);
-      final results = await Future.wait<Object?>(<Future<Object?>>[
-        _groupRemote!.createGroup(name: trimmed, mountain: mountain),
-        prepFuture,
-      ]);
-      var remoteGroup = results[0] as RemoteGroup;
-      final webpBytes = results[1] as Uint8List?;
-
-      if (webpBytes != null && webpBytes.isNotEmpty) {
-        try {
-          final uploader = avatarUploader ??
-              (Uint8List bytes, String gid) => R2MediaService.instance
-                  .uploadPreparedGroupAvatarWebp(bytes, groupId: gid);
-          final avatarUrl = await uploader(webpBytes, remoteGroup.group.id);
-          if (_groupRemote is GroupAvatarUpdater) {
-            await (_groupRemote as GroupAvatarUpdater).updateGroupAvatar(
-              groupId: remoteGroup.group.id,
-              avatarUrl: avatarUrl,
-            );
-          }
-          remoteGroup = remoteGroup.copyWith(
-            group: remoteGroup.group.copyWith(avatarUrl: avatarUrl),
-          );
-        } catch (_) {
-          // Kegagalan unggah foto profil grup tidak membatalkan grup yang sudah dibuat.
-        }
-      }
-
-      // Tampilkan grup baru seketika di daftar (optimistic) tanpa menunggu round-trip penuh.
-      _groups = List<RemoteGroup>.unmodifiable(<RemoteGroup>[
-        remoteGroup,
-        for (final g in _groups)
-          if (g.group.id != remoteGroup.group.id) g,
-      ]);
-      _memberCounts = <String, int>{
-        ..._memberCounts,
-        remoteGroup.group.id: 1,
-      };
-      if (_user != null && _profile != null) {
-        _membersByGroup = <String, List<MemberDirectoryEntry>>{
-          ..._membersByGroup,
-          remoteGroup.group.id: <MemberDirectoryEntry>[
-            MemberDirectoryEntry(
-              userId: _user!.id,
-              username: _profile!.username ?? '',
-              displayName: _profile!.fullName,
-              avatarUrl: _profile!.avatarUrl,
-              role: GroupRole.owner,
-              publicKeyBase64: _profile!.publicKeyBase64 ?? '',
-              joinedAtUtc:
-                  remoteGroup.joinedAtUtc ?? remoteGroup.group.createdAtUtc,
-            ),
-          ],
-        };
-      }
-      _notice = 'Grup "${remoteGroup.group.name}" dibuat.';
-      _busy = false;
-      _notify();
-
-      unawaited(_persistGroupsToCache());
-      _ensureRealtimeSubscribed();
-      unawaited(_ensureNewGroupKeyInBackground(remoteGroup));
-      created = true;
-    } catch (error) {
-      _error = _friendly(error);
-      _busy = false;
-      _notify();
-    }
-    return created;
-  }
-
-  Future<void> _ensureNewGroupKeyInBackground(RemoteGroup group) async {
-    if (_disposed || _deviceKeyMismatch || _groupKeys == null) return;
-    try {
-      final status = await _groupKeys.ensureOwnedGroupKey(group);
-      if (_disposed) return;
-      _keyStatuses = <String, GroupKeyStatus>{
-        ..._keyStatuses,
-        group.group.id: status,
-      };
-      if (status.availability == GroupKeyAvailability.ready) {
-        _emitGroupKeyReady(group.group.id);
-      }
-      _notify();
-    } catch (_) {}
-  }
-
-  Future<bool> deleteGroup(String groupId) async {
-    if (!groupsEnabled || _busy) return false;
-    _busy = true;
-    _error = null;
-    _notify();
-    try {
-      await _groupRemote!.deleteGroup(groupId);
-      await _purgeDeletedOrLeftGroupLocally(groupId);
-      _notice = 'Grup dihapus.';
-      return true;
-    } catch (error) {
-      _error = _friendly(error);
-      return false;
-    } finally {
-      _busy = false;
-      _notify();
-    }
-  }
-
-  Future<bool> leaveGroup(String groupId) async {
-    if (!groupsEnabled || _busy) return false;
-    _busy = true;
-    _error = null;
-    _notify();
-    try {
-      await _groupRemote!.leaveGroup(groupId);
-      await _purgeDeletedOrLeftGroupLocally(groupId);
-      _notice = 'Kamu keluar dari grup.';
-      return true;
-    } catch (error) {
-      _error = _friendly(error);
-      return false;
-    } finally {
-      _busy = false;
-      _notify();
-    }
-  }
-
-  Future<void> _purgeDeletedOrLeftGroupLocally(String groupId) async {
-    _groups =
-        _groups.where((g) => g.group.id != groupId).toList(growable: false);
-    _memberCounts = Map<String, int>.of(_memberCounts)..remove(groupId);
-    _membersByGroup =
-        Map<String, List<MemberDirectoryEntry>>.of(_membersByGroup)
-          ..remove(groupId);
-    _keyStatuses = Map<String, GroupKeyStatus>.of(_keyStatuses)
-      ..remove(groupId);
-    _keyErrors = Map<String, String>.of(_keyErrors)..remove(groupId);
-
-    // Pertahankan tombstone sebelum membersihkan cache lain agar rekonsiliasi
-    // antar-perangkat tidak membangkitkan kembali grup yang baru dihapus.
-    await _groupsStore.markGroupDeleted(groupId);
-    final uid = _user?.id;
-    final cache = _cache;
-    if (uid != null && cache is GroupCachePurger) {
-      await (cache as GroupCachePurger).purgeGroup(uid, groupId);
-    }
-    await _persistGroupsToCache();
-    await _groupKeys?.purgeLocalGroupKey(groupId);
-    await SocialUnreadStore.instance.clearGroup(groupId);
-  }
-
-  Future<bool> invite({
-    required String groupId,
-    required String username,
-  }) async {
-    if (!groupsEnabled || _busy) return false;
-    final normalized = normalizeUsername(username);
-    if (!isValidUsername(normalized)) {
-      _error = 'Username tidak valid.';
-      _notify();
-      return false;
-    }
-    _busy = true;
-    _error = null;
-    _notify();
-    var sent = false;
-    try {
-      final entry = await _directory.findByUsername(normalized);
-      if (entry == null) {
-        _error = 'Username @$normalized tidak ditemukan (harus persis).';
-        return false;
-      }
-      await _groupRemote!.inviteByUsername(
-        groupId: groupId,
-        username: entry.username,
-      );
-      _notice =
-          'Undangan untuk @${entry.username} dibuat. Status masih menunggu penerimaan.';
-      sent = true;
-    } catch (error) {
-      _error = _friendly(error);
-    } finally {
-      _busy = false;
-      _notify();
-    }
-    return sent;
-  }
-
-  Future<void> respondToInvitation(
-    IncomingInvitation invitation, {
-    required bool accept,
-  }) async {
-    if (!groupsEnabled || _busy) return;
-    _busy = true;
-    _error = null;
-    _notify();
-    try {
-      final status = await _groupRemote!.respondToInvitation(
-        invitationId: invitation.id,
-        accept: accept,
-        nowUtc: _clock.nowUtc(),
-      );
-      _invitations = _invitations
-          .where((item) => item.id != invitation.id)
-          .toList(growable: false);
-      if (_user != null) {
-        await _cache?.writeInvitations(_user!.id, _invitations);
-      }
-      if (status == InvitationStatus.accepted) {
-        _notice = 'Undangan diterima. Menunggu pemilik membagikan kunci grup.';
-      } else if (status == InvitationStatus.rejected) {
-        _notice = 'Undangan ditolak.';
-      } else if (status == InvitationStatus.expired) {
-        _notice = 'Undangan sudah kedaluwarsa.';
-      }
-      await _refreshGroupsInternal(_generation);
-      _ensureRealtimeSubscribed();
-    } catch (error) {
-      _error = _friendly(error);
-    } finally {
-      _busy = false;
-      _notify();
-    }
-  }
-
-  Future<void> ensureGroupKey(String groupId) async {
-    if (!groupsEnabled || _busy) return;
-    if (_deviceKeyMismatch) {
-      _error = 'Kunci perangkat berbeda dari direktori. Daftarkan ulang kunci '
-          'perangkat sebelum memakai kunci grup.';
-      _notify();
-      return;
-    }
-    final matching = _groups.where((group) => group.group.id == groupId);
-    if (matching.isEmpty) return;
-    final group = matching.first;
-    _busy = true;
-    _error = null;
-    _notify();
-    try {
-      final status = group.isOwner
-          ? await _groupKeys!.ensureOwnedGroupKey(group)
-          : await _groupKeys!.ensureMembershipKey(group);
-      _keyStatuses = <String, GroupKeyStatus>{..._keyStatuses, groupId: status};
-      _keyErrors = <String, String>{..._keyErrors}..remove(groupId);
-      if (status.memberCount > 0) {
-        _memberCounts = <String, int>{
-          ..._memberCounts,
-          groupId: status.memberCount,
-        };
-      }
-      _notice = group.isOwner
-          ? 'Kunci grup versi ${status.keyVersion} siap untuk ${status.memberCount} anggota.'
-          : 'Kunci grup versi ${status.keyVersion} dimuat.';
-      if (status.availability == GroupKeyAvailability.ready) {
-        _emitGroupKeyReady(groupId);
-        if (_groupRemote is GroupMissingKeyProvider) {
-          unawaited(_groupKeys.shareKeyWithMissingMembers(group));
-        }
-      }
-    } on GroupKeyPendingException {
-      _keyStatuses = <String, GroupKeyStatus>{
-        ..._keyStatuses,
-        groupId: GroupKeyStatus(
-          availability: GroupKeyAvailability.waitingForOwner,
-          keyVersion: group.group.keyVersion,
-        ),
-      };
-      _notice =
-          'Masih menunggu pemilik membagikan kunci versi ${group.group.keyVersion}.';
-    } catch (error) {
-      _error = _friendly(error);
-      _keyErrors = <String, String>{..._keyErrors, groupId: _friendly(error)};
-    } finally {
-      _busy = false;
-      _notify();
-    }
-  }
-
-  /// Memastikan kunci grup [groupId] sudah dimiliki secara lokal maupun
-  /// dibagikan ke seluruh anggota yang belum menerima `group_key_blobs`.
-  ///
-  /// Sengaja tidak diblokir oleh [_busy] agar Realtime & ruang obrolan tetap
-  /// dapat mendistribusikan kunci secara instan tanpa terkunci operasi lain.
-  Future<bool> ensureGroupKeyDistributed(String groupId) async {
-    if (!groupsEnabled ||
-        _deviceKeyMismatch ||
-        _disposed ||
-        groupId.isEmpty ||
-        _keySyncInFlight.contains(groupId)) {
-      return _keyStatuses[groupId]?.availability == GroupKeyAvailability.ready;
-    }
-    final matching = _groups.where((g) => g.group.id == groupId);
-    if (matching.isEmpty) return false;
-    final group = matching.first;
-
-    _keySyncInFlight.add(groupId);
-    try {
-      final ready = await _groupKeys!.shareKeyWithMissingMembers(group);
-      if (ready && !_disposed) {
-        _keyStatuses = <String, GroupKeyStatus>{
-          ..._keyStatuses,
-          groupId: GroupKeyStatus(
-            availability: GroupKeyAvailability.ready,
-            keyVersion: group.group.keyVersion,
-            memberCount: memberCountFor(groupId),
-          ),
-        };
-        _keyErrors = <String, String>{..._keyErrors}..remove(groupId);
-        _emitGroupKeyReady(groupId);
-        _notify();
-      }
-      return ready;
-    } on GroupKeyPendingException {
-      if (!_disposed) {
-        _keyStatuses = <String, GroupKeyStatus>{
-          ..._keyStatuses,
-          groupId: GroupKeyStatus(
-            availability: GroupKeyAvailability.waitingForOwner,
-            keyVersion: group.group.keyVersion,
-          ),
-        };
-        _notify();
-      }
-      return false;
-    } catch (_) {
-      return false;
-    } finally {
-      _keySyncInFlight.remove(groupId);
-    }
-  }
-
-  void _scheduleMembershipKeyDistribution(String groupId) {
-    if (groupId.isEmpty || _disposed || _deviceKeyMismatch) return;
-    _membershipKeyTimers.remove(groupId)?.cancel();
-    _membershipKeyTimers[groupId] = Timer(
-      const Duration(milliseconds: 250),
-      () {
-        _membershipKeyTimers.remove(groupId);
-        unawaited(ensureGroupKeyDistributed(groupId));
-      },
-    );
   }
 
   Future<void> _handleUser(AuthUser? user) async {
@@ -1389,26 +916,16 @@ class AccountController extends ChangeNotifier {
         AppPresenceService.instance.stop();
         UserNotificationsService.instance.clear();
       }
-      await _stopRealtime();
       _profile = null;
       _profileResolved = false;
+      _verifiedProfileIncompleteOnline = false;
       _linkedIdentities = const <LinkedIdentity>[];
       _linkingProvider = null;
       _linkingError = null;
       _linkingNotice = null;
-      _deviceKeyMismatch = false;
-      _invitations = const <IncomingInvitation>[];
-      _groups = const <RemoteGroup>[];
-      _memberCounts = const <String, int>{};
-      _membersByGroup = const <String, List<MemberDirectoryEntry>>{};
-      _keyStatuses = const <String, GroupKeyStatus>{};
-      _keyErrors = const <String, String>{};
-      _knownInvitationIds.clear();
-      _hasHydratedInvitations = false;
-      _hasSyncedGroupsFromServer = false;
       _loading = false;
-      _groupsStore.clearLocalGroups();
       await _resetLocalAccountState(nextUserId: null);
+      HiqeoMonitoring.clearUserContext();
       _notify();
       return;
     }
@@ -1416,7 +933,6 @@ class AccountController extends ChangeNotifier {
     if (switchingFromOtherUser) {
       if (SupabaseServices.isAvailable) {
         AppPresenceService.instance.stop();
-        GroupAutoLocationService.instance.stop();
         unawaited(ChatMuteService.instance.setActiveUser(user.id));
         UserNotificationsService.instance.clear();
         FriendsService.instance.clear();
@@ -1424,40 +940,21 @@ class AccountController extends ChangeNotifier {
       _cloudBackupSyncedUserId = null;
       _profile = null;
       _profileResolved = false;
+      _verifiedProfileIncompleteOnline = false;
       _linkedIdentities = const <LinkedIdentity>[];
       _linkingProvider = null;
       _linkingError = null;
       _linkingNotice = null;
-      _deviceKeyMismatch = false;
-      _invitations = const <IncomingInvitation>[];
-      _groups = const <RemoteGroup>[];
-      _memberCounts = const <String, int>{};
-      _membersByGroup = const <String, List<MemberDirectoryEntry>>{};
-      _keyStatuses = const <String, GroupKeyStatus>{};
-      _keyErrors = const <String, String>{};
-      _knownInvitationIds.clear();
-      _hasHydratedInvitations = false;
-      _hasSyncedGroupsFromServer = false;
-      _groupsStore.clearLocalGroups();
       await _resetLocalAccountState(nextUserId: user.id);
     } else {
       if (switchingUser) {
         _profile = null;
         _profileResolved = false;
+        _verifiedProfileIncompleteOnline = false;
         _linkedIdentities = const <LinkedIdentity>[];
         _linkingProvider = null;
         _linkingError = null;
         _linkingNotice = null;
-        _deviceKeyMismatch = false;
-        _invitations = const <IncomingInvitation>[];
-        _groups = const <RemoteGroup>[];
-        _memberCounts = const <String, int>{};
-        _membersByGroup = const <String, List<MemberDirectoryEntry>>{};
-        _keyStatuses = const <String, GroupKeyStatus>{};
-        _keyErrors = const <String, String>{};
-        _knownInvitationIds.clear();
-        _hasHydratedInvitations = false;
-        _hasSyncedGroupsFromServer = false;
       }
       ActiveAccountScope.setActiveUserId(user.id);
     }
@@ -1474,25 +971,44 @@ class AccountController extends ChangeNotifier {
     // 1. Hidrasi instan dari cache lokal (offline-first, tanpa delay)
     final hydratedFromCache = await _hydrateFromLocalCache(user, generation);
     if (generation != _generation) return;
+    _syncMonitoringUser(user: user, profile: _profile);
 
     // Hanya tampilkan indikator loading penuh bila cache lokal masih kosong.
     _loading = !hydratedFromCache;
     _notify();
 
+    // Bila jelas offline dan tidak ada server, pertahankan seluruh cache lokal apa adanya.
+    if (!_isOnline) {
+      if (hydratedFromCache || _profile != null) {
+        _profileResolved = true;
+      }
+      _loading = false;
+      _notify();
+      return;
+    }
+
     // 2. Sinkronkan dari Supabase di latar tanpa mengosongkan state cache bila gagal
     try {
-      final fetched = await _fetchProfileFromServer(user, generation);
+      await _fetchProfileFromServer(user, generation);
       if (generation != _generation) return;
       _profileResolved = true;
       unawaited(refreshLinkedIdentities());
-      if (fetched != null || _profile != null) {
-        await _refreshGroupsInternal(generation);
+      if (SupabaseServices.isAvailable) {
+        unawaited(HikeSyncOutboxWorker.instance.syncBidirectional());
       }
-      _ensureRealtimeSubscribed();
-    } catch (error) {
-      // Jangan pernah mengosongkan profil / grup / undangan lokal saat offline.
+    } catch (error, stackTrace) {
+      // Jangan pernah mengosongkan profil lokal saat offline.
+      if (_isOnline) {
+        unawaited(
+          HiqeoMonitoring.captureException(
+            error,
+            stackTrace,
+            context: 'auth.fetch_profile',
+          ),
+        );
+      }
       if (generation == _generation) {
-        if (hydratedFromCache) {
+        if (hydratedFromCache || _profile != null) {
           _profileResolved = true;
         } else {
           _error = _friendly(error);
@@ -1510,10 +1026,7 @@ class AccountController extends ChangeNotifier {
     final cache = _cache;
     if (cache == null) return false;
     try {
-      await _groupsStore.load();
       final cachedProfile = await cache.readProfile(user.id);
-      final cachedGroups = await cache.readGroups(user.id);
-      final cachedInvitations = await cache.readInvitations(user.id);
       if (generation != _generation) return false;
 
       var hasAny = false;
@@ -1534,52 +1047,10 @@ class AccountController extends ChangeNotifier {
           );
         } catch (_) {}
       }
-      final deletedIds = _groupsStore.deletedGroupIds;
-      final activeCachedGroups = cachedGroups
-          .where((e) => !deletedIds.contains(e.remote.group.id))
-          .toList(growable: false);
-      if (activeCachedGroups.length != cachedGroups.length) {
-        // Pembersihan otomatis baris grup hantu/terhapus dari SQLite saat startup.
-        await cache.writeGroups(user.id, activeCachedGroups);
-      }
-      if (activeCachedGroups.isNotEmpty) {
-        _groups =
-            activeCachedGroups.map((e) => e.remote).toList(growable: false);
-        final counts = <String, int>{};
-        final membersMap = <String, List<MemberDirectoryEntry>>{};
-        for (final entry in activeCachedGroups) {
-          final gid = entry.remote.group.id;
-          counts[gid] = entry.memberCount;
-          final members = await cache.readMembers(gid);
-          if (members.isNotEmpty) {
-            _seedPublicProfilesFromMembers(members);
-            membersMap[gid] = List<MemberDirectoryEntry>.unmodifiable(members);
-            counts[gid] = math.max(entry.memberCount, members.length);
-          }
-        }
-        if (SupabaseServices.isAvailable) {
-          unawaited(
-              FriendsService.instance.loadCached(userIdOverride: user.id));
-        }
-        if (generation != _generation) return false;
-        _memberCounts = counts;
-        _membersByGroup = membersMap;
-        hasAny = true;
-      } else if (cachedGroups.isNotEmpty) {
-        _groups = const <RemoteGroup>[];
-        _memberCounts = const <String, int>{};
-        _membersByGroup = const <String, List<MemberDirectoryEntry>>{};
-      }
-      if (cachedInvitations.isNotEmpty) {
-        final nowUtc = _clock.nowUtc();
-        _invitations = cachedInvitations
-            .where((i) => i.effectiveStatus(nowUtc) == InvitationStatus.pending)
-            .toList(growable: false);
-        for (final inv in _invitations) {
-          _knownInvitationIds.add(inv.id);
-        }
-        _hasHydratedInvitations = true;
-        hasAny = true;
+      if (SupabaseServices.isAvailable) {
+        unawaited(
+          FriendsService.instance.loadCached(userIdOverride: user.id),
+        );
       }
       if (hasAny) {
         _notify();
@@ -1597,16 +1068,25 @@ class AccountController extends ChangeNotifier {
     final remoteProfile = await _profiles.currentProfile();
     if (generation != _generation) return null;
     if (remoteProfile == null) {
-      // Server mengembalikan null secara eksplisit (pengguna belum punya baris
-      // profil) — hanya kosongkan jika sebelumnya belum ada profil lengkap.
+      // Hanya tandai butuh onboarding bila benar-benar terverifikasi online
+      // dan belum ada profil lengkap tersimpan di cache lokal.
       if (_profile == null || !_profile!.isProfileComplete) {
+        if (_isOnline) {
+          _verifiedProfileIncompleteOnline = true;
+        }
         _profile = null;
+      } else {
+        _verifiedProfileIncompleteOnline = false;
       }
       return null;
     }
 
     final merged = _mergeWithLocalProfile(remoteProfile, authUser: user);
     _profile = merged;
+    final hasUsername = merged.username?.trim().isNotEmpty == true;
+    final hasFullName = merged.fullName?.trim().isNotEmpty == true;
+    _verifiedProfileIncompleteOnline =
+        !merged.isProfileComplete && (!hasUsername || !hasFullName);
 
     if (merged.publicKeyBase64 != null && merged.publicKeyBase64!.isNotEmpty) {
       final publicKey = await _identity.publicKey();
@@ -1616,23 +1096,14 @@ class AccountController extends ChangeNotifier {
       if (mismatch &&
           merged.username != null &&
           merged.username!.trim().isNotEmpty) {
-        // Auto-rekonsiliasi kunci perangkat secara diam-diam agar pengguna
-        // tidak pernah terblokir pesan "Kunci perangkat berbeda dari direktori".
         try {
           final synced = await _profiles.registerProfile(
             username: merged.username!,
             publicKeyBase64: localB64,
           );
           _profile = _mergeWithLocalProfile(synced, authUser: user);
-          _deviceKeyMismatch = false;
-        } catch (_) {
-          _deviceKeyMismatch = false;
-        }
-      } else {
-        _deviceKeyMismatch = false;
+        } catch (_) {}
       }
-    } else {
-      _deviceKeyMismatch = false;
     }
 
     await _persistProfileAndPlus(merged);
@@ -1685,34 +1156,59 @@ class AccountController extends ChangeNotifier {
     UserProfile incoming, {
     AuthUser? authUser,
   }) {
-    final existing = _profile;
+    final rawExisting = _profile;
+    final existing =
+        (rawExisting != null && rawExisting.userId == incoming.userId)
+            ? rawExisting
+            : null;
+    final resolvedUsername = incoming.username?.trim().isNotEmpty == true
+        ? incoming.username
+        : existing?.username;
+    // Prioritas ketat: data server terbaru -> cache Hiqeo lokal -> fallback Google/Apple mentah.
     final resolvedName = incoming.fullName?.trim().isNotEmpty == true
         ? incoming.fullName
-        : (authUser?.displayName?.trim().isNotEmpty == true
-            ? authUser!.displayName
-            : existing?.fullName);
+        : (existing?.fullName?.trim().isNotEmpty == true
+            ? existing!.fullName
+            : authUser?.displayName);
     final resolvedAvatar = incoming.avatarUrl?.trim().isNotEmpty == true
         ? incoming.avatarUrl
-        : (authUser?.avatarUrl?.trim().isNotEmpty == true
-            ? authUser!.avatarUrl
-            : existing?.avatarUrl);
+        : (existing?.avatarUrl?.trim().isNotEmpty == true
+            ? existing!.avatarUrl
+            : authUser?.avatarUrl);
     final resolvedEmail = incoming.email?.trim().isNotEmpty == true
         ? incoming.email
-        : (authUser?.email ?? existing?.email);
+        : (existing?.email?.trim().isNotEmpty == true
+            ? existing!.email
+            : authUser?.email);
     final resolvedComplete = incoming.isProfileComplete ||
-        (existing != null &&
-            existing.userId == incoming.userId &&
-            existing.isProfileComplete);
+        (existing?.isProfileComplete == true) ||
+        (resolvedUsername?.trim().isNotEmpty == true &&
+            resolvedName?.trim().isNotEmpty == true);
     return incoming.copyWith(
+      username: resolvedUsername,
       fullName: resolvedName,
       avatarUrl: resolvedAvatar,
       localAvatarPath: incoming.localAvatarPath ?? existing?.localAvatarPath,
       email: resolvedEmail,
+      birthDate: incoming.birthDate ?? existing?.birthDate,
       isProfileComplete: resolvedComplete,
     );
   }
 
+  void _syncMonitoringUser({AuthUser? user, UserProfile? profile}) {
+    final uid = profile?.userId ?? user?.id;
+    if (uid == null || uid.trim().isEmpty) return;
+    final tierName = profile?.borderTier.name;
+    final tier = (tierName == null || tierName == 'none') ? 'free' : tierName;
+    HiqeoMonitoring.setUserContext(
+      id: uid,
+      username: profile?.username ?? user?.displayName,
+      tier: tier,
+    );
+  }
+
   Future<void> _persistProfileAndPlus(UserProfile profile) async {
+    _syncMonitoringUser(user: _user, profile: profile);
     unawaited(
       PublicProfileCacheService.instance.putAll(<PublicProfile>[
         PublicProfile(
@@ -1722,6 +1218,8 @@ class AccountController extends ChangeNotifier {
           avatarUrl: MediaUrlNormalizer.normalize(profile.avatarUrl),
           isOfficial: profile.isOfficial ||
               UsernamePolicy.isOfficialUsername(profile.username),
+          hasPlusRim: profile.hasPlusRim,
+          plusPlanId: profile.effectiveBorderPlanId,
         ),
       ]),
     );
@@ -1749,365 +1247,6 @@ class AccountController extends ChangeNotifier {
     }
   }
 
-  Future<void> _refreshGroupsInternal(
-    int generation, {
-    bool allowRealtimeNotify = false,
-  }) async {
-    if (!groupsEnabled || _user == null) return;
-    await _groupsStore.load();
-    final nowUtc = _clock.nowUtc();
-
-    try {
-      final invitations = await _groupRemote!.pendingInvitations(nowUtc);
-      if (generation != _generation) return;
-      final activeInvitations = invitations
-          .where((item) =>
-              item.effectiveStatus(nowUtc) == InvitationStatus.pending)
-          .toList(growable: false);
-
-      // Deteksi undangan baru untuk notifikasi banner melayang in-app
-      if (_hasHydratedInvitations || allowRealtimeNotify) {
-        for (final inv in activeInvitations) {
-          if (_knownInvitationIds.add(inv.id) &&
-              !_incomingInvitationsCtrl.isClosed) {
-            _incomingInvitationsCtrl.add(inv);
-          }
-        }
-      } else {
-        for (final inv in activeInvitations) {
-          _knownInvitationIds.add(inv.id);
-        }
-        _hasHydratedInvitations = true;
-      }
-
-      _invitations = activeInvitations;
-      await _cache?.writeInvitations(_user!.id, _invitations);
-    } catch (_) {
-      // Kegagalan muat undangan tidak boleh memblokir rekonsiliasi daftar grup.
-    }
-
-    try {
-      final rawServerGroups = await _groupRemote!.myGroups();
-      if (generation != _generation) return;
-
-      final deletedIds = _groupsStore.deletedGroupIds;
-      final activeGroups = <RemoteGroup>[];
-      final cleanedOnServer = <String>{};
-      for (final group in rawServerGroups) {
-        if (deletedIds.contains(group.group.id)) {
-          try {
-            if (group.isOwner) {
-              await _groupRemote.deleteGroup(group.group.id);
-            } else {
-              await _groupRemote.leaveGroup(group.group.id);
-            }
-            cleanedOnServer.add(group.group.id);
-          } catch (_) {}
-          continue;
-        }
-        activeGroups.add(group);
-      }
-
-      final remainingServerGroups = rawServerGroups
-          .where((g) => !cleanedOnServer.contains(g.group.id))
-          .toList(growable: false);
-
-      _groups = List<RemoteGroup>.unmodifiable(activeGroups);
-
-      // Sinkronkan jumlah anggota & daftar anggota hanya untuk grup yang masih aktif
-      // (full replace sehingga ID grup lama yang sudah dihapus dibersihkan total).
-      final activeIds = activeGroups.map((g) => g.group.id).toSet();
-      final nextCounts = <String, int>{
-        for (final id in activeIds)
-          if (_memberCounts.containsKey(id)) id: _memberCounts[id]!,
-      };
-      final nextMembers = <String, List<MemberDirectoryEntry>>{
-        for (final id in activeIds)
-          if (_membersByGroup.containsKey(id)) id: _membersByGroup[id]!,
-      };
-
-      final groupIds =
-          activeGroups.map((g) => g.group.id).toList(growable: false);
-      if (_groupRemote is GroupMemberCountProvider && groupIds.isNotEmpty) {
-        try {
-          final fetchedCounts = await (_groupRemote as GroupMemberCountProvider)
-              .fetchMemberCounts(groupIds);
-          if (generation != _generation) return;
-          nextCounts.addAll(fetchedCounts);
-        } catch (_) {}
-      }
-
-      for (var start = 0; start < activeGroups.length; start += 3) {
-        if (generation != _generation) return;
-        final chunk = activeGroups.skip(start).take(3).toList(growable: false);
-        await Future.wait<void>(
-          chunk.map((group) async {
-            final gid = group.group.id;
-            try {
-              final members = await _groupRemote.membersOf(gid);
-              if (generation != _generation) return;
-              if (members.isNotEmpty) {
-                _seedPublicProfilesFromMembers(members);
-                nextMembers[gid] =
-                    List<MemberDirectoryEntry>.unmodifiable(members);
-                nextCounts[gid] = members.length;
-                unawaited(_cache?.writeMembers(gid, members));
-              }
-            } catch (_) {
-              // Pertahankan cache anggota yang sudah ada.
-            }
-          }),
-        );
-      }
-      if (generation != _generation) return;
-      _memberCounts = nextCounts;
-      _membersByGroup = nextMembers;
-      _hasSyncedGroupsFromServer = true;
-
-      // Full replace daftar grup di cache SQLite lokal & rekonsiliasi SharedPreferences.
-      await _persistGroupsToCache();
-      await _groupsStore.reconcileWithServer(remainingServerGroups);
-      if (SupabaseServices.isAvailable && activeGroups.isNotEmpty) {
-        unawaited(
-          GroupHikePlanStore.instance.refreshForGroups(
-            activeGroups.map((g) => g.group.id).toList(growable: false),
-            groupNamesById: <String, String>{
-              for (final g in activeGroups) g.group.id: g.group.name,
-            },
-          ),
-        );
-        GroupAutoLocationService.instance.start();
-      }
-      _notify();
-
-      if (_deviceKeyMismatch) {
-        _keyStatuses = const <String, GroupKeyStatus>{};
-        _keyErrors = const <String, String>{};
-        return;
-      }
-
-      final statuses = <String, GroupKeyStatus>{};
-      final keyErrors = <String, String>{};
-      for (final group in activeGroups) {
-        if (generation != _generation) return;
-        try {
-          final status = group.isOwner
-              ? await _groupKeys!.ensureOwnedGroupKey(group)
-              : await _groupKeys!.ensureMembershipKey(group);
-          statuses[group.group.id] = status;
-          if (status.memberCount > 0 &&
-              (_memberCounts[group.group.id] ?? 0) < status.memberCount) {
-            _memberCounts = <String, int>{
-              ..._memberCounts,
-              group.group.id: status.memberCount,
-            };
-          }
-          if (status.availability == GroupKeyAvailability.ready) {
-            _emitGroupKeyReady(group.group.id);
-            if (_groupRemote is GroupMissingKeyProvider) {
-              unawaited(_groupKeys.shareKeyWithMissingMembers(group));
-            }
-          }
-        } on GroupKeyPendingException {
-          statuses[group.group.id] = GroupKeyStatus(
-            availability: GroupKeyAvailability.waitingForOwner,
-            keyVersion: group.group.keyVersion,
-          );
-        } catch (error) {
-          keyErrors[group.group.id] = _friendly(error);
-        }
-      }
-      if (generation != _generation) return;
-      _keyStatuses = statuses;
-      _keyErrors = keyErrors;
-      await _persistGroupsToCache();
-    } catch (error) {
-      // OFFLINE-FIRST: JANGAN mengosongkan _groups / _invitations / _memberCounts!
-      if (generation == _generation && _groups.isEmpty) {
-        _error = _friendly(error);
-      }
-    }
-  }
-
-  Future<void> _persistGroupsToCache() async {
-    final userId = _user?.id;
-    final cache = _cache;
-    if (userId == null || cache == null) return;
-    final entries = _groups
-        .map(
-          (remote) => CachedGroupEntry(
-            remote: remote,
-            memberCount: memberCountFor(remote.group.id),
-          ),
-        )
-        .toList(growable: false);
-    await cache.writeGroups(userId, entries);
-  }
-
-  void _ensureRealtimeSubscribed() {
-    final realtime = _realtimeService;
-    final userId = _user?.id;
-    if (realtime == null || userId == null || _disposed) return;
-
-    final groupIds = _groups.map((g) => g.group.id).toList()..sort();
-    final sig = '$userId|${groupIds.join(',')}';
-    if (_realtimeSubscribedUserId == userId &&
-        _realtimeGroupSignature == sig &&
-        _realtimeSubscription != null) {
-      return;
-    }
-
-    _realtimeSubscribedUserId = userId;
-    _realtimeGroupSignature = sig;
-    unawaited(_realtimeSubscription?.cancel());
-    _realtimeSubscription =
-        realtime.subscribe(userId: userId, groupIds: groupIds).listen(
-              (event) => unawaited(_handleRealtimeEvent(event)),
-              onError: (_) {},
-            );
-  }
-
-  Future<void> _stopRealtime() async {
-    _realtimeSubscribedUserId = null;
-    _realtimeGroupSignature = null;
-    await _realtimeSubscription?.cancel();
-    _realtimeSubscription = null;
-    await _realtimeService?.unsubscribe();
-  }
-
-  Future<void> _handleRealtimeEvent(GroupRealtimeEvent event) async {
-    if (_disposed || _user == null || !groupsEnabled) return;
-    final gen = _generation;
-
-    switch (event.kind) {
-      case GroupRealtimeEventKind.membershipChanged:
-        final gid = event.groupId;
-        final isSelfAffected = event.userId == _user?.id;
-        if (isSelfAffected || gid == null) {
-          await _refreshGroupsInternal(gen, allowRealtimeNotify: true);
-          _notify();
-          if (gid != null && !_deviceKeyMismatch) {
-            _scheduleMembershipKeyDistribution(gid);
-          }
-          return;
-        }
-        // Perbarui jumlah anggota & daftar anggota grup secara realtime
-        try {
-          final members = await _groupRemote!.membersOf(gid);
-          if (gen != _generation || _disposed) return;
-          if (members.isNotEmpty) {
-            _seedPublicProfilesFromMembers(members);
-            _membersByGroup = <String, List<MemberDirectoryEntry>>{
-              ..._membersByGroup,
-              gid: List<MemberDirectoryEntry>.unmodifiable(members),
-            };
-            _memberCounts = <String, int>{
-              ..._memberCounts,
-              gid: members.length,
-            };
-            unawaited(_cache?.writeMembers(gid, members));
-            await _persistGroupsToCache();
-            _notify();
-          }
-          // Pemilik maupun anggota yang sudah memegang kunci langsung membantu
-          // membungkus dan membagikan kunci grup ke anggota baru via Realtime.
-          if (!_deviceKeyMismatch) {
-            _scheduleMembershipKeyDistribution(gid);
-          }
-        } catch (_) {}
-
-      case GroupRealtimeEventKind.invitationChanged:
-        try {
-          final nowUtc = _clock.nowUtc();
-          final invitations = await _groupRemote!.pendingInvitations(nowUtc);
-          if (gen != _generation || _disposed) return;
-          final active = invitations
-              .where(
-                (item) =>
-                    item.effectiveStatus(nowUtc) == InvitationStatus.pending,
-              )
-              .toList(growable: false);
-          for (final inv in active) {
-            if (_knownInvitationIds.add(inv.id) &&
-                !_incomingInvitationsCtrl.isClosed) {
-              _incomingInvitationsCtrl.add(inv);
-            }
-          }
-          _invitations = active;
-          await _cache?.writeInvitations(_user!.id, active);
-          _notify();
-        } catch (_) {}
-
-      case GroupRealtimeEventKind.groupKeyPublished:
-        final gid = event.groupId;
-        if (gid == null || _deviceKeyMismatch) return;
-        final wrapped = event.wrappedKeyBase64;
-        if (wrapped != null && wrapped.isNotEmpty) {
-          final keyVer = event.keyVersion ?? 1;
-          final ok = await _groupKeys!.ingestWrappedKeyFromRealtime(
-            groupId: gid,
-            keyVersion: keyVer,
-            wrappedKeyBase64: wrapped,
-          );
-          if (ok && gen == _generation && !_disposed) {
-            _keyStatuses = <String, GroupKeyStatus>{
-              ..._keyStatuses,
-              gid: GroupKeyStatus(
-                availability: GroupKeyAvailability.ready,
-                keyVersion: keyVer,
-                memberCount: memberCountFor(gid),
-              ),
-            };
-            _keyErrors = <String, String>{..._keyErrors}..remove(gid);
-            _emitGroupKeyReady(gid);
-            _notify();
-            if (!_groups.any((g) => g.group.id == gid)) {
-              unawaited(_refreshGroupsInternal(gen, allowRealtimeNotify: true));
-            }
-            return;
-          }
-        }
-
-        var matching = _groups.where((g) => g.group.id == gid);
-        if (matching.isEmpty) {
-          await _refreshGroupsInternal(gen, allowRealtimeNotify: true);
-          if (gen != _generation || _disposed) return;
-          matching = _groups.where((g) => g.group.id == gid);
-          if (matching.isEmpty) return;
-        }
-        try {
-          final status = await _groupKeys!.ensureMembershipKey(matching.first);
-          if (gen == _generation && !_disposed) {
-            _keyStatuses = <String, GroupKeyStatus>{
-              ..._keyStatuses,
-              gid: status,
-            };
-            _keyErrors = <String, String>{..._keyErrors}..remove(gid);
-            _emitGroupKeyReady(gid);
-            _notify();
-          }
-        } catch (_) {}
-    }
-  }
-
-  void _seedPublicProfilesFromMembers(List<MemberDirectoryEntry> members) {
-    if (members.isEmpty) return;
-    unawaited(
-      PublicProfileCacheService.instance.putAll(
-        members.map(
-          (m) => PublicProfile(
-            userId: m.userId,
-            username: m.username.isNotEmpty ? m.username : null,
-            fullName: m.displayName,
-            avatarUrl: MediaUrlNormalizer.normalize(m.avatarUrl),
-            lastSeenAtUtc: m.lastSeenAtUtc,
-            isOfficial: m.isOfficial,
-          ),
-        ),
-      ),
-    );
-  }
-
   bool _sameKey(String a, String b) {
     try {
       return base64Encode(base64Decode(a)) == base64Encode(base64Decode(b));
@@ -2118,14 +1257,6 @@ class AccountController extends ChangeNotifier {
 
   String _friendly(Object error) {
     if (error is AccountException) return error.message;
-    if (error is GroupOperationException) return error.message;
-    if (error is GroupKeyPendingException) return error.toString();
-    if (error is AeadAuthenticationException) {
-      return 'Kunci grup gagal diautentikasi. Data atau kunci mungkin diubah.';
-    }
-    if (error is WrappedKeyException) {
-      return 'Kunci grup tidak dapat dibuka dengan kunci perangkat ini.';
-    }
     if (error is TimeoutException) {
       return 'Koneksi habis waktu. Periksa jaringan dan coba lagi.';
     }
@@ -2139,15 +1270,8 @@ class AccountController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    for (final timer in _membershipKeyTimers.values) {
-      timer.cancel();
-    }
-    _membershipKeyTimers.clear();
     unawaited(_authSubscription?.cancel());
     unawaited(_connectivitySubscription?.cancel());
-    unawaited(_stopRealtime());
-    unawaited(_incomingInvitationsCtrl.close());
-    unawaited(_groupKeyReadyCtrl.close());
     super.dispose();
   }
 }

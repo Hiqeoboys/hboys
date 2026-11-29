@@ -6,10 +6,6 @@ import 'package:nama_app/design/app_theme.dart';
 import 'package:nama_app/features/auth/application/account_controller.dart';
 import 'package:nama_app/features/auth/domain/auth_service.dart';
 import 'package:nama_app/features/auth/domain/profile_repository.dart';
-import 'package:nama_app/features/groups/application/group_key_manager.dart';
-import 'package:nama_app/features/groups/application/group_selection.dart';
-import 'package:nama_app/features/groups/domain/group.dart';
-import 'package:nama_app/features/groups/domain/group_remote_service.dart';
 import 'package:nama_app/features/home/beranda_page.dart';
 import 'package:nama_app/features/preparation/application/packing_list_store.dart';
 import 'package:nama_app/features/preparation/presentation/siap_naik_page.dart';
@@ -58,11 +54,7 @@ class _EmptyTrackingRepo implements TrackingRepository {
 class _StubAccount extends AccountController {
   _StubAccount({
     required this.stubProfile,
-    required List<RemoteGroup> groups,
-    Map<String, GroupKeyStatus> keyStatuses = const <String, GroupKeyStatus>{},
-  })  : _groups = groups,
-        _keyStatuses = keyStatuses,
-        super(
+  }) : super(
           authService: FakeAuthService(
             currentUser: const AuthUser(id: 'user-a'),
           ),
@@ -72,37 +64,13 @@ class _StubAccount extends AccountController {
         );
 
   final UserProfile stubProfile;
-  final List<RemoteGroup> _groups;
-  final Map<String, GroupKeyStatus> _keyStatuses;
 
   @override
   UserProfile? get profile => stubProfile;
 
   @override
-  List<RemoteGroup> get groups => _groups;
-
-  @override
-  GroupKeyStatus? keyStatusFor(String groupId) => _keyStatuses[groupId];
-
-  @override
   void initialize() {}
 }
-
-RemoteGroup _remoteGroup({
-  required String id,
-  required String name,
-  String? mountain,
-}) =>
-    RemoteGroup(
-      group: Group(
-        id: id,
-        name: name,
-        ownerId: 'user-a',
-        mountain: mountain,
-        createdAtUtc: DateTime.utc(2026, 5, 1),
-      ),
-      role: GroupRole.owner,
-    );
 
 void main() {
   setUp(() async {
@@ -117,7 +85,7 @@ void main() {
 
   group('Part 5.1 — Kartu PENDAKIAN BERIKUTNYA Beranda', () {
     testWidgets(
-      'menampilkan status netral kosong meski pengguna punya grup dengan Gunung Ciremai & kunci v2 siap',
+      'menampilkan status netral kosong lalu menampilkan rencana solo dan reset bersih',
       (tester) async {
         final planStore = GroupHikePlanStore();
         final account = _StubAccount(
@@ -127,20 +95,6 @@ void main() {
             fullName: 'Raka',
             publicKeyBase64: 'kunci',
           ),
-          groups: <RemoteGroup>[
-            _remoteGroup(
-              id: 'g-ciremai',
-              name: 'Tim Ciremai',
-              mountain: 'Gunung Ciremai',
-            ),
-          ],
-          keyStatuses: <String, GroupKeyStatus>{
-            'g-ciremai': const GroupKeyStatus(
-              keyVersion: 2,
-              memberCount: 2,
-              availability: GroupKeyAvailability.ready,
-            ),
-          },
         );
 
         await tester.pumpWidget(
@@ -163,39 +117,6 @@ void main() {
           find.text('Pilih gunung dan atur persiapan sebelum berangkat'),
           findsOneWidget,
         );
-        expect(find.text('Gunung Ciremai'), findsNothing);
-        expect(find.textContaining('kunci v2 siap'), findsNothing);
-
-        // Jika baru ketua yang siap (1/3), Beranda belum menampilkan gunung grup
-        await planStore.setPlan(
-          const GroupHikePlan(
-            inviteId: 'inv-1',
-            groupId: 'g-ciremai',
-            groupName: 'Tim Ciremai',
-            mountainId: 'ciremai',
-            mountainName: 'Gunung Ciremai',
-            organizerUserId: 'user-a',
-            organizerName: 'Raka',
-            readyUserIds: <String>{'user-a'},
-            memberCount: 3,
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(find.text('Belum ada pendakian'), findsOneWidget);
-
-        // Begitu anggota lain menekan Siap, Beranda langsung menampilkan gunung & grup
-        await planStore.markUserReady('inv-1', 'user-b');
-        await tester.pumpAndSettle();
-        expect(find.text('Gunung Ciremai'), findsOneWidget);
-        expect(
-          find.text('2 dari 3 anggota siap · Tim Ciremai'),
-          findsOneWidget,
-        );
-
-        // Selesai pendakian mereset Beranda kembali ke status netral
-        await planStore.completeAndResetAfterHike();
-        await tester.pumpAndSettle();
-        expect(find.text('Belum ada pendakian'), findsOneWidget);
 
         // Rencana pendakian solo tampil dengan keterangan Pendakian solo
         await planStore.setSoloPlan(
@@ -207,13 +128,18 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Gunung Semeru'), findsOneWidget);
         expect(find.text('Pendakian solo'), findsOneWidget);
+
+        // Selesai pendakian mereset Beranda kembali ke status netral
+        await planStore.completeAndResetAfterHike();
+        await tester.pumpAndSettle();
+        expect(find.text('Belum ada pendakian'), findsOneWidget);
       },
     );
   });
 
-  group('Part 5.2 & 5.3 — Sinkron grup, Reset Packing List, Kunci Ketat & Liquid Glass', () {
+  group('Part 5.2 & 5.3 — Reset Packing List & Liquid Glass SiapNaikPage', () {
     testWidgets(
-      'SiapNaikPage sinkron dengan grup terhapus/baru, mengunci tombol Mulai pendakian, mendukung Batalkan ajakan grup, dan memakai Liquid Glass Stack',
+      'SiapNaikPage memakai Liquid Glass Stack tanpa bagian Rombongan',
       (tester) async {
         tester.view.physicalSize = const Size(390, 844);
         tester.view.devicePixelRatio = 1.0;
@@ -221,49 +147,17 @@ void main() {
         addTearDown(tester.view.resetDevicePixelRatio);
 
         final planStore = GroupHikePlanStore();
-        final groupsStore = SocialGroupsStore();
-        final g1 = _remoteGroup(id: 'g-1', name: 'Tim Merbabu');
-        final g2 = _remoteGroup(id: 'g-2', name: 'Tim Lama Terhapus');
-        await groupsStore.markGroupDeleted('g-2');
-
-        final account = _StubAccount(
-          stubProfile: const UserProfile(
-            userId: 'user-a',
-            username: 'pendaki_a',
-            fullName: 'Raka',
-            publicKeyBase64: 'kunci',
-          ),
-          groups: <RemoteGroup>[g1, g2],
-        );
-
-        // Set rencana grup 2/3 siap -> tombol Mulai pendakian HARUS tetap terkunci!
-        await planStore.setPlan(
-          const GroupHikePlan(
-            inviteId: 'inv-merbabu',
-            groupId: 'g-1',
-            groupName: 'Tim Merbabu',
-            mountainId: 'merbabu',
-            mountainName: 'Gunung Merbabu',
-            organizerUserId: 'user-a',
-            organizerName: 'Raka',
-            readyUserIds: <String>{'user-a', 'user-b'},
-            memberCount: 3,
-          ),
-        );
 
         await tester.pumpWidget(
           MaterialApp(
             theme: hiqeoLightTheme,
             home: SiapNaikPage(
-              accountController: account,
               groupHikePlanStore: planStore,
-              socialGroupsStore: groupsStore,
             ),
           ),
         );
         await tester.pumpAndSettle();
 
-        // Liquid Glass header & tombol Mulai pendakian mengambang dalam Stack
         expect(
           find.byKey(const ValueKey<String>('siap-naik-glass-header')),
           findsOneWidget,
@@ -272,46 +166,8 @@ void main() {
           find.byKey(const ValueKey<String>('siap-naik-mulai-glass')),
           findsOneWidget,
         );
-        expect(
-          find.descendant(
-            of: find.byKey(const ValueKey<String>('siap-naik-mulai-glass')),
-            matching: find.byType(BackdropFilter),
-          ),
-          findsOneWidget,
-        );
-
-        // Terkunci karena baru 2/3 anggota yang siap
-        expect(
-          find.byKey(const ValueKey<String>('siap-naik-lock-banner')),
-          findsOneWidget,
-        );
-        final lockedInk = tester.widget<InkWell>(
-          find.byKey(const ValueKey('siap-naik-mulai')),
-        );
-        expect(lockedInk.onTap, isNull);
-
-        // Tekan "Batalkan ajakan grup" -> rencana grup hilang, tombol tidak terkunci lagi,
-        // dan hanya grup aktif (g-1) yang muncul sementara grup terhapus (g-2) hilang
-        final cancelBtn = find.byKey(
-          const ValueKey<String>('siap-naik-cancel-group-invite'),
-        );
-        await tester.drag(find.byType(ListView).first, const Offset(0, -240));
-        await tester.pumpAndSettle();
-        await tester.tap(cancelBtn);
-        await tester.pumpAndSettle();
-
-        expect(planStore.activePlan, isNull);
-        expect(
-          find.byKey(const ValueKey<String>('siap-naik-lock-banner')),
-          findsNothing,
-        );
-        expect(find.byKey(const ValueKey('siap-naik-group-g-1')), findsOneWidget);
-        expect(find.byKey(const ValueKey('siap-naik-group-g-2')), findsNothing);
-
-        final unlockedInk = tester.widget<InkWell>(
-          find.byKey(const ValueKey('siap-naik-mulai')),
-        );
-        expect(unlockedInk.onTap, isNotNull);
+        expect(find.text('Solo'), findsNothing);
+        expect(find.text('Beregu (Grup)'), findsNothing);
       },
     );
 

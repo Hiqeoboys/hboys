@@ -46,6 +46,7 @@ class RecoveryGuidanceService {
   TrackRoute? _activeRoute;
   bool _running = false;
   List<TrackPoint> _cachedTrail = const <TrackPoint>[];
+  TrackPoint? _lastValidFix;
   Timer? _checkingPositionTimer;
 
   GuidanceState _currentState =
@@ -61,16 +62,41 @@ class RecoveryGuidanceService {
   HeadingProvider? get headingProvider => _headingProvider;
   RecoveryGuidanceEngine get engine => _engine;
 
+  /// Menyimpan fix GPS awal yang valid agar Rute Jalur langsung siap dipakai
+  /// meski pendaki belum berpindah setelah tombol Mulai ditekan.
+  void seedInitialFix(TrackPoint fix) {
+    final prev = _lastValidFix;
+    if (prev == null || !fix.timestampUtc.isBefore(prev.timestampUtc)) {
+      _lastValidFix = fix;
+    }
+    _headingProvider?.updateGpsFix(fix);
+    if (_running) {
+      _onLocationChanged();
+    }
+  }
+
   /// Memulai layanan pemanduan untuk rute acuan [route].
   ///
   /// Dapat menerima [initialTrail] dalam memori agar tidak perlu membaca ulang database
-  /// saat panel petunjuk baru dibuka.
-  void start(TrackRoute route, {List<TrackPoint>? initialTrail}) {
+  /// serta [initialFix] agar Rute Jalur tidak perlu menunggu stream baru saat diam.
+  void start(
+    TrackRoute route, {
+    List<TrackPoint>? initialTrail,
+    TrackPoint? initialFix,
+  }) {
     _activeRoute = route;
     _engine.setRoute(route);
     _running = true;
     _checkingPositionTimer?.cancel();
     _checkingPositionTimer = null;
+
+    if (initialFix != null) {
+      _lastValidFix = initialFix;
+    } else {
+      _lastValidFix ??= _locationService.freshPoint ??
+          _locationService.lastValidPoint ??
+          _locationService.state.point;
+    }
 
     if (initialTrail != null) {
       _cachedTrail = List<TrackPoint>.from(initialTrail);
@@ -109,12 +135,14 @@ class RecoveryGuidanceService {
     final locState = _locationService.state;
     switch (locState.status) {
       case LiveLocationStatus.serviceDisabled:
+        _lastValidFix = null;
         _emitState(
           const GuidanceUnavailable(GuidanceUnavailableReason.needsLocation),
         );
         return;
       case LiveLocationStatus.permissionDenied:
       case LiveLocationStatus.permissionDeniedForever:
+        _lastValidFix = null;
         _emitState(
           const GuidanceUnavailable(GuidanceUnavailableReason.needsPermission),
         );
@@ -126,24 +154,25 @@ class RecoveryGuidanceService {
         break;
     }
 
-    final fix = _locationService.freshPoint ?? locState.point;
+    final fix = _locationService.freshPoint ??
+        _locationService.lastValidPoint ??
+        locState.point ??
+        _lastValidFix;
     final now = _clock.nowUtc();
-    final isFresh = fix != null &&
-        (now.difference(fix.timestampUtc).inMilliseconds / 1000.0) <=
-            _engine.config.staleFixSeconds;
 
-    if (isFresh) {
+    if (fix != null) {
+      _lastValidFix = fix;
       _headingProvider?.updateGpsFix(fix);
       final nextState = _engine.update(
         fix: fix,
         recordedTrail: _cachedTrail,
         nowUtc: now,
         isExplicitRequest: true,
+        allowStaleFix: true,
       );
       _emitState(nextState);
     } else {
-      // Tidak ada fix segar dalam batas umur: tampilkan "Memeriksa posisi"
-      // paling lama [_checkingTimeout] (3 detik), lalu kembali ke "Menunggu sinyal GPS".
+      // Benar-benar belum ada fix awal sama sekali: tunggu maksimal [_checkingTimeout].
       _emitState(const GuidanceCheckingPosition());
       _startCheckingPositionTimer();
     }
@@ -168,6 +197,7 @@ class RecoveryGuidanceService {
     switch (locState.status) {
       case LiveLocationStatus.serviceDisabled:
         _checkingPositionTimer?.cancel();
+        _lastValidFix = null;
         _emitState(
           const GuidanceUnavailable(GuidanceUnavailableReason.needsLocation),
         );
@@ -175,6 +205,7 @@ class RecoveryGuidanceService {
       case LiveLocationStatus.permissionDenied:
       case LiveLocationStatus.permissionDeniedForever:
         _checkingPositionTimer?.cancel();
+        _lastValidFix = null;
         _emitState(
           const GuidanceUnavailable(GuidanceUnavailableReason.needsPermission),
         );
@@ -182,19 +213,17 @@ class RecoveryGuidanceService {
       case LiveLocationStatus.idle:
       case LiveLocationStatus.searching:
       case LiveLocationStatus.error:
-        if (locState.point == null) {
-          if (_currentState is! GuidanceCheckingPosition) {
-            _emitState(
-              const GuidanceUnavailable(GuidanceUnavailableReason.waitingGps),
-            );
-          }
-          return;
-        }
+        break;
       case LiveLocationStatus.active:
         break;
     }
 
-    final fix = _locationService.freshPoint ?? locState.point;
+    // Pertahankan posisi valid terakhir selama GPS & izin aktif, termasuk saat diam
+    // atau stream sementara tidak mengirim titik baru (filter jarak / pause stream).
+    final fix = _locationService.freshPoint ??
+        _locationService.lastValidPoint ??
+        locState.point ??
+        _lastValidFix;
     if (fix == null) {
       if (_currentState is! GuidanceCheckingPosition) {
         _emitState(
@@ -204,22 +233,12 @@ class RecoveryGuidanceService {
       return;
     }
 
+    _lastValidFix = fix;
     final now = _clock.nowUtc();
-    final fixAgeSec = now.difference(fix.timestampUtc).inMilliseconds / 1000.0;
-    if (fixAgeSec > _engine.config.staleFixSeconds) {
-      if (_currentState is! GuidanceCheckingPosition) {
-        _emitState(
-          const GuidanceUnavailable(GuidanceUnavailableReason.waitingGps),
-        );
-      }
-      return;
-    }
 
-    // Fix valid dan segar diterima
     _checkingPositionTimer?.cancel();
     _headingProvider?.updateGpsFix(fix);
 
-    // Tambahkan ke jejak cache bila titik baru
     if (_cachedTrail.isEmpty ||
         _cachedTrail.last.timestampUtc != fix.timestampUtc) {
       _cachedTrail = [..._cachedTrail, fix];
@@ -233,6 +252,7 @@ class RecoveryGuidanceService {
       recordedTrail: _cachedTrail,
       nowUtc: now,
       isExplicitRequest: isFirstResolution,
+      allowStaleFix: true,
     );
 
     _emitState(nextState);
@@ -248,13 +268,16 @@ class RecoveryGuidanceService {
           (_cachedTrail.isEmpty || points.length > _cachedTrail.length)) {
         _cachedTrail = points;
         if (_engine.isOffRoute) {
-          final fix =
-              _locationService.freshPoint ?? _locationService.state.point;
+          final fix = _locationService.freshPoint ??
+              _locationService.lastValidPoint ??
+              _locationService.state.point ??
+              _lastValidFix;
           if (fix != null) {
             final nextState = _engine.update(
               fix: fix,
               recordedTrail: _cachedTrail,
               nowUtc: _clock.nowUtc(),
+              allowStaleFix: true,
             );
             _emitState(nextState);
           }

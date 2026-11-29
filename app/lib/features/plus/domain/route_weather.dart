@@ -226,6 +226,7 @@ class RouteWeatherPost {
     required this.rainPercent,
     required this.condition,
     this.altitudeM,
+    this.weatherCode,
   });
 
   final String name;
@@ -233,6 +234,7 @@ class RouteWeatherPost {
   final double temperatureC;
   final int rainPercent;
   final WeatherCondition condition;
+  final int? weatherCode;
 
   Map<String, Object?> toJson() => <String, Object?>{
         'name': name,
@@ -240,6 +242,7 @@ class RouteWeatherPost {
         'temperatureC': temperatureC,
         'rainPercent': rainPercent,
         'condition': condition.name,
+        if (weatherCode != null) 'weatherCode': weatherCode,
       };
 
   static RouteWeatherPost? tryParse(Object? json) {
@@ -256,6 +259,7 @@ class RouteWeatherPost {
       temperatureC: temperature,
       rainPercent: rain.clamp(0, 100),
       condition: WeatherConditionLabel.fromName(json['condition']?.toString()),
+      weatherCode: _toInt(json['weatherCode']),
     );
   }
 }

@@ -7,7 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:video_player/video_player.dart';
 
-import '../../features/chat/domain/group_chat_models.dart';
+import '../../core/utils/uuid_utils.dart';
 import '../../features/social/data/community_media_tools.dart';
 import '../supabase/supabase_services.dart';
 import 'avatar_image_processor.dart';
@@ -145,33 +145,6 @@ class R2MediaService {
     return uploadPreparedCommunityAvatarWebp(
       webpBytes,
       communityId: communityId,
-    );
-  }
-
-  /// Mengunggah byte WebP foto profil grup yang sudah siap ke R2
-  /// (`group-avatars/{groupId}.webp?v=timestamp`).
-  Future<String> uploadPreparedGroupAvatarWebp(
-    Uint8List webpBytes, {
-    required String groupId,
-  }) async {
-    final publicUrl = await uploadObject(
-      objectKey: 'group-avatars/$groupId.webp',
-      contentType: 'image/webp',
-      bytes: webpBytes,
-    );
-    return withCacheBuster(publicUrl, _nowMs());
-  }
-
-  /// Memotong 1:1 <= 512 px WebP dan mengunggah foto profil grup ke
-  /// `group-avatars/{groupId}.webp` dengan `?v=timestamp`.
-  Future<String> uploadGroupAvatar(
-    File file, {
-    required String groupId,
-  }) async {
-    final webpBytes = await prepareAvatarWebp(file);
-    return uploadPreparedGroupAvatarWebp(
-      webpBytes,
-      groupId: groupId,
     );
   }
 

@@ -1,7 +1,6 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:nama_app/design/app_theme.dart';
@@ -12,7 +11,6 @@ import 'package:nama_app/design/tokens.dart';
 import 'package:nama_app/design/widgets/hiqeo_nav_bar.dart';
 import 'package:nama_app/design/widgets/nav_bar_visibility.dart';
 import 'package:nama_app/features/shell/hiqeo_shell.dart';
-import 'package:nama_app/features/social/data/social_unread_store.dart';
 import 'package:nama_app/features/tracking/application/tracking_runtime.dart';
 import 'package:nama_app/infrastructure/notifications/device_notification_group_store.dart';
 import 'package:nama_app/infrastructure/notifications/push_notification_overlay.dart';
@@ -31,22 +29,6 @@ class _FixedBatteryReader implements BatteryReader {
 
   @override
   Future<int> levelPercent() async => percent;
-}
-
-class _CapturedLocalNotification {
-  const _CapturedLocalNotification({
-    required this.id,
-    required this.title,
-    required this.body,
-    required this.details,
-    required this.payload,
-  });
-
-  final int id;
-  final String title;
-  final String body;
-  final NotificationDetails details;
-  final String payload;
 }
 
 void main() {
@@ -312,15 +294,7 @@ void main() {
   });
 
   group('Wave 4 Modul 3 — Desain ulang notifikasi & pengelompokan unread persisten', () {
-    test('pemetaan 5 Notification Channel Android terpisah dengan benar', () {
-      expect(
-        PushNotificationService.resolveChannelId(
-          InAppPushNotification.fromRemoteData(
-            data: <String, dynamic>{'type': 'group_chat', 'target_id': 'g1'},
-          ),
-        ),
-        kHiqeoGroupMessagesChannelId,
-      );
+    test('pemetaan 4 Notification Channel Android terpisah dengan benar', () {
       expect(
         PushNotificationService.resolveChannelId(
           InAppPushNotification.fromRemoteData(
@@ -354,160 +328,5 @@ void main() {
         kHiqeoSosChannelId,
       );
     });
-
-    test(
-      'pesan berturut di grup yang sama membentuk 1 kartu MessagingStyle dengan counter persisten, bertahan saat swipe/dismiss, dan reset saat room dibuka',
-      () async {
-        final shown = <_CapturedLocalNotification>[];
-        final cancelledIds = <int>[];
-        PushNotificationService.instance.showNotificationForTesting = ({
-          required id,
-          required title,
-          required body,
-          required details,
-          required payload,
-        }) async {
-          shown.add(
-            _CapturedLocalNotification(
-              id: id,
-              title: title,
-              body: body,
-              details: details,
-              payload: payload,
-            ),
-          );
-        };
-        PushNotificationService.instance.cancelNotificationForTesting =
-            (id) async {
-          cancelledIds.add(id);
-        };
-
-        const groupId = 'grp-gede-123';
-        final expectedNid =
-            DeviceNotificationGroupStore.notificationIdForRoom('group', groupId);
-
-        InAppPushNotification msgNotif({
-          required String msgId,
-          required String senderId,
-          required String senderName,
-          required String text,
-        }) =>
-            InAppPushNotification.fromRemoteData(
-              id: msgId,
-              title: 'Pendakian Gunung Gede',
-              body: '$senderName: $text',
-              data: <String, dynamic>{
-                'type': 'group_chat',
-                'target_id': groupId,
-                'group_id': groupId,
-                'room_type': 'group',
-                'room_id': groupId,
-                'room_name': 'Pendakian Gunung Gede',
-                'sender_id': senderId,
-                'sender_name': senderName,
-                'message_text': text,
-                'message_id': msgId,
-              },
-            );
-
-        // 1 -> 2 -> 3 pesan berturut-turut di grup yang sama.
-        await PushNotificationService.instance.showLocalNotification(
-          msgNotif(
-            msgId: 'm1',
-            senderId: 'user-a',
-            senderName: 'User A',
-            text: 'Kumpul jam 6 pagi ya',
-          ),
-        );
-        await PushNotificationService.instance.showLocalNotification(
-          msgNotif(
-            msgId: 'm2',
-            senderId: 'user-b',
-            senderName: 'User B',
-            text: 'Siap, tenda aman',
-          ),
-        );
-        await PushNotificationService.instance.showLocalNotification(
-          msgNotif(
-            msgId: 'm3',
-            senderId: 'user-c',
-            senderName: 'User C',
-            text: 'Ketemu di gerbang Cibodas',
-          ),
-        );
-        // Duplikat m3 tidak menambah penghitung.
-        await PushNotificationService.instance.showLocalNotification(
-          msgNotif(
-            msgId: 'm3',
-            senderId: 'user-c',
-            senderName: 'User C',
-            text: 'Ketemu di gerbang Cibodas',
-          ),
-        );
-
-        expect(shown, hasLength(4));
-        expect(shown[0].id, expectedNid);
-        expect(shown[1].id, expectedNid);
-        expect(shown[2].id, expectedNid);
-        expect(shown[0].title, 'Pendakian Gunung Gede · 1 pesan baru');
-        expect(shown[1].title, 'Pendakian Gunung Gede · 2 pesan baru');
-        expect(shown[2].title, 'Pendakian Gunung Gede · 3 pesan baru');
-        expect(shown[3].title, 'Pendakian Gunung Gede · 3 pesan baru');
-
-        final androidDetails = shown[2].details.android!;
-        expect(androidDetails.channelId, kHiqeoGroupMessagesChannelId);
-        expect(androidDetails.icon, 'ic_stat_hiqeo');
-        expect(androidDetails.color, kHiqeoNotificationAccentColor);
-        expect(androidDetails.subText, '3 pesan baru');
-        expect(androidDetails.number, 3);
-        expect(androidDetails.largeIcon, isA<ByteArrayAndroidBitmap>());
-
-        final style =
-            androidDetails.styleInformation! as MessagingStyleInformation;
-        expect(style.groupConversation, isTrue);
-        expect(style.conversationTitle, 'Pendakian Gunung Gede · 3 pesan baru');
-        expect(style.messages?.map((m) => m.person?.name), <String?>[
-          'User A',
-          'User B',
-          'User C',
-        ]);
-        expect(style.messages?.map((m) => m.text), <String>[
-          'Kumpul jam 6 pagi ya',
-          'Siap, tenda aman',
-          'Ketemu di gerbang Cibodas',
-        ]);
-
-        // Simulasi swipe/dismiss dari shade Android: antrean TIDAK direset.
-        // Ketika m4 datang, hitungan lanjut menjadi 4 pesan baru.
-        await PushNotificationService.instance.showLocalNotification(
-          msgNotif(
-            msgId: 'm4',
-            senderId: 'user-a',
-            senderName: 'User A',
-            text: 'Sudah di parkiran',
-          ),
-        );
-        expect(shown[4].title, 'Pendakian Gunung Gede · 4 pesan baru');
-
-        // User masuk ke ruang obrolan & membaca -> cancel(roomNotificationId) + reset hitungan ke 0.
-        await SocialUnreadStore.instance.markGroupRead(groupId);
-        expect(cancelledIds, contains(expectedNid));
-        expect(
-          await DeviceNotificationGroupStore.instance.getRoomState('group', groupId),
-          isNull,
-        );
-
-        // Saat pesan baru tiba setelah user keluar dari ruang, hitungan mulai ulang dari 1 pesan baru.
-        await PushNotificationService.instance.showLocalNotification(
-          msgNotif(
-            msgId: 'm5',
-            senderId: 'user-b',
-            senderName: 'User B',
-            text: 'Lanjut jalur utara',
-          ),
-        );
-        expect(shown.last.title, 'Pendakian Gunung Gede · 1 pesan baru');
-      },
-    );
   });
 }

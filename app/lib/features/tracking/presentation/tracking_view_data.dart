@@ -90,3 +90,108 @@ String _grouped(int value) {
   }
   return negative ? '-$buffer' : buffer.toString();
 }
+
+/// Rentang skala dinamis untuk pengukur Ritme Pace & Kecepatan Vertikal.
+class TrackingGaugeScale {
+  const TrackingGaugeScale({
+    required this.leftLabel,
+    required this.rightLabel,
+    required this.normalizedValue,
+  });
+
+  final String leftLabel;
+  final String rightLabel;
+  final double normalizedValue;
+}
+
+String _formatGaugePaceMmSs(int totalSeconds) {
+  final safe = totalSeconds < 0 ? 0 : totalSeconds;
+  final minutes = safe ~/ 60;
+  final seconds = safe % 60;
+  return '${minutes.toString().padLeft(2, '0')}:'
+      '${seconds.toString().padLeft(2, '0')}';
+}
+
+/// Menghitung skala dinamis Ritme Pace jogging (kelipatan 5 menit; makin kanan makin cepat).
+TrackingGaugeScale computeJoggingPaceGaugeScale(
+  double? paceSecPerKm, {
+  required bool active,
+}) {
+  if (!active ||
+      paceSecPerKm == null ||
+      !paceSecPerKm.isFinite ||
+      paceSecPerKm <= 0) {
+    return const TrackingGaugeScale(
+      leftLabel: '10:00',
+      rightLabel: '05:00',
+      normalizedValue: 0.0,
+    );
+  }
+  if (paceSecPerKm <= 300.0) {
+    const slowSec = 300.0;
+    const fastSec = 60.0;
+    final norm = ((slowSec - paceSecPerKm) / (slowSec - fastSec)).clamp(0.0, 1.0);
+    return TrackingGaugeScale(
+      leftLabel: _formatGaugePaceMmSs(slowSec.round()),
+      rightLabel: _formatGaugePaceMmSs(fastSec.round()),
+      normalizedValue: norm,
+    );
+  }
+  final bandIndex = ((paceSecPerKm - 1e-6) / 300.0).ceil().clamp(2, 12);
+  final slowSec = bandIndex * 300.0;
+  final fastSec = (bandIndex - 1) * 300.0;
+  final norm = ((slowSec - paceSecPerKm) / (slowSec - fastSec)).clamp(0.0, 1.0);
+  return TrackingGaugeScale(
+    leftLabel: _formatGaugePaceMmSs(slowSec.round()),
+    rightLabel: _formatGaugePaceMmSs(fastSec.round()),
+    normalizedValue: norm,
+  );
+}
+
+(double low, double high) _verticalBandForSpeed(double absSpeedMph) {
+  if (absSpeedMph <= 300.0) return (0.0, 300.0);
+  if (absSpeedMph <= 600.0) return (300.0, 600.0);
+  if (absSpeedMph <= 1000.0) return (600.0, 1000.0);
+  final stepIndex = ((absSpeedMph - 1e-6) / 500.0).ceil().clamp(3, 6);
+  final high = stepIndex * 500.0;
+  return (high - 500.0, high);
+}
+
+/// Menghitung skala dinamis Kecepatan Vertikal (`0..300`, `300..600`, `600..1.000` m/jam, serta rentang negatif saat turun).
+TrackingGaugeScale computeHikingVerticalGaugeScale(
+  double? verticalSpeedMph, {
+  required bool active,
+}) {
+  if (!active ||
+      verticalSpeedMph == null ||
+      !verticalSpeedMph.isFinite ||
+      verticalSpeedMph.abs() < 1e-3) {
+    return const TrackingGaugeScale(
+      leftLabel: '0 m/jam',
+      rightLabel: '300 m/jam',
+      normalizedValue: 0.0,
+    );
+  }
+  final isDescending = verticalSpeedMph < 0;
+  final absSpeed = verticalSpeedMph.abs().clamp(0.0, 3000.0);
+  final (low, high) = _verticalBandForSpeed(absSpeed);
+  final span = high - low <= 1e-6 ? 300.0 : (high - low);
+  final norm = ((absSpeed - low) / span).clamp(0.0, 1.0);
+  final lowInt = low.round();
+  final highInt = high.round();
+  if (isDescending) {
+    final leftLabel =
+        lowInt == 0 ? '0 m/jam' : '-${_grouped(lowInt)} m/jam';
+    final rightLabel = '-${_grouped(highInt)} m/jam';
+    return TrackingGaugeScale(
+      leftLabel: leftLabel,
+      rightLabel: rightLabel,
+      normalizedValue: norm,
+    );
+  }
+  return TrackingGaugeScale(
+    leftLabel: '${_grouped(lowInt)} m/jam',
+    rightLabel: '${_grouped(highInt)} m/jam',
+    normalizedValue: norm,
+  );
+}

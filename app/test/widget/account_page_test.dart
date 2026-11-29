@@ -9,7 +9,6 @@ import 'package:nama_app/features/auth/application/account_controller.dart';
 import 'package:nama_app/features/auth/domain/auth_service.dart';
 import 'package:nama_app/features/auth/domain/profile_repository.dart';
 import 'package:nama_app/features/auth/presentation/account_page.dart';
-import 'package:nama_app/features/groups/domain/group_remote_service.dart';
 import 'package:nama_app/features/home/beranda_page.dart';
 import 'package:nama_app/features/profile/presentation/profil_page.dart';
 import 'package:nama_app/infrastructure/cache/offline_account_cache.dart';
@@ -40,34 +39,6 @@ class _MemoryAccountCache implements OfflineAccountCache {
 
   @override
   Future<void> deleteProfile(String userId) async => storedProfile = null;
-
-  @override
-  Future<List<CachedGroupEntry>> readGroups(String userId) async =>
-      const <CachedGroupEntry>[];
-
-  @override
-  Future<void> writeGroups(
-      String userId, List<CachedGroupEntry> groups) async {}
-
-  @override
-  Future<List<IncomingInvitation>> readInvitations(String userId) async =>
-      const <IncomingInvitation>[];
-
-  @override
-  Future<void> writeInvitations(
-    String userId,
-    List<IncomingInvitation> invitations,
-  ) async {}
-
-  @override
-  Future<List<MemberDirectoryEntry>> readMembers(String groupId) async =>
-      const <MemberDirectoryEntry>[];
-
-  @override
-  Future<void> writeMembers(
-    String groupId,
-    List<MemberDirectoryEntry> members,
-  ) async {}
 
   @override
   Future<String?> cacheAvatarFile({

@@ -27,6 +27,9 @@ class AnnualRecap {
     this.hardestDistanceM = 0,
     this.hardestElevationGainM = 0,
     this.route,
+    this.monthlySessionCounts = const <int>[
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ],
   });
 
   final int year;
@@ -51,6 +54,9 @@ class AnnualRecap {
 
   /// Rute sesi terberat yang dinormalkan ke 0..1 untuk pratinjau kartu.
   final List<Offset>? route;
+
+  /// Jumlah sesi per bulan (Jan..Des, panjang 12) pada [year].
+  final List<int> monthlySessionCounts;
 
   bool get isEmpty => sessionCount == 0;
   int get previousYear => year - 1;
@@ -106,9 +112,12 @@ class AnnualRecap {
     DateTime? highestAltitudeAtUtc;
     HikeSample? hardest;
     var hardestEffort = double.negativeInfinity;
+    final monthlyCounts = List<int>.filled(12, 0);
 
     for (final sample in current) {
       final session = sample.session;
+      final monthIdx = (session.startedAtUtc.toLocal().month - 1).clamp(0, 11);
+      monthlyCounts[monthIdx]++;
       distanceM += session.distanceM;
       movingSeconds += session.movingSeconds;
       elevationGainM += session.elevationGainM;
@@ -148,6 +157,7 @@ class AnnualRecap {
       hardestDistanceM: hardest?.session.distanceM ?? 0,
       hardestElevationGainM: hardest?.session.elevationGainM ?? 0,
       route: route,
+      monthlySessionCounts: List<int>.unmodifiable(monthlyCounts),
     );
   }
 

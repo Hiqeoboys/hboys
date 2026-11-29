@@ -6,10 +6,10 @@ import 'package:nama_app/design/background/page_background.dart';
 import 'package:nama_app/design/system_ui.dart';
 import 'package:nama_app/design/tokens.dart';
 import 'package:nama_app/design/widgets/hiqeo_nav_bar.dart';
-import 'package:nama_app/features/chat/presentation/chat_page.dart';
 import 'package:nama_app/features/home/beranda_page.dart';
 import 'package:nama_app/features/map/presentation/map_page.dart';
 import 'package:nama_app/features/profile/presentation/profil_page.dart';
+import 'package:nama_app/features/social/presentation/sosial_page.dart';
 
 import '../support/hiqeo_app_harness.dart';
 import '../support/real_font.dart';
@@ -76,10 +76,10 @@ void main() {
 
     await tester.tap(find.descendant(
       of: find.byType(HiqeoNavBar),
-      matching: find.bySemanticsLabel('Grup'),
+      matching: find.bySemanticsLabel('Sosial'),
     ));
     await tester.pumpAndSettle();
-    expect(tester.getRect(find.byType(ChatPage)).bottom, 844);
+    expect(tester.getRect(find.byType(SosialPage)).bottom, 844);
 
     await tester.tap(find.descendant(
       of: find.byType(HiqeoNavBar),

@@ -1,22 +1,23 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:geo_utils/geo_utils.dart';
+import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../../design/layout.dart';
-import '../../../design/glass/glass_surface.dart';
-import '../../../design/tokens.dart';
-import '../../../design/widgets/hiqeo_button.dart';
+import '../../../core/ui/prism/dot_matrix_text.dart';
+import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../design/widgets/hiqeo_back_button.dart';
-import '../../../design/widgets/line_icons.dart';
+import '../../plus/application/plus_navigation.dart';
 import '../application/offline_pack_service.dart';
 import '../data/mountain_catalog_repository.dart';
 import '../domain/map_package.dart';
 import '../domain/mountain_pack.dart';
 import 'map_page.dart';
 
-/// Halaman detail informasi paket gunung, jalur pendakian, dan unduhan peta offline.
+/// Halaman detail gunung: ringkasan elevasi puncak, daftar jalur (Unduh / Buka Peta),
+/// serta pintasan Cuaca Rute dan Estimasi.
 class MountainDetailPage extends StatefulWidget {
   const MountainDetailPage({
     super.key,
@@ -33,8 +34,7 @@ class MountainDetailPage extends StatefulWidget {
   State<MountainDetailPage> createState() => _MountainDetailPageState();
 }
 
-class _MountainDetailPageState extends State<MountainDetailPage>
-    with SingleTickerProviderStateMixin {
+class _MountainDetailPageState extends State<MountainDetailPage> {
   late MountainPack _pack;
   late final MountainCatalogRepository _repository;
   late final OfflinePackService _offlineService;
@@ -47,10 +47,6 @@ class _MountainDetailPageState extends State<MountainDetailPage>
   int _totalBytes = 0;
   String? _errorMessage;
   String? _selectedTrailId;
-
-  late final AnimationController _cardEntranceController;
-  late final Animation<double> _cardSlideAnimation;
-  late final Animation<double> _cardFadeAnimation;
 
   @override
   void initState() {
@@ -65,33 +61,13 @@ class _MountainDetailPageState extends State<MountainDetailPage>
     _selectedTrailId =
         _pack.package.trails.isNotEmpty ? _pack.package.trails.first.id : null;
 
-    _cardEntranceController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 450),
-    );
-    _cardSlideAnimation = Tween<double>(begin: 24.0, end: 0.0).animate(
-      CurvedAnimation(
-        parent: _cardEntranceController,
-        curve: Curves.easeOutCubic,
-      ),
-    );
-    _cardFadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _cardEntranceController,
-        curve: Curves.easeOutCubic,
-      ),
-    );
-
-    _cardEntranceController.forward();
-
     _repository.addListener(_onRepoChanged);
     _listenProgress();
-    _checkInitialStatus();
+    unawaited(_checkInitialStatus());
   }
 
   @override
   void dispose() {
-    _cardEntranceController.dispose();
     _progressSub?.cancel();
     _repository.removeListener(_onRepoChanged);
     super.dispose();
@@ -112,35 +88,38 @@ class _MountainDetailPageState extends State<MountainDetailPage>
 
   void _listenProgress() {
     _progressSub?.cancel();
-    _progressSub = _offlineService.progressStream(_pack.id).listen((event) {
-      if (!mounted) return;
-      setState(() {
-        _progressFraction = event.fraction;
-        _completedBytes = event.completedBytes;
-        _totalBytes = event.totalBytes;
-        if (event.fraction >= 1.0) {
+    _progressSub = _offlineService.progressStream(_pack.id).listen(
+      (event) {
+        if (!mounted) return;
+        setState(() {
+          _progressFraction = event.fraction;
+          _completedBytes = event.completedBytes;
+          _totalBytes = event.totalBytes;
+          if (event.fraction >= 1.0) {
+            _isDownloading = false;
+            _isPaused = false;
+            _pack = _pack.copyWith(
+              status: MountainDownloadStatus.downloaded,
+              progress: 1.0,
+            );
+            unawaited(_repository.markDownloaded(_pack.id));
+            unawaited(HapticFeedback.lightImpact());
+          }
+        });
+      },
+      onError: (Object err) {
+        if (!mounted) return;
+        setState(() {
           _isDownloading = false;
           _isPaused = false;
+          _errorMessage = err.toString();
           _pack = _pack.copyWith(
-            status: MountainDownloadStatus.downloaded,
-            progress: 1.0,
+            status: MountainDownloadStatus.failed,
+            failureReason: err.toString(),
           );
-          unawaited(_repository.markDownloaded(_pack.id));
-          unawaited(HapticFeedback.lightImpact());
-        }
-      });
-    }, onError: (Object err) {
-      if (!mounted) return;
-      setState(() {
-        _isDownloading = false;
-        _isPaused = false;
-        _errorMessage = err.toString();
-        _pack = _pack.copyWith(
-          status: MountainDownloadStatus.failed,
-          failureReason: err.toString(),
-        );
-      });
-    });
+        });
+      },
+    );
   }
 
   Future<void> _checkInitialStatus() async {
@@ -150,8 +129,6 @@ class _MountainDetailPageState extends State<MountainDetailPage>
     final errorMsg = await _offlineService.getFailureReason(_pack.id);
     final savedTrailId = await _repository.getLastSelectedTrailId(_pack.id);
 
-    // Sinkronkan status dengan katalog: jika gunung sudah terunduh di daftar
-    // maupun layanan offline, tombol WAJIB menampilkan "Buka peta".
     final repoPack = _repository.packs.where((p) => p.id == _pack.id);
     final alreadyDownloaded = _pack.isDownloaded ||
         (repoPack.isNotEmpty && repoPack.first.isDownloaded) ||
@@ -185,7 +162,14 @@ class _MountainDetailPageState extends State<MountainDetailPage>
     });
   }
 
-  Future<void> _handleDownload({bool ignoreMobileData = false}) async {
+  Future<void> _handleDownload({
+    bool ignoreMobileData = false,
+    String? trailId,
+  }) async {
+    if (trailId != null) {
+      _selectedTrailId = trailId;
+      unawaited(_repository.saveSelectedTrailId(_pack.id, trailId));
+    }
     unawaited(HapticFeedback.lightImpact());
     final check = await _offlineService.checkPreDownload(_pack);
 
@@ -243,7 +227,6 @@ class _MountainDetailPageState extends State<MountainDetailPage>
   Future<void> _handlePauseResume() async {
     unawaited(HapticFeedback.lightImpact());
     if (_isPaused) {
-      // Lanjutkan unduhan
       setState(() {
         _isPaused = false;
         _isDownloading = true;
@@ -263,10 +246,7 @@ class _MountainDetailPageState extends State<MountainDetailPage>
         });
       }
     } else {
-      // Jeda unduhan
-      setState(() {
-        _isPaused = true;
-      });
+      setState(() => _isPaused = true);
       await _offlineService.pauseDownload(_pack.id);
     }
   }
@@ -319,7 +299,7 @@ class _MountainDetailPageState extends State<MountainDetailPage>
         content: Text(
           'Kamu memakai data seluler. Lanjutkan unduh ${_pack.sizeMb} MB?',
         ),
-        actions: [
+        actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
             child: const Text('Tunggu Wi-Fi'),
@@ -339,9 +319,10 @@ class _MountainDetailPageState extends State<MountainDetailPage>
       builder: (ctx) => AlertDialog(
         title: const Text('Hapus peta offline?'),
         content: Text(
-          'Peta offline ${_pack.name} akan dihapus dari penyimpanan lokal. Berkas jalur dan ubin peta tidak dapat diakses tanpa internet.',
+          'Peta offline ${_pack.name} akan dihapus dari penyimpanan lokal. '
+          'Berkas jalur dan ubin peta tidak dapat diakses tanpa internet.',
         ),
-        actions: [
+        actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
             child: const Text('Batal'),
@@ -358,13 +339,7 @@ class _MountainDetailPageState extends State<MountainDetailPage>
     );
   }
 
-  void _selectTrail(MapTrail trail) {
-    unawaited(HapticFeedback.selectionClick());
-    setState(() => _selectedTrailId = trail.id);
-    unawaited(_repository.saveSelectedTrailId(_pack.id, trail.id));
-  }
-
-  void _openTrailMap() {
+  void _openTrailMap(MapTrail? trail) {
     if (_isDownloading || (!_pack.isDownloaded && !_pack.isUpdateAvailable)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -376,923 +351,645 @@ class _MountainDetailPageState extends State<MountainDetailPage>
       return;
     }
     unawaited(HapticFeedback.lightImpact());
-    MapTrail? selectedTrail;
-    if (_pack.package.trails.isNotEmpty) {
-      selectedTrail = _pack.package.trails.firstWhere(
-        (t) => t.id == _selectedTrailId,
-        orElse: () => _pack.package.trails.first,
+    if (trail != null) {
+      setState(() => _selectedTrailId = trail.id);
+      unawaited(_repository.saveSelectedTrailId(_pack.id, trail.id));
+    }
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      unawaited(
+        router.push(
+          '/peta/jalur',
+          extra: <String, dynamic>{
+            'package': _pack.package,
+            'trail': trail,
+            'allowStartAscent': false,
+          },
+        ),
       );
+      return;
     }
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => MapPage(
           initialPackage: _pack.package,
-          initialTrail: selectedTrail,
+          initialTrail: trail,
           allowStartAscent: false,
         ),
       ),
     );
   }
 
+  MapTrail? get _primaryTrail {
+    final trails = _pack.package.trails;
+    if (trails.isEmpty) return null;
+    return trails.firstWhere(
+      (t) => t.id == _selectedTrailId,
+      orElse: () => trails.first,
+    );
+  }
+
+  PlusRouteContext _buildRouteContext(MapTrail? trail) {
+    final pts = trail?.points ?? const <LatLng>[];
+    final center = _pack.package.offline.bounds.center;
+    final summitM =
+        (trail?.maxElevationM ?? _pack.elevationM.toDouble()).toDouble();
+    final gainM = (trail?.elevationGainM ?? (_pack.elevationM * 0.42)).toDouble();
+    final basecampM = (summitM - gainM).clamp(100.0, summitM);
+    return PlusRouteContext(
+      name: _pack.name,
+      points: pts,
+      trailId: trail?.id,
+      mountainId: _pack.id,
+      trailName: trail?.name,
+      gpxAssetPath: trail?.gpxAssetPath ?? _pack.gpxAssetPath,
+      distanceM: trail?.effectiveDistanceM,
+      elevationGainM: gainM,
+      basecampElevationM: basecampM,
+      summitElevationM: summitM,
+      basecampCoord: pts.isNotEmpty ? pts.first : center,
+      summitCoord: pts.isNotEmpty ? pts.last : center,
+    );
+  }
+
+  static String _formatGrouped(int value) {
+    final digits = value.abs().toString();
+    final buffer = StringBuffer();
+    for (var i = 0; i < digits.length; i++) {
+      if (i > 0 && (digits.length - i) % 3 == 0) buffer.write('.');
+      buffer.write(digits[i]);
+    }
+    return value < 0 ? '-$buffer' : buffer.toString();
+  }
+
+  static String _formatKm(double? meters) {
+    final m = (meters != null && meters.isFinite && meters > 0) ? meters : 0.0;
+    if (m <= 0) return '0,0 km';
+    return '${(m / 1000.0).toStringAsFixed(1).replaceAll('.', ',')} km';
+  }
+
   @override
   Widget build(BuildContext context) {
-    final colors = HiqeoColors.of(context);
+    final prism = HiqeoPrismTheme.of(context);
+    final theme = Theme.of(context);
     final padding = MediaQuery.paddingOf(context);
-    final viewPadding = MediaQuery.viewPaddingOf(context);
-    final topSafe = math.max(padding.top, viewPadding.top);
-    final extraTopPadding =
-        12.0 + math.max(0.0, viewPadding.top - padding.top);
-    final bottomInset = math.max(
-      AppLayout.bottomInset(context),
-      padding.bottom,
-    );
-    final heroHeight = math.max(248.0, topSafe + 208.0);
+    final activeTrail = _primaryTrail;
+    final trails = _pack.package.trails;
+
+    final heroDistM = activeTrail?.effectiveDistanceM ?? 0.0;
+    final heroGainM = (activeTrail?.elevationGainM ?? 0.0).round();
+    final pct = (_progressFraction * 100).clamp(0, 100).round();
+    final completedMb = (_completedBytes / (1024 * 1024)).toStringAsFixed(1);
+    final totalMb = _totalBytes > 0
+        ? (_totalBytes / (1024 * 1024)).round()
+        : _pack.sizeMb;
 
     return Scaffold(
-      extendBody: true,
-      extendBodyBehindAppBar: true,
-      backgroundColor: colors.background,
+      backgroundColor: prism.canvasColor,
       body: Stack(
-        children: [
-          CustomScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: [
-              // Hero Section: ilustrasi topografi tanpa tombol kembali di dalamnya
-              SliverToBoxAdapter(
-                child: SizedBox(
-                  height: heroHeight,
-                  width: double.infinity,
-                  child: Stack(
-                    children: [
-                      // Ilustrasi Topografi CustomPainter
-                      Positioned.fill(
-                        child: CustomPaint(
-                          painter: TopographicHeroPainter(
-                            colors: colors,
-                            normalizedPoints: _pack.normalizedPoints,
-                          ),
-                        ),
-                      ),
-                      // Fade Gradien Bawah (120 dp)
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        height: 120,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                colors.background.withValues(alpha: 0.0),
-                                colors.background,
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-
-          // Judul, Subjudul, Jalur Pendakian & Card Aksi Peta Offline (di bawah daftar jalur)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    _pack.name,
-                    style: TextStyle(
-                      fontSize: 26,
-                      fontWeight: FontWeight.bold,
-                      color: colors.textPrimary,
-                      letterSpacing: -0.4,
+        fit: StackFit.expand,
+        children: <Widget>[
+          const Positioned.fill(child: HiqeoMicroDotGrid()),
+          SafeArea(
+            bottom: false,
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(20, 10, 20, padding.bottom + 28),
+              children: <Widget>[
+                // Top Bar: Back + Nama Gunung
+                Row(
+                  children: <Widget>[
+                    HiqeoBackButton(
+                      key: const ValueKey<String>('mountain-detail-back-button'),
+                      onTap: () {
+                        unawaited(HapticFeedback.lightImpact());
+                        Navigator.of(context).maybePop();
+                      },
                     ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    _pack.subtitle,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w500,
-                      color: colors.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-
-                  // Baris 3 Kartu Info (Ketinggian, Jalur, Ukuran)
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _InfoStatCard(
-                          label: 'KETINGGIAN',
-                          value: _pack.formattedElevation,
-                          colors: colors,
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        _pack.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.4,
+                          color: prism.textPrimary,
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _InfoStatCard(
-                          label: 'JALUR',
-                          value: '${_pack.trailCount} Jalur',
-                          colors: colors,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _InfoStatCard(
-                          label: 'UKURAN',
-                          value: '${_pack.sizeMb} MB',
-                          colors: colors,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 24),
-
-                  // Bagian Jalur Pendakian
-                  Text(
-                    'JALUR PENDAKIAN',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: colors.textSecondary,
-                      letterSpacing: 0.6,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-
-                  // Kartu Daftar Jalur (radius 24, tinggi baris 52 dp, dapat dipilih)
-                  _RouteListCard(
-                    key: const ValueKey('mountain-route-list-card'),
-                    trails: _pack.package.trails,
-                    selectedTrailId: _selectedTrailId,
-                    onSelectTrail: _selectTrail,
-                    colors: colors,
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Card "Tersedia offline / Buka peta" di bawah daftar jalur agar tidak menutupi pilihan jalur
-                  AnimatedBuilder(
-                    animation: _cardEntranceController,
-                    builder: (context, child) {
-                      final opacity = _cardFadeAnimation.value;
-                      final slideY = _cardSlideAnimation.value;
-                      if (opacity >= 1.0 && slideY == 0.0) {
-                        return child!;
-                      }
-                      return Transform.translate(
-                        offset: Offset(0, slideY),
-                        child: Opacity(
-                          opacity: opacity,
-                          child: child,
-                        ),
-                      );
-                    },
-                    child: _DockedActionCard(
-                      key: const ValueKey('mountain-action-card'),
-                      pack: _pack,
-                      colors: colors,
-                      isDownloading: _isDownloading,
-                      isPaused: _isPaused,
-                      progressFraction: _progressFraction,
-                      completedBytes: _completedBytes,
-                      totalBytes: _totalBytes,
-                      errorMessage: _errorMessage,
-                      onDownload: () => _handleDownload(),
-                      onPauseResume: _handlePauseResume,
-                      onCancel: _handleCancel,
-                      onOpen: _openTrailMap,
-                      onDelete: _handleDelete,
-                      onRetry: () => _handleDownload(),
-                    ),
-                  ),
-                  SizedBox(
-                    key: const ValueKey('mountain-detail-bottom-spacer'),
-                    height: bottomInset + 64,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-      // Tombol kembali Liquid Glass tetap diam / pinned di pojok kiri atas layar
-      Positioned(
-        top: 0,
-        left: 0,
-        child: SafeArea(
-          bottom: false,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(16, extraTopPadding, 16, 0),
-            child: HiqeoBackButton(
-              key: const ValueKey('mountain-detail-back-button'),
-              onTap: () {
-                unawaited(HapticFeedback.lightImpact());
-                Navigator.of(context).maybePop();
-              },
-            ),
-          ),
-        ),
-      ),
-    ],
-  ),
-    );
-  }
-}
-
-/// Kartu mini statistik info (Ketinggian, Jalur, Ukuran).
-class _InfoStatCard extends StatelessWidget {
-  const _InfoStatCard({
-    required this.label,
-    required this.value,
-    required this.colors,
-  });
-
-  final String label;
-  final String value;
-  final HiqeoColors colors;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: colors.hairline, width: 1),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: colors.textSecondary,
-              letterSpacing: 0.3,
-            ),
-          ),
-          const SizedBox(height: 4),
-          SizedBox(
-            height: 22,
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  value,
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: colors.textPrimary,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Kartu daftar jalur pendakian (radius 24, baris 52 dp, dapat dipilih).
-class _RouteListCard extends StatelessWidget {
-  const _RouteListCard({
-    super.key,
-    required this.trails,
-    required this.colors,
-    this.selectedTrailId,
-    this.onSelectTrail,
-  });
-
-  final List<MapTrail> trails;
-  final HiqeoColors colors;
-  final String? selectedTrailId;
-  final ValueChanged<MapTrail>? onSelectTrail;
-
-  @override
-  Widget build(BuildContext context) {
-    if (trails.isEmpty) {
-      return Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: colors.surface,
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: colors.hairline, width: 1),
-        ),
-        child: Center(
-          child: Text(
-            'Belum ada data jalur pendakian',
-            style: TextStyle(color: colors.textSecondary, fontSize: 13),
-          ),
-        ),
-      );
-    }
-
-    return Container(
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: colors.hairline, width: 1),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        children: [
-          for (var i = 0; i < trails.length; i++) ...[
-            Builder(
-              builder: (context) {
-                final trail = trails[i];
-                final isSelected = trail.id == selectedTrailId;
-
-                return Material(
-                  color: isSelected
-                      ? colors.primary.withValues(alpha: 0.08)
-                      : Colors.transparent,
-                  child: InkWell(
-                    key: ValueKey('route-row-${trail.id}'),
-                    onTap: onSelectTrail != null ? () => onSelectTrail!(trail) : null,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 52),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: 12,
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.terrain_rounded,
-                              size: 20,
-                              color: colors.primary,
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(
-                                trail.name,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.bold,
-                                  color: colors.textPrimary,
-                                ),
-                              ),
-                            ),
-                            if (isSelected) ...[
-                              const SizedBox(width: 8),
-                              Icon(
-                                Icons.check_circle_rounded,
-                                size: 18,
-                                color: colors.primary,
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-            if (i < trails.length - 1)
-              Divider(
-                color: colors.hairline,
-                height: 1,
-                indent: 16,
-                endIndent: 16,
-              ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-/// Action Card di dalam area gulir dengan permukaan kaca ringan tanpa blur pass.
-class _DockedActionCard extends StatelessWidget {
-  const _DockedActionCard({
-    super.key,
-    required this.pack,
-    required this.colors,
-    required this.isDownloading,
-    required this.isPaused,
-    required this.progressFraction,
-    required this.completedBytes,
-    required this.totalBytes,
-    required this.errorMessage,
-    required this.onDownload,
-    required this.onPauseResume,
-    required this.onCancel,
-    required this.onOpen,
-    required this.onDelete,
-    required this.onRetry,
-  });
-
-  final MountainPack pack;
-  final HiqeoColors colors;
-  final bool isDownloading;
-  final bool isPaused;
-  final double progressFraction;
-  final int completedBytes;
-  final int totalBytes;
-  final String? errorMessage;
-  final VoidCallback onDownload;
-  final VoidCallback onPauseResume;
-  final VoidCallback onCancel;
-  final VoidCallback onOpen;
-  final VoidCallback onDelete;
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    return GlassSurface(
-      tier: GlassTier.card,
-      borderRadius: 28,
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-      child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 250),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeOutCubic,
-        child: _buildStateContent(context),
-      ),
-    );
-  }
-
-  Widget _buildStateContent(BuildContext context) {
-    // 1. State: Downloading (sedang mengunduh / terjeda)
-    if (isDownloading) {
-      final pct = (progressFraction * 100).clamp(0, 100).round();
-      final completedMb = (completedBytes / (1024 * 1024)).toStringAsFixed(1);
-      final totalMb = pack.sizeMb;
-
-      return Column(
-        key: const ValueKey('state_downloading'),
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  isPaused ? 'Unduhan terjeda' : 'Mengunduh peta',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: colors.textPrimary,
-                  ),
-                ),
-              ),
-              Text(
-                '$pct%',
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.bold,
-                  color: colors.primary,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          // Progress Bar 8 dp
-          ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: LinearProgressIndicator(
-              value: progressFraction.clamp(0.0, 1.0),
-              minHeight: 8,
-              backgroundColor: colors.hairline,
-              valueColor: AlwaysStoppedAnimation(colors.primary),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '$completedMb MB dari $totalMb MB',
-            style: TextStyle(
-              fontSize: 12.5,
-              color: colors.textSecondary,
-            ),
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: _HairlineButton(
-                  label: isPaused ? 'Lanjut' : 'Jeda',
-                  icon: isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
-                  colors: colors,
-                  onPressed: onPauseResume,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _HairlineButton(
-                  label: 'Batal',
-                  icon: Icons.close_rounded,
-                  colors: colors,
-                  onPressed: onCancel,
-                ),
-              ),
-            ],
-          ),
-        ],
-      );
-    }
-
-    // 2. State: Downloaded (tersedia offline)
-    if (pack.isDownloaded) {
-      return Column(
-        key: const ValueKey('state_downloaded'),
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: colors.primary.withValues(alpha: 0.15),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  Icons.check_rounded,
-                  color: colors.primary,
-                  size: 22,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Tersedia offline',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: colors.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${pack.sizeMb} MB · diperbarui baru saja',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: colors.textSecondary,
                       ),
                     ),
                   ],
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          HiqeoButton(
-            label: 'Buka peta',
-            leading: Icon(Icons.map_rounded, color: colors.onPrimary, size: 20),
-            onPressed: onOpen,
-          ),
-          const SizedBox(height: 8),
-          Center(
-            child: GestureDetector(
-              onTap: onDelete,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
-                child: Text(
-                  'Hapus unduhan',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: colors.textSecondary,
-                    decoration: TextDecoration.underline,
+                const SizedBox(height: 18),
+
+                // Hero Elevasi Puncak + Blooming Glow
+                HiqeoGradientCard(
+                  key: const ValueKey<String>('mountain-detail-hero'),
+                  preset: HiqeoGradientPreset.alpenglowDawn,
+                  borderRadius: 28,
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        _pack.province.toUpperCase(),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.3,
+                          color: HiqeoGradientCard.foregroundColor
+                              .withValues(alpha: 0.90),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: <Widget>[
+                          Expanded(
+                            flex: 5,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  'Elevasi Puncak',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: HiqeoGradientCard.foregroundColor
+                                        .withValues(alpha: 0.90),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: DotMatrixText(
+                                    '${_pack.elevationM}',
+                                    dotSize: 3.4,
+                                    dotGap: 1.2,
+                                    letterSpacing: 3.4,
+                                    color: HiqeoGradientCard.foregroundColor,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Flexible(
+                            flex: 5,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Text(
+                                  'Jarak · ${_formatKm(heroDistM)}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: HiqeoGradientCard.foregroundColor,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  heroGainM > 0
+                                      ? 'Tanjakan · +${_formatGrouped(heroGainM)} m'
+                                      : 'Paket · ${_pack.sizeMb} MB',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: HiqeoGradientCard.foregroundColor
+                                        .withValues(alpha: 0.92),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
-              ),
-            ),
-          ),
-        ],
-      );
-    }
+                const SizedBox(height: 22),
 
-    // 3. State: Update Available (pembaruan tersedia)
-    if (pack.isUpdateAvailable) {
-      return Column(
-        key: const ValueKey('state_update_available'),
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            'Pembaruan tersedia',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: colors.textPrimary,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Versi peta terbaru tersedia untuk diunduh.',
-            style: TextStyle(
-              fontSize: 12.5,
-              color: colors.textSecondary,
-            ),
-          ),
-          const SizedBox(height: 14),
-          HiqeoButton(
-            label: 'Perbarui peta',
-            leading: Icon(Icons.system_update_alt_rounded, color: colors.onPrimary, size: 20),
-            onPressed: onDownload,
-          ),
-          const SizedBox(height: 8),
-          Center(
-            child: GestureDetector(
-              onTap: onOpen,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
-                child: Text(
-                  'Buka versi lama',
+                // Judul Bagian Jalur
+                Text(
+                  'JALUR PENDAKIAN TERSEDIA',
                   style: TextStyle(
-                    fontSize: 12.5,
-                    color: colors.textSecondary,
-                    decoration: TextDecoration.underline,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.2,
+                    color: prism.textSecondary,
                   ),
                 ),
-              ),
-            ),
-          ),
-        ],
-      );
-    }
+                const SizedBox(height: 12),
 
-    // 4. State: Failed (unduhan gagal)
-    if (pack.isFailed || errorMessage != null) {
-      final msg = errorMessage ?? pack.failureReason ?? 'Gagal mengunduh peta offline.';
-      return Column(
-        key: const ValueKey('state_failed'),
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.error_outline_rounded, color: Theme.of(context).colorScheme.error, size: 22),
-              const SizedBox(width: 8),
-              Text(
-                'Unduhan gagal',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: colors.textPrimary,
+                if (trails.isEmpty)
+                  _TrailActionCard(
+                    trailName: 'Jalur Utama ${_pack.name}',
+                    trailId: _pack.id,
+                    subtitle: _pack.isDownloaded
+                        ? 'Peta offline & GPX siap'
+                        : 'Paket peta · ${_pack.sizeMb} MB',
+                    isDownloaded: _pack.isDownloaded || _pack.isUpdateAvailable,
+                    isDownloading: _isDownloading,
+                    isPaused: _isPaused,
+                    progressFraction: _progressFraction,
+                    progressPct: pct,
+                    completedMb: completedMb,
+                    totalMb: totalMb,
+                    errorMessage: _pack.isFailed ? (_errorMessage ?? 'Gagal mengunduh') : _errorMessage,
+                    prism: prism,
+                    onDownload: () => unawaited(_handleDownload()),
+                    onPauseResume: () => unawaited(_handlePauseResume()),
+                    onCancel: () => unawaited(_handleCancel()),
+                    onOpenMap: () => _openTrailMap(null),
+                  )
+                else
+                  for (var i = 0; i < trails.length; i++) ...<Widget>[
+                    _TrailActionCard(
+                      trailName: trails[i].name,
+                      trailId: trails[i].id,
+                      subtitle: (_pack.isDownloaded || _pack.isUpdateAvailable)
+                          ? 'Peta offline & GPX siap'
+                          : '${_formatKm(trails[i].effectiveDistanceM)} · ${_pack.sizeMb} MB',
+                      isDownloaded:
+                          _pack.isDownloaded || _pack.isUpdateAvailable,
+                      isDownloading: _isDownloading,
+                      isPaused: _isPaused,
+                      progressFraction: _progressFraction,
+                      progressPct: pct,
+                      completedMb: completedMb,
+                      totalMb: totalMb,
+                      errorMessage: _pack.isFailed
+                          ? (_errorMessage ?? _pack.failureReason ?? 'Unduhan gagal')
+                          : _errorMessage,
+                      prism: prism,
+                      onDownload: () =>
+                          unawaited(_handleDownload(trailId: trails[i].id)),
+                      onPauseResume: () => unawaited(_handlePauseResume()),
+                      onCancel: () => unawaited(_handleCancel()),
+                      onOpenMap: () => _openTrailMap(trails[i]),
+                    ),
+                    if (i < trails.length - 1) const SizedBox(height: 10),
+                  ],
+
+                const SizedBox(height: 14),
+
+                // Dua Kartu Aksi Bawah: Cuaca Rute & Estimasi
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: HiqeoTelemetrySurface(
+                        key: const ValueKey<String>('mountain-weather-card'),
+                        borderRadius: 22,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 16,
+                        ),
+                        onTap: () {
+                          unawaited(HapticFeedback.selectionClick());
+                          openPlusWeather(
+                            context,
+                            _pack.name,
+                            route: _buildRouteContext(activeTrail),
+                          );
+                        },
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              'Cuaca Rute',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: prism.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Per pos & puncak',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: prism.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: HiqeoTelemetrySurface(
+                        key: const ValueKey<String>('mountain-estimate-card'),
+                        borderRadius: 22,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 16,
+                        ),
+                        onTap: () {
+                          unawaited(HapticFeedback.selectionClick());
+                          openPlusEstimate(
+                            context,
+                            _buildRouteContext(activeTrail),
+                          );
+                        },
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              'Estimasi',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: prism.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Waktu & logistik',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: prism.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            msg,
-            style: TextStyle(
-              fontSize: 12.5,
-              color: colors.textSecondary,
+
+                if (_pack.isDownloaded || _pack.isUpdateAvailable) ...<Widget>[
+                  const SizedBox(height: 16),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: <Widget>[
+                      if (_pack.isUpdateAvailable)
+                        TextButton.icon(
+                          onPressed: () => unawaited(_handleDownload()),
+                          icon: Icon(
+                            LucideIcons.refreshCw,
+                            size: 15,
+                            color: prism.accentTeal,
+                          ),
+                          label: Text(
+                            'Perbarui peta',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: prism.accentTeal,
+                            ),
+                          ),
+                        ),
+                      TextButton.icon(
+                        key: const ValueKey<String>('mountain-delete-offline'),
+                        onPressed: () => unawaited(_handleDelete()),
+                        icon: Icon(
+                          LucideIcons.trash2,
+                          size: 15,
+                          color: prism.textSecondary,
+                        ),
+                        label: Text(
+                          'Hapus peta offline',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: prism.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
             ),
           ),
-          const SizedBox(height: 14),
-          HiqeoButton(
-            label: 'Coba lagi',
-            leading: Icon(Icons.refresh_rounded, color: colors.onPrimary, size: 20),
-            onPressed: onRetry,
-          ),
         ],
-      );
-    }
-
-    // 5. State: Not Downloaded (belum diunduh)
-    return Column(
-      key: const ValueKey('state_not_downloaded'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          'Peta offline',
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-            color: colors.textPrimary,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          '${pack.sizeMb} MB · zoom sampai 16 · disarankan lewat Wi-Fi',
-          style: TextStyle(
-            fontSize: 12.5,
-            color: colors.textSecondary,
-          ),
-        ),
-        const SizedBox(height: 14),
-        HiqeoButton(
-          label: 'Unduh peta',
-          leading: HiqeoIcon(HiqeoIcons.download, color: colors.onPrimary),
-          onPressed: onDownload,
-        ),
-      ],
+      ),
     );
   }
 }
 
-/// Tombol bergaris hairline 44 dp.
-class _HairlineButton extends StatelessWidget {
-  const _HairlineButton({
-    required this.label,
-    required this.icon,
-    required this.colors,
-    required this.onPressed,
+class _TrailActionCard extends StatelessWidget {
+  const _TrailActionCard({
+    required this.trailName,
+    required this.trailId,
+    required this.subtitle,
+    required this.isDownloaded,
+    required this.isDownloading,
+    required this.isPaused,
+    required this.progressFraction,
+    required this.progressPct,
+    required this.completedMb,
+    required this.totalMb,
+    required this.errorMessage,
+    required this.prism,
+    required this.onDownload,
+    required this.onPauseResume,
+    required this.onCancel,
+    required this.onOpenMap,
   });
 
-  final String label;
-  final IconData icon;
-  final HiqeoColors colors;
-  final VoidCallback onPressed;
+  final String trailName;
+  final String trailId;
+  final String subtitle;
+  final bool isDownloaded;
+  final bool isDownloading;
+  final bool isPaused;
+  final double progressFraction;
+  final int progressPct;
+  final String completedMb;
+  final int totalMb;
+  final String? errorMessage;
+  final HiqeoPrismTheme prism;
+  final VoidCallback onDownload;
+  final VoidCallback onPauseResume;
+  final VoidCallback onCancel;
+  final VoidCallback onOpenMap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: 44,
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: colors.hairline, width: 1),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(22),
-          onTap: onPressed,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 18, color: colors.textPrimary),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
+    if (isDownloading) {
+      return HiqeoTelemetrySurface(
+        borderRadius: 24,
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        trailName,
+                        style: TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w700,
+                          color: prism.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        isPaused
+                            ? 'Unduhan terjeda · $completedMb / $totalMb MB'
+                            : 'Mengunduh peta · $completedMb / $totalMb MB',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: prism.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Text(
+                  '$progressPct%',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: prism.accentTeal,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                value: progressFraction.clamp(0.0, 1.0),
+                minHeight: 7,
+                backgroundColor: prism.cardBorderSubtle,
+                valueColor: AlwaysStoppedAnimation<Color>(prism.accentTeal),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: onPauseResume,
+                    icon: Icon(
+                      isPaused ? LucideIcons.play : LucideIcons.pause,
+                      size: 16,
+                    ),
+                    label: Text(isPaused ? 'Lanjut' : 'Jeda'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: onCancel,
+                    icon: const Icon(LucideIcons.x, size: 16),
+                    label: const Text('Batal'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    return HiqeoTelemetrySurface(
+      borderRadius: 24,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: <Widget>[
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  trailName,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w700,
+                    color: prism.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  errorMessage != null && !isDownloaded
+                      ? errorMessage!
+                      : subtitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: errorMessage != null && !isDownloaded
+                        ? prism.crimson
+                        : prism.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          if (isDownloaded)
+            FilledButton(
+              key: ValueKey<String>('mountain-open-map-$trailId'),
+              onPressed: onOpenMap,
+              style: FilledButton.styleFrom(
+                backgroundColor: prism.ctaBackground,
+                foregroundColor: prism.ctaForeground,
+                elevation: 0,
+                minimumSize: const Size(98, 42),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 10,
+                ),
+                shape: const StadiumBorder(),
+              ),
+              child: const Text(
+                'Buka Peta',
+                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+              ),
+            )
+          else
+            FilledButton(
+              key: ValueKey<String>('mountain-download-$trailId'),
+              onPressed: onDownload,
+              style: FilledButton.styleFrom(
+                backgroundColor: prism.ctaBackground,
+                foregroundColor: prism.ctaForeground,
+                elevation: 0,
+                minimumSize: const Size(86, 42),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 10,
+                ),
+                shape: const StadiumBorder(),
+              ),
+              child: Text(
+                errorMessage != null ? 'Coba lagi' : 'Unduh',
+                style: const TextStyle(
                   fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                  color: colors.textPrimary,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
-            ],
-          ),
-        ),
+            ),
+        ],
       ),
     );
-  }
-}
-
-/// CustomPainter untuk ilustrasi topografi pada Hero Section (tinggi 248 dp).
-///
-/// Menggambar:
-/// 1. 5 elips kontur ketinggian samar
-/// 2. Garis jalur GPX dinormalkan dengan halo latar belakang 9 dp dan stroke utama 4 dp
-/// 3. Titik awal (lingkaran padat) dan titik akhir/puncak (lingkaran berlubang/ring)
-class TopographicHeroPainter extends CustomPainter {
-  TopographicHeroPainter({
-    required this.colors,
-    required this.normalizedPoints,
-  });
-
-  final HiqeoColors colors;
-  final List<Offset> normalizedPoints;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-
-    // Latar belakang permukaan samar
-    final bgPaint = Paint()..color = colors.surface.withValues(alpha: 0.35);
-    canvas.drawRect(Rect.fromLTWH(0, 0, w, h), bgPaint);
-
-    // 1. Gambar 5 elips kontur samar
-    final contourPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2;
-
-    final contours = [
-      (Offset(w * 0.50, h * 0.52), w * 0.46, h * 0.40, 0.15),
-      (Offset(w * 0.52, h * 0.49), w * 0.38, h * 0.32, 0.20),
-      (Offset(w * 0.54, h * 0.46), w * 0.30, h * 0.24, 0.25),
-      (Offset(w * 0.56, h * 0.43), w * 0.22, h * 0.17, 0.30),
-      (Offset(w * 0.58, h * 0.40), w * 0.14, h * 0.10, 0.35),
-    ];
-
-    for (final c in contours) {
-      contourPaint.color = colors.textSecondary.withValues(alpha: c.$4);
-      canvas.drawOval(
-        Rect.fromCenter(center: c.$1, width: c.$2 * 2, height: c.$3 * 2),
-        contourPaint,
-      );
-    }
-
-    // 2. Garis jalur GPX
-    final path = Path();
-    if (normalizedPoints.isNotEmpty) {
-      const paddingX = 40.0;
-      const paddingTop = 36.0;
-      final usableW = w - (paddingX * 2);
-      final usableH = h - (paddingTop + 50.0);
-
-      final pts = normalizedPoints.map((p) {
-        return Offset(paddingX + (p.dx * usableW), paddingTop + (p.dy * usableH));
-      }).toList();
-
-      path.moveTo(pts.first.dx, pts.first.dy);
-      for (var i = 1; i < pts.length; i++) {
-        path.lineTo(pts[i].dx, pts[i].dy);
-      }
-
-      // Halo latar belakang (9 dp)
-      final haloPaint = Paint()
-        ..color = colors.background
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 9.0
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round;
-      canvas.drawPath(path, haloPaint);
-
-      // Garis jalur utama (4 dp)
-      final linePaint = Paint()
-        ..color = colors.primary
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 4.0
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round;
-      canvas.drawPath(path, linePaint);
-
-      // Titik awal (dot lingkaran padat ~8 dp)
-      final startPoint = pts.first;
-      final startPaint = Paint()..color = colors.primary;
-      canvas.drawCircle(startPoint, 4.5, startPaint);
-      canvas.drawCircle(
-        startPoint,
-        6.5,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.5
-          ..color = colors.background,
-      );
-
-      // Titik akhir / puncak (ring stroke lingkaran berlubang)
-      final endPoint = pts.last;
-      final endRingPaint = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.5
-        ..color = colors.primary;
-      canvas.drawCircle(endPoint, 6.0, endRingPaint);
-      canvas.drawCircle(endPoint, 2.0, Paint()..color = colors.primary);
-    } else {
-      // Jalur fallback kurva halus jika tidak ada koordinat
-      path.moveTo(w * 0.20, h * 0.75);
-      path.quadraticBezierTo(w * 0.40, h * 0.65, w * 0.48, h * 0.50);
-      path.quadraticBezierTo(w * 0.55, h * 0.38, w * 0.65, h * 0.32);
-
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = colors.background
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 9.0
-          ..strokeCap = StrokeCap.round,
-      );
-
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = colors.primary
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 4.0
-          ..strokeCap = StrokeCap.round,
-      );
-
-      canvas.drawCircle(Offset(w * 0.20, h * 0.75), 4.5, Paint()..color = colors.primary);
-      canvas.drawCircle(
-        Offset(w * 0.65, h * 0.32),
-        6.0,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.5
-          ..color = colors.primary,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant TopographicHeroPainter oldDelegate) {
-    return oldDelegate.colors != colors ||
-        oldDelegate.normalizedPoints != normalizedPoints;
   }
 }

@@ -2,10 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../core/utils/safe_url_launcher.dart';
+import '../../../core/ui/prism/prism.dart';
 import '../../../design/glass/glass_surface.dart';
 import '../../../design/gooey/gooey_switch.dart';
 import '../../../design/tokens.dart';
@@ -167,92 +166,9 @@ class _ManageSubscriptionPageState extends State<ManageSubscriptionPage> {
   }
 
   Future<void> _openStoreSubscriptions() async {
-    final isIos = defaultTargetPlatform == TargetPlatform.iOS;
-    final url = isIos
-        ? 'https://apps.apple.com/account/subscriptions'
-        : 'https://play.google.com/store/account/subscriptions';
-    var launched = false;
-    try {
-      launched = widget.onOpenExternalUrl != null
-          ? await widget.onOpenExternalUrl!(url)
-          : await launchSafeExternalUrl(Uri.parse(url));
-    } catch (_) {
-      launched = false;
-    }
-    if (!launched && mounted) {
-      try {
-        await Clipboard.setData(ClipboardData(text: url));
-      } catch (_) {}
-      if (!mounted) return;
-      await _showStoreInfo(isIos: isIos);
-    }
-  }
-
-  Future<void> _showStoreInfo({required bool isIos}) {
-    final colors = HiqeoColors.of(context);
-    final theme = Theme.of(context);
-    final storeName = isIos ? 'App Store' : 'Google Play';
-    return showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      useSafeArea: true,
-      builder: (sheetContext) {
-        final safeBottom = MediaQuery.paddingOf(sheetContext).bottom;
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            HiqeoSpacing.md,
-            0,
-            HiqeoSpacing.md,
-            HiqeoSpacing.md + safeBottom,
-          ),
-          child: GlassSurface(
-            tier: GlassTier.panel,
-            borderRadius: 28,
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Center(
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: colors.textSecondary.withValues(alpha: 0.4),
-                      borderRadius: BorderRadius.circular(HiqeoRadius.pill),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Text('Kelola langganan', style: theme.textTheme.headlineSmall),
-                const SizedBox(height: HiqeoSpacing.sm),
-                Text(
-                  'Langganan dikelola melalui $storeName. Tautan halaman '
-                  'langganan sudah disalin jika toko aplikasi tidak terbuka '
-                  'otomatis.',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: colors.textSecondary,
-                  ),
-                ),
-                const SizedBox(height: HiqeoSpacing.md),
-                Text(
-                  'Membatalkan langganan tidak menghapus riwayat, data, peta '
-                  'unduhan, atau ekspor GPX.',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: colors.textSecondary,
-                  ),
-                ),
-                const SizedBox(height: HiqeoSpacing.lg),
-                HiqeoButton(
-                  label: 'Mengerti',
-                  variant: HiqeoButtonVariant.secondary,
-                  onPressed: () => Navigator.of(sheetContext).pop(),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+    await launchPlusStoreSubscriptions(
+      context,
+      onOpenExternalUrl: widget.onOpenExternalUrl,
     );
   }
 
@@ -282,7 +198,7 @@ class _ManageSubscriptionPageState extends State<ManageSubscriptionPage> {
 
     return PlusScrollPage(
       topBar: PlusTopBar(
-        lockup: true,
+        title: 'Kelola Langganan',
         onBack: () => popPlusRoute(context),
       ),
       children: <Widget>[
@@ -371,11 +287,16 @@ class _StatusCard extends StatelessWidget {
     required this.graceDays,
   });
 
-  static const HiqeoColors _dark = HiqeoColors.dark;
-
   final PlusAccess access;
   final String planTitle;
   final int graceDays;
+
+  HiqeoGradientPreset get _preset => switch (access.state) {
+        PlusAccessState.active => HiqeoGradientPreset.glacialPine,
+        PlusAccessState.grace => HiqeoGradientPreset.frostedTaupe,
+        PlusAccessState.expired => HiqeoGradientPreset.frostedTaupe,
+        PlusAccessState.free => HiqeoGradientPreset.mistSlate,
+      };
 
   String get _title => switch (access.state) {
         PlusAccessState.active || PlusAccessState.grace => 'Plus aktif',
@@ -426,12 +347,12 @@ class _StatusCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Container(
+    const fg = HiqeoGradientCard.foregroundColor;
+    final fgMuted = fg.withValues(alpha: 0.90);
+    return HiqeoGradientCard(
+      preset: _preset,
+      borderRadius: HiqeoRadius.hero,
       padding: const EdgeInsets.all(HiqeoSpacing.xl),
-      decoration: BoxDecoration(
-        color: _dark.background,
-        borderRadius: BorderRadius.circular(HiqeoRadius.hero),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -448,7 +369,7 @@ class _StatusCard extends StatelessWidget {
                 style: theme.textTheme.displaySmall?.copyWith(
                   fontSize: 28,
                   height: 1.1,
-                  color: _dark.primary,
+                  color: fg,
                 ),
               ),
               if (access.isUltima) const UltimaBadge(),
@@ -459,16 +380,14 @@ class _StatusCard extends StatelessWidget {
           const SizedBox(height: HiqeoSpacing.xs),
           Text(
             _subtitle,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: _dark.textSecondary,
-            ),
+            style: theme.textTheme.bodyMedium?.copyWith(color: fgMuted),
           ),
           const SizedBox(height: HiqeoSpacing.md),
           Text(
             _body,
             style: theme.textTheme.bodySmall?.copyWith(
               height: 1.45,
-              color: _dark.textSecondary,
+              color: fgMuted,
             ),
           ),
         ],
@@ -480,8 +399,6 @@ class _StatusCard extends StatelessWidget {
 class _StatusPill extends StatelessWidget {
   const _StatusPill({required this.access});
 
-  static const HiqeoColors _dark = HiqeoColors.dark;
-
   final PlusAccess access;
 
   @override
@@ -489,6 +406,7 @@ class _StatusPill extends StatelessWidget {
     if (access.state == PlusAccessState.active) {
       return const SizedBox.shrink();
     }
+    const fg = HiqeoGradientCard.foregroundColor;
     final theme = Theme.of(context);
     final (label, icon) = switch (access.state) {
       PlusAccessState.active => ('', HiqeoIcons.check),
@@ -505,21 +423,21 @@ class _StatusPill extends StatelessWidget {
           vertical: 6,
         ),
         decoration: BoxDecoration(
-          color: _dark.primary.withValues(alpha: 0.16),
+          color: fg.withValues(alpha: 0.16),
           borderRadius: BorderRadius.circular(HiqeoRadius.pill),
-          border: Border.all(color: _dark.primary.withValues(alpha: 0.22)),
+          border: Border.all(color: fg.withValues(alpha: 0.24)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            HiqeoIcon(icon, size: 14, color: _dark.primary),
+            HiqeoIcon(icon, size: 14, color: fg),
             const SizedBox(width: 6),
             Text(
               label,
               style: theme.textTheme.labelSmall?.copyWith(
                 fontSize: 11,
                 letterSpacing: 0.3,
-                color: _dark.primary,
+                color: fg,
               ),
             ),
           ],
@@ -592,17 +510,7 @@ class _ExclusiveToolsCard extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Row(
             children: <Widget>[
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: colors.secondary,
-                ),
-                child: Center(
-                  child: HiqeoIcon(icon, size: 19, color: colors.textPrimary),
-                ),
-              ),
+              HiqeoIcon(icon, size: 20, color: colors.textPrimary),
               const SizedBox(width: HiqeoSpacing.md),
               Expanded(
                 child: Column(

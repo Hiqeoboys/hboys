@@ -5,6 +5,7 @@ class TrackingTaskProtocol {
   static const databasePathKey = 'tracking.databasePath';
   static const activityTypeKey = 'tracking.activityType';
   static const ownerUserIdKey = 'tracking.ownerUserId';
+  static const allowForegroundOnlyKey = 'tracking.allowForegroundOnly';
   static const commandKey = 'command';
   static const stopCommand = 'stop';
   static const statusCommand = 'status';
@@ -54,7 +55,10 @@ abstract interface class TrackingBackend {
 
   Future<bool> isRunning();
 
-  Future<void> start({String activityType = TrackingSession.activityHiking});
+  Future<void> start({
+    String activityType = TrackingSession.activityHiking,
+    bool allowForegroundOnly = false,
+  });
 
   Future<TrackingStopResult> stop();
 

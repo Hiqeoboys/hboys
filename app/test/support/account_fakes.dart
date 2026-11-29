@@ -101,6 +101,7 @@ class FakeProfileRepository implements ProfileRepository {
   final List<String> setUsernameCalls = [];
   final List<String> avatarUrlCalls = [];
   final List<String> updateFullNameCalls = [];
+  final List<DateTime> updateBirthDateCalls = [];
   final List<String> availabilityChecks = [];
   Object? updateFullNameError;
 
@@ -169,6 +170,16 @@ class FakeProfileRepository implements ProfileRepository {
     }
     final updated = (current ?? const UserProfile(userId: 'user-1')).copyWith(
       fullName: fullName,
+    );
+    current = updated;
+    return updated;
+  }
+
+  @override
+  Future<UserProfile> updateBirthDate(DateTime birthDate) async {
+    updateBirthDateCalls.add(birthDate);
+    final updated = (current ?? const UserProfile(userId: 'user-1')).copyWith(
+      birthDate: birthDate,
     );
     current = updated;
     return updated;

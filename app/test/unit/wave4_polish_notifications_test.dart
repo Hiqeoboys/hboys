@@ -13,9 +13,6 @@ import 'package:nama_app/features/auth/application/account_controller.dart';
 import 'package:nama_app/features/auth/domain/auth_service.dart';
 import 'package:nama_app/features/auth/domain/profile_repository.dart';
 import 'package:nama_app/features/auth/presentation/account_page.dart';
-import 'package:nama_app/features/groups/application/group_key_manager.dart';
-import 'package:nama_app/features/groups/domain/group.dart';
-import 'package:nama_app/features/groups/domain/group_remote_service.dart';
 import 'package:nama_app/features/onboarding/permission_service.dart';
 import 'package:nama_app/features/preparation/presentation/siap_naik_page.dart';
 import 'package:nama_app/features/safety/domain/emergency_contact.dart';
@@ -46,9 +43,6 @@ class _CapturedNotif {
 class _FixedSiapNaikAccount extends AccountController {
   _FixedSiapNaikAccount({
     required this.fixedProfile,
-    required this.fixedRemote,
-    required this.fixedMembers,
-    required this.fixedKeyStatus,
   }) : super(
           authService: FakeAuthService(
             currentUser: const AuthUser(id: 'user-1'),
@@ -59,9 +53,6 @@ class _FixedSiapNaikAccount extends AccountController {
         );
 
   final UserProfile fixedProfile;
-  final RemoteGroup fixedRemote;
-  final List<MemberDirectoryEntry> fixedMembers;
-  final GroupKeyStatus fixedKeyStatus;
 
   @override
   void initialize() {}
@@ -71,16 +62,6 @@ class _FixedSiapNaikAccount extends AccountController {
 
   @override
   AuthUser? get user => const AuthUser(id: 'user-1');
-
-  @override
-  List<RemoteGroup> get groups => <RemoteGroup>[fixedRemote];
-
-  @override
-  GroupKeyStatus? keyStatusFor(String groupId) => fixedKeyStatus;
-
-  @override
-  Future<List<MemberDirectoryEntry>> membersOf(String groupId) async =>
-      fixedMembers;
 }
 
 void main() {
@@ -173,7 +154,7 @@ void main() {
     );
 
     testWidgets(
-      'SocialLeaderboardTab memakai GooeySelector untuk Bulanan | Tahunan',
+      'SocialLeaderboardTab tidak menampilkan pemilih Bulanan/Tahunan dan memakai allTime',
       (tester) async {
         final requestedPeriods = <LeaderboardPeriod>[];
         await tester.pumpWidget(
@@ -194,21 +175,11 @@ void main() {
 
         expect(
           find.byKey(const ValueKey<String>('lb-period-selector')),
-          findsOneWidget,
+          findsNothing,
         );
-        expect(
-          find.byType(GooeySelector<LeaderboardPeriod>),
-          findsOneWidget,
-        );
-        expect(requestedPeriods, <LeaderboardPeriod>[LeaderboardPeriod.monthly]);
-
-        await tester.tap(find.text('Tahunan'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 500));
-        expect(
-          requestedPeriods,
-          <LeaderboardPeriod>[LeaderboardPeriod.monthly, LeaderboardPeriod.yearly],
-        );
+        expect(find.text('Bulanan'), findsNothing);
+        expect(find.text('Tahunan'), findsNothing);
+        expect(requestedPeriods, <LeaderboardPeriod>[LeaderboardPeriod.allTime]);
       },
     );
   });
@@ -319,30 +290,6 @@ void main() {
             username: 'rani',
             publicKeyBase64: 'kunci',
           ),
-          fixedRemote: RemoteGroup(
-            group: Group(
-              id: 'g1',
-              name: 'Rombongan Sabtu',
-              ownerId: 'user-1',
-              mountain: 'Gunung Gede',
-              createdAtUtc: DateTime.utc(2026, 10, 20),
-            ),
-            role: GroupRole.owner,
-          ),
-          fixedMembers: <MemberDirectoryEntry>[
-            MemberDirectoryEntry(
-              userId: 'user-1',
-              username: 'rani',
-              role: GroupRole.owner,
-              publicKeyBase64: 'kunci',
-              joinedAtUtc: DateTime.utc(2026, 10, 20),
-            ),
-          ],
-          fixedKeyStatus: const GroupKeyStatus(
-            availability: GroupKeyAvailability.ready,
-            keyVersion: 2,
-            memberCount: 1,
-          ),
         );
         addTearDown(account.dispose);
 
@@ -352,7 +299,6 @@ void main() {
             GoRoute(
               path: '/siap-naik',
               builder: (_, __) => SiapNaikPage(
-                accountController: account,
                 contactLoader: (_) async => <EmergencyContact>[
                   EmergencyContact(
                     id: 'c1',
@@ -596,86 +542,6 @@ void main() {
         );
         expect(ignored, isFalse);
         expect(shown, hasLength(3));
-      },
-    );
-
-    test(
-      'notifikasi grup memakai avatar ruang (bukan pengirim) dan teks "Ada pesan baru dari <username>"',
-      () async {
-        final shown = <_CapturedNotif>[];
-        PushNotificationService.instance.showNotificationForTesting = ({
-          required id,
-          required title,
-          required body,
-          required details,
-          required payload,
-        }) async {
-          shown.add(
-            _CapturedNotif(
-              id: id,
-              title: title,
-              body: body,
-              details: details,
-              payload: payload,
-            ),
-          );
-        };
-
-        const groupId = 'grp-semeru-no-url';
-        await PushNotificationService.instance.showLocalNotification(
-          InAppPushNotification.fromRemoteData(
-            id: 'gm-1',
-            title: 'Tim Semeru',
-            body: 'Rina Saputri: Ada pesan terenkripsi baru di grup.',
-            data: const <String, dynamic>{
-              'type': 'group_chat',
-              'target_id': groupId,
-              'group_id': groupId,
-              'room_type': 'group',
-              'room_id': groupId,
-              'room_name': 'Tim Semeru',
-              'sender_id': 'user-rina',
-              'sender_name': 'Rina Saputri',
-              'sender_username': 'rina_mdpl',
-              'message_text': 'Ada pesan terenkripsi baru di grup.',
-              'message_id': 'gm-1',
-            },
-          ),
-        );
-        await PushNotificationService.instance.showLocalNotification(
-          InAppPushNotification.fromRemoteData(
-            id: 'gm-2',
-            title: 'Tim Semeru',
-            body: 'Ada pesan baru dari doni_puncak',
-            data: const <String, dynamic>{
-              'type': 'group_chat',
-              'target_id': groupId,
-              'group_id': groupId,
-              'room_type': 'group',
-              'room_id': groupId,
-              'room_name': 'Tim Semeru',
-              'sender_id': 'user-doni',
-              'sender_name': 'Doni',
-              'sender_username': 'doni_puncak',
-              'message_text': 'Ada pesan baru dari doni_puncak',
-              'message_id': 'gm-2',
-            },
-          ),
-        );
-
-        expect(shown, hasLength(2));
-        expect(shown[0].title, 'Tim Semeru · 1 pesan baru');
-        expect(shown[0].body, 'Ada pesan baru dari rina_mdpl');
-        expect(shown[1].title, 'Tim Semeru · 2 pesan baru');
-        expect(shown[1].body, 'Ada pesan baru dari doni_puncak');
-
-        // Karena tidak jatuh ke avatar pengirim, largeIcon tetap identik (monogram ruang Tim Semeru)
-        // untuk pengirim yang berbeda.
-        final icon1 =
-            shown[0].details.android!.largeIcon! as ByteArrayAndroidBitmap;
-        final icon2 =
-            shown[1].details.android!.largeIcon! as ByteArrayAndroidBitmap;
-        expect(icon1.data, equals(icon2.data));
       },
     );
   });

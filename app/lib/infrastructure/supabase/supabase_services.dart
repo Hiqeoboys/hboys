@@ -6,20 +6,13 @@ import '../../core/config/supabase_config.dart';
 import '../../features/auth/application/account_controller.dart';
 import '../../features/auth/domain/auth_service.dart';
 import '../../features/auth/domain/profile_repository.dart';
-import '../../features/chat/application/group_chat_crypto.dart';
-import '../../features/chat/domain/group_chat_remote_service.dart';
-import '../../features/groups/application/group_key_manager.dart';
 import '../../features/plus/plus_dependencies.dart';
 import '../cache/offline_account_cache.dart';
 import '../crypto/crypto_interfaces.dart';
 import '../crypto/cryptography_identity_service.dart';
 import '../crypto/flutter_secure_value_store.dart';
-import '../crypto/secure_group_key_store.dart';
 import 'secure_supabase_storage.dart';
 import 'supabase_auth_service.dart';
-import 'supabase_group_chat_remote_service.dart';
-import 'supabase_group_realtime_service.dart';
-import 'supabase_group_remote_service.dart';
 import 'supabase_identity_repository.dart';
 
 /// Titik rakit Supabase. Tidak ada panggilan jaringan saat dibuat; panggilan
@@ -73,23 +66,22 @@ class SupabaseServices {
     }
   }
 
-  /// Menghidrasi profil, grup, dan pembersihan grup terhapus dari cache SQLite
-  /// lokal TANPA memicu panggilan jaringan online.
+  /// Menghidrasi profil dari cache SQLite lokal TANPA memicu panggilan jaringan.
   static Future<void> warmUpLocalAccountCache() async {
     if (!isAvailable) return;
     final controller = _sharedAccountController ??= createAccountController();
     await controller.hydrateLocalCacheOnly();
   }
 
-  /// Menyalakan listener auth, sinkronisasi server, dan Realtime di latar
+  /// Menyalakan listener auth dan sinkronisasi server di latar
   /// setelah pengguna masuk ke Beranda.
   static void startBackgroundAccountSync() {
     sharedAccountController?.initialize();
   }
 
   /// Mengembalikan instance tunggal [AccountController] bila Supabase aktif
-  /// agar Beranda, Grup, Profil, dan HiqeoShell berbagi cache lokal SQLite dan
-  /// langganan Supabase Realtime yang sama tanpa duplikasi koneksi.
+  /// agar Beranda, Sosial, Profil, dan HiqeoShell berbagi cache lokal SQLite
+  /// yang sama tanpa duplikasi koneksi.
   ///
   /// Bila Supabase tidak aktif (mis. build tanpa kredensial atau widget test),
   /// mengembalikan `null` sehingga pemanggil dapat membuat controller terisolasi.
@@ -112,35 +104,13 @@ class SupabaseServices {
     const store = FlutterSecureValueStore();
     final identity = CryptographyIdentityService(store: store);
     final repository = SupabaseIdentityRepository(client);
-    final remote = SupabaseGroupRemoteService(client);
-    final realtime = SupabaseGroupRealtimeService(client);
-    final groupKeys = GroupKeyManager(
-      remote: remote,
-      crypto: identity,
-      store: const SecureGroupKeyStore(store: store),
-    );
     return AccountController(
       authService: SupabaseAuthService(client),
       profileRepository: repository,
       keyDirectory: repository,
       identity: identity,
-      groupRemote: remote,
-      groupKeyManager: groupKeys,
       cache: sharedCache,
-      realtimeService: realtime,
       plusController: PlusDependencies.controller,
-    );
-  }
-
-  static GroupChatRemoteService? createGroupChatRemoteService() {
-    if (!isAvailable) return null;
-    const store = FlutterSecureValueStore();
-    return SupabaseGroupChatRemoteService(
-      Supabase.instance.client,
-      crypto: GroupChatCrypto(
-        keyStore: const SecureGroupKeyStore(store: store),
-        allowDeterministicFallback: true,
-      ),
     );
   }
 
@@ -241,6 +211,14 @@ class _DisabledProfileRepository implements ProfileRepository {
 
   @override
   Future<UserProfile> updateFullName(String fullName) async {
+    throw const AccountException(
+      'AUTH_DISABLED',
+      'Supabase belum dikonfigurasi.',
+    );
+  }
+
+  @override
+  Future<UserProfile> updateBirthDate(DateTime birthDate) async {
     throw const AccountException(
       'AUTH_DISABLED',
       'Supabase belum dikonfigurasi.',

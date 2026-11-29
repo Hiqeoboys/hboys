@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../features/tracking/application/tracking_controller.dart';
 import '../../infrastructure/power/power_profile_controller.dart';
 import '../../infrastructure/power/power_profile_manager.dart';
@@ -450,8 +451,12 @@ class _AppBackgroundPainter extends CustomPainter {
     final height = size.height;
     final rect = Offset.zero & size;
 
-    // 1. Warna dasar background
+    // 1. Warna dasar background + kisi mikro-titik ringan (di-cache)
     canvas.drawRect(rect, Paint()..color = colors.background);
+    final dotColor = colors.brightness == Brightness.dark
+        ? HiqeoPrismTheme.obsidian.microDotColor
+        : HiqeoPrismTheme.alpineFrost.microDotColor;
+    HiqeoMicroDotGridPainter(dotColor: dotColor).paint(canvas, size);
 
     if (!showAura || intensity <= 0.0) return;
 

@@ -35,16 +35,16 @@ void main() {
   });
 
   test('warna rancangan tidak berubah', () {
-    expect(light.background, const Color(0xFFF6F3ED));
-    expect(light.primary, const Color(0xFF313851));
-    expect(light.secondary, const Color(0xFFC2CBD3));
-    expect(light.surface, const Color(0xFFFBF9F5));
-    expect(light.warning, const Color(0xFFB3412F));
+    expect(light.background, const Color(0xFFEEF2F7));
+    expect(light.primary, const Color(0xFF182032));
+    expect(light.secondary, const Color(0xFFD6DFEB));
+    expect(light.surface, const Color(0xFFFFFFFF));
+    expect(light.warning, const Color(0xFFB82934));
     expect(light.successText, const Color(0xFF166534));
-    expect(dark.background, const Color(0xFF313851));
-    expect(dark.primary, const Color(0xFFF6F3ED));
-    expect(dark.secondary, const Color(0xFF4B5573));
-    expect(dark.textSecondary, const Color(0xFFB4BCCE));
+    expect(dark.background, const Color(0xFF080B12));
+    expect(dark.primary, const Color(0xFFF4F1EA));
+    expect(dark.secondary, const Color(0xFF252D3F));
+    expect(dark.textSecondary, const Color(0xFF9BA6B8));
     expect(dark.warning, const Color(0xFFE0705C));
     expect(dark.warningText, const Color(0xFFF7A191));
     expect(dark.successText, const Color(0xFF86EFAC));
@@ -56,7 +56,7 @@ void main() {
     expect(HiqeoTypography.textTheme.displayLarge?.fontWeight, FontWeight.w800);
     expect(HiqeoTypography.textTheme.labelLarge?.fontWeight, FontWeight.w700);
     expect(hiqeoDarkTheme.brightness, Brightness.dark);
-    expect(hiqeoDarkTheme.scaffoldBackgroundColor, const Color(0xFF313851));
+    expect(hiqeoDarkTheme.scaffoldBackgroundColor, const Color(0xFF080B12));
   });
 
   testWidgets('teks memakai Plus Jakarta Sans dari tema', (tester) async {

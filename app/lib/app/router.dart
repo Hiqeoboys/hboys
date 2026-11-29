@@ -1,10 +1,12 @@
 import 'package:flutter/widgets.dart';
 import 'package:go_router/go_router.dart';
 
+import '../core/monitoring/sentry_service.dart';
+
+import '../core/ui/prism/account_setup_page.dart';
 import '../design/tokens.dart';
 import '../features/auth/presentation/account_page.dart';
-import '../features/auth/presentation/profile_onboarding_page.dart';
-import '../features/chat/presentation/chat_page.dart';
+import '../features/social/presentation/sosial_page.dart';
 import '../features/debug/glass_diagnostics_page.dart';
 import '../features/guides/presentation/beginner_guide_page.dart';
 import '../features/history/presentation/history_page.dart';
@@ -33,15 +35,22 @@ import '../features/safety/presentation/sos_page.dart';
 import '../features/shell/hiqeo_shell.dart';
 import '../features/social/presentation/friends_page.dart';
 import '../features/splash/presentation/startup_gate_screen.dart';
+import '../features/tracking/application/active_hike_session_store.dart';
+import '../features/tracking/domain/tracking_session.dart';
 import '../features/tracking/presentation/tracking_page.dart';
+import '../features/tracking/presentation/tracking_picker_page.dart';
 
 /// Rute sepuluh layar.
 ///
 /// Lima di antaranya hidup di dalam [HiqeoShell] (punya navigasi bawah);
 /// StartupGate, Siap Naik, SOS, dan Kartu Pendakian berdiri sendiri.
-GoRouter buildHiqeoRouter() => GoRouter(
-      initialLocation: '/splash',
-      routes: <RouteBase>[
+GoRouter buildHiqeoRouter() {
+  final rootNavigatorKey = GlobalKey<NavigatorState>();
+  return GoRouter(
+    navigatorKey: rootNavigatorKey,
+    initialLocation: '/splash',
+    observers: <NavigatorObserver>[HiqeoMonitoring.navigatorObserver()],
+    routes: <RouteBase>[
         GoRoute(
           path: '/splash',
           name: 'splash',
@@ -88,6 +97,20 @@ GoRouter buildHiqeoRouter() => GoRouter(
           builder: (context, state) => const NotificationsPage(),
         ),
         GoRoute(
+          path: '/lacak/hiking',
+          name: 'lacak-hiking',
+          builder: (context, state) => const TrackingPage(
+            initialActivityType: TrackingSession.activityHiking,
+          ),
+        ),
+        GoRoute(
+          path: '/lacak/jogging',
+          name: 'lacak-jogging',
+          builder: (context, state) => const TrackingPage(
+            initialActivityType: TrackingSession.activityJogging,
+          ),
+        ),
+        GoRoute(
           path: '/kartu',
           name: 'kartu',
           builder: (context, state) =>
@@ -108,7 +131,7 @@ GoRouter buildHiqeoRouter() => GoRouter(
         GoRoute(
           path: '/lengkapi-profil',
           name: 'lengkapi-profil',
-          builder: (context, state) => ProfileOnboardingPage(
+          builder: (context, state) => AccountSetupPage(
             nextRoute: state.uri.queryParameters['next'] ?? '/beranda',
           ),
         ),
@@ -246,15 +269,16 @@ GoRouter buildHiqeoRouter() => GoRouter(
                     GoRoute(
                       path: 'jalur',
                       name: 'peta-jalur',
+                      parentNavigatorKey: rootNavigatorKey,
                       builder: (context, state) {
                         final extra = state.extra;
                         MountainMapPackage? initialPackage;
                         MapTrail? initialTrail;
                         var allowStartAscent = false;
                         var autoStartTracking = false;
-                        String? activeGroupId;
-                        String? activeGroupName;
                         var startButtonLabel = 'Mulai tracking';
+                        ActiveHikeSession? restoredActiveHike;
+                        var initialDescentMode = false;
                         if (extra is MountainMapPackage) {
                           initialPackage = extra;
                         } else if (extra is MountainPack) {
@@ -265,8 +289,10 @@ GoRouter buildHiqeoRouter() => GoRouter(
                           initialTrail = extra['trail'] as MapTrail?;
                           allowStartAscent = extra['allowStartAscent'] == true;
                           autoStartTracking = extra['autoStartTracking'] == true;
-                          activeGroupId = extra['activeGroupId'] as String?;
-                          activeGroupName = extra['activeGroupName'] as String?;
+                          restoredActiveHike =
+                              extra['restoredActiveHike'] as ActiveHikeSession?;
+                          initialDescentMode =
+                              extra['initialDescentMode'] == true;
                           final customLabel = extra['startButtonLabel'] as String?;
                           if (customLabel != null && customLabel.isNotEmpty) {
                             startButtonLabel = customLabel;
@@ -277,15 +303,16 @@ GoRouter buildHiqeoRouter() => GoRouter(
                           initialTrail: initialTrail,
                           allowStartAscent: allowStartAscent,
                           autoStartTracking: autoStartTracking,
-                          activeGroupId: activeGroupId,
-                          activeGroupName: activeGroupName,
                           startButtonLabel: startButtonLabel,
+                          restoredActiveHike: restoredActiveHike,
+                          initialDescentMode: initialDescentMode,
                         );
                       },
                     ),
                     GoRoute(
                       path: 'detail',
                       name: 'peta-detail',
+                      parentNavigatorKey: rootNavigatorKey,
                       builder: (context, state) {
                         final pack = state.extra as MountainPack;
                         return MountainDetailPage(pack: pack);
@@ -300,7 +327,7 @@ GoRouter buildHiqeoRouter() => GoRouter(
                 GoRoute(
                   path: '/lacak',
                   name: 'lacak',
-                  builder: (context, state) => const TrackingPage(),
+                  builder: (context, state) => const TrackingPickerPage(),
                 ),
               ],
             ),
@@ -309,7 +336,7 @@ GoRouter buildHiqeoRouter() => GoRouter(
                 GoRoute(
                   path: '/grup',
                   name: 'grup',
-                  builder: (context, state) => const ChatPage(),
+                  builder: (context, state) => const SosialPage(),
                 ),
               ],
             ),
@@ -326,6 +353,7 @@ GoRouter buildHiqeoRouter() => GoRouter(
         ),
       ],
     );
+}
 
 /// Instansi tunggal untuk aplikasi. Uji memakai [buildHiqeoRouter] sendiri
 /// agar tidak berbagi status navigasi antar kasus.

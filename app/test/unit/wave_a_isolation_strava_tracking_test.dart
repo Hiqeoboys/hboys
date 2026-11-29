@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nama_app/design/app_theme.dart';
 import 'package:nama_app/features/analytics/domain/sport_science_analytics.dart';
-import 'package:nama_app/features/groups/application/group_selection.dart';
 import 'package:nama_app/features/history/presentation/history_page.dart';
 import 'package:nama_app/features/plus/domain/hike_analytics.dart';
 import 'package:nama_app/features/preparation/application/packing_list_store.dart';
@@ -148,11 +147,10 @@ void main() {
       expect(restored.map((s) => s.id), <String>['sesi-amadeus-1']);
     });
 
-    test('Store preferensi (Packing, BodyMetrics, SocialGroups, Unread) terisolasi per akun',
+    test('Store preferensi (Packing, BodyMetrics, Unread) terisolasi per akun',
         () async {
       final packing = PackingListStore();
       final metrics = BodyMetricsStore();
-      final groups = SocialGroupsStore();
       var unreadUser = 'user-amadeus';
       final unread = SocialUnreadStore(
         currentUserIdProvider: () => unreadUser,
@@ -162,32 +160,27 @@ void main() {
       ActiveAccountScope.setActiveUserId('user-amadeus');
       await packing.toggleSelectItem('carrier');
       await metrics.update(weightKg: 72, heightCm: 175);
-      await groups.markGroupDeleted('del-group-a');
-      await unread.markGroupRead('room-1', at: _t0, lastMessageId: 'msg-a');
+      await unread.markCommunityRead('comm-1', at: _t0, lastMessageId: 'msg-a');
 
       // Pindah ke Akun B & reset
       ActiveAccountScope.setActiveUserId('user-hiqeo');
       unreadUser = 'user-hiqeo';
       await packing.resetForAccountChange();
       await metrics.resetForAccountChange();
-      await groups.resetForAccountChange();
       unread.clearForAccountChange();
 
       expect(packing.selectedIds, isEmpty);
       expect(metrics.hasCustomWeight, isFalse);
-      expect(groups.deletedGroupIds, isEmpty);
-      expect((await unread.getGroupReadCursor('room-1')).hasCursor, isFalse);
+      expect((await unread.getCommunityReadCursor('comm-1')).hasCursor, isFalse);
 
       // Kembali ke Akun A -> data Akun A masih ada tanpa tercampur Akun B
       ActiveAccountScope.setActiveUserId('user-amadeus');
       unreadUser = 'user-amadeus';
       await packing.resetForAccountChange();
       await metrics.resetForAccountChange();
-      await groups.resetForAccountChange();
       expect(packing.selectedIds, contains('carrier'));
       expect(metrics.weightKg, 72);
-      expect(groups.deletedGroupIds, contains('del-group-a'));
-      expect((await unread.getGroupReadCursor('room-1')).lastReadMessageId, 'msg-a');
+      expect((await unread.getCommunityReadCursor('comm-1')).lastReadMessageId, 'msg-a');
     });
   });
 

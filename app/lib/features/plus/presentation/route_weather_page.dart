@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../core/ui/prism/prism.dart';
 import '../../../design/gooey/gooey_selector.dart';
 import '../../../design/motion/visual_effect_policy.dart';
 import '../../../design/tokens.dart';
@@ -463,105 +465,140 @@ class _DayContent extends StatelessWidget {
           ),
           const SizedBox(height: HiqeoSpacing.md),
         ],
-        PlusCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+        HiqeoGradientCard(
+          key: const ValueKey<String>('weather-hero-card'),
+          preset: HiqeoGradientPreset.mistSlate,
+          borderRadius: 26,
+          padding: const EdgeInsets.all(20),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: <Widget>[
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: <Widget>[
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        const PlusOverline('Suhu puncak · perkiraan'),
-                        const SizedBox(height: HiqeoSpacing.xs),
-                        Text(
-                          formatTemperature(day.peakTemperatureC),
-                          style: theme.textTheme.displayLarge?.copyWith(
-                            fontSize: 36,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          day.condition.label,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: colors.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: HiqeoSpacing.md,
-                      vertical: HiqeoSpacing.sm,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colors.secondary.withValues(alpha: 0.4),
-                      borderRadius: BorderRadius.circular(HiqeoRadius.floating),
-                    ),
-                    child: Column(
-                      children: <Widget>[
-                        HiqeoIcon(
-                          HiqeoIcons.cloud,
-                          size: 20,
-                          color: colors.primary,
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${day.peakRainPercent}%',
-                          style: theme.textTheme.titleMedium,
-                        ),
-                        Text(
-                          'peluang hujan',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            fontSize: 10,
-                            color: colors.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              if (day.basecampTemperatureC != null) ...<Widget>[
-                const SizedBox(height: HiqeoSpacing.md),
-                Divider(color: colors.hairline, height: 1),
-                const SizedBox(height: HiqeoSpacing.sm),
-                Row(
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Expanded(
-                      child: _ElevationTempChip(
-                        key: const ValueKey<String>('weather-basecamp-temp'),
-                        label: forecast.basecampElevationM != null
-                            ? 'Basecamp (${forecast.basecampElevationM!.round()} mdpl)'
-                            : 'Basecamp',
-                        temp: dayIndex == 0 &&
-                                forecast.currentBasecampTempC != null
-                            ? forecast.currentBasecampTempC!
-                            : day.basecampTemperatureC!,
+                    Text(
+                      'Suhu puncak · perkiraan',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: HiqeoGradientCard.foregroundColor
+                            .withValues(alpha: 0.8),
                       ),
                     ),
-                    const SizedBox(width: HiqeoSpacing.sm),
-                    Expanded(
-                      child: _ElevationTempChip(
-                        key: const ValueKey<String>('weather-summit-temp'),
-                        label: forecast.summitElevationM != null
-                            ? 'Puncak (${forecast.summitElevationM!.round()} mdpl)'
-                            : 'Puncak',
-                        temp: dayIndex == 0 &&
-                                forecast.currentSummitTempC != null
-                            ? forecast.currentSummitTempC!
-                            : (day.minTemperatureC ?? day.peakTemperatureC),
+                    const SizedBox(height: 10),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: <Widget>[
+                        DotMatrixText(
+                          '${day.peakTemperatureC.round()}',
+                          dotSize: 3.4,
+                          dotGap: 1.15,
+                          letterSpacing: 3.0,
+                          color: HiqeoGradientCard.foregroundColor,
+                          inactiveDotColor: HiqeoGradientCard.foregroundColor
+                              .withValues(alpha: 0.16),
+                          semanticLabel: formatTemperature(day.peakTemperatureC),
+                        ),
+                        const SizedBox(width: 6),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 2),
+                          child: Text(
+                            '°C',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              color: HiqeoGradientCard.foregroundColor
+                                  .withValues(alpha: 0.9),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      day.condition.label,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: HiqeoGradientCard.foregroundColor
+                            .withValues(alpha: 0.88),
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ],
                 ),
-              ],
+              ),
+              const SizedBox(width: 12),
+              ClockwiseRadialTicks(
+                key: const ValueKey<String>('weather-rain-radial-ticks'),
+                progress: (day.peakRainPercent / 100.0).clamp(0.0, 1.0),
+                size: 104,
+                activeColor: HiqeoGradientCard.foregroundColor,
+                inactiveColor:
+                    HiqeoGradientCard.foregroundColor.withValues(alpha: 0.22),
+                strokeWidth: 2.0,
+                baseTickLength: 6.0,
+                maxAdditionalLength: 6.0,
+                semanticLabel: 'Peluang hujan ${day.peakRainPercent}%',
+                centerChild: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    const Icon(
+                      LucideIcons.cloud,
+                      size: 16,
+                      color: HiqeoGradientCard.foregroundColor,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${day.peakRainPercent}%',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: HiqeoGradientCard.foregroundColor,
+                      ),
+                    ),
+                    Text(
+                      'hujan',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontSize: 9.5,
+                        color: HiqeoGradientCard.foregroundColor
+                            .withValues(alpha: 0.8),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),
+        if (day.basecampTemperatureC != null) ...<Widget>[
+          const SizedBox(height: HiqeoSpacing.md),
+          PlusCard(
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: _ElevationTempChip(
+                    key: const ValueKey<String>('weather-basecamp-temp'),
+                    label: forecast.basecampElevationM != null
+                        ? 'Basecamp (${forecast.basecampElevationM!.round()} mdpl)'
+                        : 'Basecamp',
+                    temp: dayIndex == 0 && forecast.currentBasecampTempC != null
+                        ? forecast.currentBasecampTempC!
+                        : day.basecampTemperatureC!,
+                  ),
+                ),
+                const SizedBox(width: HiqeoSpacing.sm),
+                Expanded(
+                  child: _ElevationTempChip(
+                    key: const ValueKey<String>('weather-summit-temp'),
+                    label: forecast.summitElevationM != null
+                        ? 'Puncak (${forecast.summitElevationM!.round()} mdpl)'
+                        : 'Puncak',
+                    temp: dayIndex == 0 && forecast.currentSummitTempC != null
+                        ? forecast.currentSummitTempC!
+                        : (day.minTemperatureC ?? day.peakTemperatureC),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         if (hasMetrics) ...<Widget>[
           const SizedBox(height: HiqeoSpacing.md),
           PlusCard(
@@ -684,24 +721,27 @@ class _DayContent extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: HiqeoSpacing.md),
-              SizedBox(
-                height: 120,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: <Widget>[
-                    for (final hour in day.hours)
-                      Expanded(
-                        child: _HourColumn(
-                          hour: hour,
-                          minTemp: day.hours
-                              .map((item) => item.temperatureC)
-                              .reduce((a, b) => a < b ? a : b),
-                          maxTemp: day.hours
-                              .map((item) => item.temperatureC)
-                              .reduce((a, b) => a > b ? a : b),
+              RepaintBoundary(
+                key: const ValueKey<String>('weather-3h-chart-boundary'),
+                child: SizedBox(
+                  height: 120,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: <Widget>[
+                      for (final hour in day.hours)
+                        Expanded(
+                          child: _HourColumn(
+                            hour: hour,
+                            minTemp: day.hours
+                                .map((item) => item.temperatureC)
+                                .reduce((a, b) => a < b ? a : b),
+                            maxTemp: day.hours
+                                .map((item) => item.temperatureC)
+                                .reduce((a, b) => a > b ? a : b),
+                          ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -727,7 +767,10 @@ class _DayContent extends StatelessWidget {
               ),
               for (var i = 0; i < day.posts.length; i++) ...<Widget>[
                 if (i > 0) Divider(color: colors.hairline, height: 1),
-                _PostRow(post: day.posts[i]),
+                _PostRow(
+                  post: day.posts[i],
+                  dayWeatherCode: day.weatherCode,
+                ),
               ],
               const SizedBox(height: HiqeoSpacing.sm),
             ],
@@ -959,15 +1002,66 @@ class _WeatherBar extends StatelessWidget {
   }
 }
 
+IconData _weatherIconForPost(RouteWeatherPost post, int? dayWeatherCode) {
+  final code = post.weatherCode ?? dayWeatherCode;
+  if (code != null) {
+    if (code == 0 || code == 1) return LucideIcons.sun;
+    if (code == 2) return LucideIcons.cloudSun;
+    if (code == 3) return LucideIcons.cloud;
+    if (code == 45 || code == 48) return LucideIcons.cloudFog;
+    if (code == 51 ||
+        code == 53 ||
+        code == 55 ||
+        code == 56 ||
+        code == 57 ||
+        code == 61 ||
+        code == 80) {
+      return LucideIcons.cloudDrizzle;
+    }
+    if (code >= 95) return LucideIcons.cloudLightning;
+    return LucideIcons.cloudRain;
+  }
+  return switch (post.condition) {
+    WeatherCondition.clear => LucideIcons.sun,
+    WeatherCondition.partlyCloudy =>
+      post.rainPercent >= 45 ? LucideIcons.cloud : LucideIcons.cloudSun,
+    WeatherCondition.lightRain => LucideIcons.cloudDrizzle,
+    WeatherCondition.rain => LucideIcons.cloudRain,
+    WeatherCondition.heavyRain =>
+      post.rainPercent >= 80 ? LucideIcons.cloudLightning : LucideIcons.cloudRain,
+  };
+}
+
+Color _weatherIconColorFor(IconData icon, HiqeoPrismTheme prism) {
+  if (icon == LucideIcons.sun || icon == LucideIcons.cloudSun) {
+    return prism.isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706);
+  }
+  if (icon == LucideIcons.cloudDrizzle || icon == LucideIcons.cloudRain) {
+    return prism.isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+  }
+  if (icon == LucideIcons.cloudLightning) {
+    return prism.isDark ? const Color(0xFFA5B4FC) : const Color(0xFF6366F1);
+  }
+  return prism.textSecondary;
+}
+
 class _PostRow extends StatelessWidget {
-  const _PostRow({required this.post});
+  const _PostRow({
+    required this.post,
+    this.dayWeatherCode,
+  });
 
   final RouteWeatherPost post;
+  final int? dayWeatherCode;
 
   @override
   Widget build(BuildContext context) {
     final colors = HiqeoColors.of(context);
+    final prism = HiqeoPrismTheme.of(context);
     final theme = Theme.of(context);
+    final iconData = _weatherIconForPost(post, dayWeatherCode);
+    final iconTint = _weatherIconColorFor(iconData, prism);
+
     return Padding(
       padding: const EdgeInsets.symmetric(
         horizontal: HiqeoSpacing.lg,
@@ -976,6 +1070,7 @@ class _PostRow extends StatelessWidget {
       child: Row(
         children: <Widget>[
           Expanded(
+            flex: 5,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
@@ -995,8 +1090,31 @@ class _PostRow extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: HiqeoSpacing.sm),
-          Flexible(
+          SizedBox(
+            width: 44,
+            child: Center(
+              child: ExcludeSemantics(
+                child: Container(
+                  key: ValueKey<String>('weather-post-icon-${post.name}'),
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: iconTint.withValues(alpha: prism.isDark ? 0.14 : 0.10),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Center(
+                    child: Icon(
+                      iconData,
+                      size: 18,
+                      color: iconTint,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            flex: 4,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: <Widget>[

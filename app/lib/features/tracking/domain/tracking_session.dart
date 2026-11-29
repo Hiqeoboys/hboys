@@ -3,6 +3,8 @@ enum TrackingSessionStatus { active, completed }
 class TrackingSession {
   static const String activityHiking = 'hiking';
   static const String activityJogging = 'jogging';
+  static const String syncStatusPending = 'pending';
+  static const String syncStatusSynced = 'synced';
 
   static String normalizeActivityType(String? value) =>
       value == activityJogging ? activityJogging : activityHiking;
@@ -23,6 +25,10 @@ class TrackingSession {
     this.trailName,
     this.activityType = activityHiking,
     this.ownerUserId,
+    this.localUuid,
+    this.syncStatus = syncStatusPending,
+    this.mountainId,
+    this.maxElevationM,
   });
 
   final String id;
@@ -40,8 +46,17 @@ class TrackingSession {
   final String? trailName;
   final String activityType;
   final String? ownerUserId;
+  final String? localUuid;
+  final String syncStatus;
+  final String? mountainId;
+  final double? maxElevationM;
 
   bool get isJogging => activityType == activityJogging;
+
+  String get effectiveLocalUuid {
+    final trimmed = localUuid?.trim();
+    return (trimmed != null && trimmed.isNotEmpty) ? trimmed : id;
+  }
 
   TrackingSession copyWith({
     DateTime? endedAtUtc,
@@ -56,6 +71,10 @@ class TrackingSession {
     String? trailName,
     String? activityType,
     String? ownerUserId,
+    String? localUuid,
+    String? syncStatus,
+    String? mountainId,
+    double? maxElevationM,
   }) =>
       TrackingSession(
         id: id,
@@ -73,5 +92,9 @@ class TrackingSession {
         trailName: trailName ?? this.trailName,
         activityType: activityType ?? this.activityType,
         ownerUserId: ownerUserId ?? this.ownerUserId,
+        localUuid: localUuid ?? this.localUuid,
+        syncStatus: syncStatus ?? this.syncStatus,
+        mountainId: mountainId ?? this.mountainId,
+        maxElevationM: maxElevationM ?? this.maxElevationM,
       );
 }

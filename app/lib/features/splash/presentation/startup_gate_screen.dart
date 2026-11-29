@@ -14,21 +14,25 @@ import '../../../design/glass/glass_config.dart';
 import '../../../design/system_ui.dart';
 import '../../../design/theme_mode_controller.dart';
 import '../../../design/tokens.dart';
+import '../../../infrastructure/auth/active_account_scope.dart';
 import '../../../infrastructure/cache/avatar_disk_cache.dart';
 import '../../../infrastructure/cache/media_cache_manager.dart';
+import '../../../infrastructure/cache/offline_account_cache.dart';
 import '../../../infrastructure/notifications/push_notification_overlay.dart';
 import '../../../infrastructure/notifications/push_notification_service.dart';
 import '../../../infrastructure/supabase/app_presence_service.dart';
 import '../../../infrastructure/supabase/supabase_services.dart';
 import '../../../infrastructure/tracking/tracking_foreground_service.dart';
-import '../../chat/application/group_auto_location_service.dart';
-import '../../groups/application/group_selection.dart';
 import '../../home/beranda_page.dart';
+import '../../map/data/mountain_catalog_repository.dart';
+import '../../map/domain/map_package.dart';
 import '../../notifications/data/user_notifications_service.dart';
 import '../../plus/plus_dependencies.dart';
 import '../../preparation/application/packing_list_store.dart';
 import '../../safety/application/sos_offline_queue_service.dart';
 import '../../social/data/chat_mute_service.dart';
+import '../../tracking/application/active_hike_session_store.dart';
+import '../../tracking/application/hike_sync_outbox_worker.dart';
 import '../../tracking/application/tracking_controller.dart';
 
 /// Lapisan 3 startup lokal-first: latar `#313851` dan posisi logo identik dengan
@@ -73,6 +77,7 @@ class _StartupGateScreenState extends State<StartupGateScreen>
     with SingleTickerProviderStateMixin {
   final Completer<void> _minimumDone = Completer<void>();
   Timer? _minimumTimer;
+  final Set<Timer> _safeRunTimers = <Timer>{};
   late final AnimationController _logoMotion;
   late final Animation<double> _logoScale;
 
@@ -129,14 +134,18 @@ class _StartupGateScreenState extends State<StartupGateScreen>
       ]);
     } else {
       await Future.wait<void>(<Future<void>>[
-        // (a) Layanan inti lokal & hidrasi cache profil/grup (tanpa panggilan server).
-        _safeRun(_initCoreServicesAndAccountCache),
+        // (a) Hidrasi akun harus selesai dulu sebelum Beranda membaca ringkasan
+        // sesi terakhir agar ActiveAccountScope sudah terisi saat cold start.
+        _safeRun(() async {
+          await _initCoreServicesAndAccountCache();
+          await _recoverTrackingAndPreloadLastTrip();
+        }),
         _safeRun(_initFirebaseAndLocalNotifications),
         _safeRun(_initDeviceAndTheme),
-        // (b) Preload cache lokal Beranda: Plus, rencana pendakian, sesi terakhir & recovery.
+        // (b) Preload cache lokal Plus, katalog GPX gunung & jalur, & rencana.
         _safeRun(() => PlusDependencies.controller.loadCached()),
-        _safeRun(_preloadHikePlanAndCleanDeletedGroups),
-        _safeRun(_recoverTrackingAndPreloadLastTrip),
+        _safeRun(() => MountainCatalogRepository.instance.loadPacks()),
+        _safeRun(_preloadHikePlanAndPurgeLegacyPrefs),
         // (c) Durasi minimum 650 ms agar transisi tenang dan halus pada layar 120Hz.
         _minimumDone.future,
       ]);
@@ -145,9 +154,45 @@ class _StartupGateScreenState extends State<StartupGateScreen>
 
     // Keputusan navigasi cukup dari sesi lokal (offline-first, tanpa auth.getUser()).
     final hasLocalSession = SupabaseServices.hasLocalSession;
+    ActiveHikeSession? restoredActiveHike;
+    ({MountainMapPackage package, MapTrail? trail})? restoredTarget;
+    if (customInit == null && widget.onReady == null) {
+      try {
+        restoredActiveHike = await ActiveHikeSessionStore.instance.load(
+          expectedOwnerUserId: ActiveAccountScope.currentUserId(),
+        );
+        if (restoredActiveHike != null && restoredActiveHike.isActiveHike) {
+          restoredTarget = await resolveActiveHikeTarget(restoredActiveHike)
+              .timeout(const Duration(seconds: 3));
+        }
+      } catch (_) {}
+      if (!mounted) return;
+    }
+
     final onReady = widget.onReady;
     if (onReady != null) {
       onReady();
+    } else if (restoredActiveHike != null && restoredActiveHike.isActiveHike) {
+      if (restoredActiveHike.mode == ActiveHikeMode.ascent) {
+        TrackingController.instance.setActiveRoute(
+          mountainId: restoredTarget?.package.id ?? restoredActiveHike.mountainId,
+          mountainName:
+              restoredTarget?.package.name ?? restoredActiveHike.mountainName,
+          trailName: restoredTarget?.trail?.name ?? restoredActiveHike.trailName,
+          trailId: restoredTarget?.trail?.id ?? restoredActiveHike.routeId,
+        );
+      }
+      context.go(
+        '/peta/jalur',
+        extra: <String, dynamic>{
+          'package': restoredTarget?.package,
+          'trail': restoredTarget?.trail,
+          'allowStartAscent': restoredActiveHike.allowStartAscent,
+          'restoredActiveHike': restoredActiveHike,
+          'initialDescentMode':
+              restoredActiveHike.mode == ActiveHikeMode.descent,
+        },
+      );
     } else {
       context.go('/beranda');
       final initialPush =
@@ -174,11 +219,25 @@ class _StartupGateScreenState extends State<StartupGateScreen>
   }
 
   Future<void> _safeRun(Future<void> Function() task) async {
-    try {
-      await task().timeout(const Duration(seconds: 5));
-    } on Object {
-      // Galat atau batas waktu inisialisasi lokal tidak boleh menahan startup gate.
-    }
+    final done = Completer<void>();
+    late final Timer timer;
+    timer = Timer(const Duration(seconds: 5), () {
+      _safeRunTimers.remove(timer);
+      if (!done.isCompleted) done.complete();
+    });
+    _safeRunTimers.add(timer);
+    unawaited(() async {
+      try {
+        await task();
+      } on Object {
+        // Galat atau batas waktu inisialisasi lokal tidak boleh menahan startup gate.
+      } finally {
+        timer.cancel();
+        _safeRunTimers.remove(timer);
+        if (!done.isCompleted) done.complete();
+      }
+    }());
+    await done.future;
   }
 
   Future<void> _initCoreServicesAndAccountCache() async {
@@ -212,12 +271,9 @@ class _StartupGateScreenState extends State<StartupGateScreen>
     ]);
   }
 
-  Future<void> _preloadHikePlanAndCleanDeletedGroups() async {
-    await SocialGroupsStore.instance.load();
+  Future<void> _preloadHikePlanAndPurgeLegacyPrefs() async {
+    await SqliteOfflineAccountCache.purgeLegacyGroupAndMeshPrefs();
     await GroupHikePlanStore.instance.load();
-    await GroupHikePlanStore.instance.pruneDeletedGroups(
-      SocialGroupsStore.instance.deletedGroupIds,
-    );
   }
 
   Future<void> _recoverTrackingAndPreloadLastTrip() async {
@@ -235,11 +291,12 @@ class _StartupGateScreenState extends State<StartupGateScreen>
         AppPresenceService.instance.start();
       }
       if (SupabaseServices.isAvailable) {
-        GroupAutoLocationService.instance.start();
         UserNotificationsService.instance.ensureRealtimeSubscribed();
         unawaited(ChatMuteService.instance.loadAll(forceRemote: true));
         SosOfflineQueueService.instance.startConnectivityAutoSync();
         unawaited(SosOfflineQueueService.instance.flushPending());
+        HikeSyncOutboxWorker.instance.startConnectivityAutoSync();
+        unawaited(HikeSyncOutboxWorker.instance.syncBidirectional());
         unawaited(
           Future<void>.delayed(
             const Duration(milliseconds: 300),
@@ -259,6 +316,10 @@ class _StartupGateScreenState extends State<StartupGateScreen>
 
   @override
   void dispose() {
+    for (final timer in _safeRunTimers.toList(growable: false)) {
+      timer.cancel();
+    }
+    _safeRunTimers.clear();
     _minimumTimer?.cancel();
     if (!_minimumDone.isCompleted) _minimumDone.complete();
     _logoMotion.dispose();

@@ -38,6 +38,7 @@ class MountainCatalogRepository extends ChangeNotifier {
   bool _isLoading = false;
   String? _error;
   final Map<String, double> _downloadProgress = <String, double>{};
+  Future<List<MountainPack>>? _inFlightLoad;
 
   OfflinePackService get _effectiveOfflineService =>
       _offlineService ?? OfflinePackService.instance;
@@ -97,10 +98,25 @@ class MountainCatalogRepository extends ChangeNotifier {
 
   /// Memuat katalog gunung dari berkas GPX lokal (`assets/gpx`) sekaligus
   /// menyinkronkan status unduhan Mapbox Offline.
-  Future<List<MountainPack>> loadPacks({bool forceRefresh = false}) async {
-    _isLoading = true;
-    _error = null;
-    notifyListeners();
+  Future<List<MountainPack>> loadPacks({bool forceRefresh = false}) {
+    if (!forceRefresh && _inFlightLoad != null) {
+      return _inFlightLoad!;
+    }
+    final future = _loadPacksInternal(forceRefresh: forceRefresh);
+    _inFlightLoad = future;
+    return future;
+  }
+
+  Future<List<MountainPack>> _loadPacksInternal({
+    required bool forceRefresh,
+  }) async {
+    if (_packs.isEmpty || forceRefresh) {
+      _isLoading = true;
+      _error = null;
+      notifyListeners();
+    } else {
+      _error = null;
+    }
 
     try {
       final prefs = await _getPrefs();
@@ -119,6 +135,7 @@ class MountainCatalogRepository extends ChangeNotifier {
 
       _packs = await MountainPackData.loadHydratedPacks(
         downloadedIds: downloaded,
+        forceRefresh: forceRefresh,
       );
 
       // Terapkan progres unduhan yang sedang berjalan bila ada.
@@ -146,6 +163,8 @@ class MountainCatalogRepository extends ChangeNotifier {
       _error = 'Daftar gunung belum bisa dimuat saat ini. Coba muat ulang.';
       notifyListeners();
       return _packs;
+    } finally {
+      _inFlightLoad = null;
     }
   }
 

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../../core/ui/prism/hiqeo_user_avatar.dart';
 import '../../../design/background/app_background.dart';
 import '../../../design/background/page_background.dart';
 import '../../../design/widgets/hiqeo_back_button.dart';
@@ -41,7 +42,7 @@ class LeaderboardPage extends StatefulWidget {
 class _LeaderboardPageState extends State<LeaderboardPage> {
   LeaderboardScope _scope = LeaderboardScope.national;
   LeaderboardMetric _metric = LeaderboardMetric.totalMountains;
-  LeaderboardPeriod _period = LeaderboardPeriod.monthly;
+  final LeaderboardPeriod _period = LeaderboardPeriod.monthly;
 
   LeaderboardBoard? _board;
   bool _loading = true;
@@ -123,12 +124,6 @@ class _LeaderboardPageState extends State<LeaderboardPage> {
   void _selectMetric(LeaderboardMetric metric) {
     if (metric == _metric) return;
     setState(() => _metric = metric);
-    unawaited(_load());
-  }
-
-  void _selectPeriod(LeaderboardPeriod period) {
-    if (period == _period) return;
-    setState(() => _period = period);
     unawaited(_load());
   }
 
@@ -277,26 +272,6 @@ class _LeaderboardPageState extends State<LeaderboardPage> {
           ],
           selected: _metric,
           onChanged: _selectMetric,
-        ),
-        const SizedBox(height: HiqeoSpacing.sm),
-        _Segmented<LeaderboardPeriod>(
-          key: const ValueKey('leaderboard-period-tabs'),
-          options: const <_Segment<LeaderboardPeriod>>[
-            _Segment<LeaderboardPeriod>(
-              value: LeaderboardPeriod.weekly,
-              label: 'Mingguan',
-            ),
-            _Segment<LeaderboardPeriod>(
-              value: LeaderboardPeriod.monthly,
-              label: 'Bulanan',
-            ),
-            _Segment<LeaderboardPeriod>(
-              value: LeaderboardPeriod.yearly,
-              label: 'Tahunan',
-            ),
-          ],
-          selected: _period,
-          onChanged: _selectPeriod,
         ),
         const SizedBox(height: HiqeoSpacing.lg),
         _bodySection(hasPlus: hasPlus, selfName: selfName),
@@ -812,21 +787,12 @@ class _RankList extends StatelessWidget {
                         ),
                       ),
                     ),
-                    Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                        color: colors.secondary.withValues(alpha: 0.55),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Center(
-                        child: Text(
-                          entries[index].initial,
-                          style: theme.textTheme.labelLarge?.copyWith(
-                            color: colors.primary,
-                          ),
-                        ),
-                      ),
+                    HiqeoUserAvatar(
+                      displayName: entries[index].displayName,
+                      size: 34,
+                      hasPlusRimOverride: true,
+                      backgroundColor: colors.secondary.withValues(alpha: 0.55),
+                      textColor: colors.primary,
                     ),
                     const SizedBox(width: HiqeoSpacing.md),
                     Expanded(

@@ -2,7 +2,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nama_app/features/preparation/application/packing_list_store.dart';
 import 'package:nama_app/features/social/data/chat_mute_service.dart';
 import 'package:nama_app/infrastructure/cache/media_cache_manager.dart';
 import 'package:nama_app/infrastructure/cache/public_profile_cache_service.dart';
@@ -290,33 +289,6 @@ void main() {
         PushNotificationService.instance.shouldShowForegroundBanner(sosMsg),
         isTrue,
       );
-    });
-  });
-
-  group('GroupHikePlan & cancel protocol', () {
-    test('parses cancelled status and encodes/decodes cancel message', () {
-      final rowPlan = GroupHikePlan.fromPrepRow(<String, dynamic>{
-        'group_id': 'g-1',
-        'invite_id': 'hike_123',
-        'mountain_id': 'semeru',
-        'mountain_name': 'Gunung Semeru',
-        'status': 'cancelled',
-        'is_cancelled': true,
-        'invite_message_id': 'msg-uuid-1',
-      });
-      expect(rowPlan, isNotNull);
-      expect(rowPlan!.isCancelled, isTrue);
-      expect(rowPlan.isActive, isFalse);
-      expect(rowPlan.inviteMessageClientId, 'msg-uuid-1');
-
-      final encoded = GroupHikeInviteMessage.encodeCancel(
-        inviteId: 'hike_123',
-        groupId: 'g-1',
-      );
-      final decoded = GroupHikeInviteMessage.tryDecodeCancel(encoded);
-      expect(decoded, isNotNull);
-      expect(decoded!.inviteId, 'hike_123');
-      expect(decoded.groupId, 'g-1');
     });
   });
 

@@ -1,28 +1,36 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/brand/app_brand.dart';
-import '../../../design/tokens.dart';
-import '../../../design/widgets/header_icon_button.dart';
-import '../../../design/widgets/line_icons.dart';
+import '../../../core/config/supabase_config.dart';
+import '../../../core/ui/prism/hiqeo_prism_theme.dart';
+import '../../../design/widgets/hiqeo_back_button.dart';
 import '../../../infrastructure/database/app_database.dart';
 import '../../../infrastructure/database/database_connection.dart';
 import '../../../infrastructure/database/repositories/drift_tracking_repository.dart';
-import '../../map/domain/mountain_pack_data.dart';
+import '../../map/presentation/widgets/hiqeo_route_3d_map_view.dart';
 import '../../tracking/domain/tracking_repository.dart';
 import '../../tracking/domain/tracking_session.dart';
-import '../../trails/data/gpx_loader.dart';
 import '../../trails/domain/track_route.dart';
 import '../application/kartu_exporter.dart';
+import '../application/kartu_map_snapshot_service.dart';
 import '../application/kartu_photo_picker.dart';
+import '../domain/crop_viewport_math.dart';
 import '../domain/kartu_data.dart';
 import 'kartu_card.dart';
 
-/// Layar Kartu Pendakian: ringkasan sesi yang benar-benar selesai, disimpan
-/// sebagai PNG transparan atau dibagikan. Tanpa sesi selesai, layar menyatakan
-/// keadaan kosong dan tombol ekspor dinonaktifkan.
+enum _KartuStage { selectPreset, cropPhoto, finalPreview }
+
+/// Layar Kartu Aktivitas 3-tahap:
+/// 1. Galeri 10 preset (2 peta GPX + 8 gaya foto).
+/// 2. Pilih foto & potong interaktif 4:5 (otomatis dilewati untuk preset 2D/3D GPX).
+/// 3. Pratinjau resolusi penuh + tombol Simpan dan Bagikan.
 class KartuPage extends StatefulWidget {
   const KartuPage({
     super.key,
@@ -32,13 +40,9 @@ class KartuPage extends StatefulWidget {
     this.sessionId,
   });
 
-  /// Disuntikkan untuk uji; produksi membuka basis data perangkat.
   final TrackingRepository? repository;
   final KartuExporter exporter;
   final KartuPhotoPicker photoPicker;
-
-  /// Sesi tertentu yang diminta, mis. dari "Lihat kartu" di Beranda. Null
-  /// berarti sesi selesai terbaru.
   final String? sessionId;
 
   @override
@@ -47,15 +51,40 @@ class KartuPage extends StatefulWidget {
 
 class _KartuPageState extends State<KartuPage> {
   final GlobalKey _boundaryKey = GlobalKey();
+  final GlobalKey<HiqeoRoute3DMapViewState> _live3dMapKey =
+      GlobalKey<HiqeoRoute3DMapViewState>();
 
   AppDatabase? _database;
   bool _loading = true;
   KartuData? _data;
   String? _loadError;
-  KartuStyle _style = KartuStyle.profil;
-  bool _hideEndpoints = false;
-  Uint8List? _photoBytes;
+
+  _KartuStage _stage = _KartuStage.selectPreset;
+  KartuPreset _selectedPreset = KartuPreset.map2d;
+
+  Uint8List? _rawPhotoBytes;
+  ui.Image? _decodedRawImage;
+  CropTransform? _cropTransform;
+  Size? _cropFrameSize;
+  CropTransform? _gestureStartTransform;
+  Offset? _gestureStartFocal;
+  Uint8List? _croppedPhotoBytes;
+
+  Uint8List? _map2dThumbBytes;
+  Uint8List? _map3dThumbBytes;
+  Uint8List? _map2dFullBytes;
+  Uint8List? _map3dFullBytes;
+  Uint8List? _export3dSnapshotBytes;
+  bool _preparingExport = false;
+
   bool _busy = false;
+
+  bool _canShowLive3dMap(KartuData data) =>
+      data.hasRealGeoPoints &&
+      SupabaseConfig.mapboxAccessToken.trim().isNotEmpty &&
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
 
   @override
   void initState() {
@@ -65,6 +94,8 @@ class _KartuPageState extends State<KartuPage> {
 
   @override
   void dispose() {
+    _decodedRawImage?.dispose();
+    _decodedRawImage = null;
     final database = _database;
     if (database != null) unawaited(database.close());
     super.dispose();
@@ -87,8 +118,6 @@ class _KartuPageState extends State<KartuPage> {
     }
   }
 
-  /// Sesi yang ditampilkan: yang diminta lewat [KartuPage.sessionId], atau
-  /// sesi selesai terbaru bila tidak ada permintaan.
   Future<TrackingSession?> _pickSession(TrackingRepository repository) async {
     final requested = widget.sessionId;
     if (requested != null) {
@@ -117,7 +146,7 @@ class _KartuPageState extends State<KartuPage> {
     if (repository == null) {
       setState(() {
         _loading = false;
-        _loadError = 'Data pendakian lokal belum dapat dibuka.';
+        _loadError = 'Data aktivitas lokal belum dapat dibuka.';
       });
       return;
     }
@@ -128,8 +157,6 @@ class _KartuPageState extends State<KartuPage> {
         setState(() {
           _loading = false;
           _data = null;
-          // Tanpa permintaan khusus, tidak ada sesi memang berarti kosong.
-          // Dengan permintaan, layar mengatakan sesi itu tidak ditemukan.
           _loadError = widget.sessionId == null
               ? null
               : 'Sesi yang diminta tidak ada di HP ini.';
@@ -138,10 +165,9 @@ class _KartuPageState extends State<KartuPage> {
       }
       final points = await repository.points(session.id);
       List<TrackRoutePoint>? fallbackPoints;
-      final hasEnoughEle =
-          points.where((p) => p.altitudeM != null).length >= 2;
+      final hasEnoughEle = points.where((p) => p.altitudeM != null).length >= 2;
       if (!session.isJogging && (!hasEnoughEle || points.length < 2)) {
-        fallbackPoints = await _resolveFallbackRoutePoints(session);
+        fallbackPoints = await KartuData.resolveFallbackRoutePoints(session);
       }
       final data = KartuData.fromSession(
         session,
@@ -154,59 +180,216 @@ class _KartuPageState extends State<KartuPage> {
         _loading = false;
         _data = data;
       });
+      if (data != null && data.hasRealGeoPoints) {
+        unawaited(_prefetchThumbSnapshots(data));
+      }
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _loadError = 'Data pendakian gagal dibaca dari HP ini.';
+        _loadError = 'Data aktivitas gagal dibaca dari HP ini.';
       });
     }
   }
 
-  Future<List<TrackRoutePoint>?> _resolveFallbackRoutePoints(
-    TrackingSession session,
-  ) async {
-    try {
-      final packs = MountainPackData.createDefaultPacks();
-      String? assetPath;
-      final trailId = session.trailId?.trim().toLowerCase();
-      final mountainName = session.mountainName?.trim().toLowerCase();
-      for (final pack in packs) {
-        for (final trail in pack.package.trails) {
-          if (trailId != null &&
-              trailId.isNotEmpty &&
-              trail.id.toLowerCase() == trailId) {
-            assetPath = trail.gpxAssetPath;
-            break;
-          }
-        }
-        if (assetPath != null) break;
-        if (mountainName != null &&
-            mountainName.isNotEmpty &&
-            pack.name.toLowerCase().contains(mountainName)) {
-          assetPath = pack.gpxAssetPath;
-          break;
-        }
-      }
-      if (assetPath == null || assetPath.isEmpty) return null;
-      final route = await GpxLoader.loadAsset(assetPath);
-      return route.points.length >= 2 ? route.points : null;
-    } catch (_) {
-      return null;
+  Future<void> _prefetchThumbSnapshots(KartuData data) async {
+    final svc = KartuMapSnapshotService.instance;
+    final snap2d = await svc.getOrCreateSnapshot(
+      sessionId: data.sessionId,
+      points: data.geoPoints,
+      is3d: false,
+      isThumbnail: true,
+      showEndpoints: !data.isJogging,
+    );
+    if (mounted && snap2d != null) {
+      setState(() => _map2dThumbBytes = snap2d);
+    }
+    if (!mounted) return;
+    final snap3d = await svc.getOrCreateSnapshot(
+      sessionId: data.sessionId,
+      points: data.geoPoints,
+      is3d: true,
+      isThumbnail: true,
+      showEndpoints: !data.isJogging,
+    );
+    if (mounted && snap3d != null) {
+      setState(() => _map3dThumbBytes = snap3d);
     }
   }
 
-  Future<void> _pickPhoto() async {
-    final bytes = await widget.photoPicker.pick();
-    if (!mounted || bytes == null) return;
+  Future<void> _ensureFullSnapshot({required bool is3d}) async {
+    final data = _data;
+    if (data == null || !data.hasRealGeoPoints) return;
+    if (is3d && _map3dFullBytes != null) return;
+    if (!is3d && _map2dFullBytes != null) return;
+    final snap = await KartuMapSnapshotService.instance.getOrCreateSnapshot(
+      sessionId: data.sessionId,
+      points: data.geoPoints,
+      is3d: is3d,
+      isThumbnail: false,
+      showEndpoints: !data.isJogging,
+    );
+    if (!mounted || snap == null) return;
+    setState(() {
+      if (is3d) {
+        _map3dFullBytes = snap;
+      } else {
+        _map2dFullBytes = snap;
+      }
+    });
+  }
+
+  Future<ui.Image?> _decodeUiImage(Uint8List bytes) async {
+    ui.Codec? codec;
     try {
-      await precacheImage(MemoryImage(bytes), context);
+      codec = await ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      return frame.image;
     } catch (_) {
-      // Berkas yang tidak bisa didekode tetap ditolak; kartu memakai gradasi.
+      return null;
+    } finally {
+      codec?.dispose();
+    }
+  }
+
+  Future<bool> _applyPickedPhotoBytes(Uint8List bytes) async {
+    final decoded = await _decodeUiImage(bytes);
+    if (!mounted) {
+      decoded?.dispose();
+      return false;
+    }
+    if (decoded == null) {
+      try {
+        await precacheImage(MemoryImage(bytes), context);
+      } catch (_) {
+        if (mounted) {
+          _showMessage('Foto tidak dapat dimuat. Pilih gambar lain.');
+        }
+        return false;
+      }
+    }
+    if (!mounted) {
+      decoded?.dispose();
+      return false;
+    }
+    _decodedRawImage?.dispose();
+    _decodedRawImage = decoded;
+    _cropTransform = null;
+    _cropFrameSize = null;
+    _gestureStartTransform = null;
+    _gestureStartFocal = null;
+    _rawPhotoBytes = bytes;
+    _croppedPhotoBytes = bytes;
+    return true;
+  }
+
+  Future<void> _onPresetSelected(KartuPreset preset) async {
+    unawaited(HapticFeedback.selectionClick());
+    if (!preset.requiresPhoto) {
+      setState(() {
+        _selectedPreset = preset;
+        _stage = _KartuStage.finalPreview;
+      });
+      unawaited(_ensureFullSnapshot(is3d: preset == KartuPreset.map3d));
       return;
     }
+
+    final bytes = await widget.photoPicker.pick();
+    if (!mounted || bytes == null) return;
+    final ok = await _applyPickedPhotoBytes(bytes);
+    if (!ok || !mounted) return;
+    setState(() {
+      _selectedPreset = preset;
+      _stage = _KartuStage.cropPhoto;
+    });
+  }
+
+  Future<void> _repickPhoto() async {
+    final bytes = await widget.photoPicker.pick();
+    if (!mounted || bytes == null) return;
+    final ok = await _applyPickedPhotoBytes(bytes);
+    if (!ok || !mounted) return;
+    setState(() {});
+  }
+
+  Future<void> _confirmCrop() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    Uint8List? cropped = _rawPhotoBytes;
+    ui.Image? rendered;
+    try {
+      final uiImage = _decodedRawImage;
+      final frameSize = _cropFrameSize;
+      if (uiImage != null &&
+          frameSize != null &&
+          frameSize.width > 0 &&
+          frameSize.height > 0) {
+        final imageSize = Size(
+          uiImage.width.toDouble(),
+          uiImage.height.toDouble(),
+        );
+        final transform = _cropTransform == null
+            ? CropViewportMath.centeredInitial(
+                imageSize: imageSize,
+                frameSize: frameSize,
+              )
+            : CropViewportMath.clamp(
+                scale: _cropTransform!.scale,
+                offset: _cropTransform!.offset,
+                imageSize: imageSize,
+                frameSize: frameSize,
+              );
+        final srcRect = CropViewportMath.sourceRect(
+          transform: transform,
+          imageSize: imageSize,
+          frameSize: frameSize,
+        );
+        const outW = 1080;
+        const outH = 1350;
+        final recorder = ui.PictureRecorder();
+        final canvas = Canvas(recorder);
+        canvas.drawImageRect(
+          uiImage,
+          srcRect,
+          Rect.fromLTWH(0, 0, outW.toDouble(), outH.toDouble()),
+          Paint()..filterQuality = FilterQuality.high,
+        );
+        final picture = recorder.endRecording();
+        rendered = await picture.toImage(outW, outH);
+        picture.dispose();
+        final byteData =
+            await rendered.toByteData(format: ui.ImageByteFormat.png);
+        if (byteData != null && byteData.lengthInBytes > 0) {
+          cropped = byteData.buffer.asUint8List();
+        }
+      }
+    } catch (_) {
+      cropped = _rawPhotoBytes;
+    } finally {
+      rendered?.dispose();
+    }
     if (!mounted) return;
-    setState(() => _photoBytes = bytes);
+    setState(() {
+      _busy = false;
+      _croppedPhotoBytes = cropped;
+      _stage = _KartuStage.finalPreview;
+    });
+  }
+
+  void _handleBack() {
+    unawaited(HapticFeedback.lightImpact());
+    switch (_stage) {
+      case _KartuStage.finalPreview:
+        setState(() {
+          _stage = _selectedPreset.requiresPhoto
+              ? _KartuStage.cropPhoto
+              : _KartuStage.selectPreset;
+        });
+      case _KartuStage.cropPhoto:
+        setState(() => _stage = _KartuStage.selectPreset);
+      case _KartuStage.selectPreset:
+        Navigator.of(context).maybePop();
+    }
   }
 
   String _fileName(KartuData data) {
@@ -220,8 +403,32 @@ class _KartuPageState extends State<KartuPage> {
   }
 
   Future<Uint8List?> _capture() async {
-    final bytes = await widget.exporter.capturePng(_boundaryKey);
-    return bytes == null || bytes.isEmpty ? null : bytes;
+    final data = _data;
+    final needsLive3dComposite =
+        data != null && _selectedPreset == KartuPreset.map3d && _canShowLive3dMap(data);
+    if (needsLive3dComposite) {
+      final liveSnap = await _live3dMapKey.currentState?.captureSnapshot() ??
+          _map3dFullBytes ??
+          _map3dThumbBytes;
+      if (mounted) {
+        setState(() {
+          _preparingExport = true;
+          _export3dSnapshotBytes = liveSnap;
+        });
+        await SchedulerBinding.instance.endOfFrame;
+      }
+    }
+    try {
+      final bytes = await widget.exporter.capturePng(_boundaryKey);
+      return bytes == null || bytes.isEmpty ? null : bytes;
+    } finally {
+      if (needsLive3dComposite && mounted) {
+        setState(() {
+          _preparingExport = false;
+          _export3dSnapshotBytes = null;
+        });
+      }
+    }
   }
 
   Future<void> _savePng() async {
@@ -255,8 +462,6 @@ class _KartuPageState extends State<KartuPage> {
     }
     if (!mounted) return;
     setState(() => _busy = false);
-    // Lembar berbagi tidak memberi tahu apakah pengguna benar-benar mengirim,
-    // jadi layar tidak pernah mengklaim kartu sudah terkirim.
     if (!opened) {
       _showMessage(
         bytes == null
@@ -274,224 +479,501 @@ class _KartuPageState extends State<KartuPage> {
 
   @override
   Widget build(BuildContext context) {
+    final prism = HiqeoPrismTheme.of(context);
     final theme = Theme.of(context);
-    final colors = HiqeoColors.of(context);
-    final enabled = !_loading && _data != null && _loadError == null;
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.light,
+
+    final String headerTitle = switch (_stage) {
+      _KartuStage.selectPreset => 'Pilih Desain Kartu',
+      _KartuStage.cropPhoto => 'Potong Foto',
+      _KartuStage.finalPreview => 'Pratinjau Kartu',
+    };
+
+    return PopScope(
+      canPop: _stage == _KartuStage.selectPreset,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _handleBack();
+      },
       child: Scaffold(
-        body: DecoratedBox(
-          decoration: const BoxDecoration(
-            gradient: KartuCard.backgroundGradient,
-          ),
-          child: SafeArea(
-            child: Column(
-              children: <Widget>[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                  child: Row(
-                    children: <Widget>[
-                      HeaderIconButton(
-                        key: const ValueKey('kartu-close'),
-                        icon: HiqeoIcons.close,
-                        label: 'Tutup kartu',
-                        onTap: () => Navigator.of(context).maybePop(),
-                      ),
-                      const Spacer(),
-                      _HeaderPill(
-                        key: const ValueKey('kartu-photo-change'),
-                        label: 'Ganti foto',
-                        onTap: enabled ? () => unawaited(_pickPhoto()) : null,
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: AspectRatio(
-                        aspectRatio: 4 / 5,
-                        child: RepaintBoundary(
-                          key: _boundaryKey,
-                          child: ClipRRect(
-                            borderRadius:
-                                BorderRadius.circular(HiqeoRadius.hero),
-                            child: _preview(theme, colors),
+        backgroundColor: prism.canvasColor,
+        body: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            const Positioned.fill(child: HiqeoMicroDotGrid()),
+            SafeArea(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
+                    child: Row(
+                      children: <Widget>[
+                        HiqeoBackButton(
+                          key: const ValueKey<String>('kartu-back-button'),
+                          onTap: _handleBack,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            headerTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.headlineSmall?.copyWith(
+                              fontSize: 21,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.4,
+                              color: prism.textPrimary,
+                            ),
                           ),
                         ),
-                      ),
+                        if (_stage == _KartuStage.cropPhoto)
+                          TextButton.icon(
+                            key: const ValueKey<String>('kartu-repick-photo'),
+                            onPressed: _busy ? null : () => unawaited(_repickPhoto()),
+                            icon: Icon(
+                              LucideIcons.image,
+                              size: 16,
+                              color: prism.textPrimary,
+                            ),
+                            label: Text(
+                              'Ganti',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: prism.textPrimary,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                _panel(theme, colors, enabled),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _preview(ThemeData theme, HiqeoColors colors) {
-    if (_loading) {
-      return const ColoredBox(
-        color: Color(0xFF4A5371),
-        child: Center(
-          child: CircularProgressIndicator(color: Color(0xFFF6F3ED)),
-        ),
-      );
-    }
-    final data = _data;
-    if (data != null && _loadError == null) {
-      return KartuCard(
-        data: data,
-        style: _style,
-        hideEndpoints: _hideEndpoints,
-        photoBytes: _photoBytes,
-      );
-    }
-    return _placeholder(theme);
-  }
-
-  Widget _placeholder(ThemeData theme) {
-    final ink = theme.textTheme.bodyMedium?.copyWith(
-      color: const Color(0xFFF6F3ED),
-      height: 1.4,
-    );
-    final muted = theme.textTheme.bodySmall?.copyWith(
-      color: const Color(0xFFF6F3ED).withValues(alpha: 0.75),
-      height: 1.4,
-    );
-    return DecoratedBox(
-      decoration: const BoxDecoration(gradient: KartuCard.backgroundGradient),
-      child: Padding(
-        padding: const EdgeInsets.all(HiqeoSpacing.xl),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            HiqeoIcon(
-              _loadError == null ? HiqeoIcons.mountain : HiqeoIcons.warning,
-              size: 44,
-              color: const Color(0xFFF6F3ED),
-            ),
-            const SizedBox(height: HiqeoSpacing.lg),
-            Text(
-              _loadError != null
-                  ? 'Kartu belum bisa dibuat'
-                  : 'Belum ada pendakian selesai',
-              textAlign: TextAlign.center,
-              style: ink,
-            ),
-            const SizedBox(height: HiqeoSpacing.sm),
-            Text(
-              _loadError ??
-                  'Selesaikan pendakian di halaman Lacak, lalu kembali ke sini '
-                      'untuk membuat kartu dari data yang tersimpan.',
-              textAlign: TextAlign.center,
-              style: muted,
-            ),
-            if (_loadError != null) ...<Widget>[
-              const SizedBox(height: HiqeoSpacing.lg),
-              _HeaderPill(
-                label: 'Coba lagi',
-                onTap: () => unawaited(_load()),
+                  Expanded(
+                    child: _loading
+                        ? const Center(child: CircularProgressIndicator())
+                        : (_data == null || _loadError != null)
+                            ? _buildEmptyState(prism, theme)
+                            : switch (_stage) {
+                                _KartuStage.selectPreset =>
+                                  _buildPresetGallery(prism),
+                                _KartuStage.cropPhoto => _buildCropStage(prism),
+                                _KartuStage.finalPreview =>
+                                  _buildFinalPreviewStage(prism),
+                              },
+                  ),
+                ],
               ),
-            ],
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _panel(ThemeData theme, HiqeoColors colors, bool enabled) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(HiqeoRadius.hero),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: colors.glassShadow,
-            blurRadius: 24,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Row(
+  Widget _buildEmptyState(HiqeoPrismTheme prism, ThemeData theme) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: HiqeoTelemetrySurface(
+          borderRadius: 26,
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              for (final style in KartuStyle.values) ...<Widget>[
-                if (style != KartuStyle.values.first)
-                  const SizedBox(width: 8),
-                Expanded(
-                  child: _StylePill(
-                    key: ValueKey<String>('kartu-style-${style.name}'),
-                    label: switch (style) {
-                      KartuStyle.profil => 'Profil',
-                      KartuStyle.tengah => 'Tengah',
-                      KartuStyle.peta => 'Peta',
-                    },
-                    selected: _style == style,
-                    onTap: enabled
-                        ? () => setState(() => _style = style)
-                        : null,
+              Icon(
+                _loadError == null
+                    ? LucideIcons.mountain
+                    : LucideIcons.triangleAlert,
+                size: 40,
+                color: prism.textPrimary,
+              ),
+              const SizedBox(height: 14),
+              Text(
+                _loadError != null
+                    ? 'Kartu belum bisa dibuat'
+                    : 'Belum ada aktivitas selesai',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: prism.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _loadError ??
+                    'Selesaikan pendakian atau jogging di halaman Track, lalu kembali ke sini untuk membuat kartu.',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: prism.textSecondary,
+                  height: 1.4,
+                ),
+              ),
+              if (_loadError != null) ...<Widget>[
+                const SizedBox(height: 16),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: prism.ctaBackground,
+                    foregroundColor: prism.ctaForeground,
                   ),
+                  onPressed: () => unawaited(_load()),
+                  child: const Text('Coba lagi'),
                 ),
               ],
             ],
           ),
-          const SizedBox(height: 10),
-          Row(
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPresetGallery(HiqeoPrismTheme prism) {
+    final data = _data!;
+    return GridView.builder(
+      key: const ValueKey<String>('kartu-preset-grid'),
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 2,
+        crossAxisSpacing: 14,
+        mainAxisSpacing: 18,
+        childAspectRatio: 0.70,
+      ),
+      itemCount: KartuPreset.values.length,
+      itemBuilder: (context, index) {
+        final preset = KartuPreset.values[index];
+        final Uint8List? thumbSnapshot;
+        if (preset == KartuPreset.map2d) {
+          thumbSnapshot = _map2dThumbBytes ??
+              KartuMapSnapshotService.instance.getCachedInMemory(
+                sessionId: data.sessionId,
+                points: data.geoPoints,
+                is3d: false,
+                isThumbnail: true,
+                showEndpoints: !data.isJogging,
+              );
+        } else if (preset == KartuPreset.map3d) {
+          thumbSnapshot = _map3dThumbBytes ??
+              KartuMapSnapshotService.instance.getCachedInMemory(
+                sessionId: data.sessionId,
+                points: data.geoPoints,
+                is3d: true,
+                isThumbnail: true,
+                showEndpoints: !data.isJogging,
+              );
+        } else {
+          thumbSnapshot = null;
+        }
+        return GestureDetector(
+          key: ValueKey<String>('kartu-preset-${preset.name}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => unawaited(_onPresetSelected(preset)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Expanded(
-                child: Text(
-                  'Sembunyikan titik awal dan akhir',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: colors.textPrimary,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(22),
+                  child: SizedBox.expand(
+                    child: KartuCard(
+                      data: data,
+                      preset: preset,
+                      mapSnapshotBytes: thumbSnapshot,
+                      previewThumbnail: true,
+                    ),
                   ),
                 ),
               ),
-              Semantics(
-                label: 'Sembunyikan titik awal dan akhir',
-                child: Switch(
-                  key: const ValueKey('kartu-hide-endpoints'),
-                  value: _hideEndpoints,
-                  onChanged: enabled
-                      ? (value) {
-                          unawaited(HapticFeedback.selectionClick());
-                          setState(() => _hideEndpoints = value);
-                        }
-                      : null,
+              const SizedBox(height: 8),
+              Text(
+                preset.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
+                  color: prism.textPrimary,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
+        );
+      },
+    );
+  }
+
+  Widget _buildCropStage(HiqeoPrismTheme prism) {
+    final raw = _rawPhotoBytes;
+    if (raw == null) {
+      return const SizedBox.shrink();
+    }
+    final decoded = _decodedRawImage;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+      child: Column(
+        children: <Widget>[
+          Expanded(
+            child: Center(
+              child: AspectRatio(
+                aspectRatio: 4 / 5,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0F172A),
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(
+                      color: prism.cardBorderSubtle,
+                      width: 1.5,
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final frameSize = constraints.biggest;
+                      _cropFrameSize = frameSize;
+                      if (decoded == null ||
+                          frameSize.width <= 0 ||
+                          frameSize.height <= 0) {
+                        return Stack(
+                          fit: StackFit.expand,
+                          children: <Widget>[
+                            Image.memory(raw, fit: BoxFit.cover),
+                            const IgnorePointer(
+                              child: CustomPaint(
+                                painter: _CropRuleOfThirdsPainter(),
+                              ),
+                            ),
+                          ],
+                        );
+                      }
+
+                      final imageSize = Size(
+                        decoded.width.toDouble(),
+                        decoded.height.toDouble(),
+                      );
+                      final effectiveTransform = _cropTransform == null
+                          ? CropViewportMath.centeredInitial(
+                              imageSize: imageSize,
+                              frameSize: frameSize,
+                            )
+                          : CropViewportMath.clamp(
+                              scale: _cropTransform!.scale,
+                              offset: _cropTransform!.offset,
+                              imageSize: imageSize,
+                              frameSize: frameSize,
+                            );
+
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: <Widget>[
+                          GestureDetector(
+                            key: const ValueKey<String>('kartu-crop-viewer'),
+                            behavior: HitTestBehavior.opaque,
+                            onScaleStart: (details) {
+                              _cropFrameSize = frameSize;
+                              _gestureStartFocal = details.localFocalPoint;
+                              _gestureStartTransform = effectiveTransform;
+                            },
+                            onScaleUpdate: (details) {
+                              final startTransform = _gestureStartTransform ??
+                                  effectiveTransform;
+                              final startFocal =
+                                  _gestureStartFocal ?? details.localFocalPoint;
+                              final next =
+                                  CropViewportMath.applyFocalZoomAndPan(
+                                startTransform: startTransform,
+                                startFocal: startFocal,
+                                currentFocal: details.localFocalPoint,
+                                gestureScale: details.scale,
+                                imageSize: imageSize,
+                                frameSize: frameSize,
+                              );
+                              setState(() {
+                                _cropFrameSize = frameSize;
+                                _cropTransform = next;
+                              });
+                            },
+                            child: CustomPaint(
+                              painter: _CroppedPhotoPreviewPainter(
+                                image: decoded,
+                                transform: effectiveTransform,
+                                frameSize: frameSize,
+                              ),
+                            ),
+                          ),
+                          const IgnorePointer(
+                            child: CustomPaint(
+                              painter: _CropRuleOfThirdsPainter(),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              Icon(LucideIcons.crop, size: 15, color: prism.textSecondary),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  'Geser & cubit untuk mengatur posisi foto',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    color: prism.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            height: 52,
+            child: FilledButton.icon(
+              key: const ValueKey<String>('kartu-crop-confirm'),
+              style: FilledButton.styleFrom(
+                backgroundColor: prism.ctaBackground,
+                foregroundColor: prism.ctaForeground,
+                elevation: 0,
+                shape: const StadiumBorder(),
+              ),
+              onPressed: _busy ? null : () => unawaited(_confirmCrop()),
+              icon: const Icon(LucideIcons.check, size: 18),
+              label: const Text(
+                'Lanjut Pratinjau',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFinalPreviewStage(HiqeoPrismTheme prism) {
+    final data = _data!;
+    final showLive3d =
+        _selectedPreset == KartuPreset.map3d && _canShowLive3dMap(data);
+    final transparentOverlay = showLive3d && !_preparingExport;
+    final mapSnapshot = switch (_selectedPreset) {
+      KartuPreset.map2d => _map2dFullBytes ?? _map2dThumbBytes,
+      KartuPreset.map3d => _preparingExport
+          ? _export3dSnapshotBytes
+          : (_map3dFullBytes ?? _map3dThumbBytes),
+      _ => null,
+    };
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+      child: Column(
+        children: <Widget>[
+          Expanded(
+            child: Center(
+              child: AspectRatio(
+                aspectRatio: 4 / 5,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(28),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: <Widget>[
+                      if (showLive3d)
+                        HiqeoRoute3DMapView(
+                          key: _live3dMapKey,
+                          points: data.geoPoints,
+                          showEndpoints: !data.isJogging,
+                          interactive: true,
+                          showControls: false,
+                          fallbackMountainSeed:
+                              (data.maxElevationM ?? 3145).round(),
+                        ),
+                      RepaintBoundary(
+                        key: _boundaryKey,
+                        child: IgnorePointer(
+                          ignoring: transparentOverlay,
+                          child: KartuCard(
+                            data: data,
+                            preset: _selectedPreset,
+                            photoBytes: _selectedPreset.requiresPhoto
+                                ? _croppedPhotoBytes
+                                : null,
+                            mapSnapshotBytes: mapSnapshot,
+                            transparentMapBackdrop: transparentOverlay,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
           Row(
             children: <Widget>[
               Expanded(
-                child: _PanelButton(
-                  key: const ValueKey('kartu-save'),
-                  label: 'Simpan gambar',
-                  background: colors.secondary,
-                  foreground: colors.textPrimary,
-                  onTap: enabled && !_busy ? () => unawaited(_savePng()) : null,
+                child: SizedBox(
+                  height: 52,
+                  child: Material(
+                    color: prism.cardSurface,
+                    shape: StadiumBorder(
+                      side: BorderSide(
+                        color: prism.cardBorderSubtle,
+                        width: 1.2,
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      key: const ValueKey<String>('kartu-save'),
+                      customBorder: const StadiumBorder(),
+                      onTap: _busy ? null : () => unawaited(_savePng()),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: <Widget>[
+                          Icon(
+                            LucideIcons.download,
+                            size: 18,
+                            color: prism.textPrimary,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Simpan',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: prism.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ),
-              const SizedBox(width: HiqeoSpacing.md),
+              const SizedBox(width: 12),
               Expanded(
-                child: _PanelButton(
-                  key: const ValueKey('kartu-share'),
-                  label: 'Bagikan',
-                  background: colors.primary,
-                  foreground: colors.onPrimary,
-                  onTap:
-                      enabled && !_busy ? () => unawaited(_sharePng()) : null,
+                child: SizedBox(
+                  height: 52,
+                  child: FilledButton.icon(
+                    key: const ValueKey<String>('kartu-share'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: prism.ctaBackground,
+                      foregroundColor: prism.ctaForeground,
+                      elevation: 0,
+                      shape: const StadiumBorder(),
+                    ),
+                    onPressed: _busy ? null : () => unawaited(_sharePng()),
+                    icon: const Icon(LucideIcons.share2, size: 18),
+                    label: const Text(
+                      'Bagikan',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -502,142 +984,65 @@ class _KartuPageState extends State<KartuPage> {
   }
 }
 
-class _HeaderPill extends StatelessWidget {
-  const _HeaderPill({super.key, required this.label, required this.onTap});
-
-  final String label;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      enabled: onTap != null,
-      child: SizedBox(
-        height: 44,
-        child: Material(
-          color: Colors.white.withValues(alpha: 0.08),
-          shape: const StadiumBorder(
-            side: BorderSide(color: Color(0x66F6F3ED)),
-          ),
-          child: InkWell(
-            customBorder: const StadiumBorder(),
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: HiqeoSpacing.xl,
-              ),
-              child: Center(
-                child: Text(
-                  label,
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    color: const Color(0xFFF6F3ED),
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _StylePill extends StatelessWidget {
-  const _StylePill({
-    super.key,
-    required this.label,
-    required this.selected,
-    required this.onTap,
+class _CroppedPhotoPreviewPainter extends CustomPainter {
+  const _CroppedPhotoPreviewPainter({
+    required this.image,
+    required this.transform,
+    required this.frameSize,
   });
 
-  final String label;
-  final bool selected;
-  final VoidCallback? onTap;
+  final ui.Image image;
+  final CropTransform transform;
+  final Size frameSize;
 
   @override
-  Widget build(BuildContext context) {
-    final colors = HiqeoColors.of(context);
-    final theme = Theme.of(context);
-    final enabled = onTap != null;
-    return Semantics(
-      button: true,
-      selected: selected,
-      enabled: enabled,
-      label: 'Gaya $label',
-      child: SizedBox(
-        height: 48,
-        child: Material(
-          color: selected ? colors.primary : Colors.transparent,
-          shape: StadiumBorder(
-            side: selected
-                ? BorderSide.none
-                : BorderSide(color: colors.hairline),
-          ),
-          child: InkWell(
-            customBorder: const StadiumBorder(),
-            onTap: onTap,
-            child: Center(
-              child: ExcludeSemantics(
-                child: Text(
-                  label,
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: selected
-                        ? colors.onPrimary
-                        : colors.textPrimary.withValues(alpha: enabled ? 1 : 0.5),
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final imageSize = Size(image.width.toDouble(), image.height.toDouble());
+    final src = CropViewportMath.sourceRect(
+      transform: transform,
+      imageSize: imageSize,
+      frameSize: frameSize,
+    );
+    canvas.drawImageRect(
+      image,
+      src,
+      Rect.fromLTWH(0, 0, size.width, size.height),
+      Paint()..filterQuality = FilterQuality.medium,
     );
   }
+
+  @override
+  bool shouldRepaint(covariant _CroppedPhotoPreviewPainter oldDelegate) =>
+      oldDelegate.image != image ||
+      oldDelegate.transform != transform ||
+      oldDelegate.frameSize != frameSize;
 }
 
-class _PanelButton extends StatelessWidget {
-  const _PanelButton({
-    super.key,
-    required this.label,
-    required this.background,
-    required this.foreground,
-    required this.onTap,
-  });
-
-  final String label;
-  final Color background;
-  final Color foreground;
-  final VoidCallback? onTap;
+class _CropRuleOfThirdsPainter extends CustomPainter {
+  const _CropRuleOfThirdsPainter();
 
   @override
-  Widget build(BuildContext context) {
-    final enabled = onTap != null;
-    return Semantics(
-      button: true,
-      enabled: enabled,
-      child: SizedBox(
-        height: 52,
-        child: Material(
-          color: background.withValues(alpha: enabled ? 1 : 0.45),
-          shape: const StadiumBorder(),
-          child: InkWell(
-            customBorder: const StadiumBorder(),
-            onTap: onTap,
-            child: Center(
-              child: Text(
-                label,
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                  color: foreground.withValues(alpha: enabled ? 1 : 0.6),
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = Colors.white.withValues(alpha: 0.34)
+      ..strokeWidth = 0.8;
+    final thirdW = size.width / 3;
+    final thirdH = size.height / 3;
+    canvas.drawLine(Offset(thirdW, 0), Offset(thirdW, size.height), p);
+    canvas.drawLine(
+      Offset(thirdW * 2, 0),
+      Offset(thirdW * 2, size.height),
+      p,
+    );
+    canvas.drawLine(Offset(0, thirdH), Offset(size.width, thirdH), p);
+    canvas.drawLine(
+      Offset(0, thirdH * 2),
+      Offset(size.width, thirdH * 2),
+      p,
     );
   }
+
+  @override
+  bool shouldRepaint(covariant _CropRuleOfThirdsPainter oldDelegate) => false;
 }

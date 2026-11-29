@@ -1,27 +1,38 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../../../design/gooey/gooey_selector.dart';
+import '../../../core/monitoring/sentry_service.dart';
+import '../../../core/ui/prism/hiqeo_prism_theme.dart';
+import '../../../core/ui/prism/hiqeo_user_avatar.dart';
 import '../../../design/layout.dart';
 import '../../../design/tokens.dart';
 import '../../../design/widgets/account_badges.dart';
 import '../../../design/widgets/hiqeo_state_view.dart';
-import '../../../design/widgets/persistent_avatar_image.dart';
+import '../../../core/utils/connectivity_utils.dart';
+import '../../../infrastructure/auth/active_account_scope.dart';
 import '../../../infrastructure/cache/public_profile_cache_service.dart';
+import '../../../infrastructure/database/repositories/drift_tracking_repository.dart';
 import '../../../infrastructure/supabase/supabase_services.dart';
+import '../../auth/presentation/account_page.dart';
 import '../../plus/application/plus_navigation.dart';
 import '../../plus/application/plus_scope.dart';
 import '../../plus/domain/plus_remote_config.dart';
 import '../../plus/presentation/widgets/plus_grace_warning_card.dart';
 import '../../profile/presentation/other_user_profile_page.dart';
+import '../../tracking/application/hike_sync_outbox_worker.dart';
 
 enum LeaderboardCategory {
-  mountains('mountains', 'Gunung paling banyak didaki'),
-  distance('distance', 'Jarak paling jauh ditempuh');
+  mountains('mountains', 'Gunung Terbanyak'),
+  distance('distance', 'Jarak Terjauh'),
+  elevation('elevation', 'Elevasi Tertinggi');
 
   const LeaderboardCategory(this.rpcKey, this.label);
   final String rpcKey;
@@ -29,6 +40,7 @@ enum LeaderboardCategory {
 }
 
 enum LeaderboardPeriod {
+  allTime('all_time', 'Semua waktu'),
   monthly('monthly', 'Bulanan'),
   yearly('yearly', 'Tahunan');
 
@@ -41,7 +53,17 @@ enum _LeaderboardLoadState {
   loading,
   ready,
   offline,
+  unauthenticated,
   error,
+}
+
+num? _parseNum(dynamic value) {
+  if (value is num) return value.isFinite ? value : null;
+  if (value is String) {
+    final parsed = num.tryParse(value.trim());
+    return (parsed != null && parsed.isFinite) ? parsed : null;
+  }
+  return null;
 }
 
 @immutable
@@ -54,7 +76,10 @@ class LeaderboardRowEntry {
     this.avatarUrl,
     required this.mountainsCount,
     required this.distanceM,
+    this.maxElevationM = 0,
     this.isOfficial = false,
+    this.hasPlusRim,
+    this.plusPlanId,
   });
 
   final int rank;
@@ -64,12 +89,88 @@ class LeaderboardRowEntry {
   final String? avatarUrl;
   final int mountainsCount;
   final double distanceM;
+  final double maxElevationM;
   final bool isOfficial;
+  final bool? hasPlusRim;
+  final String? plusPlanId;
 
-  String get name =>
-      (displayName != null && displayName!.trim().isNotEmpty)
-          ? displayName!.trim()
-          : '@$username';
+  String get name => (displayName != null && displayName!.trim().isNotEmpty)
+      ? displayName!.trim()
+      : '@$username';
+
+  Map<String, Object?> toJson() => <String, Object?>{
+        'rank_pos': rank,
+        'user_id': userId,
+        'username': username,
+        if (displayName != null) 'display_name': displayName,
+        if (avatarUrl != null) 'avatar_url': avatarUrl,
+        'mountains_count': mountainsCount,
+        'total_distance_m': distanceM,
+        'max_elevation_m': maxElevationM,
+        'is_official': isOfficial,
+        if (hasPlusRim != null) 'has_plus_rim': hasPlusRim,
+        if (plusPlanId != null) 'plus_plan_id': plusPlanId,
+      };
+
+  static LeaderboardRowEntry? fromJson(
+    Map<dynamic, dynamic> raw, {
+    LeaderboardCategory? fallbackCategory,
+    int fallbackRank = 1,
+  }) {
+    final scoreValue = _parseNum(raw['score_value'])?.toDouble();
+    final mountainsCount = _parseNum(raw['mountains_count'])?.toInt() ??
+        (fallbackCategory == LeaderboardCategory.mountains && scoreValue != null
+            ? scoreValue.round()
+            : 0);
+    final distanceM = _parseNum(raw['total_distance_m'])?.toDouble() ??
+        _parseNum(raw['distance_m'])?.toDouble() ??
+        (fallbackCategory == LeaderboardCategory.distance && scoreValue != null
+            ? scoreValue
+            : 0);
+    final maxElevationM = _parseNum(raw['max_elevation_m'])?.toDouble() ??
+        _parseNum(raw['elevation_m'])?.toDouble() ??
+        _parseNum(raw['highest_elevation_m'])?.toDouble() ??
+        (fallbackCategory == LeaderboardCategory.elevation && scoreValue != null
+            ? scoreValue
+            : 0);
+
+    final rawMap = raw is Map<String, dynamic>
+        ? raw
+        : Map<String, dynamic>.from(raw);
+    final hasTierCols = rawMap.containsKey('has_plus_rim') ||
+        rawMap.containsKey('is_plus') ||
+        rawMap.containsKey('plus_plan_id') ||
+        rawMap.containsKey('subscription_tier') ||
+        rawMap.containsKey('border_tier') ||
+        rawMap.containsKey('is_ultima') ||
+        rawMap.containsKey('is_founder') ||
+        rawMap.containsKey('is_founding');
+    final tierInfo = hasTierCols ? resolveAvatarTierFromRemoteRow(rawMap) : null;
+
+    final displayName = raw['display_name']?.toString();
+    final rawUsername = raw['username']?.toString().trim();
+    final username = (rawUsername != null && rawUsername.isNotEmpty)
+        ? rawUsername
+        : (displayName != null && displayName.trim().isNotEmpty
+            ? displayName.trim().toLowerCase().replaceAll(' ', '')
+            : 'pendaki');
+
+    return LeaderboardRowEntry(
+      rank: _parseNum(raw['rank_pos'])?.toInt() ??
+          _parseNum(raw['rank_no'])?.toInt() ??
+          fallbackRank,
+      userId: raw['user_id']?.toString() ?? '',
+      username: username,
+      displayName: displayName,
+      avatarUrl: raw['avatar_url']?.toString(),
+      mountainsCount: mountainsCount,
+      distanceM: distanceM,
+      maxElevationM: maxElevationM,
+      isOfficial: raw['is_official'] == true,
+      hasPlusRim: tierInfo?.hasPlusRim,
+      plusPlanId: tierInfo?.canonicalPlanId,
+    );
+  }
 }
 
 /// Tab Leaderboard di halaman Sosial (juga dipakai ulang oleh LeaderboardPage).
@@ -84,6 +185,8 @@ class SocialLeaderboardTab extends StatefulWidget {
     super.key,
     this.isOnlineChecker,
     this.fetchRankingsOverride,
+    this.pendingHikingCountOverride,
+    this.retrySyncOverride,
   });
 
   final Future<bool> Function()? isOnlineChecker;
@@ -91,17 +194,27 @@ class SocialLeaderboardTab extends StatefulWidget {
     LeaderboardCategory category,
     LeaderboardPeriod period,
   )? fetchRankingsOverride;
+  final Future<int> Function()? pendingHikingCountOverride;
+  final Future<void> Function()? retrySyncOverride;
 
   @override
   State<SocialLeaderboardTab> createState() => _SocialLeaderboardTabState();
 }
 
 class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
+  static const String _cachePrefix = 'hiqeo_leaderboard_cache_v1_';
+
   LeaderboardCategory _category = LeaderboardCategory.mountains;
-  LeaderboardPeriod _period = LeaderboardPeriod.monthly;
+  final LeaderboardPeriod _period = LeaderboardPeriod.yearly;
   List<LeaderboardRowEntry> _entries = const <LeaderboardRowEntry>[];
   _LeaderboardLoadState _loadState = _LeaderboardLoadState.loading;
   int _loadGeneration = 0;
+  bool _suppressNextHistoryReload = false;
+  int _pendingHikingCount = 0;
+  bool _retryingPendingSync = false;
+  bool _showingCachedData = false;
+  String? _cacheNoticeMessage;
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
 
   String? get _currentUserId =>
       SupabaseServices.clientOrNull?.auth.currentUser?.id;
@@ -109,6 +222,45 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
   @override
   void initState() {
     super.initState();
+    DriftTrackingRepository.historyRevision.addListener(_onHistoryRevision);
+    ActiveAccountScope.activeUserId.addListener(_onAccountChanged);
+    if (widget.isOnlineChecker == null &&
+        widget.fetchRankingsOverride == null) {
+      try {
+        _connectivitySub = Connectivity().onConnectivityChanged.listen(
+          (results) {
+            if (mounted &&
+                hasInternetTransport(results) &&
+                _loadState != _LeaderboardLoadState.ready) {
+              unawaited(_load());
+            }
+          },
+          onError: (_) {},
+        );
+      } catch (_) {}
+    }
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    DriftTrackingRepository.historyRevision.removeListener(_onHistoryRevision);
+    ActiveAccountScope.activeUserId.removeListener(_onAccountChanged);
+    unawaited(_connectivitySub?.cancel());
+    super.dispose();
+  }
+
+  void _onHistoryRevision() {
+    if (_suppressNextHistoryReload) {
+      _suppressNextHistoryReload = false;
+      return;
+    }
+    if (!mounted || widget.fetchRankingsOverride != null) return;
+    unawaited(_load());
+  }
+
+  void _onAccountChanged() {
+    if (!mounted) return;
     unawaited(_load());
   }
 
@@ -123,11 +275,17 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
     }
     try {
       final results = await Connectivity().checkConnectivity();
-      return results.any((r) => r != ConnectivityResult.none);
+      return hasInternetTransport(results);
     } catch (_) {
       return true;
     }
   }
+
+  String _cacheKey(
+    LeaderboardCategory category,
+    LeaderboardPeriod period,
+  ) =>
+      '$_cachePrefix${category.rpcKey}_${period.rpcKey}';
 
   List<LeaderboardRowEntry> _parseRows(
     dynamic rows,
@@ -137,38 +295,146 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
     if (rows is! List) return parsed;
     for (final raw in rows) {
       if (raw is! Map) continue;
-      final scoreValue = (raw['score_value'] as num?)?.toDouble();
-      final mountainsCount = (raw['mountains_count'] as num?)?.toInt() ??
-          (category == LeaderboardCategory.mountains && scoreValue != null
-              ? scoreValue.round()
-              : 0);
-      final distanceM = (raw['total_distance_m'] as num?)?.toDouble() ??
-          (category == LeaderboardCategory.distance && scoreValue != null
-              ? scoreValue
-              : 0);
-      final displayName = raw['display_name']?.toString();
-      final rawUsername = raw['username']?.toString().trim();
-      final username = (rawUsername != null && rawUsername.isNotEmpty)
-          ? rawUsername
-          : (displayName != null && displayName.trim().isNotEmpty
-              ? displayName.trim().toLowerCase().replaceAll(' ', '')
-              : 'pendaki');
-      parsed.add(
-        LeaderboardRowEntry(
-          rank: (raw['rank_pos'] as num?)?.toInt() ??
-              (raw['rank_no'] as num?)?.toInt() ??
-              (parsed.length + 1),
-          userId: raw['user_id']?.toString() ?? '',
-          username: username,
-          displayName: displayName,
-          avatarUrl: raw['avatar_url']?.toString(),
-          mountainsCount: mountainsCount,
-          distanceM: distanceM,
-          isOfficial: raw['is_official'] == true,
-        ),
+      final entry = LeaderboardRowEntry.fromJson(
+        raw,
+        fallbackCategory: category,
+        fallbackRank: parsed.length + 1,
       );
+      if (entry != null) {
+        parsed.add(entry);
+      }
     }
     return parsed;
+  }
+
+  Future<List<LeaderboardRowEntry>> _readCache(
+    LeaderboardCategory category,
+    LeaderboardPeriod period,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_cacheKey(category, period));
+      if (raw == null || raw.isEmpty) return const <LeaderboardRowEntry>[];
+      final decoded = jsonDecode(raw);
+      return _parseRows(decoded, category);
+    } catch (_) {
+      return const <LeaderboardRowEntry>[];
+    }
+  }
+
+  Future<void> _writeCache(
+    LeaderboardCategory category,
+    LeaderboardPeriod period,
+    List<LeaderboardRowEntry> entries,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _cacheKey(category, period),
+        jsonEncode(
+          entries.map((e) => e.toJson()).toList(growable: false),
+        ),
+      );
+    } catch (_) {}
+  }
+
+  Future<dynamic> _invokeLeaderboardRpc(
+    SupabaseClient client,
+    LeaderboardCategory category,
+    LeaderboardPeriod period,
+  ) async {
+    try {
+      return await client.rpc(
+        'leaderboard_rankings',
+        params: <String, dynamic>{
+          'p_category': category.rpcKey,
+          'p_period': period.rpcKey,
+        },
+      ).timeout(const Duration(seconds: 10));
+    } on PostgrestException catch (e) {
+      if (e.code != 'PGRST202') rethrow;
+      return await client.rpc(
+        'leaderboard_rankings',
+        params: <String, dynamic>{
+          'p_metric': category == LeaderboardCategory.mountains
+              ? 'summits'
+              : category.rpcKey,
+          'p_period': period.rpcKey,
+        },
+      ).timeout(const Duration(seconds: 10));
+    }
+  }
+
+  bool _isAuthOrJwtError(Object error) {
+    if (error is PostgrestException) {
+      final code = error.code ?? '';
+      final msg = error.message.toLowerCase();
+      return code == 'PGRST301' ||
+          code == '28000' ||
+          msg.contains('jwt') ||
+          msg.contains('auth_required');
+    }
+    return false;
+  }
+
+  Future<void> _openAccount() async {
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      await router.push('/akun');
+    } else {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(builder: (_) => AccountPage()),
+      );
+    }
+    if (mounted) {
+      unawaited(_load());
+    }
+  }
+
+  Future<void> _refreshPendingHikingCount() async {
+    int count = 0;
+    final override = widget.pendingHikingCountOverride;
+    if (override != null) {
+      try {
+        count = await override();
+      } catch (_) {
+        count = 0;
+      }
+    } else if (widget.fetchRankingsOverride == null && _currentUserId != null) {
+      try {
+        count = await HikeSyncOutboxWorker.instance
+            .pendingHikingCount()
+            .timeout(const Duration(seconds: 3));
+      } catch (_) {
+        count = 0;
+      }
+    }
+    if (!mounted || _pendingHikingCount == count) return;
+    setState(() => _pendingHikingCount = count);
+  }
+
+  Future<void> _retryPendingSync() async {
+    if (_retryingPendingSync) return;
+    setState(() => _retryingPendingSync = true);
+    try {
+      final retryOverride = widget.retrySyncOverride;
+      if (retryOverride != null) {
+        await retryOverride();
+      } else {
+        await HikeSyncOutboxWorker.instance
+            .flushPending()
+            .timeout(const Duration(seconds: 6));
+      }
+    } catch (_) {
+    } finally {
+      await _refreshPendingHikingCount();
+      if (mounted) {
+        setState(() => _retryingPendingSync = false);
+      }
+    }
+    if (mounted) {
+      await _load();
+    }
   }
 
   Future<void> _load() async {
@@ -177,12 +443,32 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
     final period = _period;
 
     if (mounted) {
-      setState(() => _loadState = _LeaderboardLoadState.loading);
+      setState(() {
+        _loadState = _LeaderboardLoadState.loading;
+        _showingCachedData = false;
+        _cacheNoticeMessage = null;
+      });
     }
 
+    final overrideFetcher = widget.fetchRankingsOverride;
     final online = await _isOnline();
     if (!mounted || gen != _loadGeneration) return;
     if (!online) {
+      await _refreshPendingHikingCount();
+      if (!mounted || gen != _loadGeneration) return;
+      if (overrideFetcher == null) {
+        final cached = await _readCache(category, period);
+        if (!mounted || gen != _loadGeneration) return;
+        if (cached.isNotEmpty) {
+          setState(() {
+            _entries = cached;
+            _loadState = _LeaderboardLoadState.ready;
+            _showingCachedData = true;
+            _cacheNoticeMessage = 'Menampilkan data tersimpan (mode offline).';
+          });
+          return;
+        }
+      }
       setState(() {
         _entries = const <LeaderboardRowEntry>[];
         _loadState = _LeaderboardLoadState.offline;
@@ -190,10 +476,10 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
       return;
     }
 
-    final overrideFetcher = widget.fetchRankingsOverride;
     if (overrideFetcher != null) {
       try {
         final parsed = await overrideFetcher(category, period);
+        await _refreshPendingHikingCount();
         if (!mounted || gen != _loadGeneration) return;
         setState(() {
           _entries = parsed;
@@ -217,7 +503,17 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
 
     final client = SupabaseServices.clientOrNull;
     if (client == null) {
+      final cached = await _readCache(category, period);
       if (!mounted || gen != _loadGeneration) return;
+      if (cached.isNotEmpty) {
+        setState(() {
+          _entries = cached;
+          _loadState = _LeaderboardLoadState.ready;
+          _showingCachedData = true;
+          _cacheNoticeMessage = 'Menampilkan data terakhir tersimpan.';
+        });
+        return;
+      }
       setState(() {
         _entries = const <LeaderboardRowEntry>[];
         _loadState = _LeaderboardLoadState.error;
@@ -225,37 +521,104 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
       return;
     }
 
+    if (client.auth.currentUser == null) {
+      final cached = await _readCache(category, period);
+      if (!mounted || gen != _loadGeneration) return;
+      if (cached.isNotEmpty) {
+        setState(() {
+          _entries = cached;
+          _loadState = _LeaderboardLoadState.ready;
+          _showingCachedData = true;
+          _cacheNoticeMessage = 'Masuk akun untuk memperbarui papan peringkat.';
+        });
+        return;
+      }
+      setState(() {
+        _entries = const <LeaderboardRowEntry>[];
+        _loadState = _LeaderboardLoadState.unauthenticated;
+      });
+      return;
+    }
+
     try {
+      // Pastikan pendakian puncak yang tercatat saat offline sudah terdorong dulu.
+      _suppressNextHistoryReload = true;
+      try {
+        await HikeSyncOutboxWorker.instance
+            .flushPending()
+            .timeout(const Duration(seconds: 6));
+      } catch (_) {
+      } finally {
+        _suppressNextHistoryReload = false;
+      }
+      await _refreshPendingHikingCount();
+
       dynamic rows;
       try {
-        rows = await client.rpc(
-          'leaderboard_rankings',
-          params: <String, dynamic>{
-            'p_category': category.rpcKey,
-            'p_period': period.rpcKey,
-          },
-        ).timeout(const Duration(seconds: 10));
-      } on PostgrestException catch (e) {
-        if (e.code != 'PGRST202') rethrow;
-        rows = await client.rpc(
-          'leaderboard_rankings',
-          params: <String, dynamic>{
-            'p_metric': category.rpcKey,
-            'p_period': period.rpcKey,
-          },
-        ).timeout(const Duration(seconds: 10));
+        rows = await _invokeLeaderboardRpc(client, category, period);
+      } catch (e) {
+        if (!_isAuthOrJwtError(e)) rethrow;
+        await client.auth.refreshSession().timeout(const Duration(seconds: 6));
+        rows = await _invokeLeaderboardRpc(client, category, period);
       }
+      final parsed = _parseRows(rows, category);
+      await _writeCache(category, period, parsed);
+      unawaited(
+        PublicProfileCacheService.instance.putAll(
+          parsed
+              .where((e) => e.userId.isNotEmpty)
+              .map(
+                (e) => PublicProfile(
+                  userId: e.userId,
+                  username: e.username,
+                  fullName: e.displayName,
+                  avatarUrl: e.avatarUrl,
+                  isOfficial: e.isOfficial,
+                  hasPlusRim: e.hasPlusRim,
+                  plusPlanId: e.plusPlanId,
+                ),
+              ),
+          persistToDisk: true,
+        ),
+      );
       if (!mounted || gen != _loadGeneration) return;
       setState(() {
-        _entries = _parseRows(rows, category);
+        _entries = parsed;
         _loadState = _LeaderboardLoadState.ready;
+        _showingCachedData = false;
+        _cacheNoticeMessage = null;
       });
-    } catch (e) {
+    } catch (e, st) {
       if (kDebugMode) {
         debugPrint('SocialLeaderboardTab load failed: $e');
       }
+      final cached = await _readCache(category, period);
       final stillOnline = await _isOnline();
+      if (stillOnline) {
+        unawaited(
+          HiqeoMonitoring.captureException(
+            e,
+            st,
+            context: 'leaderboard.load',
+            extras: <String, Object?>{
+              'category': category.rpcKey,
+              'period': period.rpcKey,
+            },
+          ),
+        );
+      }
       if (!mounted || gen != _loadGeneration) return;
+      if (cached.isNotEmpty) {
+        setState(() {
+          _entries = cached;
+          _loadState = _LeaderboardLoadState.ready;
+          _showingCachedData = true;
+          _cacheNoticeMessage = stillOnline
+              ? 'Gagal memperbarui. Menampilkan data terakhir tersimpan.'
+              : 'Menampilkan data tersimpan (mode offline).';
+        });
+        return;
+      }
       setState(() {
         _entries = const <LeaderboardRowEntry>[];
         _loadState = stillOnline
@@ -269,8 +632,67 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
     if (_category == LeaderboardCategory.mountains) {
       return '${entry.mountainsCount} gunung';
     }
+    if (_category == LeaderboardCategory.elevation) {
+      return '${entry.maxElevationM.round()} mdpl';
+    }
     return '${(entry.distanceM / 1000).toStringAsFixed(1)} km';
   }
+
+  Widget _buildPendingSyncBanner(HiqeoColors colors) => Semantics(
+        liveRegion: true,
+        container: true,
+        child: HiqeoTelemetrySurface(
+          key: const ValueKey<String>('lb-pending-sync-banner'),
+          borderRadius: 16,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Row(
+            children: <Widget>[
+              Icon(
+                LucideIcons.cloud,
+                size: 18,
+                color: colors.primary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '$_pendingHikingCount pendakian offline menunggu sinkronisasi',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: colors.textPrimary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              TextButton(
+                key: const ValueKey<String>('lb-pending-sync-retry'),
+                onPressed: _retryingPendingSync
+                    ? null
+                    : () => unawaited(_retryPendingSync()),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(44, 44),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  foregroundColor: colors.primary,
+                  textStyle: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                child: _retryingPendingSync
+                    ? SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: colors.primary,
+                        ),
+                      )
+                    : const Text('Coba lagi'),
+              ),
+            ],
+          ),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -284,104 +706,61 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
       child: ListView(
         padding: EdgeInsets.fromLTRB(16, 10, 16, bottomInset + 24),
         children: <Widget>[
-          // 1. Kategori Leaderboard
-          Row(
-            children: <Widget>[
-              for (final cat in LeaderboardCategory.values) ...<Widget>[
-                Expanded(
-                  child: GestureDetector(
-                    key: ValueKey('lb-cat-${cat.rpcKey}'),
-                    onTap: () {
-                      if (_category == cat) return;
-                      setState(() => _category = cat);
-                      unawaited(_load());
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 10,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _category == cat ? colors.primary : colors.surface,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color:
-                              _category == cat ? colors.primary : colors.hairline,
+          if (_pendingHikingCount > 0) ...<Widget>[
+            _buildPendingSyncBanner(colors),
+            const SizedBox(height: 10),
+          ],
+          // 1. Kategori Leaderboard (Reset Tahunan)
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                for (final cat in LeaderboardCategory.values) ...<Widget>[
+                  Expanded(
+                    child: GestureDetector(
+                      key: ValueKey('lb-cat-${cat.rpcKey}'),
+                      onTap: () {
+                        if (_category == cat) return;
+                        setState(() => _category = cat);
+                        unawaited(_load());
+                      },
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 54),
+                        alignment: Alignment.center,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 10,
                         ),
-                      ),
-                      child: Text(
-                        cat.label,
-                        textAlign: TextAlign.center,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
+                        decoration: BoxDecoration(
                           color: _category == cat
-                              ? colors.onPrimary
-                              : colors.textPrimary,
+                              ? colors.primary
+                              : colors.surface,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: _category == cat
+                                ? colors.primary
+                                : colors.hairline,
+                          ),
                         ),
-                      ),
-                    ),
-                  ),
-                ),
-                if (cat == LeaderboardCategory.mountains)
-                  const SizedBox(width: 8),
-              ],
-            ],
-          ),
-
-          const SizedBox(height: 10),
-
-          // 2. Periode Bulanan / Tahunan
-          Container(
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
-              color: colors.surface,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: colors.hairline),
-            ),
-            child: GooeySelector<LeaderboardPeriod>(
-              key: const ValueKey<String>('lb-period-selector'),
-              axis: Axis.horizontal,
-              expandItems: true,
-              gap: 4,
-              borderRadius: 16,
-              indicatorColor: colors.primary,
-              itemPadding: const EdgeInsets.symmetric(
-                vertical: 11,
-                horizontal: 8,
-              ),
-              selected: _period,
-              onChanged: (p) {
-                if (_period == p) return;
-                setState(() => _period = p);
-                unawaited(_load());
-              },
-              items: <GooeySelectorItem<LeaderboardPeriod>>[
-                for (final p in LeaderboardPeriod.values)
-                  GooeySelectorItem<LeaderboardPeriod>(
-                    value: p,
-                    semanticsLabel: p.label,
-                    builder: (context, state) => Center(
-                      key: ValueKey('lb-period-${p.rpcKey}'),
-                      child: Text(
-                        p.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: Color.lerp(
-                            colors.textSecondary,
-                            colors.onPrimary,
-                            state.coverage,
+                        child: Text(
+                          cat.label,
+                          textAlign: TextAlign.center,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: _category == cat
+                                ? colors.onPrimary
+                                : colors.textPrimary,
                           ),
                         ),
                       ),
                     ),
                   ),
+                  if (cat != LeaderboardCategory.values.last)
+                    const SizedBox(width: 6),
+                ],
               ],
             ),
           ),
@@ -399,14 +778,10 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
                 ),
               )
             else
-              Container(
+              HiqeoTelemetrySurface(
+                borderRadius: 16,
                 padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                decoration: BoxDecoration(
-                  color: colors.surface,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: colors.hairline),
-                ),
                 child: Text(
                   'Kamu dapat melihat papan peringkat. Tingkatkan langganan untuk ikut masuk peringkat pendaki.',
                   style: TextStyle(fontSize: 12.5, color: colors.textSecondary),
@@ -416,6 +791,47 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
 
           const SizedBox(height: 14),
 
+          if (_showingCachedData && _cacheNoticeMessage != null) ...<Widget>[
+            HiqeoTelemetrySurface(
+              key: const ValueKey<String>('lb-cache-notice-banner'),
+              borderRadius: 16,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Row(
+                children: <Widget>[
+                  Icon(
+                    LucideIcons.database,
+                    size: 16,
+                    color: colors.textSecondary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _cacheNoticeMessage!,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => unawaited(_load()),
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(44, 36),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      foregroundColor: colors.primary,
+                      textStyle: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    child: const Text('Muat ulang'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
           if (_loadState == _LeaderboardLoadState.loading)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 48),
@@ -423,16 +839,25 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
             )
           else if (_loadState == _LeaderboardLoadState.offline)
             HiqeoStateView(
-              icon: Icons.wifi_off_rounded,
+              icon: LucideIcons.wifiOff,
               title: 'Papan peringkat belum bisa dimuat',
               message: 'Papan peringkat hanya tersedia saat online.',
               isError: true,
               actionLabel: 'Coba lagi',
               onAction: () => unawaited(_load()),
             )
+          else if (_loadState == _LeaderboardLoadState.unauthenticated)
+            HiqeoStateView(
+              icon: LucideIcons.logIn,
+              title: 'Masuk akun diperlukan',
+              message:
+                  'Masuk dengan akunmu untuk melihat dan memperbarui papan peringkat.',
+              actionLabel: 'Masuk',
+              onAction: () => unawaited(_openAccount()),
+            )
           else if (_loadState == _LeaderboardLoadState.error)
             HiqeoStateView(
-              icon: Icons.cloud_off_rounded,
+              icon: LucideIcons.cloud,
               title: 'Gagal memuat papan peringkat',
               message:
                   'Gagal memuat papan peringkat. Periksa sinyal lalu coba lagi.',
@@ -442,47 +867,39 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
             )
           else if (_entries.isEmpty)
             const HiqeoStateView(
-              icon: Icons.emoji_events_outlined,
+              icon: LucideIcons.trophy,
               title: 'Belum ada data peringkat',
               message:
-                  'Belum ada data peringkat di periode ini. Selesaikan pendakian pertamamu untuk masuk papan peringkat!',
+                  'Belum ada data peringkat. Selesaikan pendakian pertamamu untuk masuk papan peringkat!',
             )
           else
             for (final entry in _entries)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: Material(
-                  color: entry.userId == _currentUserId
-                      ? colors.primary.withValues(alpha: 0.10)
-                      : colors.surface,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
-                    side: BorderSide(
-                      color: entry.userId == _currentUserId
-                          ? colors.primary
-                          : colors.hairline,
-                    ),
+                child: HiqeoTelemetrySurface(
+                  borderRadius: 20,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
                   ),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: entry.userId.isEmpty
-                        ? null
-                        : () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => OtherUserProfilePage(
-                                  userId: entry.userId,
-                                  initialName: entry.displayName,
-                                  initialUsername: entry.username,
-                                  initialAvatarUrl: entry.avatarUrl,
-                                ),
+                  backgroundColor: entry.userId == _currentUserId
+                      ? colors.primary.withValues(alpha: 0.10)
+                      : null,
+                  borderColor:
+                      entry.userId == _currentUserId ? colors.primary : null,
+                  onTap: entry.userId.isEmpty
+                      ? null
+                      : () => Navigator.of(context, rootNavigator: true).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => OtherUserProfilePage(
+                                userId: entry.userId,
+                                initialName: entry.displayName,
+                                initialUsername: entry.username,
+                                initialAvatarUrl: entry.avatarUrl,
                               ),
                             ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
-                      ),
-                      child: Row(
+                          ),
+                  child: Row(
                     children: <Widget>[
                       SizedBox(
                         width: 28,
@@ -498,63 +915,48 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      PersistentAvatarImage(
-                        cacheKey: 'user:${entry.userId}',
-                        avatarUrl: entry.avatarUrl,
-                        size: 38,
-                        backgroundColor: colors.hairline,
-                        fallback: Center(
-                          child: Text(
-                            entry.name.isNotEmpty
-                                ? entry.name[0].toUpperCase()
-                                : '?',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              color: colors.textPrimary,
-                            ),
-                          ),
+                      HiqeoUserAvatar(
+                        key: ValueKey<String>(
+                          'leaderboard-avatar-${entry.userId}',
                         ),
+                        userId: entry.userId,
+                        avatarUrl: entry.avatarUrl,
+                        displayName: entry.name,
+                        size: 38,
+                        hasPlusRimOverride: entry.hasPlusRim,
+                        plusPlanIdOverride: entry.plusPlanId,
+                        backgroundColor: colors.hairline,
+                        textColor: colors.textPrimary,
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                        child: Row(
                           children: <Widget>[
-                            Row(
-                              children: <Widget>[
-                                Flexible(
-                                  child: Text(
-                                    entry.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 14.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: colors.textPrimary,
-                                    ),
-                                  ),
+                            Flexible(
+                              child: Text(
+                                entry.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: colors.textPrimary,
                                 ),
-                                if (entry.isOfficial ||
-                                    PublicProfileCacheService.instance
-                                        .resolveIsOfficial(
-                                      entry.userId,
-                                      usernameFallback: entry.username,
-                                    )) ...<Widget>[
-                                  const SizedBox(width: 4),
-                                  const OfficialVerifiedBadge(size: 15),
-                                ],
-                              ],
-                            ),
-                            Text(
-                              '@${entry.username}',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: colors.textSecondary,
                               ),
                             ),
+                            if (entry.isOfficial ||
+                                PublicProfileCacheService.instance
+                                    .resolveIsOfficial(
+                                  entry.userId,
+                                  usernameFallback: entry.username,
+                                )) ...<Widget>[
+                              const SizedBox(width: 4),
+                              const OfficialVerifiedBadge(size: 15),
+                            ],
                           ],
                         ),
                       ),
+                      const SizedBox(width: 8),
                       Text(
                         _formatMetric(entry),
                         style: TextStyle(
@@ -567,8 +969,6 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
                   ),
                 ),
               ),
-            ),
-          ),
         ],
       ),
     );

@@ -443,8 +443,11 @@ void main() {
     // Baris inti & Kontak Darurat dipindahkan ke Fitur Utama Beranda
     expect(find.text('Hiqeo Plus'), findsOneWidget);
     expect(find.text('Akun'), findsOneWidget);
-    expect(find.text('Username dan akun Google'), findsOneWidget);
+    expect(find.text('Informasi akun'), findsOneWidget);
+    expect(find.text('Username dan akun Google'), findsNothing);
     expect(find.text('Riwayat'), findsOneWidget);
+    expect(find.text('Catatan & detail'), findsOneWidget);
+    expect(find.text('Catatan & detail pendakian offline'), findsNothing);
     expect(find.text('Daftar teman'), findsOneWidget);
     expect(find.text('Pengaturan'), findsOneWidget);
     expect(find.text('Kontak darurat'), findsNothing);

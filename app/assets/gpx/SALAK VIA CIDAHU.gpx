@@ -1,0 +1,343 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx creator="https://gpx.studio" version="1.1" xmlns="http://www.topografix.com/GPX/1/1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd http://www.garmin.com/xmlschemas/GpxExtensions/v3 http://www.garmin.com/xmlschemas/GpxExtensionsv3.xsd http://www.garmin.com/xmlschemas/TrackPointExtension/v1 http://www.garmin.com/xmlschemas/TrackPointExtensionv1.xsd http://www.garmin.com/xmlschemas/PowerExtension/v1 http://www.garmin.com/xmlschemas/PowerExtensionv1.xsd http://www.topografix.com/GPX/gpx_style/0/2 http://www.topografix.com/GPX/gpx_style/0/2/gpx_style.xsd" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1" xmlns:gpxx="http://www.garmin.com/xmlschemas/GpxExtensions/v3" xmlns:gpxpx="http://www.garmin.com/xmlschemas/PowerExtension/v1" xmlns:gpx_style="http://www.topografix.com/GPX/gpx_style/0/2">
+    <metadata>
+        <name>SALAK VIA CIDAHU</name>
+        <author>
+            <name>Hiqeo</name>
+            <link href="https://www.hiqeo.com">
+                <text>Hiqeo</text>
+            </link>
+        </author>
+        <link href="https://www.hiqeo.com">
+            <text>Salak Via Cidahu</text>
+        </link>
+    </metadata>
+    <wpt lat="-6.715621" lon="106.733756">
+        <ele>2211</ele>
+        <name>Puncak Salak 1</name>
+        <sym>Summit</sym>
+    </wpt>
+    <wpt lat="-6.730803" lon="106.706784">
+        <ele>1381.6061631997582</ele>
+        <name>Bajuri</name>
+        <sym>Campground</sym>
+    </wpt>
+    <rte>
+        <name>SALAK VIA CIDAHU</name>
+        <rtept lat="-6.754389" lon="106.722211">
+            <ele>935.97</ele>
+            <extensions>
+                <gpxx:RoutePointExtension>
+                    <gpxx:rpt lat="-6.754272" lon="106.722216"/>
+                    <gpxx:rpt lat="-6.754147" lon="106.722199"/>
+                    <gpxx:rpt lat="-6.754025" lon="106.72213"/>
+                    <gpxx:rpt lat="-6.753959" lon="106.722044"/>
+                    <gpxx:rpt lat="-6.753955" lon="106.721903"/>
+                    <gpxx:rpt lat="-6.753973" lon="106.721841"/>
+                    <gpxx:rpt lat="-6.754025" lon="106.721773"/>
+                    <gpxx:rpt lat="-6.754156" lon="106.721692"/>
+                    <gpxx:rpt lat="-6.754389" lon="106.721565"/>
+                    <gpxx:rpt lat="-6.754392" lon="106.721517"/>
+                    <gpxx:rpt lat="-6.754368" lon="106.72146"/>
+                    <gpxx:rpt lat="-6.754323" lon="106.721409"/>
+                    <gpxx:rpt lat="-6.753869" lon="106.721091"/>
+                    <gpxx:rpt lat="-6.753725" lon="106.720961"/>
+                    <gpxx:rpt lat="-6.753521" lon="106.720532"/>
+                    <gpxx:rpt lat="-6.753364" lon="106.720126"/>
+                    <gpxx:rpt lat="-6.753154" lon="106.719754"/>
+                    <gpxx:rpt lat="-6.752992" lon="106.719553"/>
+                    <gpxx:rpt lat="-6.752731" lon="106.719321"/>
+                    <gpxx:rpt lat="-6.752468" lon="106.719064"/>
+                    <gpxx:rpt lat="-6.752335" lon="106.718949"/>
+                    <gpxx:rpt lat="-6.752004" lon="106.71876"/>
+                    <gpxx:rpt lat="-6.751811" lon="106.71863"/>
+                    <gpxx:rpt lat="-6.751404" lon="106.718324"/>
+                    <gpxx:rpt lat="-6.751032" lon="106.718053"/>
+                    <gpxx:rpt lat="-6.750887" lon="106.717968"/>
+                    <gpxx:rpt lat="-6.750708" lon="106.717911"/>
+                    <gpxx:rpt lat="-6.75055" lon="106.717828"/>
+                    <gpxx:rpt lat="-6.750145" lon="106.717558"/>
+                    <gpxx:rpt lat="-6.749906" lon="106.717436"/>
+                    <gpxx:rpt lat="-6.749507" lon="106.717212"/>
+                    <gpxx:rpt lat="-6.749275" lon="106.717102"/>
+                    <gpxx:rpt lat="-6.749055" lon="106.71696"/>
+                    <gpxx:rpt lat="-6.748795" lon="106.716746"/>
+                    <gpxx:rpt lat="-6.748717" lon="106.716665"/>
+                    <gpxx:rpt lat="-6.748653" lon="106.716628"/>
+                    <gpxx:rpt lat="-6.748615" lon="106.716618"/>
+                    <gpxx:rpt lat="-6.748576" lon="106.716618"/>
+                    <gpxx:rpt lat="-6.748489" lon="106.716675"/>
+                    <gpxx:rpt lat="-6.748448" lon="106.716735"/>
+                    <gpxx:rpt lat="-6.74843" lon="106.71683"/>
+                    <gpxx:rpt lat="-6.748428" lon="106.717012"/>
+                    <gpxx:rpt lat="-6.748411" lon="106.717051"/>
+                    <gpxx:rpt lat="-6.74833" lon="106.717086"/>
+                    <gpxx:rpt lat="-6.748288" lon="106.717095"/>
+                    <gpxx:rpt lat="-6.748232" lon="106.717079"/>
+                    <gpxx:rpt lat="-6.74802" lon="106.716983"/>
+                    <gpxx:rpt lat="-6.747711" lon="106.716784"/>
+                    <gpxx:rpt lat="-6.747575" lon="106.716634"/>
+                    <gpxx:rpt lat="-6.747469" lon="106.716475"/>
+                    <gpxx:rpt lat="-6.747296" lon="106.716082"/>
+                    <gpxx:rpt lat="-6.747126" lon="106.7157"/>
+                    <gpxx:rpt lat="-6.746968" lon="106.71548"/>
+                    <gpxx:rpt lat="-6.746578" lon="106.714978"/>
+                    <gpxx:rpt lat="-6.745911" lon="106.714209"/>
+                </gpxx:RoutePointExtension>
+            </extensions>
+        </rtept>
+        <rtept lat="-6.745911" lon="106.714209">
+            <ele>1109.42</ele>
+            <extensions>
+                <gpxx:RoutePointExtension>
+                    <gpxx:rpt lat="-6.74578" lon="106.714058"/>
+                    <gpxx:rpt lat="-6.745611" lon="106.713927"/>
+                    <gpxx:rpt lat="-6.74554" lon="106.713885"/>
+                </gpxx:RoutePointExtension>
+            </extensions>
+        </rtept>
+        <rtept lat="-6.745471" lon="106.713876">
+            <ele>1113.53</ele>
+            <extensions>
+                <gpxx:RoutePointExtension>
+                    <gpxx:rpt lat="-6.745444" lon="106.713884"/>
+                    <gpxx:rpt lat="-6.745418" lon="106.713903"/>
+                    <gpxx:rpt lat="-6.7454" lon="106.713923"/>
+                    <gpxx:rpt lat="-6.745392" lon="106.713957"/>
+                    <gpxx:rpt lat="-6.745419" lon="106.714194"/>
+                    <gpxx:rpt lat="-6.74541" lon="106.714226"/>
+                    <gpxx:rpt lat="-6.745391" lon="106.714256"/>
+                    <gpxx:rpt lat="-6.745317" lon="106.714292"/>
+                    <gpxx:rpt lat="-6.745226" lon="106.71432"/>
+                    <gpxx:rpt lat="-6.74514" lon="106.714355"/>
+                    <gpxx:rpt lat="-6.745087" lon="106.714385"/>
+                    <gpxx:rpt lat="-6.745043" lon="106.714447"/>
+                    <gpxx:rpt lat="-6.745032" lon="106.714479"/>
+                    <gpxx:rpt lat="-6.745028" lon="106.714534"/>
+                </gpxx:RoutePointExtension>
+            </extensions>
+        </rtept>
+        <rtept lat="-6.745054" lon="106.714661">
+            <ele>1125.02</ele>
+            <extensions>
+                <gpxx:RoutePointExtension>
+                    <gpxx:rpt lat="-6.745105" lon="106.71491"/>
+                    <gpxx:rpt lat="-6.74512" lon="106.715033"/>
+                    <gpxx:rpt lat="-6.745115" lon="106.715112"/>
+                    <gpxx:rpt lat="-6.745098" lon="106.715188"/>
+                    <gpxx:rpt lat="-6.745056" lon="106.715248"/>
+                    <gpxx:rpt lat="-6.745032" lon="106.715255"/>
+                </gpxx:RoutePointExtension>
+            </extensions>
+        </rtept>
+        <rtept lat="-6.745011" lon="106.715246">
+            <ele>1128.49</ele>
+            <extensions>
+                <gpxx:RoutePointExtension>
+                    <gpxx:rpt lat="-6.745" lon="106.715224"/>
+                    <gpxx:rpt lat="-6.744977" lon="106.714977"/>
+                    <gpxx:rpt lat="-6.744966" lon="106.714951"/>
+                    <gpxx:rpt lat="-6.744946" lon="106.714928"/>
+                    <gpxx:rpt lat="-6.744903" lon="106.714904"/>
+                    <gpxx:rpt lat="-6.74487" lon="106.714907"/>
+                    <gpxx:rpt lat="-6.744836" lon="106.714919"/>
+                    <gpxx:rpt lat="-6.744705" lon="106.714803"/>
+                </gpxx:RoutePointExtension>
+            </extensions>
+        </rtept>
+        <rtept lat="-6.744696" lon="106.714777">
+            <ele>1141.06</ele>
+            <extensions>
+                <gpxx:RoutePointExtension>
+                    <gpxx:rpt lat="-6.744575" lon="106.71445"/>
+                    <gpxx:rpt lat="-6.744347" lon="106.71429"/>
+                    <gpxx:rpt lat="-6.744119" lon="106.71413"/>
+                    <gpxx:rpt lat="-6.743793" lon="106.713942"/>
+                </gpxx:RoutePointExtension>
+            </extensions>
+        </rtept>
+        <rtept lat="-6.743752" lon="106.713958">
+            <ele>1157.35</ele>
+            <extensions>
+                <gpxx:RoutePointExtension>
+                    <gpxx:rpt lat="-6.743362" lon="106.714114"/>
+                    <gpxx:rpt lat="-6.742963" lon="106.714212"/>
+                    <gpxx:rpt lat="-6.742686" lon="106.714581"/>
+                    <gpxx:rpt lat="-6.742344" lon="106.714795"/>
+                    <gpxx:rpt lat="-6.741937" lon="106.714508"/>
+                    <gpxx:rpt lat="-6.741497" lon="106.714139"/>
+                </gpxx:RoutePointExtension>
+            </extensions>
+        </rtept>
+        <rtept lat="-6.741299" lon="106.714058">
+            <ele>1189.94</ele>
+            <extensions>
+                <gpxx:RoutePointExtension>
+                    <gpxx:rpt lat="-6.741115" lon="106.713983"/>
+                    <gpxx:rpt lat="-6.740764" lon="106.713958"/>
+                    <gpxx:rpt lat="-6.74052" lon="106.71368"/>
+                    <gpxx:rpt lat="-6.740312" lon="106.713188"/>
+                    <gpxx:rpt lat="-6.740105" lon="106.712696"/>
+                    <gpxx:rpt lat="-6.740023" lon="106.712409"/>
+                    <gpxx:rpt lat="-6.739942" lon="106.712122"/>
+                </gpxx:RoutePointExtension>
+            </extensions>
+        </rtept>
+        <rtept lat="-6.739885" lon="106.71206">
+            <ele>1233.35</ele>
+            <extensions>
+                <gpxx:RoutePointExtension>
+                    <gpxx:rpt lat="-6.739568" lon="106.711712"/>
+                    <gpxx:rpt lat="-6.739144" lon="106.711671"/>
+                    <gpxx:rpt lat="-6.738761" lon="106.711589"/>
+                    <gpxx:rpt lat="-6.738224" lon="106.7114"/>
+                    <gpxx:rpt lat="-6.737703" lon="106.710917"/>
+                </gpxx:RoutePointExtension>
+            </extensions>
+        </rtept>
+        <rtept lat="-6.737418" lon="106.710392">
+            <ele>1281.85</ele>
+            <extensions>
+                <gpxx:RoutePointExtension>
+                    <gpxx:rpt lat="-6.737231" lon="106.710334"/>
+                    <gpxx:rpt lat="-6.736881" lon="106.710072"/>
+                    <gpxx:rpt lat="-6.736701" lon="106.709883"/>
+                    <gpxx:rpt lat="-6.736571" lon="106.709851"/>
+                    <gpxx:rpt lat="-6.736311" lon="106.709752"/>
+                    <gpxx:rpt lat="-6.7357" lon="106.709441"/>
+                    <gpxx:rpt lat="-6.735472" lon="106.708752"/>
+                    <gpxx:rpt lat="-6.735334" lon="106.708637"/>
+                    <gpxx:rpt lat="-6.734967" lon="106.708613"/>
+                    <gpxx:rpt lat="-6.734702" lon="106.708493"/>
+                    <gpxx:rpt lat="-6.733905" lon="106.708134"/>
+                    <gpxx:rpt lat="-6.73364" lon="106.708014"/>
+                    <gpxx:rpt lat="-6.733127" lon="106.707932"/>
+                    <gpxx:rpt lat="-6.732659" lon="106.707715"/>
+                    <gpxx:rpt lat="-6.732191" lon="106.707498"/>
+                </gpxx:RoutePointExtension>
+            </extensions>
+        </rtept>
+        <rtept lat="-6.732144" lon="106.707344">
+            <ele>1361.68</ele>
+            <extensions>
+                <gpxx:RoutePointExtension>
+                    <gpxx:rpt lat="-6.732101" lon="106.707202"/>
+                    <gpxx:rpt lat="-6.731735" lon="106.707096"/>
+                    <gpxx:rpt lat="-6.731613" lon="106.706932"/>
+                    <gpxx:rpt lat="-6.73149" lon="106.706571"/>
+                    <gpxx:rpt lat="-6.731295" lon="106.706579"/>
+                    <gpxx:rpt lat="-6.731038" lon="106.706793"/>
+                </gpxx:RoutePointExtension>
+            </extensions>
+        </rtept>
+        <rtept lat="-6.730816" lon="106.706783">
+            <ele>1381.96</ele>
+            <extensions>
+                <gpxx:RoutePointExtension>
+                    <gpxx:rpt lat="-6.730811" lon="106.706783"/>
+                    <gpxx:rpt lat="-6.730777" lon="106.707321"/>
+                    <gpxx:rpt lat="-6.730743" lon="106.707859"/>
+                </gpxx:RoutePointExtension>
+            </extensions>
+        </rtept>
+        <rtept lat="-6.730748" lon="106.707886">
+            <ele>1398.5</ele>
+            <extensions>
+                <gpxx:RoutePointExtension>
+                    <gpxx:rpt lat="-6.730837" lon="106.708387"/>
+                    <gpxx:rpt lat="-6.730884" lon="106.708651"/>
+                </gpxx:RoutePointExtension>
+            </extensions>
+        </rtept>
+        <rtept lat="-6.730925" lon="106.708743">
+            <ele>1421.21</ele>
+            <extensions>
+                <gpxx:RoutePointExtension>
+                    <gpxx:rpt lat="-6.730925" lon="106.708743"/>
+                    <gpxx:rpt lat="-6.731026" lon="106.708976"/>
+                    <gpxx:rpt lat="-6.730804" lon="106.70989"/>
+                    <gpxx:rpt lat="-6.730481" lon="106.710621"/>
+                    <gpxx:rpt lat="-6.730098" lon="106.711149"/>
+                    <gpxx:rpt lat="-6.729903" lon="106.711278"/>
+                    <gpxx:rpt lat="-6.729513" lon="106.711535"/>
+                    <gpxx:rpt lat="-6.729276" lon="106.711677"/>
+                    <gpxx:rpt lat="-6.728565" lon="106.712103"/>
+                    <gpxx:rpt lat="-6.728414" lon="106.712266"/>
+                    <gpxx:rpt lat="-6.728263" lon="106.712428"/>
+                    <gpxx:rpt lat="-6.727698" lon="106.712571"/>
+                    <gpxx:rpt lat="-6.727375" lon="106.71253"/>
+                    <gpxx:rpt lat="-6.727214" lon="106.712895"/>
+                    <gpxx:rpt lat="-6.726784" lon="106.713071"/>
+                    <gpxx:rpt lat="-6.726568" lon="106.713159"/>
+                    <gpxx:rpt lat="-6.725984" lon="106.714012"/>
+                    <gpxx:rpt lat="-6.726004" lon="106.7145"/>
+                    <gpxx:rpt lat="-6.7256" lon="106.714764"/>
+                    <gpxx:rpt lat="-6.725379" lon="106.715028"/>
+                    <gpxx:rpt lat="-6.725284" lon="106.715292"/>
+                    <gpxx:rpt lat="-6.72519" lon="106.715556"/>
+                    <gpxx:rpt lat="-6.725002" lon="106.716084"/>
+                    <gpxx:rpt lat="-6.724652" lon="106.717059"/>
+                    <gpxx:rpt lat="-6.724652" lon="106.717404"/>
+                    <gpxx:rpt lat="-6.724484" lon="106.71762"/>
+                    <gpxx:rpt lat="-6.724148" lon="106.718054"/>
+                    <gpxx:rpt lat="-6.724014" lon="106.718528"/>
+                    <gpxx:rpt lat="-6.723947" lon="106.718765"/>
+                    <gpxx:rpt lat="-6.723765" lon="106.718978"/>
+                    <gpxx:rpt lat="-6.723584" lon="106.719191"/>
+                    <gpxx:rpt lat="-6.723483" lon="106.719445"/>
+                    <gpxx:rpt lat="-6.723382" lon="106.719699"/>
+                    <gpxx:rpt lat="-6.723503" lon="106.719881"/>
+                    <gpxx:rpt lat="-6.723644" lon="106.720003"/>
+                    <gpxx:rpt lat="-6.723684" lon="106.720856"/>
+                    <gpxx:rpt lat="-6.723503" lon="106.721323"/>
+                    <gpxx:rpt lat="-6.723452" lon="106.721699"/>
+                    <gpxx:rpt lat="-6.723123" lon="106.722085"/>
+                    <gpxx:rpt lat="-6.722958" lon="106.722278"/>
+                    <gpxx:rpt lat="-6.722883" lon="106.722542"/>
+                    <gpxx:rpt lat="-6.722807" lon="106.722806"/>
+                    <gpxx:rpt lat="-6.722525" lon="106.723029"/>
+                    <gpxx:rpt lat="-6.722336" lon="106.723247"/>
+                    <gpxx:rpt lat="-6.722147" lon="106.723466"/>
+                    <gpxx:rpt lat="-6.721958" lon="106.723684"/>
+                    <gpxx:rpt lat="-6.721768" lon="106.723902"/>
+                    <gpxx:rpt lat="-6.721562" lon="106.724032"/>
+                    <gpxx:rpt lat="-6.720941" lon="106.72442"/>
+                    <gpxx:rpt lat="-6.72017" lon="106.724778"/>
+                    <gpxx:rpt lat="-6.719913" lon="106.724898"/>
+                    <gpxx:rpt lat="-6.719767" lon="106.725136"/>
+                    <gpxx:rpt lat="-6.71962" lon="106.725375"/>
+                    <gpxx:rpt lat="-6.719015" lon="106.725639"/>
+                    <gpxx:rpt lat="-6.718726" lon="106.725937"/>
+                    <gpxx:rpt lat="-6.718582" lon="106.726086"/>
+                    <gpxx:rpt lat="-6.718471" lon="106.726345"/>
+                    <gpxx:rpt lat="-6.71836" lon="106.726603"/>
+                    <gpxx:rpt lat="-6.718098" lon="106.727043"/>
+                    <gpxx:rpt lat="-6.717836" lon="106.727483"/>
+                    <gpxx:rpt lat="-6.717704" lon="106.727703"/>
+                    <gpxx:rpt lat="-6.717573" lon="106.727923"/>
+                    <gpxx:rpt lat="-6.717543" lon="106.728181"/>
+                    <gpxx:rpt lat="-6.717513" lon="106.728438"/>
+                    <gpxx:rpt lat="-6.717456" lon="106.728951"/>
+                    <gpxx:rpt lat="-6.71743" lon="106.729207"/>
+                    <gpxx:rpt lat="-6.717404" lon="106.729463"/>
+                    <gpxx:rpt lat="-6.717378" lon="106.729719"/>
+                    <gpxx:rpt lat="-6.717351" lon="106.729975"/>
+                    <gpxx:rpt lat="-6.71718" lon="106.730147"/>
+                    <gpxx:rpt lat="-6.716837" lon="106.730492"/>
+                    <gpxx:rpt lat="-6.716716" lon="106.730767"/>
+                    <gpxx:rpt lat="-6.716595" lon="106.731041"/>
+                    <gpxx:rpt lat="-6.716444" lon="106.73122"/>
+                    <gpxx:rpt lat="-6.716141" lon="106.731579"/>
+                    <gpxx:rpt lat="-6.716101" lon="106.73187"/>
+                    <gpxx:rpt lat="-6.71602" lon="106.732452"/>
+                    <gpxx:rpt lat="-6.715738" lon="106.732879"/>
+                    <gpxx:rpt lat="-6.715677" lon="106.733122"/>
+                    <gpxx:rpt lat="-6.715617" lon="106.733366"/>
+                </gpxx:RoutePointExtension>
+            </extensions>
+        </rtept>
+        <rtept lat="-6.715621" lon="106.733756">
+            <ele>2206.25</ele>
+        </rtept>
+    </rte>
+</gpx>

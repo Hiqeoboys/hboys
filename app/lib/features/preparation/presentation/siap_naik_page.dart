@@ -4,23 +4,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geo_utils/geo_utils.dart';
 import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../core/ui/prism/dot_matrix_text.dart';
+import '../../../core/ui/prism/hiqeo_prism_theme.dart';
+import '../../../core/ui/prism/swipe_to_start_slider.dart';
 import '../../../design/background/page_background.dart';
 import '../../../design/glass/glass_surface.dart';
-import '../../../design/glass/hiqeo_liquid_glass.dart';
+
 import '../../../design/tokens.dart';
-import '../../../design/typography.dart';
 import '../../../design/widgets/hiqeo_back_button.dart';
-import '../../../design/widgets/hiqeo_button.dart';
-import '../../../design/widgets/line_icons.dart';
-import '../../../infrastructure/database/app_database.dart';
-import '../../../infrastructure/database/database_connection.dart';
-import '../../../infrastructure/offgrid/off_grid_chat_local_store.dart';
-import '../../../infrastructure/supabase/supabase_services.dart';
-import '../../auth/application/account_controller.dart';
-import '../../chat/domain/group_chat_models.dart';
-import '../../groups/application/group_selection.dart';
-import '../../groups/domain/group_remote_service.dart';
+
 import '../../map/application/offline_pack_service.dart';
 import '../../map/data/mountain_catalog_repository.dart';
 import '../../map/domain/map_package.dart';
@@ -97,19 +91,13 @@ typedef OfflineMapCheck = Future<bool> Function(String? mountain);
 typedef PermissionCheck = Future<PermissionReport> Function();
 typedef StartHike = Future<bool> Function();
 
-const String kEmptyGroupInviteCopy =
-    'Tidak ada grup yang tersedia, masuk grup terlebih dahulu untuk mengajak grup';
-
-/// Halaman Persiapan Pendakian ("Siapkan pendakian") dengan 3 bagian utama:
-/// 1. Gunung yang Dipilih (solo langsung membuka peta gunung yang dipilih)
-/// 2. Grup yang Dipilih (opsional, tersinkron tunggal dengan Sosial -> Grup)
-/// 3. Packing List 2 tahap (otomatis reset ke Tahap 1 setelah sesi pendakian berakhir)
+/// Halaman Persiapan Pendakian ("Siapkan Pendakian") dengan 2 bagian utama:
+/// 1. Gunung & Jalur yang Dipilih
+/// 2. Packing List 2 tahap (otomatis reset setelah sesi pendakian berakhir)
 class SiapNaikPage extends StatefulWidget {
   const SiapNaikPage({
     super.key,
-    this.accountController,
     this.groupHikePlanStore,
-    this.socialGroupsStore,
     this.contactLoader,
     this.offlineMapCheck,
     this.permissionCheck,
@@ -118,9 +106,7 @@ class SiapNaikPage extends StatefulWidget {
     this.hikeActive,
   });
 
-  final AccountController? accountController;
   final GroupHikePlanStore? groupHikePlanStore;
-  final SocialGroupsStore? socialGroupsStore;
   final ContactLoader? contactLoader;
   final OfflineMapCheck? offlineMapCheck;
   final PermissionCheck? permissionCheck;
@@ -133,31 +119,24 @@ class SiapNaikPage extends StatefulWidget {
 }
 
 class _SiapNaikPageState extends State<SiapNaikPage> {
-  late final AccountController _account;
-  late final bool _ownsAccount;
   final PackingListStore _packing = PackingListStore.instance;
   late final GroupHikePlanStore _planStore;
-  late final SocialGroupsStore _groupsStore;
   final TextEditingController _customItemCtrl = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
 
   List<MountainPack> _mountains = MountainPackData.createDefaultPacks();
   Set<String> _downloadedMountainIds = <String>{};
   MountainPack? _selectedMountain;
   MapTrail? _selectedTrail;
-  RemoteGroup? _selectedGroup;
 
   String _packingCategory = 'Semua';
-  bool _sendingInvite = false;
   bool _starting = false;
-  bool _syncingRemote = false;
   bool _refreshingDownloadStatus = false;
   bool _pendingCatalogRefresh = false;
   bool _requestedInitialRepoLoad = false;
   bool _syncedFromPlan = false;
+  bool _highlightMountainRequired = false;
   Timer? _snackBarTimer;
-
-  List<RemoteGroup> get _syncedGroups =>
-      _groupsStore.resolveGroups(_account.groups);
 
   @override
   void initState() {
@@ -170,19 +149,8 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
       for (final p in _mountains)
         if (p.isDownloaded || p.isUpdateAvailable) p.id,
     };
-    final shared = widget.accountController == null
-        ? SupabaseServices.sharedAccountController
-        : null;
-    _ownsAccount = widget.accountController == null && shared == null;
-    _account = widget.accountController ??
-        shared ??
-        SupabaseServices.createAccountController();
     _planStore = widget.groupHikePlanStore ?? GroupHikePlanStore.instance;
-    _groupsStore = widget.socialGroupsStore ?? SocialGroupsStore.instance;
 
-    _account.initialize();
-    _account.addListener(_onGroupsOrAccountChanged);
-    _groupsStore.addListener(_onGroupsOrAccountChanged);
     _packing.addListener(_onStateChanged);
     _planStore.addListener(_onPlanChanged);
     MountainCatalogRepository.instance.addListener(_onCatalogChanged);
@@ -196,13 +164,11 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
   void dispose() {
     _snackBarTimer?.cancel();
     _customItemCtrl.dispose();
-    _account.removeListener(_onGroupsOrAccountChanged);
-    _groupsStore.removeListener(_onGroupsOrAccountChanged);
+    _scrollController.dispose();
     _packing.removeListener(_onStateChanged);
     _planStore.removeListener(_onPlanChanged);
     MountainCatalogRepository.instance.removeListener(_onCatalogChanged);
     OfflinePackService.instance.removeListener(_onCatalogChanged);
-    if (_ownsAccount) _account.dispose();
     super.dispose();
   }
 
@@ -298,7 +264,7 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
           title: Row(
             children: <Widget>[
               Icon(
-                Icons.download_for_offline_outlined,
+                LucideIcons.download,
                 color: colors.warning,
                 size: 24,
               ),
@@ -347,7 +313,7 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
                   await _refreshDownloadedStatus();
                 }
               },
-              icon: const Icon(Icons.download_rounded, size: 18),
+              icon: const Icon(LucideIcons.download, size: 18),
               label: const Text('Unduh peta'),
             ),
           ],
@@ -357,72 +323,12 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
   }
 
   Future<void> _initSyncedState() async {
-    await _groupsStore.load();
     await _planStore.load();
-    _syncSelectionFromPlan();
-    _ensurePrepRealtime();
-    final canRemoteSync = _account.user != null && _account.groupsEnabled;
-    if (mounted) {
-      setState(() => _syncingRemote = canRemoteSync);
-    }
-    if (!canRemoteSync) return;
-
-    try {
-      await Future<void>.delayed(Duration.zero);
-      await _account.refreshGroups().timeout(const Duration(seconds: 8));
-      await _loadActivePlan().timeout(const Duration(seconds: 8));
-      _ensurePrepRealtime();
-    } catch (_) {
-      // Tetap tampilkan cache lokal bila jaringan lambat atau offline.
-    } finally {
-      if (mounted) {
-        setState(() => _syncingRemote = false);
-      }
-    }
-  }
-
-  void _ensurePrepRealtime() {
-    _planStore.ensureRealtimeSubscribed(
-      groupNamesById: <String, String>{
-        for (final g in _syncedGroups) g.group.id: g.group.name,
-      },
-    );
-  }
-
-  Future<void> _loadActivePlan() async {
-    await _planStore.load();
-    final groups = _syncedGroups;
-    final groupIds = groups.map((g) => g.group.id).toList();
-    if (groupIds.isNotEmpty) {
-      await _planStore.refreshForGroups(
-        groupIds,
-        groupNamesById: <String, String>{
-          for (final g in groups) g.group.id: g.group.name,
-        },
-      );
-    }
     _syncSelectionFromPlan();
     if (mounted) setState(() {});
   }
 
   void _onStateChanged() {
-    if (mounted) setState(() {});
-  }
-
-  void _onGroupsOrAccountChanged() {
-    final groups = _syncedGroups;
-    if (_selectedGroup != null &&
-        !groups.any((g) => g.group.id == _selectedGroup!.group.id)) {
-      _selectedGroup = null;
-    }
-    final activePlan = _planStore.activePlan;
-    if (activePlan != null &&
-        (_groupsStore.deletedGroupIds.contains(activePlan.groupId) ||
-            (_account.hasSyncedGroupsFromServer &&
-                !groups.any((g) => g.group.id == activePlan.groupId)))) {
-      unawaited(_planStore.cancelActivePlanRemote());
-    }
-    _syncSelectionFromPlan();
     if (mounted) setState(() {});
   }
 
@@ -432,18 +338,6 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
   }
 
   void _syncSelectionFromPlan() {
-    final plan = _planStore.activePlan;
-    if (plan != null) {
-      _syncedFromPlan = true;
-      _applyMountainId(plan.mountainId, plan.trailId);
-      for (final g in _syncedGroups) {
-        if (g.group.id == plan.groupId) {
-          _selectedGroup = g;
-          break;
-        }
-      }
-      return;
-    }
     final solo = _planStore.soloPlan;
     if (solo != null) {
       _syncedFromPlan = true;
@@ -456,7 +350,6 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
       _syncedFromPlan = false;
       _selectedMountain = null;
       _selectedTrail = null;
-      _selectedGroup = null;
       _packingCategory = 'Semua';
     }
   }
@@ -465,6 +358,7 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
     for (final pack in _mountains) {
       if (pack.id == mountainId) {
         _selectedMountain = pack;
+        _highlightMountainRequired = false;
         MapTrail? matchedTrail;
         if (trailId != null) {
           for (final t in pack.package.trails) {
@@ -481,15 +375,7 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
     }
   }
 
-  bool get _isLockedByPlan => _planStore.activePlan != null;
-
-  bool get _isStartLockedByGroup {
-    final plan = _planStore.activePlan;
-    return plan != null && !plan.allMembersReady;
-  }
-
   Future<void> _pickMountainSheet() async {
-    if (_isLockedByPlan) return;
     final picked =
         await showModalBottomSheet<({MountainPack pack, MapTrail trail})>(
       context: context,
@@ -549,152 +435,163 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
                 ),
                 Divider(height: 1, color: colors.hairline),
                 Expanded(
-                  child: ListView.builder(
-                    padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + safeBottom),
-                    itemCount: _mountains.length,
-                    itemBuilder: (_, index) {
-                      final pack = _mountains[index];
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: colors.background,
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(color: colors.hairline),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                                Padding(
-                                  padding:
-                                      const EdgeInsets.fromLTRB(14, 12, 14, 6),
-                                  child: Row(
-                                    children: <Widget>[
-                                      Expanded(
-                                        child: Text(
-                                          pack.name,
-                                          style: TextStyle(
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w700,
-                                            color: colors.textPrimary,
+                  child: ListenableBuilder(
+                    listenable: MountainCatalogRepository.instance,
+                    builder: (ctx, _) {
+                      final repoPacks = MountainCatalogRepository.instance.packs;
+                      final list =
+                          repoPacks.isNotEmpty ? repoPacks : _mountains;
+                      return ListView.builder(
+                        padding:
+                            EdgeInsets.fromLTRB(16, 16, 16, 16 + safeBottom),
+                        itemCount: list.length,
+                        itemBuilder: (_, index) {
+                          final pack = list[index];
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: colors.background,
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(color: colors.hairline),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Padding(
+                                    padding:
+                                        const EdgeInsets.fromLTRB(14, 12, 14, 6),
+                                    child: Row(
+                                      children: <Widget>[
+                                        Expanded(
+                                          child: Text(
+                                            pack.name,
+                                            style: TextStyle(
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w700,
+                                              color: colors.textPrimary,
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                      if (_isPackMarkedDownloadedSync(pack))
-                                        Container(
-                                          margin: const EdgeInsets.only(right: 8),
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 8,
-                                            vertical: 3,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: colors.primary
-                                                .withValues(alpha: 0.12),
-                                            borderRadius:
-                                                BorderRadius.circular(999),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: <Widget>[
-                                              Icon(
-                                                Icons.offline_pin_outlined,
-                                                size: 13,
-                                                color: colors.primary,
-                                              ),
-                                              const SizedBox(width: 4),
-                                              Text(
-                                                'Siap offline',
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w700,
+                                        if (_isPackMarkedDownloadedSync(pack))
+                                          Container(
+                                            margin:
+                                                const EdgeInsets.only(right: 8),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 3,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: colors.primary
+                                                  .withValues(alpha: 0.12),
+                                              borderRadius:
+                                                  BorderRadius.circular(999),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: <Widget>[
+                                                Icon(
+                                                  LucideIcons.circleCheck,
+                                                  size: 13,
                                                   color: colors.primary,
                                                 ),
-                                              ),
-                                            ],
-                                          ),
-                                        )
-                                      else
-                                        Container(
-                                          margin: const EdgeInsets.only(right: 8),
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 8,
-                                            vertical: 3,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: colors.warning
-                                                .withValues(alpha: 0.14),
-                                            borderRadius:
-                                                BorderRadius.circular(999),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: <Widget>[
-                                              Icon(
-                                                Icons.download_outlined,
-                                                size: 13,
-                                                color: colors.warningText,
-                                              ),
-                                              const SizedBox(width: 4),
-                                              Text(
-                                                'Belum diunduh',
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w700,
+                                                const SizedBox(width: 4),
+                                                Text(
+                                                  'Siap offline',
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: colors.primary,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          )
+                                        else
+                                          Container(
+                                            margin:
+                                                const EdgeInsets.only(right: 8),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 3,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: colors.warning
+                                                  .withValues(alpha: 0.14),
+                                              borderRadius:
+                                                  BorderRadius.circular(999),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: <Widget>[
+                                                Icon(
+                                                  LucideIcons.download,
+                                                  size: 13,
                                                   color: colors.warningText,
                                                 ),
-                                              ),
-                                            ],
+                                                const SizedBox(width: 4),
+                                                Text(
+                                                  'Belum diunduh',
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: colors.warningText,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        Text(
+                                          '${pack.elevationM} mdpl',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: colors.textSecondary,
                                           ),
                                         ),
-                                      Text(
-                                        '${pack.elevationM} mdpl',
+                                      ],
+                                    ),
+                                  ),
+                                  for (final trail in pack.package.trails)
+                                    ListTile(
+                                      dense: true,
+                                      leading: Icon(
+                                        LucideIcons.mountain,
+                                        size: 18,
+                                        color: colors.primary,
+                                      ),
+                                      title: Text(
+                                        trail.name,
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                          color: colors.textPrimary,
+                                        ),
+                                      ),
+                                      subtitle: Text(
+                                        pack.province,
                                         style: TextStyle(
                                           fontSize: 12,
                                           color: colors.textSecondary,
                                         ),
                                       ),
-                                    ],
-                                  ),
-                                ),
-                              for (final trail in pack.package.trails)
-                                ListTile(
-                                  dense: true,
-                                  leading: Icon(
-                                    Icons.terrain_rounded,
-                                    size: 18,
-                                    color: colors.primary,
-                                  ),
-                                  title: Text(
-                                    trail.name,
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
-                                      color: colors.textPrimary,
+                                      trailing: _selectedTrail?.id == trail.id
+                                          ? Icon(
+                                              LucideIcons.circleCheck,
+                                              color: colors.primary,
+                                            )
+                                          : Icon(
+                                              LucideIcons.chevronRight,
+                                              color: colors.textSecondary,
+                                            ),
+                                      onTap: () => Navigator.of(ctx).pop(
+                                        (pack: pack, trail: trail),
+                                      ),
                                     ),
-                                  ),
-                                  subtitle: Text(
-                                    pack.province,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: colors.textSecondary,
-                                    ),
-                                  ),
-                                  trailing: _selectedTrail?.id == trail.id
-                                      ? Icon(
-                                          Icons.check_circle_rounded,
-                                          color: colors.primary,
-                                        )
-                                      : Icon(
-                                          Icons.chevron_right_rounded,
-                                          color: colors.textSecondary,
-                                        ),
-                                  onTap: () => Navigator.of(ctx).pop(
-                                    (pack: pack, trail: trail),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
                       );
                     },
                   ),
@@ -709,19 +606,18 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
       setState(() {
         _selectedMountain = picked.pack;
         _selectedTrail = picked.trail;
+        _highlightMountainRequired = false;
       });
-      if (_selectedGroup == null && _planStore.activePlan == null) {
-        unawaited(
-          _planStore.setSoloPlan(
-            SoloHikePlan(
-              mountainId: picked.pack.id,
-              mountainName: picked.pack.name,
-              trailId: picked.trail.id,
-              trailName: picked.trail.name,
-            ),
+      unawaited(
+        _planStore.setSoloPlan(
+          SoloHikePlan(
+            mountainId: picked.pack.id,
+            mountainName: picked.pack.name,
+            trailId: picked.trail.id,
+            trailName: picked.trail.name,
           ),
-        );
-      }
+        ),
+      );
       final ready = await _isMountainMapDownloaded(picked.pack);
       if (!ready && mounted) {
         await _showDownloadMapRequiredDialog(picked.pack);
@@ -744,158 +640,55 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
     });
   }
 
-  Future<void> _sendGroupHikeInvite() async {
-    final pack = _selectedMountain;
-    final trail = _selectedTrail;
-    final remoteGroup = _selectedGroup;
-    if (pack == null || remoteGroup == null || _sendingInvite) return;
-    if (_planStore.activePlan?.groupId == remoteGroup.group.id) {
-      _showAutoDismissSnackBar(
-        SnackBar(
-          duration: const Duration(seconds: 4),
-          content: Text(
-            'Ajakan pendakian untuk ${remoteGroup.group.name} sudah aktif.',
-          ),
-        ),
-      );
-      return;
-    }
-
-    setState(() => _sendingInvite = true);
-    try {
-      final selfId =
-          _account.user?.id ?? _account.profile?.userId ?? 'self-local';
-      final selfName = _account.profile?.fullName?.trim().isNotEmpty == true
-          ? _account.profile!.fullName!.trim()
-          : (_account.profile?.username ?? 'Ketua Rombongan');
-
-      int memberCount = 2;
-      try {
-        final members = await _account.membersOf(remoteGroup.group.id);
-        if (members.isNotEmpty) {
-          memberCount = members.length;
-        }
-      } catch (_) {
-        final keyStatus = _account.keyStatusFor(remoteGroup.group.id);
-        if (keyStatus != null && keyStatus.memberCount > 0) {
-          memberCount = keyStatus.memberCount;
-        }
-      }
-
-      final now = DateTime.now().toUtc();
-      final inviteId = generateUuidV4();
-      final inviteMsgClientId = generateUuidV4();
-      final plan = GroupHikePlan(
-        inviteId: inviteId,
-        groupId: remoteGroup.group.id,
-        groupName: remoteGroup.group.name,
-        mountainId: pack.id,
-        mountainName: pack.name,
-        trailId: trail?.id,
-        trailName: trail?.name,
-        organizerUserId: selfId,
-        organizerName: selfName,
-        readyUserIds: <String>{selfId},
-        memberCount: memberCount,
-        inviteMessageClientId: inviteMsgClientId,
-      );
-
-      // 1 baris unik per group_id di `group_hike_prep` -> memicu notifikasi
-      // in-app & FCM ke seluruh anggota grup lain (anti duplikasi tombol Siap).
-      await _planStore.upsertRemotePlan(plan);
-
-      final msg = GroupMessageRecord(
-        clientMsgId: inviteMsgClientId,
-        groupId: remoteGroup.group.id,
-        senderId: selfId,
-        senderName: selfName,
-        messageType: GroupMessageType.text,
-        content: GroupHikeInviteMessage.encodeInvite(plan),
-        originTransport: ChatTransportOrigin.online,
-        syncStatus: ChatSyncStatus.pending,
-        clientCreatedAtUtc: now,
-      );
-
-      AppDatabase? db;
-      try {
-        db = openAppDatabase(await defaultAppDatabaseFile());
-        final store = OffGridChatLocalStore(database: db);
-        await store.insertMessageIfAbsent(msg);
-      } catch (_) {
-        // Abaikan pada environment uji tanpa SQLite disk.
-      } finally {
-        await db?.close();
-      }
-
-      try {
-        final chatRemote = SupabaseServices.createGroupChatRemoteService();
-        if (chatRemote != null) {
-          await chatRemote.upsertMessage(msg);
-        }
-      } catch (_) {
-        // Tetap aman: pesan tersimpan lokal untuk disinkronkan.
-      }
-
-      if (!mounted) return;
-      _showAutoDismissSnackBar(
-        SnackBar(
-          duration: const Duration(seconds: 4),
-          content: Text(
-            'Ajakan mendaki ${pack.name} terkirim ke grup ${remoteGroup.group.name}.',
-          ),
-          action: SnackBarAction(
-            label: 'Buka chat',
-            onPressed: () => context.go('/grup'),
-          ),
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _sendingInvite = false);
-    }
-  }
-
-  Future<void> _cancelActivePlan() async {
-    await _planStore.cancelActivePlanRemote();
-    if (!mounted) return;
-    setState(() {
-      _selectedGroup = null;
-    });
-  }
-
   Future<void> _onStartHike() async {
-    final plan = _planStore.activePlan;
-    if (plan != null && !plan.allMembersReady) {
-      return;
-    }
 
     final pack = _selectedMountain;
-    if (pack != null) {
-      final downloaded = await _isMountainMapDownloaded(pack);
-      if (!mounted) return;
-      if (!downloaded) {
-        await _showDownloadMapRequiredDialog(pack);
-        return;
-      }
-    }
-
     final resolvedPack = pack != null ? _resolveLatestPack(pack) : null;
     final trail = _selectedTrail ??
         (resolvedPack != null && resolvedPack.package.trails.isNotEmpty
             ? resolvedPack.package.trails.first
             : null);
 
-    if (plan == null && resolvedPack != null && _selectedGroup == null) {
-      await _planStore.setSoloPlan(
-        SoloHikePlan(
-          mountainId: resolvedPack.id,
-          mountainName: resolvedPack.name,
-          trailId: trail?.id,
-          trailName: trail?.name,
-          isStarted: true,
+    if (resolvedPack == null || trail == null) {
+      unawaited(HapticFeedback.heavyImpact());
+      setState(() => _highlightMountainRequired = true);
+      if (_scrollController.hasClients) {
+        unawaited(
+          _scrollController.animateTo(
+            0,
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOutCubic,
+          ),
+        );
+      }
+      _showAutoDismissSnackBar(
+        const SnackBar(
+          duration: Duration(seconds: 4),
+          content: Text(
+            'Pilih gunung dan jalur terlebih dahulu untuk memulai pendakian.',
+          ),
         ),
       );
-      if (!mounted) return;
+      return;
     }
+
+    final downloaded = await _isMountainMapDownloaded(resolvedPack);
+    if (!mounted) return;
+    if (!downloaded) {
+      await _showDownloadMapRequiredDialog(resolvedPack);
+      return;
+    }
+
+    await _planStore.setSoloPlan(
+      SoloHikePlan(
+        mountainId: resolvedPack.id,
+        mountainName: resolvedPack.name,
+        trailId: trail.id,
+        trailName: trail.name,
+        isStarted: true,
+      ),
+    );
+    if (!mounted) return;
 
     if (widget.onStartHike != null) {
       setState(() => _starting = true);
@@ -926,21 +719,15 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
       return;
     }
 
-    if (resolvedPack != null) {
-      context.go(
-        '/peta/jalur',
-        extra: <String, dynamic>{
-          'package': resolvedPack.package,
-          'trail': trail,
-          'allowStartAscent': true,
-          'startButtonLabel': 'Mulai pendakian',
-          if (plan != null) 'activeGroupId': plan.groupId,
-          if (plan != null) 'activeGroupName': plan.groupName,
-        },
-      );
-    } else {
-      context.go('/peta');
-    }
+    context.go(
+      '/peta/jalur',
+      extra: <String, dynamic>{
+        'package': resolvedPack.package,
+        'trail': trail,
+        'allowStartAscent': true,
+        'startButtonLabel': 'Mulai pendakian',
+      },
+    );
   }
 
   List<String> get _packingCategories {
@@ -988,13 +775,10 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
   @override
   Widget build(BuildContext context) {
     final colors = HiqeoColors.of(context);
+    final prism = HiqeoPrismTheme.of(context);
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
     final topSafe = MediaQuery.paddingOf(context).top;
     final bottomSafe = MediaQuery.paddingOf(context).bottom;
-    final groups = _syncedGroups;
-    final activePlan = _planStore.activePlan;
-    final lockedByGroup = _isStartLockedByGroup;
 
     return PageBackground(
       child: Scaffold(
@@ -1004,290 +788,274 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
         body: Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            // Konten penuh mengalir bebas di belakang header & tombol Liquid Glass
             ListView(
+              controller: _scrollController,
               padding: EdgeInsets.fromLTRB(
                 16,
-                topSafe + 70,
+                topSafe + 12,
                 16,
-                bottomSafe + (lockedByGroup ? 168 : 112),
+                bottomSafe + 114,
               ),
               children: <Widget>[
-                Text(
-                  'PERSIAPAN PENDAKIAN',
-                  style: HiqeoTypography.overline(colors.textSecondary),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Siap naik?',
-                  style: theme.textTheme.displaySmall,
-                ),
-                const SizedBox(height: 16),
-
-                // =======================================================
-                // BAGIAN 1: GUNUNG YANG DIPILIH
-                // =======================================================
-                _SectionCard(
-                  stepNumber: '1',
-                  title: 'Gunung yang dipilih',
-                  subtitle: _isLockedByPlan
-                      ? 'Terkunci dari ajakan pendakian grup aktif'
-                      : 'Jika solo tanpa grup, langsung membuka peta gunung yang dipilih',
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      InkWell(
-                        key: const ValueKey('siap-naik-pick-mountain'),
-                        borderRadius: BorderRadius.circular(16),
-                        onTap: _isLockedByPlan ? null : _pickMountainSheet,
-                        child: Container(
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: colors.surface,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: _selectedMountain != null
-                                  ? colors.primary
-                                  : colors.hairline,
-                            ),
-                          ),
-                          child: Row(
-                            children: <Widget>[
-                              Container(
-                                width: 40,
-                                height: 40,
-                                decoration: BoxDecoration(
-                                  color: colors.primary.withValues(alpha: 0.12),
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: Center(
-                                  child: HiqeoIcon(
-                                    HiqeoIcons.mountain,
-                                    size: 20,
-                                    color: colors.primary,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: <Widget>[
-                                    Text(
-                                      _selectedMountain?.name ??
-                                          'Pilih gunung tujuan',
-                                      style: TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w700,
-                                        color: colors.textPrimary,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      _selectedTrail != null
-                                          ? '${_selectedTrail!.name} · ${_selectedMountain!.elevationM} mdpl'
-                                          : 'Ketuk untuk memilih gunung & via jalur',
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        color: colors.textSecondary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              if (_isLockedByPlan)
-                                Icon(
-                                  Icons.lock_outline_rounded,
-                                  size: 18,
-                                  color: colors.textSecondary,
-                                )
-                              else
-                                HiqeoIcon(
-                                  HiqeoIcons.chevronRight,
-                                  size: 18,
-                                  color: colors.textSecondary,
-                                ),
-                            ],
-                          ),
+                // Header bersih tanpa eyebrow "Persiapan Jalur" dan tanpa tombol "Grup" kanan atas
+                Row(
+                  children: <Widget>[
+                    const HiqeoBackButton(),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'Siapkan Pendakian',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          fontSize: 21,
+                          fontWeight: FontWeight.w800,
+                          color: prism.textPrimary,
                         ),
                       ),
-                      if (_selectedMountain != null) ...<Widget>[
-                        const SizedBox(height: 10),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+
+                // BAGIAN 1: GUNUNG & JALUR
+                if (_selectedMountain == null)
+                  HiqeoTelemetrySurface(
+                    key: const ValueKey('siap-naik-pick-mountain'),
+                    borderRadius: 26,
+                    padding: const EdgeInsets.all(18),
+                    borderColor:
+                        _highlightMountainRequired ? colors.warning : null,
+                    backgroundColor: _highlightMountainRequired
+                        ? colors.warning.withValues(
+                            alpha: prism.isDark ? 0.14 : 0.08,
+                          )
+                        : null,
+                    semanticLabel: 'Pilih gunung yang ingin didaki',
+                    onTap: _pickMountainSheet,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
                         Row(
                           children: <Widget>[
                             Expanded(
-                              child: HiqeoButton(
-                                key: const ValueKey('siap-naik-cuaca'),
-                                label: 'Cuaca rute',
-                                variant: HiqeoButtonVariant.secondary,
-                                leading: HiqeoIcon(
-                                  HiqeoIcons.cloud,
-                                  size: 17,
-                                  color: colors.textPrimary,
+                              child: Text(
+                                '1 · GUNUNG & JALUR',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 1.0,
+                                  color: prism.textSecondary,
                                 ),
-                                onPressed: () {
-                                  final routeCtx = _buildSelectedRouteContext();
-                                  openPlusWeather(
-                                    context,
-                                    routeCtx.name,
-                                    route: routeCtx,
-                                  );
-                                },
                               ),
                             ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: HiqeoButton(
-                                key: const ValueKey('siap-naik-estimasi'),
-                                label: 'Estimasi',
-                                variant: HiqeoButtonVariant.secondary,
-                                leading: HiqeoIcon(
-                                  HiqeoIcons.clock,
-                                  size: 17,
-                                  color: colors.textPrimary,
+                            Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: prism.cardBorderSubtle.withValues(
+                                    alpha: prism.isDark ? 0.35 : 0.25,
+                                  ),
                                 ),
-                                onPressed: () => openPlusEstimate(
-                                  context,
-                                  _buildSelectedRouteContext(),
+                              ),
+                              child: Center(
+                                child: Icon(
+                                  LucideIcons.chevronRight,
+                                  size: 16,
+                                  color: prism.textPrimary,
                                 ),
                               ),
                             ),
                           ],
                         ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Pilih gunung yang ingin didaki',
+                          style: TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                            color: prism.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Tentukan gunung tujuan dan jalur pendakiannya',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: prism.textSecondary,
+                          ),
+                        ),
                       ],
+                    ),
+                  )
+                else
+                  HiqeoGradientCard(
+                    key: const ValueKey('siap-naik-pick-mountain'),
+                    preset: HiqeoGradientPreset.alpenglowDawn,
+                    borderRadius: 26,
+                    padding: const EdgeInsets.all(18),
+                    semanticLabel:
+                        '${_selectedMountain!.name}, ${_selectedTrail?.name ?? ''}, ${_selectedMountain!.elevationM} mdpl',
+                    onTap: _pickMountainSheet,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Text(
+                                '1 · GUNUNG & JALUR',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 1.0,
+                                  color: HiqeoGradientCard.foregroundColor
+                                      .withValues(alpha: 0.80),
+                                ),
+                              ),
+                            ),
+                            Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: Colors.white.withValues(alpha: 0.12),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.32),
+                                ),
+                              ),
+                              child: const Center(
+                                child: Icon(
+                                  LucideIcons.chevronRight,
+                                  size: 16,
+                                  color: HiqeoGradientCard.foregroundColor,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: <Widget>[
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Text(
+                                    _selectedMountain!.name,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 21,
+                                      fontWeight: FontWeight.w800,
+                                      color: HiqeoGradientCard.foregroundColor,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    _selectedTrail != null
+                                        ? '${_selectedTrail!.name} · ${_selectedMountain!.province}'
+                                        : _selectedMountain!.province,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: HiqeoGradientCard.foregroundColor
+                                          .withValues(alpha: 0.86),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            DotMatrixText(
+                              '${_selectedMountain!.elevationM}',
+                              dotSize: 2.9,
+                              dotGap: 0.9,
+                              letterSpacing: 2.5,
+                              color: HiqeoGradientCard.foregroundColor,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                if (_highlightMountainRequired &&
+                    _selectedMountain == null) ...<Widget>[
+                  const SizedBox(height: 8),
+                  Semantics(
+                    liveRegion: true,
+                    child: Row(
+                      key: const ValueKey<String>(
+                        'siap-naik-mountain-required-warning',
+                      ),
+                      children: <Widget>[
+                        Icon(
+                          LucideIcons.triangleAlert,
+                          size: 15,
+                          color: colors.warningText,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'Pilih gunung dan jalur terlebih dahulu untuk memulai pendakian.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: colors.warningText,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+
+                if (_selectedMountain != null) ...<Widget>[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: _PrepQuickActionButton(
+                          key: const ValueKey('siap-naik-cuaca'),
+                          icon: LucideIcons.cloud,
+                          label: 'Cuaca rute',
+                          onTap: () {
+                            final routeCtx = _buildSelectedRouteContext();
+                            openPlusWeather(
+                              context,
+                              routeCtx.name,
+                              route: routeCtx,
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _PrepQuickActionButton(
+                          key: const ValueKey('siap-naik-estimasi'),
+                          icon: LucideIcons.clock,
+                          label: 'Estimasi',
+                          onTap: () => openPlusEstimate(
+                            context,
+                            _buildSelectedRouteContext(),
+                          ),
+                        ),
+                      ),
                     ],
                   ),
-                ),
+                ],
 
                 const SizedBox(height: 14),
 
-                // =======================================================
-                // BAGIAN 2: GRUP YANG DIPILIH (OPSIONAL)
-                // =======================================================
+                // BAGIAN 2: PACKING LIST (2 TAHAP)
                 _SectionCard(
                   stepNumber: '2',
-                  title: 'Grup yang dipilih (Opsional)',
-                  subtitle: _syncingRemote
-                      ? 'Menyinkronkan daftar grup & rencana pendakian…'
-                      : 'Ajak grup untuk mendaki bersama dan pantau kesiapan anggota',
-                  child: activePlan != null
-                      ? _ActiveGroupPlanBox(
-                          plan: activePlan,
-                          colors: colors,
-                          onOpenChat: () => context.go('/grup'),
-                          onCancelInvite: _cancelActivePlan,
-                        )
-                      : groups.isEmpty
-                          ? Container(
-                              key: const ValueKey('siap-naik-no-group'),
-                              padding: const EdgeInsets.all(14),
-                              decoration: BoxDecoration(
-                                color: colors.surface,
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(color: colors.hairline),
-                              ),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  Icon(
-                                    Icons.groups_outlined,
-                                    size: 20,
-                                    color: colors.textSecondary,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Text(
-                                      kEmptyGroupInviteCopy,
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        height: 1.4,
-                                        color: colors.textSecondary,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            )
-                          : Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: <Widget>[
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: <Widget>[
-                                    ChoiceChip(
-                                      label: const Text('Solo (Tanpa grup)'),
-                                      selected: _selectedGroup == null,
-                                      onSelected: (_) {
-                                        setState(() => _selectedGroup = null);
-                                        if (_selectedMountain != null) {
-                                          unawaited(
-                                            _planStore.setSoloPlan(
-                                              SoloHikePlan(
-                                                mountainId:
-                                                    _selectedMountain!.id,
-                                                mountainName:
-                                                    _selectedMountain!.name,
-                                                trailId: _selectedTrail?.id,
-                                                trailName: _selectedTrail?.name,
-                                              ),
-                                            ),
-                                          );
-                                        }
-                                      },
-                                    ),
-                                    for (final g in groups)
-                                      ChoiceChip(
-                                        key: ValueKey(
-                                          'siap-naik-group-${g.group.id}',
-                                        ),
-                                        label: Text(g.group.name),
-                                        selected: _selectedGroup?.group.id ==
-                                            g.group.id,
-                                        onSelected: (_) => setState(
-                                          () => _selectedGroup = g,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                                if (_selectedGroup != null) ...<Widget>[
-                                  const SizedBox(height: 12),
-                                  HiqeoButton(
-                                    key: const ValueKey(
-                                      'siap-naik-kirim-ajakan',
-                                    ),
-                                    label: _sendingInvite
-                                        ? 'Mengirim ajakan…'
-                                        : 'Pilih grup & kirim ajakan',
-                                    variant: HiqeoButtonVariant.secondary,
-                                    onPressed: (_selectedMountain == null ||
-                                            _sendingInvite)
-                                        ? null
-                                        : _sendGroupHikeInvite,
-                                  ),
-                                  if (_selectedMountain == null)
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 6),
-                                      child: Text(
-                                        'Pilih gunung terlebih dahulu untuk mengirim ajakan ke grup.',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: colors.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ],
-                            ),
-                ),
-
-                const SizedBox(height: 14),
-
-                // =======================================================
-                // BAGIAN 3: PACKING LIST (2 TAHAP)
-                // =======================================================
-                _SectionCard(
-                  stepNumber: '3',
                   title: 'Daftar perlengkapan',
                   subtitle: _packing.stage1Done
                       ? 'Tahap 2: Ceklis ulang barang yang sudah masuk tas'
@@ -1303,7 +1071,7 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
                               onPressed: _packing.clearAll,
                               child: Text(
                                 'Reset',
-                                style: TextStyle(color: colors.textSecondary),
+                                style: TextStyle(color: prism.textSecondary),
                               ),
                             )
                           : null),
@@ -1314,146 +1082,18 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
               ],
             ),
 
-            // Header Liquid Glass mengambang (tanpa wadah solid)
-            Positioned(
-              top: topSafe + 8,
-              left: 16,
-              right: 16,
-              child: Row(
-                children: <Widget>[
-                  const HiqeoBackButton(),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: SizedBox(
-                      height: 44,
-                      child: HiqeoLiquidGlassSurface(
-                        key: const ValueKey<String>('siap-naik-glass-header'),
-                        borderRadius: HiqeoRadius.pill,
-                        padding: const EdgeInsets.symmetric(horizontal: 18),
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            'Siapkan pendakian',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: HiqeoTypography.bold,
-                              color: colors.textPrimary,
-                              shadows: isDark
-                                  ? null
-                                  : const <Shadow>[
-                                      Shadow(
-                                        color: Color(0x66FFFFFF),
-                                        blurRadius: 3,
-                                        offset: Offset(0, 0.5),
-                                      ),
-                                    ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // Tombol "Mulai pendakian" Liquid Glass mengambang (tanpa latar solid)
+            // Slider geser "Geser untuk mulai pendakian" tanpa teks petunjuk di bawahnya
             Positioned(
               left: 16,
               right: 16,
               bottom: bottomSafe + 14,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  if (lockedByGroup && activePlan != null) ...<Widget>[
-                    HiqeoLiquidGlassSurface(
-                      key: const ValueKey<String>('siap-naik-lock-banner'),
-                      borderRadius: 18,
-                      fillColor: colors.warning.withValues(
-                        alpha: isDark ? 0.18 : 0.14,
-                      ),
-                      borderColor: colors.warning.withValues(alpha: 0.38),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 8,
-                      ),
-                      child: Row(
-                        children: <Widget>[
-                          Icon(
-                            Icons.lock_clock_outlined,
-                            size: 16,
-                            color: colors.warningText,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              activePlan.waitingLockMessage,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: colors.warningText,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                  HiqeoLiquidGlassSurface(
-                    key: const ValueKey<String>('siap-naik-mulai-glass'),
-                    borderRadius: HiqeoRadius.pill,
-                    fillColor: lockedByGroup
-                        ? (isDark
-                            ? colors.surface.withValues(alpha: 0.88)
-                            : colors.secondary.withValues(alpha: 0.90))
-                        : colors.primary.withValues(alpha: 0.88),
-                    borderColor: lockedByGroup
-                        ? colors.hairline
-                        : Colors.white.withValues(alpha: isDark ? 0.22 : 0.45),
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: InkWell(
-                        key: const ValueKey('siap-naik-mulai'),
-                        customBorder: const StadiumBorder(),
-                        onTap: (_starting || lockedByGroup)
-                            ? null
-                            : () => unawaited(_onStartHike()),
-                        child: SizedBox(
-                          height: 54,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: <Widget>[
-                              if (lockedByGroup) ...<Widget>[
-                                Icon(
-                                  Icons.lock_outline_rounded,
-                                  size: 18,
-                                  color: colors.textPrimary.withValues(
-                                    alpha: isDark ? 0.88 : 0.86,
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                              ],
-                              Text(
-                                _starting ? 'Memulai…' : 'Mulai pendakian',
-                                style: theme.textTheme.titleSmall?.copyWith(
-                                  fontWeight: HiqeoTypography.bold,
-                                  color: lockedByGroup
-                                      ? colors.textPrimary.withValues(
-                                          alpha: isDark ? 0.88 : 0.86,
-                                        )
-                                      : colors.onPrimary,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+              child: SwipeToStartSlider(
+                key: const ValueKey('siap-naik-mulai'),
+                label: _starting
+                    ? 'Memulai pendakian...'
+                    : 'Geser untuk mulai pendakian',
+                enabled: !_starting,
+                onCompleted: () => unawaited(_onStartHike()),
               ),
             ),
           ],
@@ -1480,7 +1120,7 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
                 decoration: InputDecoration(
                   isDense: true,
                   counterText: '',
-                  hintText: 'Tambah barang sendiri…',
+                  hintText: 'Tambah barang sendiri...',
                   filled: true,
                   fillColor: colors.surface,
                   contentPadding: const EdgeInsets.symmetric(
@@ -1511,7 +1151,7 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
                   unawaited(HapticFeedback.selectionClick());
                   _addCustomItem();
                 },
-                child: const Icon(Icons.add_rounded, size: 20),
+                child: const Icon(LucideIcons.plus, size: 18),
               ),
             ),
           ],
@@ -1732,6 +1372,49 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
   }
 }
 
+class _PrepQuickActionButton extends StatelessWidget {
+  const _PrepQuickActionButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final prism = HiqeoPrismTheme.of(context);
+    return HiqeoTelemetrySurface(
+      borderRadius: 18,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      semanticLabel: label,
+      onTap: onTap,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: <Widget>[
+          Icon(icon, size: 17, color: prism.textPrimary),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: prism.textPrimary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _SectionCard extends StatelessWidget {
   const _SectionCard({
     required this.stepNumber,
@@ -1749,10 +1432,9 @@ class _SectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = HiqeoColors.of(context);
-    return GlassSurface(
-      tier: GlassTier.card,
-      borderRadius: 22,
+    final prism = HiqeoPrismTheme.of(context);
+    return HiqeoTelemetrySurface(
+      borderRadius: 24,
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1765,7 +1447,7 @@ class _SectionCard extends StatelessWidget {
                 height: 26,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: colors.primary,
+                  color: prism.ctaBackground,
                   shape: BoxShape.circle,
                 ),
                 child: Text(
@@ -1773,7 +1455,7 @@ class _SectionCard extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w800,
-                    color: colors.onPrimary,
+                    color: prism.ctaForeground,
                   ),
                 ),
               ),
@@ -1787,7 +1469,7 @@ class _SectionCard extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 15.5,
                         fontWeight: FontWeight.w800,
-                        color: colors.textPrimary,
+                        color: prism.textPrimary,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -1795,7 +1477,7 @@ class _SectionCard extends StatelessWidget {
                       subtitle,
                       style: TextStyle(
                         fontSize: 12.5,
-                        color: colors.textSecondary,
+                        color: prism.textSecondary,
                       ),
                     ),
                   ],
@@ -1806,119 +1488,6 @@ class _SectionCard extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           child,
-        ],
-      ),
-    );
-  }
-}
-
-class _ActiveGroupPlanBox extends StatelessWidget {
-  const _ActiveGroupPlanBox({
-    required this.plan,
-    required this.colors,
-    required this.onOpenChat,
-    required this.onCancelInvite,
-  });
-
-  final GroupHikePlan plan;
-  final HiqeoColors colors;
-  final VoidCallback onOpenChat;
-  final VoidCallback onCancelInvite;
-
-  @override
-  Widget build(BuildContext context) {
-    final ready = plan.allMembersReady;
-    final accent = ready ? colors.successText : colors.primary;
-    final statusBadgeText = ready
-        ? 'Semua siap'
-        : 'Siap naik ${plan.readyCount}/${plan.memberCount}';
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: accent.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: accent.withValues(alpha: 0.3)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Icon(
-                ready ? Icons.check_circle_rounded : Icons.hourglass_top_rounded,
-                size: 18,
-                color: accent,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  '${plan.groupName} · ${plan.mountainName}',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: colors.textPrimary,
-                  ),
-                ),
-              ),
-              Container(
-                key: const ValueKey<String>('siap-naik-readiness-pill'),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  statusBadgeText,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: accent,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            ready
-                ? 'Semua anggota grup sudah siap (${plan.readyCount}/${plan.memberCount}). Kamu bisa langsung memulai pendakian.'
-                : 'Menunggu seluruh anggota grup menekan tombol Siap di chat grup (${plan.readyCount}/${plan.memberCount} siap).',
-            style: TextStyle(
-              fontSize: 12.5,
-              height: 1.38,
-              color: colors.textSecondary,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: <Widget>[
-              OutlinedButton.icon(
-                onPressed: onOpenChat,
-                icon: const Icon(Icons.forum_outlined, size: 16),
-                label: const Text('Buka chat grup'),
-              ),
-              TextButton.icon(
-                key: const ValueKey<String>('siap-naik-cancel-group-invite'),
-                onPressed: onCancelInvite,
-                style: TextButton.styleFrom(
-                  foregroundColor: colors.warningText,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                ),
-                icon: const Icon(Icons.close_rounded, size: 16),
-                label: const Text(
-                  'Batalkan ajakan grup',
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                ),
-              ),
-            ],
-          ),
         ],
       ),
     );

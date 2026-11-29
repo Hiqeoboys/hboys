@@ -9,7 +9,6 @@ import 'package:nama_app/features/preparation/application/packing_list_store.dar
 import 'package:nama_app/features/safety/application/sos_action_service.dart';
 import 'package:nama_app/features/safety/application/sos_location.dart';
 import 'package:nama_app/features/safety/application/sos_offline_queue_service.dart';
-import 'package:nama_app/features/safety/application/sos_sms_service.dart';
 import 'package:nama_app/features/safety/domain/emergency_contact.dart';
 import 'package:nama_app/features/safety/domain/safety_repository.dart';
 import 'package:nama_app/features/safety/domain/sos_category.dart';
@@ -55,44 +54,6 @@ class _MemSafetyRepo implements SafetyRepository {
   @override
   Stream<List<SosEvent>> watchSosEvents() =>
       const Stream<List<SosEvent>>.empty();
-}
-
-class _FakeSmsSender implements SosSmsSender {
-  _FakeSmsSender({required this.supported, required this.granted});
-
-  final bool supported;
-  final bool granted;
-  final List<({List<String> phones, String message})> sentCalls =
-      <({List<String> phones, String message})>[];
-
-  @override
-  bool get isSupported => supported;
-
-  @override
-  Future<bool> hasPermission() async => granted;
-
-  @override
-  Future<bool> requestPermission() async => granted;
-
-  @override
-  Future<SosSmsBatchResult> sendSmsBatch({
-    required List<String> phones,
-    required String message,
-  }) async {
-    sentCalls.add((phones: phones, message: message));
-    if (!granted) {
-      return SosSmsBatchResult(
-        supported: supported,
-        permissionDenied: true,
-        failedCount: phones.length,
-        failedPhones: phones,
-      );
-    }
-    return SosSmsBatchResult(
-      supported: supported,
-      sentCount: phones.length,
-    );
-  }
 }
 
 void main() {
@@ -176,28 +137,22 @@ void main() {
         mountainName: 'Gunung Ciremai',
         trailName: 'Apuy',
         trailId: 'apuy',
-        groupId: '11111111-1111-4111-8111-111111111111',
       );
-      expect(ctrl.activeGroupId, '11111111-1111-4111-8111-111111111111');
+      expect(ctrl.activeMountainName, 'Gunung Ciremai');
       ctrl.clearActiveRoute();
-      expect(ctrl.activeGroupId, isNull);
       expect(ctrl.activeMountainName, isNull);
     });
   });
 
-  group('Wave C #2: 3-Mode SOS, Cross-Platform URIs, & Liquid Glass Modal', () {
+  group('Wave C #2: Hybrid SOS, Cross-Platform URIs, & Liquid Glass Modal', () {
     test(
-        'Solo Hike SOS sends ONLY via WhatsApp & SMS to emergency contacts, NEVER to groups or BLE mesh',
+        'Solo Hike SOS sends via WhatsApp & server payload with sos_mode=solo_hike without group_id',
         () async {
-      final sms = _FakeSmsSender(supported: true, granted: true);
       final queue = SosOfflineQueueService.forTesting();
       Map<String, dynamic>? serverPayload;
-      var groupMessageCalled = false;
-      var meshCalled = false;
       Uri? launchedWhatsappUri;
 
       final runner = DeviceSosActionRunner(
-        smsSender: sms,
         offlineQueue: queue,
         onlineChecker: () async => true,
         urlLauncher: (uri) async {
@@ -206,14 +161,6 @@ void main() {
         },
         remoteSosUpserter: (payload) async {
           serverPayload = payload;
-          return true;
-        },
-        groupMessageSender: (_) async {
-          groupMessageCalled = true;
-          return true;
-        },
-        meshBroadcaster: ({required groupId, required payload}) async {
-          meshCalled = true;
           return true;
         },
         whatsappInvoker: (_, __, ___) async =>
@@ -234,77 +181,23 @@ void main() {
       );
 
       expect(outcome.sosMode, SosDispatchMode.soloHike);
-      expect(outcome.sentDirectSms, isTrue);
       expect(outcome.openedWhatsappFallback, isTrue);
       expect(launchedWhatsappUri?.scheme, 'whatsapp');
-      expect(groupMessageCalled, isFalse);
-      expect(meshCalled, isFalse);
       expect(serverPayload?['sos_mode'], 'solo_hike');
       expect(serverPayload?.containsKey('group_id'), isFalse);
     });
 
     test(
-        'Active Group Hike SOS sends strictly to the active hike groupId + emergency contacts',
+        'Home / No Active Hike SOS dispatches nearby 5 km broadcast (sos_mode=nearby)',
         () async {
-      const activeGroupUuid = '22222222-2222-4222-8222-222222222222';
-      final sms = _FakeSmsSender(supported: true, granted: true);
       final queue = SosOfflineQueueService.forTesting();
       Map<String, dynamic>? serverPayload;
-      String? sentGroupId;
 
       final runner = DeviceSosActionRunner(
-        smsSender: sms,
         offlineQueue: queue,
         onlineChecker: () async => true,
         remoteSosUpserter: (payload) async {
           serverPayload = payload;
-          return true;
-        },
-        groupMessageSender: (msg) async {
-          sentGroupId = msg.groupId;
-          return true;
-        },
-        whatsappInvoker: (_, __, ___) async => (configured: true, sent: true),
-        batteryLevelReader: () async => 64,
-        senderNameResolver: () => 'Sinta',
-        activeGroupIdResolver: () => activeGroupUuid,
-        enableDeviceHardware: false,
-      );
-
-      final outcome = await runner.activate(
-        sosUuid: 'sos-group-1',
-        fix: fix,
-        category: SosCategory.lost,
-        triggeredAtUtc: DateTime.utc(2026, 11, 22, 10, 5),
-        safetyRepository: _MemSafetyRepo(contacts),
-      );
-
-      expect(outcome.sosMode, SosDispatchMode.groupHike);
-      expect(outcome.sentGroupMessage, isTrue);
-      expect(sentGroupId, activeGroupUuid);
-      expect(serverPayload?['sos_mode'], 'group_hike');
-      expect(serverPayload?['group_id'], activeGroupUuid);
-      expect(outcome.whatsappAutoSent, isTrue);
-    });
-
-    test(
-        'Home / No Active Hike SOS dispatches nearby 5 km broadcast (sos_mode=nearby) without hijacking any group',
-        () async {
-      final sms = _FakeSmsSender(supported: false, granted: false);
-      final queue = SosOfflineQueueService.forTesting();
-      Map<String, dynamic>? serverPayload;
-      var groupMsgCalled = false;
-
-      final runner = DeviceSosActionRunner(
-        smsSender: sms,
-        offlineQueue: queue,
-        onlineChecker: () async => true,
-        remoteSosUpserter: (payload) async {
-          serverPayload = payload;
-          return true;
-        },
-        groupMessageSender: (_) async {
-          groupMsgCalled = true;
           return true;
         },
         batteryLevelReader: () async => 41,
@@ -321,7 +214,6 @@ void main() {
       );
 
       expect(outcome.sosMode, SosDispatchMode.nearbyHome);
-      expect(groupMsgCalled, isFalse);
       expect(serverPayload?['sos_mode'], 'nearby');
       expect(serverPayload?.containsKey('group_id'), isFalse);
       expect(serverPayload?['local_time_hhmm'], isNotEmpty);
@@ -505,9 +397,7 @@ void main() {
   });
 
   group('Wave C #3: Auto-Reset Siapkan Pendakian after stop', () {
-    test(
-        'completeAndResetAfterHike clears Group & Solo plans, PackingList, and prevents completed invite re-hydration',
-        () async {
+    test('completeAndResetAfterHike clears Solo plan and PackingList', () async {
       final packing = PackingListStore.instance;
       await packing.clearAll();
       await packing.toggleSelectItem('tenda');
@@ -518,21 +408,6 @@ void main() {
       expect(packing.stage1Done, isTrue);
 
       final planStore = GroupHikePlanStore.instance;
-      const completedPlan = GroupHikePlan(
-        inviteId: 'inv-wavec-1',
-        groupId: 'local-group-1',
-        groupName: 'Tim Puncak',
-        mountainId: 'ciremai',
-        mountainName: 'Gunung Ciremai',
-        trailId: 'apuy',
-        trailName: 'Apuy',
-        organizerUserId: 'u1',
-        organizerName: 'Ketua',
-        readyUserIds: <String>{'u1', 'u2'},
-        memberCount: 2,
-        status: 'started',
-      );
-      await planStore.setPlan(completedPlan);
       await planStore.setSoloPlan(
         const SoloHikePlan(
           mountainId: 'ciremai',
@@ -542,7 +417,6 @@ void main() {
           isStarted: true,
         ),
       );
-      expect(planStore.activePlan, isNotNull);
       expect(planStore.soloPlan?.isStarted, isTrue);
 
       await packing.clearAll();
@@ -552,25 +426,10 @@ void main() {
       expect(packing.selectedIds, isEmpty);
       expect(packing.packedIds, isEmpty);
       expect(packing.stage1Done, isFalse);
-      expect(planStore.activePlan, isNull);
       expect(planStore.soloPlan, isNull);
-      expect(planStore.activePlanForGroup('local-group-1'), isNull);
-
-      // Re-processing stale completed prep row / reloading does NOT revive completed invite.
-      await planStore.handlePrepRowForTesting(<String, dynamic>{
-        'group_id': 'local-group-1',
-        'invite_id': 'inv-wavec-1',
-        'mountain_id': 'ciremai',
-        'mountain_name': 'Gunung Ciremai',
-        'status': 'started',
-        'ready_user_ids': <String>['u1', 'u2'],
-        'member_count': 2,
-      });
-      expect(planStore.activePlan, isNull);
 
       final reloadedStore = GroupHikePlanStore();
       await reloadedStore.load(force: true);
-      expect(reloadedStore.activePlan, isNull);
       expect(reloadedStore.soloPlan, isNull);
     });
   });

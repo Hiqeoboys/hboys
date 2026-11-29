@@ -5,6 +5,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/utils/clock.dart';
+import '../notifications/push_notification_service.dart';
 import 'supabase_services.dart';
 
 typedef PresencePingFn = Future<void> Function();
@@ -26,6 +27,7 @@ class AppPresenceService with WidgetsBindingObserver {
 
   static final AppPresenceService instance = AppPresenceService();
   static DateTime? _lastLocationSyncUtc;
+  static bool _syncLocationInFlight = false;
 
   final PresencePingFn _pingFn;
   final Clock _clock;
@@ -136,40 +138,82 @@ class AppPresenceService with WidgetsBindingObserver {
             .eq('id', user.id);
       }
     } catch (_) {}
-    unawaited(_syncPassiveDeviceLocation(client));
+    unawaited(instance.syncDeviceLocation());
+    unawaited(PushNotificationService.instance.ensureTokenRegistered());
   }
 
-  static Future<void> _syncPassiveDeviceLocation(SupabaseClient client) async {
-    final now = DateTime.now().toUtc();
-    if (_lastLocationSyncUtc != null &&
-        now.difference(_lastLocationSyncUtc!) < const Duration(minutes: 3)) {
-      return;
+  /// Menyinkronkan koordinat terakhir perangkat ke `public.user_device_locations`
+  /// agar lookup SOS radius 5 km selalu menemukan pengguna aktif di sekitar.
+  Future<bool> syncDeviceLocation({
+    double? lat,
+    double? lon,
+    int? accuracyM,
+    bool force = false,
+  }) async {
+    final client = SupabaseServices.clientOrNull;
+    final user = client?.auth.currentUser;
+    if (client == null || user == null) return false;
+
+    final now = _clock.nowUtc();
+    if (!force &&
+        _lastLocationSyncUtc != null &&
+        now.difference(_lastLocationSyncUtc!) < const Duration(minutes: 2)) {
+      return false;
     }
+    if (_syncLocationInFlight) return false;
+    _syncLocationInFlight = true;
     try {
-      final serviceOn = await Geolocator.isLocationServiceEnabled();
-      if (!serviceOn) return;
-      final perm = await Geolocator.checkPermission();
-      if (perm != LocationPermission.whileInUse &&
-          perm != LocationPermission.always) {
-        return;
+      var resolvedLat = lat;
+      var resolvedLon = lon;
+      var resolvedAcc = accuracyM;
+
+      if (resolvedLat == null || resolvedLon == null) {
+        final serviceOn = await Geolocator.isLocationServiceEnabled();
+        if (!serviceOn) return false;
+        final perm = await Geolocator.checkPermission();
+        if (perm != LocationPermission.whileInUse &&
+            perm != LocationPermission.always) {
+          return false;
+        }
+        var pos = await Geolocator.getLastKnownPosition();
+        final isStale = pos == null ||
+            now.difference(pos.timestamp.toUtc()).abs() >
+                const Duration(minutes: 2);
+        if (isStale) {
+          try {
+            pos = await Geolocator.getCurrentPosition(
+              locationSettings: const LocationSettings(
+                accuracy: LocationAccuracy.low,
+                timeLimit: Duration(seconds: 8),
+              ),
+            );
+          } catch (e) {
+            debugPrint('[Presence] getCurrentPosition fallback error: $e');
+          }
+        }
+        if (pos == null) return false;
+        resolvedLat = pos.latitude;
+        resolvedLon = pos.longitude;
+        resolvedAcc = pos.accuracy.isFinite ? pos.accuracy.round() : null;
       }
-      Position? pos = await Geolocator.getLastKnownPosition();
-      pos ??= await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.low,
-          timeLimit: Duration(seconds: 4),
-        ),
-      );
-      _lastLocationSyncUtc = now;
+
+      if (!resolvedLat.isFinite || !resolvedLon.isFinite) return false;
       await client.rpc(
         'upsert_my_device_location',
         params: <String, dynamic>{
-          'p_lat': pos.latitude,
-          'p_lon': pos.longitude,
-          'p_accuracy_m': pos.accuracy.isFinite ? pos.accuracy.round() : null,
+          'p_lat': resolvedLat,
+          'p_lon': resolvedLon,
+          'p_accuracy_m': resolvedAcc,
         },
       );
-    } catch (_) {}
+      _lastLocationSyncUtc = _clock.nowUtc();
+      return true;
+    } catch (e) {
+      debugPrint('[Presence] upsert_my_device_location failed: $e');
+      return false;
+    } finally {
+      _syncLocationInFlight = false;
+    }
   }
 
   @visibleForTesting

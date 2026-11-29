@@ -119,8 +119,13 @@ class PlusAccess {
     final normalized = planId.trim().toLowerCase();
     return normalized == 'student_annual' ||
         normalized == 'mahasiswa' ||
+        normalized == 'student' ||
+        normalized == 'pelajar' ||
+        normalized == 'plus_student' ||
         normalized == 'annual' ||
         normalized == 'tahunan' ||
+        normalized == 'yearly' ||
+        normalized == 'plus_annual' ||
         normalized == 'lifetime' ||
         normalized == 'founding' ||
         normalized == 'ultima';

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:supabase_flutter/supabase_flutter.dart' hide AuthUser;
 
 import '../../core/config/supabase_config.dart';
+import '../../core/monitoring/sentry_service.dart';
 import '../../features/auth/domain/auth_service.dart' as domain;
 import '../../services/auth_service.dart' as standalone;
 
@@ -42,7 +43,16 @@ class SupabaseAuthService implements domain.AuthService {
           'Browser login tidak dapat dibuka',
         );
       }
-    } on AuthException catch (error) {
+    } on AuthException catch (error, stackTrace) {
+      if (!error.message.toLowerCase().contains('cancel')) {
+        unawaited(
+          HiqeoMonitoring.captureException(
+            error,
+            stackTrace,
+            context: 'supabase_auth.apple_signin',
+          ),
+        );
+      }
       throw domain.AccountException(
         'AUTH_FAILED',
         'Login gagal: ${error.message}',
@@ -117,9 +127,19 @@ class SupabaseAuthService implements domain.AuthService {
       }
     } on domain.AuthFailure {
       rethrow;
-    } on AuthException catch (error) {
+    } on AuthException catch (error, stackTrace) {
       final lower = error.message.toLowerCase();
       final code = (error.code ?? '').toLowerCase();
+      if (!lower.contains('cancel')) {
+        unawaited(
+          HiqeoMonitoring.captureException(
+            error,
+            stackTrace,
+            context: 'supabase_auth.link_provider',
+            extras: <String, Object?>{'provider': provider.name, 'code': error.code},
+          ),
+        );
+      }
       if (code.contains('identity_already_exists') ||
           lower.contains('identity_already_exists') ||
           lower.contains('already exists') ||
@@ -157,7 +177,15 @@ class SupabaseAuthService implements domain.AuthService {
         domain.AuthFailureCode.server,
         'Gagal menautkan akun $label: ${error.message}',
       );
-    } catch (_) {
+    } catch (error, stackTrace) {
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'supabase_auth.link_provider',
+          extras: <String, Object?>{'provider': provider.name},
+        ),
+      );
       throw domain.AuthFailure(
         domain.AuthFailureCode.network,
         'Gagal menautkan akun $label. Periksa koneksi internetmu.',
@@ -182,12 +210,28 @@ class SupabaseAuthService implements domain.AuthService {
     try {
       await _client.rpc<void>('delete_my_account');
       await signOut();
-    } on PostgrestException catch (error) {
+    } on PostgrestException catch (error, stackTrace) {
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'supabase_auth.delete_account',
+          extras: <String, Object?>{'code': error.code},
+        ),
+      );
       throw domain.AccountException(
         'DELETE_ACCOUNT_FAILED',
         'Gagal menghapus akun di server: ${error.message}',
       );
-    } on AuthException catch (error) {
+    } on AuthException catch (error, stackTrace) {
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'supabase_auth.delete_account',
+          extras: <String, Object?>{'code': error.code},
+        ),
+      );
       throw domain.AccountException(
         'DELETE_ACCOUNT_FAILED',
         'Gagal menghapus akun: ${error.message}',

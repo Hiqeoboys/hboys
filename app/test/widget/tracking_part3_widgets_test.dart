@@ -12,6 +12,7 @@ import 'package:nama_app/features/tracking/domain/tracking_diagnostics.dart';
 import 'package:nama_app/features/tracking/domain/tracking_repository.dart';
 import 'package:nama_app/features/tracking/domain/tracking_session.dart';
 import 'package:nama_app/features/tracking/presentation/tracking_page.dart';
+import 'package:nama_app/features/tracking/presentation/tracking_picker_page.dart';
 import 'package:nama_app/infrastructure/power/power_profile_manager.dart';
 
 class _FakeRepo implements TrackingRepository {
@@ -155,38 +156,30 @@ void main() {
     );
   });
 
-  testWidgets('modal Mulai tracking menampilkan pilihan Hiking dan Jogging',
+  testWidgets('layar pilih aktivitas Tracking menampilkan pilihan Hiking dan Jogging',
       (tester) async {
     String? picked;
     await tester.pumpWidget(
       MaterialApp(
         theme: hiqeoLightTheme,
         home: Scaffold(
-          body: Builder(
-            builder: (context) => ElevatedButton(
-              onPressed: () async {
-                picked = await showTrackingModeChoiceModal(context);
-              },
-              child: const Text('Buka pilihan'),
-            ),
+          body: TrackingPickerPage(
+            onSelectActivity: (v) => picked = v,
           ),
         ),
       ),
     );
+    await tester.pump();
 
-    await tester.tap(find.text('Buka pilihan'));
-    await tester.pumpAndSettle();
     expect(find.text('Hiking'), findsOneWidget);
     expect(find.text('Jogging'), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey<String>('tracking-mode-jogging')));
-    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey<String>('picker-jogging-card')));
+    await tester.pump();
     expect(picked, TrackingSession.activityJogging);
 
-    await tester.tap(find.text('Buka pilihan'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey<String>('tracking-mode-hiking')));
-    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey<String>('picker-hiking-card')));
+    await tester.pump();
     expect(picked, TrackingSession.activityHiking);
   });
 
@@ -234,7 +227,7 @@ void main() {
   });
 
   testWidgets(
-      'Kartu Beranda dan KartuPage mendukung sesi Jogging dengan rute GPS dan sakelar sembunyikan titik awal/akhir',
+      'Kartu Beranda dan KartuPage mendukung sesi Jogging dengan garis rute bersih, metrik pace, dan tanpa titik awal/akhir atau tanggal',
       (tester) async {
     tester.view.physicalSize = const Size(390, 960);
     tester.view.devicePixelRatio = 1.0;
@@ -256,7 +249,20 @@ void main() {
     await tester.pump(const Duration(milliseconds: 800));
     expect(find.text('JOGGING TERAKHIR'), findsOneWidget);
     expect(find.text('Jogging 20 Nov 2026'), findsOneWidget);
+    expect(find.text('JARAK'), findsOneWidget);
+    expect(find.text('PACE RATA-RATA'), findsOneWidget);
+    expect(find.text('WAKTU'), findsOneWidget);
+    expect(find.text('TANJAKAN'), findsNothing);
+    expect(find.text('TERTINGGI'), findsNothing);
     expect(find.text('PUNCAK'), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('ringkasan-rute-jogging')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('ringkasan-elevasi')),
+      findsNothing,
+    );
     expect(find.text('Lihat kartu'), findsOneWidget);
 
     final repo = _FakeRepo(
@@ -271,18 +277,29 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey<String>('kartu-profile')), findsOneWidget);
-    expect(find.text('TERTINGGI'), findsOneWidget);
-    expect(find.text('Sembunyikan titik awal dan akhir'), findsOneWidget);
-    expect(find.byKey(const ValueKey<String>('kartu-start-marker')), findsOneWidget);
-
-    await tester.tap(find.byKey(const ValueKey<String>('kartu-hide-endpoints')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey<String>('kartu-start-marker')), findsNothing);
-
-    await tester.tap(find.byKey(const ValueKey<String>('kartu-style-peta')));
-    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey<String>('kartu-route')), findsOneWidget);
-    expect(find.byKey(const ValueKey<String>('kartu-start-marker')), findsNothing);
+    expect(find.byKey(const ValueKey<String>('kartu-profile')), findsNothing);
+    expect(find.text('TERTINGGI'), findsNothing);
+    expect(find.text('TANJAKAN'), findsNothing);
+    expect(find.text('PACE RATA-RATA'), findsOneWidget);
+    expect(find.text('WAKTU'), findsOneWidget);
+    expect(find.text('HIQEO · JOGGING'), findsOneWidget);
+    expect(find.text('Sembunyikan titik awal dan akhir'), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('kartu-hide-endpoints')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('kartu-style-peta')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('kartu-start-marker')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('kartu-end-marker')),
+      findsNothing,
+    );
   });
 }

@@ -154,16 +154,23 @@ void main() {
     );
     expect(recenterIcon.data, same(HiqeoIcons.crosshair));
 
-    // Ketuk Kompas -> hanya panggil reset arah ke utara
+    // Ketuk Kompas -> membuka kartu kompas (tidak memanggil reset utara)
     await tester.tap(find.byKey(compassKey));
     await tester.pump();
-    expect(compassCalls, 1);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byKey(const ValueKey<String>('map-compass-card')), findsOneWidget);
+    expect(compassCalls, 0);
     expect(recenterCalls, 0);
+
+    // Tutup kartu kompas sebelum melanjutkan
+    await tester.tap(find.byKey(const ValueKey<String>('map-compass-close-button')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey<String>('map-compass-card')), findsNothing);
 
     // Ketuk Lokasiku -> hanya panggil pusatkan kamera ke posisi pengguna
     await tester.tap(find.byKey(recenterKey));
     await tester.pump();
-    expect(compassCalls, 1);
+    expect(compassCalls, 0);
     expect(recenterCalls, 1);
 
     // Mulai tracking -> tombol (c) Petunjuk jalur muncul paling bawah dengan ikon panah navigasi
@@ -188,7 +195,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byKey(const ValueKey<String>('map-directions-panel')), findsOneWidget);
-    expect(compassCalls, 1);
+    expect(compassCalls, 0);
     expect(recenterCalls, 1);
 
     // Tracking selesai -> tombol (c) hilang DAN panel petunjuk ikut tertutup
@@ -199,6 +206,65 @@ void main() {
     expect(find.byKey(const ValueKey<String>('map-directions-panel')), findsNothing);
   });
 
+  testWidgets(
+      'indikator arah Utara tampil di bawah tombol kanan saat peta berotasi dan mereset utara',
+      (tester) async {
+    _setPhone(tester);
+    final backend = FakeForegroundBackend(access: TrackingAccess.whileInUse);
+    final feed = FakeRecordingFeed();
+    final location = SharedLocationService(
+      backend: backend,
+      recordingFeed: feed,
+      clock: FakeClock(_now),
+    );
+    addTearDown(location.dispose);
+
+    var resetCalls = 0;
+    const northKey = ValueKey<String>('map-north-indicator-button');
+    const recenterKey = ValueKey<String>('map-recenter-button');
+    const directionsKey = ValueKey<String>('map-directions-button');
+
+    // Rotasi != 0 & belum tracking -> di bawah tombol Lokasiku
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: hiqeoLightTheme,
+        home: MapPage(
+          catalogLoader: () async =>
+              MapPackageCatalog(const <MountainMapPackage>[]),
+          gpxRouteLoader: () async => _route(),
+          trackSource: _EmptyTrackSource(),
+          locationService: location,
+          initialMapBearingDeg: 45.0,
+          onCompassReset: () => resetCalls++,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+
+    expect(find.byKey(northKey), findsOneWidget);
+    expect(
+      tester.getRect(find.byKey(northKey)).top,
+      greaterThan(tester.getRect(find.byKey(recenterKey)).bottom),
+    );
+
+    // Saat tracking -> di bawah tombol Rute Jalur
+    TrackingController.instance.setRecordingForTesting(recording: true);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(
+      tester.getRect(find.byKey(northKey)).top,
+      greaterThan(tester.getRect(find.byKey(directionsKey)).bottom),
+    );
+
+    // Ketuk indikator Utara -> mereset bearing ke 0 dan sembunyi
+    await tester.tap(find.byKey(northKey));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(resetCalls, 1);
+    expect(find.byKey(northKey), findsNothing);
+  });
+
   testWidgets('navbar disembunyikan saat tracking di rute peta dan tampil lagi saat selesai',
       (tester) async {
     _setPhone(tester);
@@ -207,8 +273,11 @@ void main() {
     router.go('/peta/jalur');
     await tester.pumpAndSettle();
 
-    // Sebelum tracking: navbar tampil
-    expect(find.byType(HiqeoNavBar), findsOneWidget);
+    // Sebelum tracking: navbar mengikuti konfigurasi rute peta
+    expect(
+      find.byType(HiqeoNavBar),
+      kHideNavbarOnRouteScreen ? findsNothing : findsOneWidget,
+    );
 
     // Tracking aktif: navbar turun 90 dp + fade 300 ms dan keluar dari hit-test
     TrackingController.instance.setRecordingForTesting(recording: true);
@@ -216,11 +285,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.byType(HiqeoNavBar), findsNothing);
 
-    // Tracking selesai: navbar muncul kembali
+    // Tracking selesai: kembali mengikuti konfigurasi rute peta
     TrackingController.instance.setRecordingForTesting(recording: false);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.byType(HiqeoNavBar), findsOneWidget);
+    expect(
+      find.byType(HiqeoNavBar),
+      kHideNavbarOnRouteScreen ? findsNothing : findsOneWidget,
+    );
   });
 
   testWidgets(

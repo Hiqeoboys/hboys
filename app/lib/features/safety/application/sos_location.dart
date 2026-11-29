@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../../tracking/application/tracking_controller.dart';
@@ -22,12 +23,12 @@ abstract interface class SosLocationProvider {
   Future<SosFix?> locate();
 }
 
-/// Urutan sumber: titik terakhir sesi rekaman yang aktif, posisi terakhir
-/// perangkat, lalu perbaikan GPS baru. Semua galat diperlakukan sebagai
-/// "tidak ada posisi" agar SOS tidak pernah menyimpan koordinat palsu.
+/// Urutan sumber: titik terakhir sesi rekaman aktif (jika masih segar),
+/// perbaikan GPS baru berakurasi tinggi, lalu posisi terakhir perangkat sebagai
+/// fallback agar SOS online selalu memakai koordinat perangkat yang aktual.
 class DeviceSosLocationProvider implements SosLocationProvider {
   const DeviceSosLocationProvider({
-    this.currentFixTimeout = const Duration(seconds: 10),
+    this.currentFixTimeout = const Duration(seconds: 6),
   });
 
   final Duration currentFixTimeout;
@@ -35,43 +36,49 @@ class DeviceSosLocationProvider implements SosLocationProvider {
   @override
   Future<SosFix?> locate() async {
     try {
-      final latest = await TrackingController.instance.latestRecordedPoint();
-      if (latest != null) {
-        return SosFix(
-          lat: latest.lat,
-          lon: latest.lon,
-          accuracyM: _accuracy(latest.accuracyM),
-          altitudeM: latest.altitudeM,
-        );
+      final tracking = TrackingController.instance;
+      if (tracking.isRecording) {
+        final latest = await tracking.latestRecordedPoint();
+        if (latest != null &&
+            DateTime.now().toUtc().difference(latest.timestampUtc).abs() <=
+                const Duration(minutes: 2)) {
+          return SosFix(
+            lat: latest.lat,
+            lon: latest.lon,
+            accuracyM: _accuracy(latest.accuracyM),
+            altitudeM: latest.altitudeM,
+          );
+        }
       }
-    } catch (_) {
-      // Lanjut ke sumber berikutnya.
+    } catch (e) {
+      debugPrint('[SOS Location] latestRecordedPoint failed: $e');
+    }
+
+    try {
+      if (await Geolocator.isLocationServiceEnabled()) {
+        final permission = await Geolocator.checkPermission();
+        if (permission != LocationPermission.denied &&
+            permission != LocationPermission.deniedForever) {
+          final position = await Geolocator.getCurrentPosition(
+            locationSettings: LocationSettings(
+              accuracy: LocationAccuracy.high,
+              timeLimit: currentFixTimeout,
+            ),
+          );
+          return _fromPosition(position);
+        }
+      }
+    } catch (e) {
+      debugPrint('[SOS Location] getCurrentPosition failed: $e');
     }
 
     try {
       final lastKnown = await Geolocator.getLastKnownPosition();
       if (lastKnown != null) return _fromPosition(lastKnown);
-    } catch (_) {
-      // Lanjut ke perbaikan baru.
+    } catch (e) {
+      debugPrint('[SOS Location] getLastKnownPosition failed: $e');
     }
-
-    try {
-      if (!await Geolocator.isLocationServiceEnabled()) return null;
-      final permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        return null;
-      }
-      final position = await Geolocator.getCurrentPosition(
-        locationSettings: LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: currentFixTimeout,
-        ),
-      );
-      return _fromPosition(position);
-    } catch (_) {
-      return null;
-    }
+    return null;
   }
 
   static SosFix _fromPosition(Position position) => SosFix(

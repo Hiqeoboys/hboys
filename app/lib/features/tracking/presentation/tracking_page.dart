@@ -1,17 +1,18 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../../design/glass/glass_surface.dart';
-import '../../../design/layout.dart';
+import '../../../core/ui/prism/dot_matrix_text.dart';
+import '../../../core/ui/prism/double_helix_wave.dart';
+import '../../../core/ui/prism/hiqeo_prism_theme.dart';
+import '../../../core/ui/prism/live_pace_tick_gauge.dart';
+import '../../../design/background/app_background.dart';
 import '../../../design/tokens.dart';
-import '../../../design/typography.dart';
-import '../../../design/widgets/hiqeo_button.dart';
+import '../../../design/widgets/hiqeo_back_button.dart';
 import '../../../infrastructure/location/location_source.dart';
 import '../../../infrastructure/location/pedometer_step_counter.dart';
 import '../../../infrastructure/power/power_profile_controller.dart';
@@ -26,96 +27,18 @@ import '../domain/tracking_diagnostics.dart';
 import '../domain/tracking_session.dart';
 import 'tracking_view_data.dart';
 import 'widgets/debug_simulation_panel.dart';
-import 'widgets/elevation_sparkline.dart';
-import 'widgets/live_route_polyline_view.dart';
 
-/// Menampilkan modal Liquid Glass pilihan aktivitas ("Hiking" atau "Jogging")
-/// ketika pengguna menekan tombol "Mulai tracking".
-Future<String?> showTrackingModeChoiceModal(BuildContext context) {
-  final colors = HiqeoColors.of(context);
-  final theme = Theme.of(context);
-  return showModalBottomSheet<String>(
-    context: context,
-    useRootNavigator: true,
-    backgroundColor: Colors.transparent,
-    barrierColor: Colors.black.withValues(alpha: 0.35),
-    isScrollControlled: true,
-    builder: (sheetContext) {
-      final bottomPad = math.max(
-        MediaQuery.paddingOf(sheetContext).bottom,
-        MediaQuery.viewPaddingOf(sheetContext).bottom,
-      );
-      return Padding(
-        padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPad + 16),
-        child: GlassSurface(
-          tier: GlassTier.panel,
-          borderRadius: 28,
-          padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Center(
-                child: Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: colors.textSecondary.withValues(alpha: 0.35),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              Text(
-                'Pilih aktivitas',
-                style: theme.textTheme.titleLarge?.copyWith(
-                  fontWeight: HiqeoTypography.bold,
-                  color: colors.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Tentukan mode tracking yang ingin direkam.',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: colors.textSecondary,
-                ),
-              ),
-              const SizedBox(height: 14),
-              _ModeOptionTile(
-                key: const ValueKey<String>('tracking-mode-hiking'),
-                icon: Icons.terrain_rounded,
-                title: 'Hiking',
-                subtitle: 'Pilih gunung & jalur di halaman Peta terlebih dulu',
-                onTap: () => Navigator.of(sheetContext)
-                    .pop(TrackingSession.activityHiking),
-              ),
-              const SizedBox(height: 10),
-              _ModeOptionTile(
-                key: const ValueKey<String>('tracking-mode-jogging'),
-                icon: Icons.directions_run_rounded,
-                title: 'Jogging',
-                subtitle: 'Langsung mulai rekam statistik & rute GPS di sini',
-                onTap: () => Navigator.of(sheetContext)
-                    .pop(TrackingSession.activityJogging),
-              ),
-            ],
-          ),
-        ),
-      );
-    },
-  );
-}
-
-/// Layar rekam bergaya Bento (Opsi B). Data diambil dari [TrackingController]
-/// tunggal agar rekaman latar Android dan iOS tetap berjalan saat berpindah
-/// layar.
+/// Layar rekam Hiking atau Jogging dengan gaya Hiqeo Prism (Alpine Frost / Obsidian).
 class TrackingPage extends StatefulWidget {
   const TrackingPage({
     super.key,
+    this.initialActivityType = TrackingSession.activityHiking,
     this.powerController,
     this.bodyMetricsStore,
     this.stepCounter,
   });
+
+  final String initialActivityType;
 
   /// Disuntikkan untuk uji; produksi membaca baterai perangkat.
   final PowerProfileController? powerController;
@@ -137,11 +60,8 @@ class _TrackingPageState extends State<TrackingPage>
   late final bool _ownsSteps;
 
   List<double> _elevation = const <double>[];
-  List<Offset> _routePoints = const <Offset>[];
   int _loadedPointCount = -1;
   DateTime? _lastPointsLoad;
-  Timer? _uiTimer;
-  int _extraMovingSeconds = 0;
 
   @override
   void initState() {
@@ -171,16 +91,12 @@ class _TrackingPageState extends State<TrackingPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _controller.removeListener(_onTrackingChanged);
-    _uiTimer?.cancel();
-    _uiTimer = null;
     if (_ownsSteps) _steps.dispose();
     if (_ownsPower) _power.dispose();
     super.dispose();
   }
 
   void _onTrackingChanged({bool force = false}) {
-    _extraMovingSeconds = 0;
-    _syncUiTimer();
     final status = _controller.status;
     final permission = _controller.permission;
     final phase = _controller.phase;
@@ -197,15 +113,10 @@ class _TrackingPageState extends State<TrackingPage>
     );
     final count = status?.pointCount ?? 0;
     if (sessionId == null || count == 0) {
-      if (_loadedPointCount != 0 ||
-          _elevation.isNotEmpty ||
-          _routePoints.isNotEmpty) {
+      if (_loadedPointCount != 0 || _elevation.isNotEmpty) {
         _loadedPointCount = count;
         if (mounted) {
-          setState(() {
-            _elevation = const <double>[];
-            _routePoints = const <Offset>[];
-          });
+          setState(() => _elevation = const <double>[]);
         }
       }
       return;
@@ -223,27 +134,6 @@ class _TrackingPageState extends State<TrackingPage>
     unawaited(_loadPoints(count));
   }
 
-  void _syncUiTimer() {
-    final recording = _controller.isRecording && !_controller.isPaused;
-    if (recording && _uiTimer == null) {
-      _uiTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (!mounted) return;
-        final status = _controller.status;
-        final stale = isFixStale(
-          status?.lastValidFixAtUtc,
-          DateTime.now().toUtc(),
-        );
-        if (status?.isMoving == true && !_controller.isPaused && !stale) {
-          _extraMovingSeconds++;
-        }
-        setState(() {});
-      });
-    } else if (!recording && _uiTimer != null) {
-      _uiTimer?.cancel();
-      _uiTimer = null;
-    }
-  }
-
   Future<void> _loadPoints(int count) async {
     _lastPointsLoad = DateTime.now();
     _loadedPointCount = count;
@@ -251,7 +141,6 @@ class _TrackingPageState extends State<TrackingPage>
     if (!mounted) return;
     setState(() {
       _elevation = elevationSeries(points);
-      _routePoints = normalizeTrackRoutePoints(points);
     });
   }
 
@@ -286,15 +175,7 @@ class _TrackingPageState extends State<TrackingPage>
     }
   }
 
-  Future<void> _start() async {
-    final choice = await showTrackingModeChoiceModal(context);
-    if (!mounted || choice == null) return;
-    if (choice == TrackingSession.activityHiking) {
-      GoRouter.maybeOf(context)?.go('/peta');
-      return;
-    }
-    await _startActivity(TrackingSession.activityJogging);
-  }
+  Future<void> _start() => _startActivity(widget.initialActivityType);
 
   Future<void> _finish() async {
     final isJogging = _controller.isJoggingSession;
@@ -328,6 +209,8 @@ class _TrackingPageState extends State<TrackingPage>
     return AnimatedBuilder(
       animation: Listenable.merge(<Listenable>[
         _controller,
+        _controller.liveMovingSecondsNotifier,
+        _controller.liveElapsedSecondsNotifier,
         _power,
         _bodyMetrics,
         _steps,
@@ -342,32 +225,29 @@ class _TrackingPageState extends State<TrackingPage>
         if (status != null &&
             (_controller.phase == TrackingPhase.recording ||
                 _controller.phase == TrackingPhase.paused)) {
-          final elapsed = nowUtc.difference(status.startedAtUtc).inSeconds;
-          final moving = status.movingSeconds + _extraMovingSeconds;
+          final elapsedFromStart =
+              nowUtc.difference(status.startedAtUtc).inSeconds;
+          final elapsed = math.max(
+            status.elapsedSeconds,
+            math.max(_controller.liveElapsedSeconds, elapsedFromStart),
+          );
+          final moving = math.max(
+            status.movingSeconds,
+            _controller.liveMovingSeconds,
+          );
           liveStatus = status.copyWith(
-            elapsedSeconds: elapsed > 0 ? elapsed : status.elapsedSeconds,
+            elapsedSeconds: elapsed,
             movingSeconds: moving,
             stepCount: _steps.sensorSteps ?? status.stepCount,
           );
         }
 
-        final hasValidFix = liveStatus != null &&
-            (liveStatus.hasValidFix || liveStatus.pointCount > 0);
-        final caloriesKcal = hasValidFix
-            ? liveStatus.kcalPerKg * _bodyMetrics.effectiveWeightKg
-            : null;
-
-        final stepState = _steps.state;
-        final sensorSteps = liveStatus?.stepCount ?? _steps.sensorSteps;
-        final stepsEstimated =
-            sensorSteps == null && hasValidFix && liveStatus.distanceM > 0;
-        final effectiveSteps = sensorSteps ??
-            (stepsEstimated
-                ? estimateStepsFromDistance(
-                    distanceM: liveStatus.distanceM,
-                    heightCm: _bodyMetrics.effectiveHeightCm,
-                  )
-                : null);
+        final isSessionActive = _controller.phase == TrackingPhase.recording ||
+            _controller.phase == TrackingPhase.paused ||
+            _controller.phase == TrackingPhase.preparing;
+        final resolvedActivity = isSessionActive
+            ? _controller.activeActivityType
+            : widget.initialActivityType;
 
         return TrackingView(
           phase: _controller.phase,
@@ -379,15 +259,9 @@ class _TrackingPageState extends State<TrackingPage>
           recoveryPending: _controller.recoveryPending,
           profile: status?.profile ?? _power.profile,
           isPowerSaveMode: _power.isOsPowerSaveMode,
-          activityType: _controller.activeActivityType,
+          activityType: resolvedActivity,
+          initialActivityType: widget.initialActivityType,
           elevation: _elevation,
-          routePoints: _routePoints,
-          caloriesKcal: caloriesKcal,
-          weightKg: _bodyMetrics.effectiveWeightKg,
-          isWeightEstimated: !_bodyMetrics.hasCustomWeight,
-          stepCount: effectiveSteps,
-          stepsEstimated: stepsEstimated,
-          stepPermissionNeeded: stepState == StepSourceState.permissionNeeded,
           nowUtc: nowUtc,
           error: _controller.error,
           notice: _controller.notice,
@@ -402,21 +276,19 @@ class _TrackingPageState extends State<TrackingPage>
               unawaited(_controller.setSimulationRouteAsset(asset)),
           onStart: () => unawaited(_start()),
           onResumeRecovery: () =>
-              unawaited(_startActivity(_controller.activeActivityType)),
+              unawaited(_startActivity(resolvedActivity)),
           onPause: () => unawaited(_controller.pause()),
           onResume: () => unawaited(_controller.resume()),
           onFinish: () => unawaited(_finish()),
           onOpenPermissions: () => unawaited(_openOnboarding()),
           onRequestStepPermission: () => unawaited(_requestStepPermission()),
-          onEditBodyMetrics: () =>
-              unawaited(showBodyMetricsDialog(context, store: _bodyMetrics)),
         );
       },
     );
   }
 }
 
-/// Tampilan murni Opsi B (Bento), dipisahkan agar dapat diuji tanpa layanan GPS.
+/// Tampilan murni pelacakan Hiking / Jogging yang dapat diuji terisolasi.
 class TrackingView extends StatefulWidget {
   const TrackingView({
     super.key,
@@ -424,6 +296,7 @@ class TrackingView extends StatefulWidget {
     required this.profile,
     this.isPowerSaveMode = false,
     this.activityType = TrackingSession.activityHiking,
+    this.initialActivityType = TrackingSession.activityHiking,
     this.status,
     this.permission,
     this.permissionReady = false,
@@ -463,12 +336,9 @@ class TrackingView extends StatefulWidget {
   final String? permissionSummary;
   final bool recoveryPending;
   final PowerProfile profile;
-
-  /// Status nyata `PowerManager.isPowerSaveMode` OS Android.
   final bool isPowerSaveMode;
-
-  /// `'hiking'` atau `'jogging'`.
   final String activityType;
+  final String initialActivityType;
   final List<double> elevation;
   final List<Offset> routePoints;
   final double? caloriesKcal;
@@ -499,14 +369,109 @@ class TrackingView extends StatefulWidget {
   State<TrackingView> createState() => _TrackingViewState();
 }
 
-class _TrackingViewState extends State<TrackingView> {
+class _TrackingViewState extends State<TrackingView>
+    with SingleTickerProviderStateMixin {
   bool _debugExpanded = false;
   bool _simExpanded = false;
 
+  late final AnimationController _gaugeLerpController;
+  final ValueNotifier<double> _gaugeValueNotifier = ValueNotifier<double>(0.0);
+  double _gaugeStart = 0.0;
+  double _gaugeTarget = 0.0;
+  bool _isRisingTrend = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _gaugeLerpController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 320),
+    )..addListener(() {
+        final t = Curves.easeOutCubic.transform(_gaugeLerpController.value);
+        _gaugeValueNotifier.value =
+            _gaugeStart + (_gaugeTarget - _gaugeStart) * t;
+      });
+    _gaugeTarget = _computeNormalizedGauge();
+    _gaugeValueNotifier.value = _gaugeTarget;
+  }
+
+  @override
+  void didUpdateWidget(covariant TrackingView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final nextTarget = _computeNormalizedGauge();
+    if ((nextTarget - _gaugeTarget).abs() > 0.01) {
+      _isRisingTrend = nextTarget >= _gaugeTarget;
+      _gaugeStart = _gaugeValueNotifier.value;
+      _gaugeTarget = nextTarget;
+      _gaugeLerpController.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _gaugeLerpController.dispose();
+    _gaugeValueNotifier.dispose();
+    super.dispose();
+  }
+
+  bool get _isJogging {
+    final active = widget.phase == TrackingPhase.recording ||
+        widget.phase == TrackingPhase.paused ||
+        widget.phase == TrackingPhase.preparing;
+    final resolved = active
+        ? (widget.status?.activityType ?? widget.activityType)
+        : (widget.activityType != TrackingSession.activityHiking
+            ? widget.activityType
+            : widget.initialActivityType);
+    return resolved == TrackingSession.activityJogging;
+  }
+
+  TrackingGaugeScale _computeGaugeScale() {
+    final status = widget.status;
+    if (status == null || (!status.hasValidFix && status.pointCount <= 0)) {
+      return _isJogging
+          ? computeJoggingPaceGaugeScale(null, active: false)
+          : computeHikingVerticalGaugeScale(null, active: false);
+    }
+    final now = widget.nowUtc ?? DateTime.now().toUtc();
+    final active = !isFixStale(status.lastValidFixAtUtc, now);
+
+    if (_isJogging) {
+      return computeJoggingPaceGaugeScale(
+        status.paceSecPerKm,
+        active: active && status.isMoving,
+      );
+    }
+    return computeHikingVerticalGaugeScale(
+      status.verticalSpeedMph,
+      active: active,
+    );
+  }
+
+  double _computeNormalizedGauge() => _computeGaugeScale().normalizedValue;
+
+  String _maxElevationDigits(TrackingStatus? status) {
+    double? maxEle = status?.lastAltitudeM;
+    for (final sample in widget.elevation) {
+      if (sample.isFinite && (maxEle == null || sample > maxEle)) {
+        maxEle = sample;
+      }
+    }
+    if (maxEle == null || !maxEle.isFinite || maxEle <= 0) return '0';
+    return maxEle.round().toString();
+  }
+
+  String _distanceDotString(TrackingStatus? status, bool hasFix) {
+    if (!hasFix || status == null) return '0.0';
+    final km = (status.distanceM / 1000.0).clamp(0.0, 9999.0);
+    return km.toStringAsFixed(1);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final colors = HiqeoColors.of(context);
+    final prism = HiqeoPrismTheme.of(context);
     final theme = Theme.of(context);
+    final hasBackdrop = AppBackgroundScope.maybeOf(context) != null;
     final status = widget.status;
     final phase = widget.phase;
     final profile = widget.profile;
@@ -517,7 +482,6 @@ class _TrackingViewState extends State<TrackingView> {
     final finishing = phase == TrackingPhase.stopping;
     final loading = phase == TrackingPhase.uninitialized ||
         phase == TrackingPhase.initializing;
-    final finished = phase == TrackingPhase.finished;
     final showPermission = !widget.permissionReady &&
         widget.permissionSummary != null &&
         !recording &&
@@ -531,462 +495,444 @@ class _TrackingViewState extends State<TrackingView> {
     final fixStale = status?.lastValidFixAtUtc != null &&
         isFixStale(status!.lastValidFixAtUtc, now);
 
-    final distance = hasValidFix ? formatDistanceValue(status.distanceM) : '—';
-    final pace = (hasValidFix && status.isMoving && !fixStale)
+    final paceRaw = (hasValidFix && status.isMoving && !fixStale)
         ? formatPaceValue(status.paceSecPerKm)
-        : '—';
-    final gain =
-        hasValidFix ? formatElevationValue(status.elevationGainM) : '—';
-    final vertical = (hasValidFix && !fixStale)
-        ? formatVerticalSpeedValue(status.verticalSpeedMph)
-        : '—';
-
-    final effectiveStepCount = widget.stepCount ?? status?.stepCount;
-    final stepsText = formatStepCount(
-      effectiveStepCount,
-      estimated: widget.stepsEstimated,
-    );
-
-    final effectiveCalories = widget.caloriesKcal ??
-        (status != null && status.kcalPerKg > 0
-            ? status.kcalPerKg * widget.weightKg
-            : null);
-    final caloriesText = formatCaloriesValue(effectiveCalories);
+        : '--:--';
+    final pace = paceRaw == '\u2014' ? '--:--' : paceRaw;
+    final vertical = (hasValidFix && !fixStale && status.verticalSpeedMph != null)
+        ? status.verticalSpeedMph!.round().clamp(-3000, 3000).toString()
+        : '0';
 
     final timer = formatTimer(status?.movingSeconds ?? 0);
+    final isJogging = _isJogging;
+    final maxElevDigits = _maxElevationDigits(status);
+    final distDotText = _distanceDotString(status, hasValidFix);
 
-    // Hanya tampil bila OS Android benar-benar mengaktifkan Power Save Mode
-    // (`PowerManager.isPowerSaveMode == true`). Tidak pernah dipicu oleh
-    // `isIgnoringBatteryOptimizations`, level baterai, atau akurasi GPS.
-    final showPowerAccuracyWarning = widget.isPowerSaveMode;
-    final isJogging = (status?.activityType ?? widget.activityType) ==
-        TrackingSession.activityJogging;
+    final String heroCaption;
+    if (searchingGps) {
+      heroCaption = 'Mencari sinyal GPS...';
+    } else if (paused) {
+      heroCaption = 'Rekaman dijeda · Siap dilanjutkan';
+    } else if (finishing) {
+      heroCaption = 'Menyimpan sesi tracking...';
+    } else if (recording) {
+      heroCaption = 'GPS Terkunci · Perekaman aktif';
+    } else if (!widget.permissionReady) {
+      heroCaption = 'Izin lokasi diperlukan';
+    } else {
+      heroCaption = 'GPS Terkunci · Siap memulai perekaman';
+    }
 
-    return SafeArea(
-      bottom: false,
+    final mainBody = SafeArea(
+      top: true,
+      bottom: true,
       child: Stack(
         children: <Widget>[
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final compactHeight = constraints.maxHeight < 520;
-              final content = Padding(
-                padding: EdgeInsets.fromLTRB(
-                  HiqeoSpacing.md,
-                  10,
-                  HiqeoSpacing.md,
-                  AppLayout.bottomInset(context),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                // Header: Back + Judul Aktivitas + Debug toggle opsional
+                Row(
                   children: <Widget>[
-                    if (loading)
-                      const Padding(
-                        padding: EdgeInsets.only(bottom: 6),
-                        child: LinearProgressIndicator(minHeight: 2),
+                    HiqeoBackButton(
+                      key: const ValueKey<String>('tracking-back-button'),
+                      onTap: () {
+                        unawaited(HapticFeedback.lightImpact());
+                        Navigator.of(context).maybePop();
+                      },
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        isJogging ? 'Tracking Jogging' : 'Tracking Hiking',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.4,
+                          color: prism.textPrimary,
+                        ),
                       ),
-                    if (searchingGps ||
-                        showPowerAccuracyWarning ||
-                        ((recording || paused) && isJogging)) ...<Widget>[
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: <Widget>[
-                          if ((recording || paused) && isJogging)
-                            _StatusBannerPill(
-                              text: 'Mode Jogging',
-                              icon: Icons.directions_run_rounded,
-                              color: colors.textPrimary,
+                    ),
+                    if (kDebugMode) ...<Widget>[
+                      GestureDetector(
+                        key: const ValueKey('track-debug-toggle'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => setState(() {
+                          _debugExpanded = !_debugExpanded;
+                          if (_debugExpanded) _simExpanded = false;
+                        }),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: prism.cardSurface,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: prism.cardBorderSubtle),
+                          ),
+                          child: Text(
+                            _debugExpanded ? 'Tutup' : 'GPS',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: prism.textSecondary,
                             ),
-                          if (searchingGps)
-                            _StatusBannerPill(
-                              text: 'Mencari sinyal GPS',
-                              icon: Icons.gps_not_fixed,
-                              color: colors.warningText,
-                            ),
-                          if (showPowerAccuracyWarning)
-                            _StatusBannerPill(
-                              text:
-                                  'Mode hemat baterai aktif, akurasi GPS bisa menurun',
-                              icon: Icons.battery_saver,
-                              color: colors.textSecondary,
-                            ),
-                        ],
+                          ),
+                        ),
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(width: 4),
+                      GestureDetector(
+                        key: const ValueKey('track-sim-toggle'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => setState(() {
+                          _simExpanded = !_simExpanded;
+                          if (_simExpanded) _debugExpanded = false;
+                        }),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: widget.simulationEnabled
+                                ? prism.accentTeal.withValues(alpha: 0.16)
+                                : prism.cardSurface,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: prism.cardBorderSubtle),
+                          ),
+                          child: Text(
+                            widget.simulationEnabled ? 'Sim' : 'GPX',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: prism.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ),
                     ],
-                    if (widget.error != null &&
-                        !recording &&
-                        !paused &&
-                        !loading) ...<Widget>[
-                      _NoticeCard(
-                        title: 'Rekaman tidak tersedia',
-                        body: widget.error!,
-                        isError: true,
-                        actionLabel: !widget.permissionReady
-                            ? (widget.onOpenPermissions != null
-                                ? 'Buka panduan izin'
-                                : null)
-                            : (widget.onRetryInitialize != null
-                                ? 'Muat ulang'
-                                : null),
-                        onAction: !widget.permissionReady
-                            ? widget.onOpenPermissions
-                            : widget.onRetryInitialize,
-                      ),
-                      const SizedBox(height: 8),
-                    ] else if (widget.notice != null) ...<Widget>[
-                      _NoticeCard(title: 'Catatan', body: widget.notice!),
-                      const SizedBox(height: 8),
-                    ] else if (showPermission) ...<Widget>[
-                      _NoticeCard(
-                        title: 'Izin belum lengkap',
-                        body: widget.permissionSummary!,
-                        actionLabel: widget.onOpenPermissions == null
-                            ? null
-                            : 'Buka panduan izin',
-                        onAction: widget.onOpenPermissions,
-                      ),
-                      const SizedBox(height: 8),
-                    ] else if (widget.recoveryPending &&
-                        !recording &&
-                        !paused) ...<Widget>[
-                      _NoticeCard(
-                        title: 'Sesi aktif ditemukan',
-                        body:
-                            'Sesi terakhir belum selesai. Lanjutkan tanpa membuat sesi baru.',
-                        actionLabel: widget.permissionReady
-                            ? 'Lanjutkan sesi'
-                            : 'Buka izin',
-                        onAction: widget.permissionReady
-                            ? (widget.onResumeRecovery ?? widget.onStart)
-                            : widget.onOpenPermissions,
-                      ),
-                      const SizedBox(height: 8),
-                    ],
+                  ],
+                ),
 
-                    // 2. Label "Waktu bergerak" + timer kompak
-                    Semantics(
-                      label: 'Waktu bergerak $timer',
-                      container: true,
-                      child: ExcludeSemantics(
+                if (loading) ...<Widget>[
+                  const SizedBox(height: 8),
+                  const LinearProgressIndicator(minHeight: 2),
+                ],
+
+                if (widget.error != null &&
+                    !recording &&
+                    !paused &&
+                    !loading) ...<Widget>[
+                  const SizedBox(height: 10),
+                  _NoticeCard(
+                    title: 'Rekaman tidak tersedia',
+                    body: widget.error!,
+                    isError: true,
+                    actionLabel: !widget.permissionReady
+                        ? (widget.onOpenPermissions != null
+                            ? 'Buka panduan izin'
+                            : null)
+                        : (widget.onRetryInitialize != null
+                            ? 'Muat ulang'
+                            : null),
+                    onAction: !widget.permissionReady
+                        ? widget.onOpenPermissions
+                        : widget.onRetryInitialize,
+                  ),
+                ] else if (widget.notice != null) ...<Widget>[
+                  const SizedBox(height: 10),
+                  _NoticeCard(title: 'Catatan', body: widget.notice!),
+                ] else if (showPermission) ...<Widget>[
+                  const SizedBox(height: 10),
+                  _NoticeCard(
+                    title: 'Izin belum lengkap',
+                    body: widget.permissionSummary!,
+                    actionLabel:
+                        widget.onOpenPermissions == null ? null : 'Buka izin',
+                    onAction: widget.onOpenPermissions,
+                  ),
+                ] else if (widget.recoveryPending &&
+                    !recording &&
+                    !paused) ...<Widget>[
+                  const SizedBox(height: 10),
+                  _NoticeCard(
+                    title: 'Sesi aktif ditemukan',
+                    body:
+                        'Sesi terakhir belum selesai. Lanjutkan tanpa membuat sesi baru.',
+                    actionLabel:
+                        widget.permissionReady ? 'Lanjutkan sesi' : 'Buka izin',
+                    onAction: widget.permissionReady
+                        ? (widget.onResumeRecovery ?? widget.onStart)
+                        : widget.onOpenPermissions,
+                  ),
+                ],
+
+                const SizedBox(height: 12),
+
+                // 1. Hero Card: WAKTU BERGERAK + Dot-Matrix Timer + Blooming Glow
+                Expanded(
+                  flex: 34,
+                  child: HiqeoGradientCard(
+                    key: const ValueKey<String>('tracking-timer-hero'),
+                    preset: isJogging
+                        ? HiqeoGradientPreset.glacialPine
+                        : HiqeoGradientPreset.alpenglowDawn,
+                    borderRadius: 28,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 14,
+                    ),
+                    semanticLabel: 'Waktu bergerak $timer',
+                    child: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: <Widget>[
-                                Text(
-                                  'Waktu bergerak',
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: colors.textSecondary,
-                                  ),
-                                ),
-                                if (paused || finishing) ...<Widget>[
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    finishing
-                                        ? '· Menyelesaikan sesi…'
-                                        : '· Dijeda',
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      fontWeight: HiqeoTypography.bold,
-                                      color: colors.textSecondary,
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                            const SizedBox(height: 2),
                             Text(
-                              timer,
+                              'WAKTU BERGERAK',
                               style: TextStyle(
-                                fontSize: 34,
-                                fontWeight: HiqeoTypography.extraBold,
-                                height: 1.05,
-                                letterSpacing: -1.0,
-                                color: colors.textPrimary,
-                                fontFeatures: const <ui.FontFeature>[
-                                  ui.FontFeature.tabularFigures(),
-                                ],
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 1.8,
+                                color: HiqeoGradientCard.foregroundColor
+                                    .withValues(alpha: 0.90),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            DotMatrixText(
+                              timer,
+                              dotSize: 3.3,
+                              dotGap: 1.15,
+                              letterSpacing: 3.2,
+                              color: HiqeoGradientCard.foregroundColor,
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              heroCaption,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                color: HiqeoGradientCard.foregroundColor
+                                    .withValues(alpha: 0.92),
                               ),
                             ),
                           ],
                         ),
                       ),
                     ),
-                    const SizedBox(height: 8),
+                  ),
+                ),
+                const SizedBox(height: 12),
 
-                    // 3. Kartu hero untuk "Jarak" + grafik profil ketinggian atau rute GPS Jogging
-                    if (compactHeight)
-                      SizedBox(
-                        height: 180,
-                        child: _HeroDistanceElevationCard(
-                          distance: distance,
-                          samples: widget.elevation,
-                          isJogging: isJogging,
-                          routePoints: widget.routePoints,
-                        ),
-                      )
-                    else
-                      Expanded(
-                        child: _HeroDistanceElevationCard(
-                          distance: distance,
-                          samples: widget.elevation,
-                          isJogging: isJogging,
-                          routePoints: widget.routePoints,
-                        ),
-                      ),
-                    const SizedBox(height: 8),
-
-                    // 4. Satu baris 3 kartu kecil: Pace, Tanjakan, Kec. vertikal
-                    SizedBox(
-                      height: 68,
-                      child: Row(
+                // 2. Kartu Tengah: Kecepatan Vertikal / Ritme Pace + LivePaceTickGauge
+                HiqeoTelemetrySurface(
+                  key: const ValueKey<String>('tracking-pace-gauge-card'),
+                  borderRadius: 26,
+                  padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Row(
                         children: <Widget>[
                           Expanded(
-                            child: _MetricCard(
-                              label: 'Pace',
-                              value: pace,
-                              unit: pace == '—' ? null : '/km',
-                              compact: true,
-                              semanticsValue: pace == '—'
-                                  ? null
-                                  : '$pace menit per kilometer',
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: _MetricCard(
-                              label: 'Tanjakan',
-                              value: gain,
-                              unit: gain == '—' ? null : 'm',
-                              compact: true,
-                              semanticsValue:
-                                  gain == '—' ? null : '$gain meter',
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: _MetricCard(
-                              label: 'Kec. vertikal',
-                              value: vertical,
-                              unit: vertical == '—' ? null : 'm/jam',
-                              compact: true,
-                              semanticsValue: vertical == '—'
-                                  ? null
-                                  : '$vertical meter per jam',
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-
-                    // 5. Satu baris 2 kartu: Langkah dan Kalori
-                    SizedBox(
-                      height: 68,
-                      child: Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: _MetricCard(
-                              label: 'Langkah',
-                              value: stepsText,
-                              badge: widget.stepPermissionNeeded
-                                  ? 'Izinkan'
-                                  : (widget.stepsEstimated ? 'jarak' : null),
-                              onBadgeTap: widget.stepPermissionNeeded
-                                  ? widget.onRequestStepPermission
-                                  : null,
-                              semanticsValue: effectiveStepCount == null
-                                  ? 'Sensor tidak tersedia'
-                                  : '$stepsText langkah',
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: _MetricCard(
-                              label: 'Kalori',
-                              value: caloriesText,
-                              unit: caloriesText == '—' ? null : 'kkal',
-                              badge:
-                                  widget.isWeightEstimated ? 'perkiraan' : null,
-                              onBadgeTap: widget.onEditBodyMetrics,
-                              semanticsValue: caloriesText == '—'
-                                  ? null
-                                  : '$caloriesText kilokalori',
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-
-                    // Catatan kaki ringkas + pintasan isi berat badan
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Text(
-                            _footerText(
-                              paused: paused,
-                              finishing: finishing,
-                              stepsEstimated: widget.stepsEstimated,
-                              hasStepCount: effectiveStepCount != null,
-                              weightKg: widget.weightKg,
-                              isWeightEstimated: widget.isWeightEstimated,
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              fontSize: 11,
-                              height: 1.2,
-                              color: colors.textSecondary,
-                            ),
-                          ),
-                        ),
-                        if (widget.onEditBodyMetrics != null &&
-                            widget.isWeightEstimated)
-                          Semantics(
-                            button: true,
-                            label: 'Isi berat badan',
-                            child: GestureDetector(
-                              key: const ValueKey('track-edit-weight-shortcut'),
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () {
-                                unawaited(HapticFeedback.selectionClick());
-                                widget.onEditBodyMetrics!();
-                              },
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  minWidth: 44,
-                                  minHeight: 44,
-                                ),
-                                child: Align(
-                                  alignment: Alignment.centerRight,
-                                  widthFactor: 1.0,
-                                  child: Padding(
-                                    padding: const EdgeInsets.only(left: 8),
-                                    child: Text(
-                                      'Isi berat badan',
-                                      style:
-                                          theme.textTheme.bodySmall?.copyWith(
-                                        fontSize: 11,
-                                        fontWeight: HiqeoTypography.bold,
-                                        color: colors.textPrimary,
-                                        decoration: TextDecoration.underline,
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                            child: Text(
+                              isJogging ? 'Ritme Pace' : 'Kecepatan Vertikal',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: prism.textPrimary,
                               ),
                             ),
                           ),
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-
-                    // 6. Baris tombol Jeda dan Selesai menempel di atas navbar
-                    _controls(
-                      phase: phase,
-                      recording: recording,
-                      paused: paused,
-                      finishing: finishing,
-                      finished: finished,
-                      permissionReady: widget.permissionReady,
-                    ),
-                  ],
+                          Text.rich(
+                            TextSpan(
+                              text: isJogging ? pace : vertical,
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                                color: prism.textPrimary,
+                                fontFeatures: const <FontFeature>[
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                              children: <InlineSpan>[
+                                TextSpan(
+                                  text: isJogging ? ' /km' : ' m/jam',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                    color: prism.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      LivePaceTickGauge(
+                        valueListenable: _gaugeValueNotifier,
+                        minValue: 0.0,
+                        maxValue: 1.0,
+                        height: 32,
+                        activeColor: const Color(0xFF10B981),
+                        inactiveColor:
+                            prism.textSecondary.withValues(alpha: 0.25),
+                        semanticLabel: isJogging
+                            ? 'Pengukur ritme pace $pace per kilometer'
+                            : 'Pengukur kecepatan vertikal $vertical meter per jam',
+                      ),
+                      const SizedBox(height: 8),
+                      Builder(
+                        builder: (context) {
+                          final scale = _computeGaugeScale();
+                          return Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: <Widget>[
+                              Text(
+                                scale.leftLabel,
+                                key: const ValueKey<String>(
+                                  'tracking-gauge-left-label',
+                                ),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: prism.textSecondary,
+                                ),
+                              ),
+                              Container(
+                                width: 24,
+                                height: 24,
+                                decoration: const BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: Color(0xFF10B981),
+                                ),
+                                child: Center(
+                                  child: Icon(
+                                    _isRisingTrend
+                                        ? LucideIcons.arrowUp
+                                        : LucideIcons.arrowDown,
+                                    size: 13,
+                                    color: const Color(0xFF052E16),
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                scale.rightLabel,
+                                key: const ValueKey<String>(
+                                  'tracking-gauge-right-label',
+                                ),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: prism.textSecondary,
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                    ],
+                  ),
                 ),
-              );
-              if (compactHeight) {
-                return SingleChildScrollView(child: content);
-              }
-              return content;
-            },
+                const SizedBox(height: 12),
+
+                // 3. Baris Bawah 2 Kolom (mengisi sisa layar tanpa scroll)
+                Expanded(
+                  flex: 38,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Expanded(
+                        flex: 6,
+                        child: HiqeoTelemetrySurface(
+                          key: ValueKey<String>(
+                            isJogging
+                                ? 'tracking-metric-distance'
+                                : 'tracking-metric-elevation',
+                          ),
+                          borderRadius: 28,
+                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                          semanticLabel: isJogging
+                              ? 'Jarak $distDotText kilometer'
+                              : 'Elevasi maksimal $maxElevDigits mdpl',
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: <Widget>[
+                              Text(
+                                isJogging ? 'Jarak' : 'Elevasi Maks',
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: prism.textSecondary,
+                                ),
+                              ),
+                              Flexible(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: DotMatrixText(
+                                    isJogging ? distDotText : maxElevDigits,
+                                    dotSize: 3.6,
+                                    dotGap: 1.25,
+                                    letterSpacing: 3.0,
+                                    color: prism.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                isJogging ? 'km' : 'mdpl',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                  color: prism.textSecondary,
+                                ),
+                              ),
+                              DoubleHelixWave(
+                                height: 28,
+                                color: isJogging
+                                    ? const Color(0xFF2DD4BF)
+                                    : const Color(0xFFE07A4B),
+                                secondaryColor: isJogging
+                                    ? const Color(0xFF1E564F)
+                                    : const Color(0xFF9E3D52),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        flex: 4,
+                        child: _TrackingControlColumn(
+                          prism: prism,
+                          recording: recording,
+                          paused: paused,
+                          finishing: finishing,
+                          onStart: widget.onStart,
+                          onPause: widget.onPause,
+                          onResume: widget.onResume,
+                          onFinish: widget.onFinish,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
 
-          // Tombol lipat/buka panel debug (hanya kDebugMode, melayang)
-          if (kDebugMode)
-            Positioned(
-              top: 8,
-              left: HiqeoSpacing.md,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  GestureDetector(
-                    key: const ValueKey('track-debug-toggle'),
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => setState(() {
-                      _debugExpanded = !_debugExpanded;
-                      if (_debugExpanded) _simExpanded = false;
-                    }),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: colors.secondary.withValues(alpha: 0.85),
-                        borderRadius: BorderRadius.circular(HiqeoRadius.pill),
-                        border: Border.all(color: colors.hairline),
-                      ),
-                      child: Text(
-                        _debugExpanded ? 'Tutup' : 'Diag GPS',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: colors.textSecondary,
-                          fontSize: 9,
-                          letterSpacing: 0,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  GestureDetector(
-                    key: const ValueKey('track-sim-toggle'),
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => setState(() {
-                      _simExpanded = !_simExpanded;
-                      if (_simExpanded) _debugExpanded = false;
-                    }),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: widget.simulationEnabled
-                            ? colors.primary.withValues(alpha: 0.18)
-                            : colors.secondary.withValues(alpha: 0.85),
-                        borderRadius: BorderRadius.circular(HiqeoRadius.pill),
-                        border: Border.all(
-                          color: widget.simulationEnabled
-                              ? colors.primary
-                              : colors.hairline,
-                        ),
-                      ),
-                      child: Text(
-                        _simExpanded
-                            ? 'Tutup simulasi'
-                            : (widget.simulationEnabled
-                                ? 'Simulasi ${widget.simulatedLocationSource?.speedMultiplier ?? 1}x · ${(widget.simulatedLocationSource?.progressPercent ?? 0).round()}%'
-                                : 'Simulasi GPX'),
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: widget.simulationEnabled
-                              ? colors.textPrimary
-                              : colors.textSecondary,
-                          fontSize: 9,
-                          letterSpacing: 0,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-          // Overlay diagnosa GPS (hanya kDebugMode, bisa dilipat)
           if (kDebugMode && _debugExpanded)
             Positioned(
-              top: 34,
-              left: HiqeoSpacing.md,
-              right: HiqeoSpacing.md,
+              top: 56,
+              left: 16,
+              right: 16,
               child: _DebugDiagnosticsOverlay(
                 diagnostics: status?.diagnostics,
                 permission: widget.permission,
@@ -997,12 +943,11 @@ class _TrackingViewState extends State<TrackingView> {
               ),
             ),
 
-          // Panel debug simulasi lokasi (hanya kDebugMode, bisa dilipat)
           if (kDebugMode && _simExpanded)
             Positioned(
-              top: 34,
-              left: HiqeoSpacing.md,
-              right: HiqeoSpacing.md,
+              top: 56,
+              left: 16,
+              right: 16,
               child: DebugSimulationPanel(
                 onClose: () => setState(() => _simExpanded = false),
               ),
@@ -1010,465 +955,192 @@ class _TrackingViewState extends State<TrackingView> {
         ],
       ),
     );
-  }
 
-  String _footerText({
-    required bool paused,
-    required bool finishing,
-    required bool stepsEstimated,
-    required bool hasStepCount,
-    required double weightKg,
-    required bool isWeightEstimated,
-  }) {
-    if (paused || finishing) {
-      return 'Waktu bergerak berhenti selama rekaman dijeda';
-    }
-    if (stepsEstimated) {
-      return 'Langkah diperkirakan dari jarak';
-    }
-    if (!hasStepCount) {
-      return 'Sensor langkah tidak tersedia';
-    }
-    return isWeightEstimated
-        ? 'Perkiraan kalori berdasarkan berat ${weightKg.round()} kg'
-        : 'Kalori dihitung berdasarkan berat ${weightKg.round()} kg';
-  }
-
-  Widget _controls({
-    required TrackingPhase phase,
-    required bool recording,
-    required bool paused,
-    required bool finishing,
-    required bool finished,
-    required bool permissionReady,
-  }) {
-    if (recording || paused) {
-      final leftAction = paused ? widget.onResume : widget.onPause;
-      final rightAction = widget.onFinish;
-      return HiqeoButtonPair(
-        leftLabel: paused ? 'Lanjut' : 'Jeda',
-        rightLabel: finishing ? 'Menyelesaikan…' : 'Selesai',
-        onLeftTap: (finishing || leftAction == null)
-            ? null
-            : () {
-                unawaited(HapticFeedback.selectionClick());
-                leftAction();
-              },
-        onRightTap: (finishing || rightAction == null)
-            ? null
-            : () {
-                unawaited(HapticFeedback.lightImpact());
-                rightAction();
-              },
-        leftSemanticLabel: paused ? 'Lanjutkan rekaman' : 'Jeda rekaman',
-        rightSemanticLabel: 'Selesai dan akhiri sesi',
-      );
-    }
-    if (finishing) {
-      return const HiqeoButton(label: 'Menyelesaikan…');
-    }
-    if (phase == TrackingPhase.error) {
-      return const SizedBox.shrink();
-    }
-    if (phase == TrackingPhase.initializing ||
-        phase == TrackingPhase.uninitialized) {
-      return const HiqeoButton(label: 'Menyiapkan…');
-    }
-    if (!permissionReady) {
-      return HiqeoButton(
-        label: 'Lengkapi izin',
-        onPressed: widget.onOpenPermissions,
-      );
-    }
-    final onStart = widget.onStart;
-    return HiqeoButton(
-      key: const ValueKey<String>('tracking-start-button'),
-      label: finished ? 'Mulai tracking baru' : 'Mulai tracking',
-      onPressed: onStart == null
-          ? null
-          : () {
-              unawaited(HapticFeedback.lightImpact());
-              onStart();
-            },
-    );
-  }
-}
-
-class _ModeOptionTile extends StatelessWidget {
-  const _ModeOptionTile({
-    super.key,
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = HiqeoColors.of(context);
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    return Material(
-      color: isDark
-          ? Colors.white.withValues(alpha: 0.08)
-          : colors.primary.withValues(alpha: 0.06),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(color: colors.hairline),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(20),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-          child: Row(
-            children: <Widget>[
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: colors.primary.withValues(alpha: 0.14),
-                ),
-                child: Icon(icon, color: colors.textPrimary, size: 22),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      title,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: HiqeoTypography.bold,
-                        color: colors.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colors.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Icon(
-                Icons.chevron_right_rounded,
-                color: colors.textSecondary,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _StatusBannerPill extends StatelessWidget {
-  const _StatusBannerPill({
-    required this.text,
-    required this.icon,
-    required this.color,
-  });
-
-  final String text;
-  final IconData icon;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = HiqeoColors.of(context);
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: colors.secondary,
-        borderRadius: BorderRadius.circular(HiqeoRadius.pill),
-        border: Border.all(color: colors.hairline),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Icon(icon, size: 13, color: color),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              text,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                fontSize: 11,
-                color: color,
-                fontWeight: HiqeoTypography.medium,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Kartu Hero Bento (Opsi B): Jarak (34 px + km) menyatu dengan profil
-/// ketinggian halus yang menempati ~62% bagian bawah kartu.
-class _HeroDistanceElevationCard extends StatelessWidget {
-  const _HeroDistanceElevationCard({
-    required this.distance,
-    required this.samples,
-    this.isJogging = false,
-    this.routePoints = const <Offset>[],
-  });
-
-  final String distance;
-  final List<double> samples;
-  final bool isJogging;
-  final List<Offset> routePoints;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = HiqeoColors.of(context);
-    final theme = Theme.of(context);
-
-    return Semantics(
-      container: true,
-      label: distance == '—'
-          ? 'Jarak: belum tersedia'
-          : 'Jarak: $distance kilometer',
-      child: GlassSurface(
-        tier: GlassTier.card,
-        borderRadius: HiqeoRadius.card,
-        padding: EdgeInsets.zero,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(HiqeoRadius.card),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final chartHeight = math.max(
-                36.0,
-                constraints.maxHeight * (isJogging ? 0.66 : 0.62),
-              );
-              return Stack(
-                children: <Widget>[
-                  // Mode Jogging: tampilkan rute polyline GPS realtime; Mode Hiking: profil elevasi
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    height: chartHeight,
-                    child: isJogging
-                        ? LiveRoutePolylineView(
-                            key: const ValueKey<String>(
-                              'tracking-jogging-live-route',
-                            ),
-                            routePoints: routePoints,
-                            isLive: true,
-                          )
-                        : MonotoneElevationSparkline(samples: samples),
-                  ),
-
-                  if (isJogging)
-                    Positioned(
-                      top: 12,
-                      right: 14,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: colors.secondary,
-                          borderRadius: BorderRadius.circular(HiqeoRadius.pill),
-                          border: Border.all(color: colors.hairline),
-                        ),
-                        child: Text(
-                          'Rute GPS',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: colors.textSecondary,
-                            fontSize: 10,
-                            fontWeight: HiqeoTypography.medium,
-                          ),
-                        ),
-                      ),
-                    ),
-
-                  // Label "Jarak" dan angka 34 px di bagian atas kartu
-                  ExcludeSemantics(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Text(
-                            'Jarak',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colors.textSecondary,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text.rich(
-                            TextSpan(
-                              text: distance,
-                              style: TextStyle(
-                                fontSize: 34,
-                                fontWeight: HiqeoTypography.extraBold,
-                                height: 1.05,
-                                letterSpacing: -0.8,
-                                color: colors.textPrimary,
-                                fontFeatures: const <ui.FontFeature>[
-                                  ui.FontFeature.tabularFigures(),
-                                ],
-                              ),
-                              children: <InlineSpan>[
-                                if (distance != '—')
-                                  TextSpan(
-                                    text: ' km',
-                                    style: theme.textTheme.bodyMedium?.copyWith(
-                                      color: colors.textSecondary,
-                                      fontWeight: HiqeoTypography.medium,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _MetricCard extends StatelessWidget {
-  const _MetricCard({
-    required this.label,
-    required this.value,
-    this.unit,
-    this.badge,
-    this.onBadgeTap,
-    this.compact = false,
-    this.semanticsValue,
-  });
-
-  final String label;
-  final String value;
-  final String? unit;
-  final String? badge;
-  final VoidCallback? onBadgeTap;
-  final bool compact;
-  final String? semanticsValue;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = HiqeoColors.of(context);
-    final theme = Theme.of(context);
-    final valueStyle =
-        (compact ? theme.textTheme.titleLarge : theme.textTheme.headlineSmall)
-            ?.copyWith(
-      color: colors.textPrimary,
-      fontWeight: HiqeoTypography.extraBold,
-      height: 1.05,
-      fontFeatures: const <ui.FontFeature>[ui.FontFeature.tabularFigures()],
-    );
-    final unitStyle = theme.textTheme.bodySmall?.copyWith(
-      color: colors.textSecondary,
-      fontWeight: HiqeoTypography.medium,
-      fontSize: compact ? 11 : 12,
-    );
-    final card = GlassSurface(
-      tier: GlassTier.card,
-      borderRadius: HiqeoRadius.card,
-      padding: EdgeInsets.symmetric(
-        horizontal: compact ? 10 : 12,
-        vertical: 9,
-      ),
-      child: ExcludeSemantics(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(
+    return Scaffold(
+      extendBody: true,
+      extendBodyBehindAppBar: true,
+      backgroundColor: hasBackdrop ? Colors.transparent : prism.canvasColor,
+      body: hasBackdrop
+          ? mainBody
+          : Stack(
+              fit: StackFit.expand,
               children: <Widget>[
-                Expanded(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colors.textSecondary,
-                      fontSize: compact ? 11 : 12,
-                    ),
-                  ),
-                ),
-                if (badge != null)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 1,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colors.secondary,
-                      borderRadius: BorderRadius.circular(HiqeoRadius.pill),
-                    ),
-                    child: Text(
-                      badge!,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontSize: 9,
-                        color: colors.textSecondary,
-                      ),
-                    ),
-                  ),
+                const Positioned.fill(child: HiqeoMicroDotGrid()),
+                mainBody,
               ],
             ),
-            const Spacer(),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text.rich(
-                TextSpan(
-                  text: value,
-                  style: valueStyle,
-                  children: <InlineSpan>[
-                    if (unit != null)
-                      TextSpan(text: ' $unit', style: unitStyle),
+    );
+  }
+}
+
+class _TrackingControlColumn extends StatelessWidget {
+  const _TrackingControlColumn({
+    required this.prism,
+    required this.recording,
+    required this.paused,
+    required this.finishing,
+    required this.onStart,
+    required this.onPause,
+    required this.onResume,
+    required this.onFinish,
+  });
+
+  final HiqeoPrismTheme prism;
+  final bool recording;
+  final bool paused;
+  final bool finishing;
+  final VoidCallback? onStart;
+  final VoidCallback? onPause;
+  final VoidCallback? onResume;
+  final VoidCallback? onFinish;
+
+  @override
+  Widget build(BuildContext context) {
+    final isActive = recording || paused || finishing;
+    if (!isActive) {
+      // Belum mulai: HANYA 1 tombol Mulai (tanpa tombol Jeda), teks horizontal tegak
+      return Semantics(
+        button: true,
+        enabled: onStart != null,
+        label: 'Mulai tracking',
+        child: Material(
+          color: prism.ctaBackground,
+          borderRadius: BorderRadius.circular(28),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            key: const ValueKey<String>('tracking-start-button'),
+            onTap: onStart == null
+                ? null
+                : () {
+                    unawaited(HapticFeedback.lightImpact());
+                    onStart!();
+                  },
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Container(
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: prism.ctaForeground.withValues(alpha: 0.14),
+                  ),
+                  child: Center(
+                    child: Icon(
+                      LucideIcons.play,
+                      size: 20,
+                      color: prism.ctaForeground,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Mulai',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: prism.ctaForeground,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    // Sedang tracking: 2 tombol pill bertumpuk vertikal dengan teks horizontal tegak
+    final toggleTap = finishing ? null : (paused ? onResume : onPause);
+    final finishTap = finishing ? null : onFinish;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Expanded(
+          child: Semantics(
+            button: true,
+            enabled: toggleTap != null,
+            label: paused ? 'Lanjutkan rekaman' : 'Jeda rekaman',
+            child: Material(
+              color: prism.cardSurface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(26),
+                side: BorderSide(color: prism.cardBorderSubtle, width: 1.2),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                key: const ValueKey<String>('tracking-pause-resume-button'),
+                onTap: toggleTap == null
+                    ? null
+                    : () {
+                        unawaited(HapticFeedback.selectionClick());
+                        toggleTap();
+                      },
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: <Widget>[
+                    Icon(
+                      paused ? LucideIcons.play : LucideIcons.pause,
+                      size: 18,
+                      color: prism.textPrimary,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      paused ? 'Lanjut' : 'Jeda',
+                      style: TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w700,
+                        color: prism.textPrimary,
+                      ),
+                    ),
                   ],
                 ),
-                maxLines: 1,
               ),
             ),
-          ],
+          ),
         ),
-      ),
-    );
-    return Semantics(
-      container: true,
-      button: onBadgeTap != null,
-      label: semanticsValue == null
-          ? '$label: belum tersedia'
-          : '$label: $semanticsValue',
-      child: onBadgeTap == null
-          ? card
-          : GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () {
-                unawaited(HapticFeedback.selectionClick());
-                onBadgeTap!();
-              },
-              child: card,
+        const SizedBox(height: 12),
+        Expanded(
+          child: Semantics(
+            button: true,
+            enabled: finishTap != null,
+            label: 'Selesai dan simpan sesi',
+            child: Material(
+              color: const Color(0xFFB82934),
+              borderRadius: BorderRadius.circular(26),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                key: const ValueKey<String>('tracking-finish-button'),
+                onTap: finishTap == null
+                    ? null
+                    : () {
+                        unawaited(HapticFeedback.lightImpact());
+                        finishTap();
+                      },
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: <Widget>[
+                    const Icon(
+                      LucideIcons.square,
+                      size: 16,
+                      color: Colors.white,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      finishing ? 'Menyimpan' : 'Selesai',
+                      style: const TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1499,7 +1171,7 @@ class _DebugDiagnosticsOverlay extends StatelessWidget {
     final ageSec = d.lastFixAgeSeconds(nowUtc);
 
     String fmt(double? v, [int digits = 1]) =>
-        v == null ? '—' : v.toStringAsFixed(digits);
+        v == null ? '-' : v.toStringAsFixed(digits);
 
     return Material(
       color: Colors.transparent,
@@ -1538,7 +1210,7 @@ class _DebugDiagnosticsOverlay extends StatelessWidget {
                     ),
                     GestureDetector(
                       onTap: onClose,
-                      child: const Icon(Icons.close, size: 16),
+                      child: const Icon(LucideIcons.x, size: 16),
                     ),
                   ],
                 ),
@@ -1554,7 +1226,7 @@ class _DebugDiagnosticsOverlay extends StatelessWidget {
                 ),
                 const Divider(height: 10),
                 Text(
-                  'Provider: ${d.provider} | Umur fix: ${ageSec?.toStringAsFixed(1) ?? "—"} dtk | '
+                  'Provider: ${d.provider} | Umur fix: ${ageSec?.toStringAsFixed(1) ?? "-"} dtk | '
                   'Mock: ${d.lastIsMocked ? "ya" : "tidak"}',
                 ),
                 Text(
@@ -1605,12 +1277,10 @@ class _NoticeCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = HiqeoColors.of(context);
-    final theme = Theme.of(context);
-    return GlassSurface(
-      tier: GlassTier.card,
-      borderRadius: HiqeoRadius.card,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+    final prism = HiqeoPrismTheme.of(context);
+    return HiqeoTelemetrySurface(
+      borderRadius: 18,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -1620,9 +1290,10 @@ class _NoticeCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   title,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    fontWeight: HiqeoTypography.bold,
-                    color: isError ? colors.warningText : colors.textPrimary,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: isError ? prism.crimson : prism.textPrimary,
                   ),
                 ),
               ),
@@ -1631,9 +1302,10 @@ class _NoticeCard extends StatelessWidget {
                   onTap: onAction,
                   child: Text(
                     actionLabel!,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      fontWeight: HiqeoTypography.bold,
-                      color: colors.textPrimary,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: prism.textPrimary,
                       decoration: TextDecoration.underline,
                     ),
                   ),
@@ -1645,9 +1317,9 @@ class _NoticeCard extends StatelessWidget {
             body,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontSize: 11,
-              color: colors.textSecondary,
+            style: TextStyle(
+              fontSize: 12,
+              color: prism.textSecondary,
             ),
           ),
         ],

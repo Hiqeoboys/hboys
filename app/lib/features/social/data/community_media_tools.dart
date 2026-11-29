@@ -3,12 +3,61 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
+import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../../../infrastructure/cache/hiqeo_media_cache_service.dart';
 import '../../../infrastructure/storage/media_url_normalizer.dart';
-import '../../chat/presentation/chat_room_chrome.dart';
+import '../presentation/chat_room_chrome.dart';
+
+/// Membakar orientasi EXIF lalu membalik horizontal foto hasil kamera depan
+/// agar persis sama dengan pratinjau cermin saat memotret.
+Uint8List? mirrorFrontCameraPhotoBytes(Uint8List rawBytes) {
+  if (rawBytes.isEmpty) return null;
+  final decoded = img.decodeImage(rawBytes);
+  if (decoded == null) return null;
+  var processed = img.bakeOrientation(decoded);
+  final dims = computeProportionalMaxDimensions(
+    width: processed.width,
+    height: processed.height,
+    maxLongestSide: HiqeoMediaCompressionConfig.chatPhotoMaxLongestSide,
+  );
+  if (dims.width < processed.width || dims.height < processed.height) {
+    processed = img.copyResize(
+      processed,
+      width: dims.width,
+      height: dims.height,
+      interpolation: img.Interpolation.linear,
+    );
+  }
+  final flipped = img.flipHorizontal(processed);
+  return Uint8List.fromList(img.encodeJpg(flipped, quality: 92));
+}
+
+/// Membaca berkas foto kamera depan, membalik horizontal di isolate latar,
+/// menyimpannya ke berkas JPG baru di folder sementara, lalu menghapus sumber asli.
+String? mirrorFrontCameraPhotoFile(String sourcePath) {
+  final trimmed = sourcePath.trim();
+  if (trimmed.isEmpty) return null;
+  final src = File(trimmed);
+  if (!src.existsSync()) return null;
+  final rawBytes = src.readAsBytesSync();
+  final mirroredBytes = mirrorFrontCameraPhotoBytes(rawBytes);
+  if (mirroredBytes == null || mirroredBytes.isEmpty) return null;
+
+  final outPath = p.join(
+    src.parent.path,
+    'hiqeo_front_${DateTime.now().microsecondsSinceEpoch}.jpg',
+  );
+  File(outPath).writeAsBytesSync(mirroredBytes, flush: true);
+  if (outPath != src.path) {
+    try {
+      src.deleteSync();
+    } catch (_) {}
+  }
+  return outPath;
+}
 
 /// Tag animasi `Hero` konsisten antara gelembung media chat dan viewer layar penuh.
 String communityMediaHeroTag(String messageId) => 'community-media-$messageId';
@@ -239,6 +288,7 @@ abstract final class CommunityMediaChannel {
     required int maxHeight,
     required int bitrateBps,
     required int maxBytes,
+    bool mirrorHorizontal = false,
   }) async {
     if (sourcePath.trim().isEmpty) return null;
     try {
@@ -249,6 +299,7 @@ abstract final class CommunityMediaChannel {
           'maxHeight': maxHeight,
           'bitrateBps': bitrateBps,
           'maxBytes': maxBytes,
+          'mirrorHorizontal': mirrorHorizontal,
         },
       );
       if (path != null && path.trim().isNotEmpty) return path.trim();

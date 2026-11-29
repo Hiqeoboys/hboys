@@ -1,7 +1,6 @@
 import '../../../infrastructure/supabase/supabase_services.dart';
 
 enum ModerationTargetType {
-  groupMessage('group_message'),
   communityMessage('community_message'),
   community('community'),
   userAccount('user_account');
@@ -10,7 +9,7 @@ enum ModerationTargetType {
   final String dbValue;
 }
 
-/// Mengirim laporan moderasi (pesan grup, pesan komunitas, komunitas, atau akun
+/// Mengirim laporan moderasi (pesan komunitas, komunitas, atau akun
 /// pengguna) ke tabel `moderation_reports` Supabase agar pengembang menerima
 /// notifikasi melalui trigger webhook / Edge Function.
 class ModerationService {
@@ -31,7 +30,6 @@ class ModerationService {
     required String targetId,
     required String reason,
     String? details,
-    String? groupId,
     String? communityId,
     String? reportedUserId,
     String? messageExcerpt,
@@ -59,7 +57,6 @@ class ModerationService {
         : trimmedExcerpt;
 
     final metadata = <String, dynamic>{
-      if (groupId != null && groupId.isNotEmpty) 'group_id': groupId,
       if (communityId != null && communityId.isNotEmpty)
         'community_id': communityId,
       if (reportedUserId != null && reportedUserId.isNotEmpty)

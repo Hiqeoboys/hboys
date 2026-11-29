@@ -5,8 +5,9 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/monitoring/sentry_service.dart';
+import '../../../core/utils/connectivity_utils.dart';
 import '../../../infrastructure/supabase/supabase_services.dart';
-import '../../chat/domain/group_chat_models.dart';
 
 @immutable
 class PendingSosSyncItem {
@@ -19,7 +20,6 @@ class PendingSosSyncItem {
     required this.message,
     required this.createdAtUtc,
     required this.queuedAtUtc,
-    this.groupId,
     this.sosMode = 'nearby',
     this.localTimeHhmm,
     this.accuracyM,
@@ -33,7 +33,6 @@ class PendingSosSyncItem {
 
   final String sosUuid;
   final String authorId;
-  final String? groupId;
   final String sosMode;
   final String? localTimeHhmm;
   final int categoryIndex;
@@ -57,7 +56,6 @@ class PendingSosSyncItem {
       PendingSosSyncItem(
         sosUuid: sosUuid,
         authorId: authorId,
-        groupId: groupId,
         sosMode: sosMode,
         localTimeHhmm: localTimeHhmm,
         categoryIndex: categoryIndex,
@@ -78,7 +76,6 @@ class PendingSosSyncItem {
   Map<String, dynamic> toJson() => <String, dynamic>{
         'sosUuid': sosUuid,
         'authorId': authorId,
-        'groupId': groupId,
         'sosMode': sosMode,
         'localTimeHhmm': localTimeHhmm,
         'categoryIndex': categoryIndex,
@@ -101,14 +98,13 @@ class PendingSosSyncItem {
     final lat = (map['lat'] as num?)?.toDouble();
     final lon = (map['lon'] as num?)?.toDouble();
     if (id.isEmpty || lat == null || lon == null) return null;
-    final rawGroupId = map['groupId']?.toString();
-    final fallbackMode =
-        (rawGroupId != null && rawGroupId.trim().isNotEmpty) ? 'group_hike' : 'nearby';
+    final rawMode = map['sosMode']?.toString().trim();
+    final normalizedMode =
+        rawMode == 'solo_hike' ? 'solo_hike' : 'nearby';
     return PendingSosSyncItem(
       sosUuid: id,
       authorId: map['authorId']?.toString() ?? 'perangkat-lokal',
-      groupId: rawGroupId,
-      sosMode: map['sosMode']?.toString() ?? fallbackMode,
+      sosMode: normalizedMode,
       localTimeHhmm: map['localTimeHhmm']?.toString(),
       categoryIndex: (map['categoryIndex'] as num?)?.toInt() ?? 4,
       lat: lat,
@@ -277,8 +273,9 @@ class SosOfflineQueueService extends ChangeNotifier {
   Future<bool> _hasNetwork() async {
     try {
       final res = await Connectivity().checkConnectivity();
-      return res.any((r) => r != ConnectivityResult.none);
-    } catch (_) {
+      return hasInternetTransport(res);
+    } catch (e) {
+      debugPrint('[SOS Queue] connectivity check failed: $e');
       return false;
     }
   }
@@ -287,61 +284,81 @@ class SosOfflineQueueService extends ChangeNotifier {
     final client = SupabaseServices.clientOrNull;
     final authUser = client?.auth.currentUser;
     if (client == null || authUser == null) return false;
-    final groupId = item.groupId;
-    final isGroupMode = item.sosMode == 'group_hike';
-    final hasValidGroup = isGroupMode && groupId != null && isValidUuid(groupId);
+    final normalizedMode =
+        item.sosMode == 'solo_hike' ? 'solo_hike' : 'nearby';
+    final payload = <String, dynamic>{
+      'id': item.sosUuid,
+      'author_id': authUser.id,
+      'sos_mode': normalizedMode,
+      if (item.localTimeHhmm != null && item.localTimeHhmm!.isNotEmpty)
+        'local_time_hhmm': item.localTimeHhmm,
+      'category': item.categoryIndex,
+      'lat': item.lat,
+      'lon': item.lon,
+      if (item.accuracyM != null) 'accuracy_m': item.accuracyM,
+      if (item.altitudeM != null) 'altitude_m': item.altitudeM,
+      if (item.batteryPercent != null) 'battery_pct': item.batteryPercent,
+      if (item.mountainName != null && item.mountainName!.trim().isNotEmpty)
+        'mountain_name': item.mountainName!.trim(),
+      'message': item.message,
+      'created_at': item.createdAtUtc.toUtc().toIso8601String(),
+      'status': item.status,
+      if (item.cancelledAtUtc != null)
+        'cancelled_at': item.cancelledAtUtc!.toUtc().toIso8601String(),
+    };
     try {
-      await client.from('sos_events').upsert(
-        <String, dynamic>{
-          'id': item.sosUuid,
-          'author_id': authUser.id,
-          'sos_mode': item.sosMode,
-          if (item.localTimeHhmm != null && item.localTimeHhmm!.isNotEmpty)
-            'local_time_hhmm': item.localTimeHhmm,
-          if (hasValidGroup) 'group_id': groupId,
-          'category': item.categoryIndex,
-          'lat': item.lat,
-          'lon': item.lon,
-          if (item.accuracyM != null) 'accuracy_m': item.accuracyM,
-          if (item.altitudeM != null) 'altitude_m': item.altitudeM,
-          if (item.batteryPercent != null) 'battery_pct': item.batteryPercent,
-          if (item.mountainName != null && item.mountainName!.trim().isNotEmpty)
-            'mountain_name': item.mountainName!.trim(),
-          'message': item.message,
-          'created_at': item.createdAtUtc.toUtc().toIso8601String(),
-          'status': item.status,
-          if (item.cancelledAtUtc != null)
-            'cancelled_at': item.cancelledAtUtc!.toUtc().toIso8601String(),
-        },
-        onConflict: 'id',
-      ).timeout(const Duration(seconds: 8));
-
-      if (hasValidGroup && item.status == 'active') {
-        try {
-          final chatRemote = SupabaseServices.createGroupChatRemoteService();
-          if (chatRemote != null) {
-            await chatRemote
-                .upsertMessage(
-                  GroupMessageRecord(
-                    clientMsgId: normalizeToUuid('sos-${item.sosUuid}'),
-                    groupId: groupId,
-                    senderId: authUser.id,
-                    senderName: item.senderName ?? 'Pendaki',
-                    messageType: GroupMessageType.text,
-                    content: item.message,
-                    originTransport: ChatTransportOrigin.bleMesh,
-                    syncStatus: ChatSyncStatus.sent,
-                    clientCreatedAtUtc: item.createdAtUtc,
-                  ),
-                )
-                .timeout(const Duration(seconds: 8));
-          }
-        } catch (_) {}
-      }
-      return true;
-    } catch (_) {
+      await client
+          .from('sos_events')
+          .upsert(payload, onConflict: 'id')
+          .timeout(const Duration(seconds: 8));
+    } catch (error, stackTrace) {
+      debugPrint(
+        '[SOS Queue] upsert sos_events failed for ${item.sosUuid}: '
+        '$error\n$stackTrace',
+      );
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'sos_queue.upsert_event',
+          extras: <String, Object?>{'sos_id': item.sosUuid},
+        ),
+      );
       return false;
     }
+
+    if (item.status == 'active') {
+      try {
+        final pushRes = await client.functions
+            .invoke(
+              'send-push-notif',
+              body: <String, dynamic>{
+                'table': 'sos_events',
+                'type': 'INSERT',
+                'record': payload,
+              },
+            )
+            .timeout(const Duration(seconds: 8));
+        debugPrint(
+          '[SOS Queue] send-push-notif response (${item.sosUuid}): '
+          '${pushRes.status} ${pushRes.data}',
+        );
+      } catch (error, stackTrace) {
+        debugPrint(
+          '[SOS Queue] send-push-notif failed for ${item.sosUuid}: '
+          '$error\n$stackTrace',
+        );
+        unawaited(
+          HiqeoMonitoring.captureException(
+            error,
+            stackTrace,
+            context: 'sos_queue.send_push',
+            extras: <String, Object?>{'sos_id': item.sosUuid},
+          ),
+        );
+      }
+    }
+    return true;
   }
 
   Future<void> disposeListener() async {

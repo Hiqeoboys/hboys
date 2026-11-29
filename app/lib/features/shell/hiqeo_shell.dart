@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/monitoring/sentry_service.dart';
+
 import '../../design/background/app_background.dart';
 import '../../design/background/page_background.dart';
 import '../../design/motion/visual_effect_policy.dart';
@@ -11,20 +13,21 @@ import '../../design/tokens.dart';
 import '../../design/widgets/hiqeo_nav_bar.dart';
 import '../../design/widgets/line_icons.dart';
 import '../../design/widgets/nav_bar_visibility.dart';
+import '../../infrastructure/auth/active_account_scope.dart';
 import '../../infrastructure/notifications/fcm_notification_service.dart';
 import '../../infrastructure/notifications/push_notification_overlay.dart';
-import '../../infrastructure/offgrid/global_off_grid_outbox_service.dart';
 import '../../infrastructure/power/power_profile_controller.dart';
 import '../../infrastructure/supabase/supabase_services.dart';
 import '../auth/application/account_controller.dart';
 import '../notifications/data/user_notifications_service.dart';
-import '../preparation/application/packing_list_store.dart';
 import '../safety/application/emergency_contact_sync_service.dart';
 import '../social/data/friends_service.dart';
 import '../social/data/social_unread_store.dart';
+import '../tracking/application/active_hike_session_store.dart';
+import '../tracking/application/hike_sync_outbox_worker.dart';
 import '../tracking/application/tracking_controller.dart';
 
-/// Kerangka lima tab (Beranda, Peta, Track, Grup, Profil).
+/// Kerangka lima tab (Beranda, Peta, Track, Sosial, Profil).
 ///
 /// Layar di luar tab — Splash, Siap Naik, SOS, Kartu Pendakian — berada di
 /// rute terpisah sehingga tidak menampilkan navigasi bawah. Navbar juga
@@ -66,8 +69,8 @@ class HiqeoShell extends StatefulWidget {
   /// Indeks cabang Track untuk memicu penyegaran status izin & kesiapan rekaman.
   static const int trackBranchIndex = 2;
 
-  /// Indeks cabang Grup (untuk lencana undangan & navigasi cepat banner in-app).
-  static const int groupBranchIndex = 3;
+  /// Indeks cabang Sosial untuk penyegaran aktivitas komunitas & leaderboard.
+  static const int socialBranchIndex = 3;
 
   /// Indeks tab aktif terkini agar animasi Beranda berhenti saat pengguna pindah tab.
   static final ValueNotifier<int> activeBranchIndex = ValueNotifier<int>(0);
@@ -85,7 +88,7 @@ class HiqeoShell extends StatefulWidget {
   State<HiqeoShell> createState() => _HiqeoShellState();
 }
 
-class _HiqeoShellState extends State<HiqeoShell> {
+class _HiqeoShellState extends State<HiqeoShell> with WidgetsBindingObserver {
   static final DeviceTier _deviceTier = VisualEffectPolicy.probeDeviceTier();
 
   late final PowerProfileController _power =
@@ -97,10 +100,13 @@ class _HiqeoShellState extends State<HiqeoShell> {
   AccountController? _account;
   StreamSubscription<InAppPushNotification>? _fcmTapSub;
   bool _redirectingToOnboarding = false;
+  bool _reopeningActiveHike = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    HikeSyncOutboxWorker.instance.startConnectivityAutoSync();
     final currentBranch = widget.navigationShell.currentIndex;
     if (HiqeoShell.activeBranchIndex.value != currentBranch) {
       HiqeoShell.activeBranchIndex.value = currentBranch;
@@ -115,14 +121,7 @@ class _HiqeoShellState extends State<HiqeoShell> {
     EmergencyContactSyncService.instance.ensureRealtimeSubscribed();
     UserNotificationsService.instance.ensureRealtimeSubscribed();
     SocialUnreadStore.instance.ensureRealtimeSubscribed();
-    GlobalOffGridOutboxService.instance.start();
     unawaited(UserNotificationsService.instance.loadNotifications());
-    GroupHikePlanStore.instance.ensureRealtimeSubscribed(
-      groupNamesById: <String, String>{
-        if (_account != null)
-          for (final g in _account!.groups) g.group.id: g.group.name,
-      },
-    );
     _fcmTapSub = FcmNotificationService.instance.onNotificationTap.listen((
       notif,
     ) {
@@ -163,6 +162,11 @@ class _HiqeoShellState extends State<HiqeoShell> {
     if (HiqeoShell.activeBranchIndex.value != currentBranch) {
       HiqeoShell.activeBranchIndex.value = currentBranch;
     }
+    if (currentBranch != oldWidget.navigationShell.currentIndex) {
+      HiqeoMonitoring.addNavigationBreadcrumb(
+        HiqeoShell.navItems[currentBranch].route,
+      );
+    }
     if (currentBranch == HiqeoShell.trackBranchIndex &&
         oldWidget.navigationShell.currentIndex != HiqeoShell.trackBranchIndex) {
       unawaited(TrackingController.instance.refreshPermissionsAndResume());
@@ -188,14 +192,68 @@ class _HiqeoShellState extends State<HiqeoShell> {
         widget.navigationShell.goBranch(4);
       case '/grup':
         unawaited(SocialUnreadStore.instance.refresh());
-        widget.navigationShell.goBranch(HiqeoShell.groupBranchIndex);
+        widget.navigationShell.goBranch(HiqeoShell.socialBranchIndex);
       default:
         widget.navigationShell.goBranch(0);
     }
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(HikeSyncOutboxWorker.instance.flushPending());
+      unawaited(TrackingController.instance.refreshPermissionsAndResume());
+      unawaited(_reopenActiveHikeIfNeeded());
+    }
+  }
+
+  Future<void> _reopenActiveHikeIfNeeded() async {
+    if (!mounted ||
+        _reopeningActiveHike ||
+        ActiveHikeSessionStore.instance.userLeftMapInCurrentRun) {
+      return;
+    }
+    final router = GoRouter.maybeOf(context);
+    if (router == null) return;
+    final currentPath = router.routeInformationProvider.value.uri.path;
+    if (currentPath == '/peta/jalur') return;
+
+    _reopeningActiveHike = true;
+    try {
+      final activeHike = await ActiveHikeSessionStore.instance.load(
+        expectedOwnerUserId: ActiveAccountScope.currentUserId(),
+      );
+      if (activeHike == null || !activeHike.isActiveHike || !mounted) return;
+      final target = await resolveActiveHikeTarget(activeHike);
+      if (!mounted) return;
+      if (activeHike.mode == ActiveHikeMode.ascent) {
+        TrackingController.instance.setActiveRoute(
+          mountainId: target?.package.id ?? activeHike.mountainId,
+          mountainName: target?.package.name ?? activeHike.mountainName,
+          trailName: target?.trail?.name ?? activeHike.trailName,
+          trailId: target?.trail?.id ?? activeHike.routeId,
+        );
+      }
+      router.go(
+        '/peta/jalur',
+        extra: <String, dynamic>{
+          'package': target?.package,
+          'trail': target?.trail,
+          'allowStartAscent': activeHike.allowStartAscent,
+          'restoredActiveHike': activeHike,
+          'initialDescentMode':
+              activeHike.mode == ActiveHikeMode.descent,
+        },
+      );
+    } catch (_) {
+    } finally {
+      _reopeningActiveHike = false;
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _account?.removeListener(_checkProfileOnboardingRedirect);
     unawaited(_fcmTapSub?.cancel());
     if (widget.powerController == null) {
@@ -234,10 +292,6 @@ class _HiqeoShellState extends State<HiqeoShell> {
                 (index == HiqeoShell.mapBranchIndex &&
                     isOnRouteMap &&
                     _tracking.isRecording);
-            final pendingInvites = account?.pendingInvitationCount ?? 0;
-            final badgeCounts = pendingInvites > 0
-                ? <int, int>{HiqeoShell.groupBranchIndex: pendingInvites}
-                : const <int, int>{};
             return PageBackground(
               // Peta rute aktif digambar penuh tanpa aura latar; tab lain & daftar peta memakai aura.
               showBlobs: !isOnRouteMap,
@@ -278,9 +332,9 @@ class _HiqeoShellState extends State<HiqeoShell> {
                         hidden: hideNavBar,
                         currentIndex: index,
                         overMap: isOnRouteMap,
-                        badgeCounts: badgeCounts,
+                        badgeCounts: const <int, int>{},
                         onTap: (target) {
-                          if (target == HiqeoShell.groupBranchIndex) {
+                          if (target == HiqeoShell.socialBranchIndex) {
                             unawaited(SocialUnreadStore.instance.refresh());
                           } else if (target == HiqeoShell.trackBranchIndex) {
                             unawaited(

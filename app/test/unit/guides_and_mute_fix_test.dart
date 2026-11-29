@@ -5,9 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nama_app/design/app_theme.dart';
-import 'package:nama_app/features/chat/domain/group_chat_models.dart';
-import 'package:nama_app/features/chat/presentation/chat_media_preview_page.dart';
-import 'package:nama_app/features/chat/presentation/chat_room_chrome.dart';
 import 'package:nama_app/features/guides/domain/beginner_guide_data.dart';
 import 'package:nama_app/features/guides/domain/field_sketch_spec.dart';
 import 'package:nama_app/features/guides/presentation/beginner_guide_page.dart';
@@ -17,6 +14,8 @@ import 'package:nama_app/features/safety/domain/first_aid_data.dart';
 import 'package:nama_app/features/safety/presentation/first_aid_guide_page.dart';
 import 'package:nama_app/features/social/data/chat_mute_service.dart';
 import 'package:nama_app/features/social/data/community_service.dart';
+import 'package:nama_app/features/social/presentation/chat_media_preview_page.dart';
+import 'package:nama_app/features/social/presentation/chat_room_chrome.dart';
 import 'package:nama_app/features/social/presentation/community_chat_page.dart';
 import 'package:nama_app/infrastructure/notifications/device_notification_group_store.dart';
 import 'package:nama_app/infrastructure/notifications/push_notification_service.dart';
@@ -39,7 +38,9 @@ void main() {
   });
 
   group('Panduan Pemula Data & Technical Field Sketch Mapping', () {
-    test('berisi 3 bab, 9 topik, 3-5 langkah bergambar tanpa kuis & tanpa em dash', () {
+    test(
+        'berisi 3 bab, 9 topik, 3-5 langkah bergambar tanpa kuis & tanpa em dash',
+        () {
       expect(kBeginnerChapters, hasLength(3));
       expect(kBeginnerGuideTopics, hasLength(9));
 
@@ -63,7 +64,9 @@ void main() {
       }
     });
 
-    test('pemilih tenda memadukan reuse sketsa per ukuran & ganti konstruksi per jenis', () {
+    test(
+        'pemilih tenda memadukan reuse sketsa per ukuran & ganti konstruksi per jenis',
+        () {
       final domeSolo = buildTentPitchingSteps(
         TentType.domeCross,
         TentSizeCategory.soloDuo1to2,
@@ -90,7 +93,8 @@ void main() {
       // Namun overlay & anotasi dinamis menyesuaikan kapasitas
       expect(domeSolo[2].overlay?.personBadge, '1 orang');
       expect(domeSmall[2].overlay?.personBadge, '2 orang saat tegakkan frame');
-      expect(domeFamily[2].overlay?.personBadge, '2-3 orang saat tegakkan frame');
+      expect(
+          domeFamily[2].overlay?.personBadge, '2-3 orang saat tegakkan frame');
       expect(domeSolo[1].overlay?.showVestibuleRidgePole, isFalse);
       expect(domeSmall[1].overlay?.showVestibuleRidgePole, isTrue);
       expect(domeFamily[3].overlay?.showExtraStormGuys, isTrue);
@@ -114,7 +118,8 @@ void main() {
         trekkingPoleSteps.first.sketchId,
         FieldSketchId.trekkingPoleStep1FourCorners,
       );
-      expect(domeHubSteps.first.sketchId, FieldSketchId.domeHubStep1HubAssemble);
+      expect(
+          domeHubSteps.first.sketchId, FieldSketchId.domeHubStep1HubAssemble);
 
       // Semua jenis tenda wajib memiliki close-up pasak 45 derajat
       for (final list in <List<GuideStep>>[
@@ -129,7 +134,9 @@ void main() {
   });
 
   group('Panduan Keselamatan & Survival Data', () {
-    test('seluruh 10 topik P3K lama utuh + 6 topik baru Wilderness Survival lengkap', () {
+    test(
+        'seluruh 10 topik P3K lama utuh + 6 topik baru Wilderness Survival lengkap',
+        () {
       expect(kFirstAidTopics, hasLength(10));
       expect(kWildernessSurvivalTopics, hasLength(6));
       expect(kAllSafetyTopics, hasLength(16));
@@ -155,8 +162,11 @@ void main() {
     });
   });
 
-  group('Widget UI: Beranda Card, BeginnerGuidePage, Zoom & FirstAidGuidePage', () {
-    testWidgets('BeginnerGuideHomeCard menampilkan pratinjau, ringkasan & tombol tanpa 3 pintasan', (tester) async {
+  group('Widget UI: Beranda Card, BeginnerGuidePage, Zoom & FirstAidGuidePage',
+      () {
+    testWidgets(
+        'BeginnerGuideHomeCard menampilkan pratinjau, ringkasan & tombol tanpa 3 pintasan',
+        (tester) async {
       var openedAll = false;
 
       await tester.pumpWidget(
@@ -193,11 +203,14 @@ void main() {
       );
       expect(find.text('Buka Panduan Lengkap'), findsOneWidget);
 
-      await tester.tap(find.byKey(const ValueKey<String>('home-guide-open-all')));
+      await tester
+          .tap(find.byKey(const ValueKey<String>('home-guide-open-all')));
       expect(openedAll, isTrue);
     });
 
-    testWidgets('BeginnerGuidePage akordeon auto-close hanya membuka 1 topik & memutar ikon chevron', (tester) async {
+    testWidgets(
+        'BeginnerGuidePage akordeon auto-close hanya membuka 1 topik & memutar ikon chevron',
+        (tester) async {
       tester.view.physicalSize = const Size(390, 900);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -233,7 +246,8 @@ void main() {
       );
 
       // Buka topik 1 -> chevron berputar 180 derajat (0.5 turn)
-      await tester.tap(find.byKey(ValueKey<String>('beginner-topic-toggle-$t1')));
+      await tester
+          .tap(find.byKey(ValueKey<String>('beginner-topic-toggle-$t1')));
       await tester.pumpAndSettle();
       expect(
         tester
@@ -283,7 +297,9 @@ void main() {
       );
     });
 
-    testWidgets('BeginnerGuidePage membuka topik tenda, mengganti jenis/ukuran, & Tap-to-Zoom InteractiveViewer', (tester) async {
+    testWidgets(
+        'BeginnerGuidePage membuka topik tenda, mengganti jenis/ukuran, & Tap-to-Zoom InteractiveViewer',
+        (tester) async {
       tester.view.physicalSize = const Size(360, 780);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -314,10 +330,12 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(sizeBtn);
         await tester.pumpAndSettle();
-        expect(find.text('2 orang saat tegakkan frame'), findsAtLeastNWidgets(1));
+        expect(
+            find.text('2 orang saat tegakkan frame'), findsAtLeastNWidgets(1));
 
         // Ubah jenis menjadi Tunnel
-        final tunnelBtn = find.byKey(const ValueKey<String>('tent-type-tunnel'));
+        final tunnelBtn =
+            find.byKey(const ValueKey<String>('tent-type-tunnel'));
         await tester.ensureVisible(tunnelBtn);
         await tester.pumpAndSettle();
         await tester.tap(tunnelBtn);
@@ -348,7 +366,9 @@ void main() {
       }
     });
 
-    testWidgets('FirstAidGuidePage mempertahankan P3K lama, kategori Survival, & deck sketsa per langkah', (tester) async {
+    testWidgets(
+        'FirstAidGuidePage mempertahankan P3K lama, kategori Survival, & deck sketsa per langkah',
+        (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -363,11 +383,12 @@ void main() {
       await tester.pumpAndSettle();
 
       // Tombol SOS tunggal tetap ada
-      expect(find.byKey(const ValueKey<String>('p3k-sos-button')), findsOneWidget);
+      expect(
+          find.byKey(const ValueKey<String>('p3k-sos-button')), findsOneWidget);
 
       // Filter kategori Survival & Tersesat
-      final survivalFilter =
-          find.byKey(const ValueKey<String>('p3k-category-Survival & Tersesat'));
+      final survivalFilter = find
+          .byKey(const ValueKey<String>('p3k-category-Survival & Tersesat'));
       await tester.scrollUntilVisible(
         survivalFilter,
         120,
@@ -405,8 +426,10 @@ void main() {
     });
   });
 
-  group('Fix Bug Mute Grup & Komunitas (Foreground, Background, & Offline Mesh)', () {
-    test('ChatMuteService menyimpan partisi per user_id & tahan refresh server saat offline pending', () async {
+  group('Fix Bug Mute Komunitas (Foreground & Background)', () {
+    test(
+        'ChatMuteService menyimpan partisi per user_id & tahan refresh server saat offline pending',
+        () async {
       var syncShouldFail = true;
       final svc = ChatMuteService(
         userIdProvider: () => 'user-A',
@@ -416,13 +439,13 @@ void main() {
         remoteFetchAll: (_) async => const <Map<String, dynamic>>[],
       );
 
-      await svc.muteForever('group', 'GRP-1');
-      expect(svc.isMuted('group', 'grp-1'), isTrue);
-      expect(svc.mutedGroupIds, contains('grp-1'));
+      await svc.muteForever('community', 'COMM-1');
+      expect(svc.isMuted('community', 'comm-1'), isTrue);
+      expect(svc.mutedCommunityIds, contains('comm-1'));
 
       // Saat refresh server gagal kirim pending, mute lokal TIDAK boleh terhapus
       await svc.loadAll(forceRemote: true);
-      expect(svc.isMuted('group', 'grp-1'), isTrue);
+      expect(svc.isMuted('community', 'comm-1'), isTrue);
 
       // Simulasi background isolate baru membaca ulang SharedPreferences untuk user-A
       final isolateSvc = ChatMuteService(
@@ -431,10 +454,12 @@ void main() {
         remoteFetchAll: (_) async => const <Map<String, dynamic>>[],
       );
       await isolateSvc.ensureLoaded(forceReload: true);
-      expect(isolateSvc.isMuted('group', 'grp-1'), isTrue);
+      expect(isolateSvc.isMuted('community', 'comm-1'), isTrue);
     });
 
-    test('PushNotificationService memblokir 100% pesan, mention, & mesh pada grup/komunitas yang dibisukan, tapi meloloskan SOS', () async {
+    test(
+        'PushNotificationService memblokir 100% pesan & mention pada komunitas yang dibisukan, tapi meloloskan SOS',
+        () async {
       final shown = <({int id, String title})>[];
       PushNotificationService.instance.showNotificationForTesting = ({
         required int id,
@@ -445,15 +470,10 @@ void main() {
       }) async {
         shown.add((id: id, title: title));
       };
-      PushNotificationService.instance.cancelNotificationForTesting = (_) async {};
+      PushNotificationService.instance.cancelNotificationForTesting =
+          (_) async {};
 
-      const mutedGroupId = 'grp-muted-99';
       const mutedCommId = 'comm-muted-88';
-      await ChatMuteService.instance.muteFor(
-        'group',
-        mutedGroupId,
-        const Duration(days: 1),
-      );
       await ChatMuteService.instance.muteFor(
         'community',
         mutedCommId,
@@ -461,21 +481,6 @@ void main() {
       );
 
       // 1. Background FCM handler (isolate terpisah) -> DILARANG tampil
-      await PushNotificationService.instance.handleBackgroundRemoteMessage(
-        const RemoteMessage(
-          messageId: 'bg-grp-1',
-          data: <String, dynamic>{
-            'type': 'group_chat',
-            'group_id': mutedGroupId,
-            'room_type': 'group',
-            'room_id': mutedGroupId,
-            'room_name': 'Grup Merapi',
-            'sender_id': 'u-other',
-            'sender_name': 'Dito',
-            'message_text': 'Halo',
-          },
-        ),
-      );
       await PushNotificationService.instance.handleBackgroundRemoteMessage(
         const RemoteMessage(
           messageId: 'bg-comm-mention-1',
@@ -508,31 +513,12 @@ void main() {
       );
       expect(shown, isEmpty);
 
-      // 3. Offline Mesh message pada grup yang dibisukan -> DILARANG tampil
-      await PushNotificationService.instance.showOfflineMeshMessageNotification(
-        record: GroupMessageRecord(
-          clientMsgId: 'mesh-1',
-          groupId: mutedGroupId,
-          senderId: 'u-other',
-          senderName: 'Bima',
-          messageType: GroupMessageType.text,
-          content: 'Sudah di pos 3',
-          originTransport: ChatTransportOrigin.bleMesh,
-          syncStatus: ChatSyncStatus.pending,
-          clientCreatedAtUtc: DateTime.utc(2026, 11, 23, 2, 0),
-        ),
-        groupName: 'Grup Merapi',
-        currentUserId: 'u-me',
-      );
-      expect(shown, isEmpty);
-
-      // 4. Pengecualian keselamatan: sinyal darurat SOS tetap tembus meskipun grup dibisukan!
+      // 3. Pengecualian keselamatan: sinyal darurat SOS tetap tembus meskipun komunitas dibisukan!
       await PushNotificationService.instance.handleBackgroundRemoteMessage(
         const RemoteMessage(
           messageId: 'bg-sos-1',
           data: <String, dynamic>{
             'type': 'sos',
-            'group_id': mutedGroupId,
             'sos_id': 'sos-777',
             'sender_id': 'u-other',
             'sender_name': 'Bima',
@@ -545,7 +531,9 @@ void main() {
   });
 
   group('Real Guide Assets, Chat Media Preview & Caption Bubble', () {
-    test('seluruh FieldSketchId memetakan slug unik assets/guides/*.webp tanpa duplikat', () {
+    test(
+        'seluruh FieldSketchId memetakan slug unik assets/guides/*.webp tanpa duplikat',
+        () {
       final paths = FieldSketchId.values.map((e) => e.assetPath).toList();
       expect(paths, hasLength(102));
       expect(paths.toSet(), hasLength(102));
@@ -554,7 +542,9 @@ void main() {
       }
     });
 
-    testWidgets('FieldSketchCanvas merender Image.asset + overlay tenda + Zoom tanpa CustomPainter stickman', (tester) async {
+    testWidgets(
+        'FieldSketchCanvas merender Image.asset + overlay tenda + Zoom tanpa CustomPainter stickman',
+        (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           theme: hiqeoLightTheme,
@@ -591,7 +581,9 @@ void main() {
       );
     });
 
-    testWidgets('ChatMediaPreviewPage menampilkan InteractiveViewer, pil keterangan putih solid, & mengembalikan caption', (tester) async {
+    testWidgets(
+        'ChatMediaPreviewPage menampilkan InteractiveViewer, pil keterangan putih solid, & mengembalikan caption',
+        (tester) async {
       CapturedMediaSubmission? result;
 
       await tester.pumpWidget(
@@ -651,7 +643,9 @@ void main() {
       expect(result!.caption, 'Pos 3 sudah cerah!');
     });
 
-    testWidgets('Bubble foto komunitas memakai badge waktu di sudut saat tanpa caption & menaruhnya di bawah teks saat ada caption', (tester) async {
+    testWidgets(
+        'Bubble foto komunitas memakai badge waktu di sudut saat tanpa caption & menaruhnya di bawah teks saat ada caption',
+        (tester) async {
       final community = CommunitySummary(
         id: 'comm-cap',
         name: 'Pendaki Jawa',
@@ -687,15 +681,31 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: hiqeoDarkTheme,
-          home: CommunityChatPage(
-            community: community,
-            currentUserIdOverride: 'u-1',
-            initialMessages: messages,
-            hasFullSocialOverride: true,
+          home: MediaQuery(
+            data: const MediaQueryData(size: Size(390, 844)),
+            child: CommunityChatPage(
+              community: community,
+              currentUserIdOverride: 'u-1',
+              initialMessages: messages,
+              hasFullSocialOverride: true,
+            ),
           ),
         ),
       );
       await tester.pumpAndSettle();
+
+      // Media TANPA caption: kontainer luar transparan (tidak bocor krem/putih) & radius 16 penuh
+      final noCapOuter = tester.widget<DecoratedBox>(
+        find.byKey(const ValueKey<String>('community-bubble-img-no-cap')),
+      );
+      expect(
+        (noCapOuter.decoration as BoxDecoration).color,
+        Colors.transparent,
+      );
+      final noCapFrame = tester.widget<ClipRRect>(
+        find.byKey(const ValueKey<String>('community-photo-frame-img-no-cap')),
+      );
+      expect(noCapFrame.borderRadius, BorderRadius.circular(16));
 
       final noCapBadge = tester.widget<Container>(
         find.byKey(const ValueKey<String>('community-photo-time-img-no-cap')),
@@ -704,11 +714,171 @@ void main() {
         (noCapBadge.decoration! as BoxDecoration).color,
         ChatMediaTimestampBadge.backgroundColor,
       );
+
+      // Media DENGAN caption: lebar bubble terkunci penuh (68% layar = 265.2) tanpa celah kosong di kanan foto
+      final expectedBubbleWidth = (390 * 0.68).clamp(210.0, 290.0);
+      final capBubbleRect = tester.getRect(
+        find.byKey(const ValueKey<String>('community-bubble-img-with-cap')),
+      );
+      final capFrameRect = tester.getRect(
+        find.byKey(
+            const ValueKey<String>('community-photo-frame-img-with-cap')),
+      );
+      expect(capBubbleRect.width, closeTo(expectedBubbleWidth, 0.5));
+      expect(capFrameRect.width, closeTo(expectedBubbleWidth - 8, 0.5));
+      final capFrame = tester.widget<ClipRRect>(
+        find.byKey(
+            const ValueKey<String>('community-photo-frame-img-with-cap')),
+      );
+      expect(capFrame.borderRadius, BorderRadius.circular(12));
       expect(
         find.byKey(const ValueKey<String>('community-photo-time-img-with-cap')),
         findsNothing,
       );
       expect(find.text('Pemandangan sunrise Pos 4'), findsOneWidget);
+    });
+
+    testWidgets(
+        'FieldSketchCanvas menghapus lencana Perbesar & dialog zoom mendukung swipe antar-langkah + anti-konflik',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: hiqeoLightTheme,
+          home: const BeginnerGuidePage(initialTopicId: 'pitch_tent'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Tidak ada lagi overlay lencana "Perbesar" di kanvas langkah
+      expect(find.text('Perbesar'), findsNothing);
+
+      final zoomCanvas = find.byType(FieldSketchCanvas).first;
+      await tester.ensureVisible(zoomCanvas);
+      await tester.pumpAndSettle();
+      await tester.tap(zoomCanvas);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey<String>('field-sketch-zoom-pageview')),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+            'Geser untuk pindah langkah, cubit untuk memperbesar detail.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Langkah 1 dari '), findsOneWidget);
+
+      // Geser ke kiri di layar zoom -> berpindah ke Langkah 2 dan judul ikut tersinkron
+      await tester.drag(
+        find.byKey(const ValueKey<String>('field-sketch-zoom-pageview')),
+        const Offset(-320, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Langkah 2 dari '), findsOneWidget);
+
+      // Tutup dialog -> dek di halaman panduan ikut tersinkron ke Langkah 2
+      await tester.tap(
+        find.byKey(const ValueKey<String>('field-sketch-zoom-close')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Langkah 2/'), findsOneWidget);
+    });
+
+    testWidgets(
+        'FirstAidGuidePage menggunakan akordeon auto-close (1 topik terbuka & chevron berputar 180 derajat)',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: hiqeoLightTheme,
+          home: const FirstAidGuidePage(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      const t1 = 'hipotermia';
+      const t2 = 'ams_hape_hace';
+
+      expect(find.text('Perbesar'), findsNothing);
+      expect(
+        tester
+            .widget<AnimatedRotation>(
+              find.byKey(const ValueKey<String>('p3k-topic-chevron-$t1')),
+            )
+            .turns,
+        0.0,
+      );
+
+      // Buka topik 1
+      await tester.tap(find.byKey(const ValueKey<String>('p3k-topic-$t1')));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<AnimatedRotation>(
+              find.byKey(const ValueKey<String>('p3k-topic-chevron-$t1')),
+            )
+            .turns,
+        0.5,
+      );
+
+      // Buka topik 2 -> topik 1 otomatis tertutup
+      final verticalScrollable = find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+      );
+      final t2Toggle = find.byKey(const ValueKey<String>('p3k-topic-$t2'));
+      await tester.scrollUntilVisible(
+        t2Toggle,
+        180.0,
+        scrollable: verticalScrollable,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(t2Toggle);
+      await tester.pumpAndSettle();
+
+      final t1Chevron =
+          find.byKey(const ValueKey<String>('p3k-topic-chevron-$t1'));
+      await tester.scrollUntilVisible(
+        t1Chevron,
+        -180.0,
+        scrollable: verticalScrollable,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<AnimatedRotation>(t1Chevron).turns,
+        0.0,
+      );
+      expect(
+        tester
+            .widget<AnimatedRotation>(
+              find.byKey(const ValueKey<String>('p3k-topic-chevron-$t2')),
+            )
+            .turns,
+        0.5,
+      );
+
+      // Ketuk ulang topik 2 -> menutup
+      await tester.ensureVisible(t2Toggle);
+      await tester.pumpAndSettle();
+      await tester.tap(t2Toggle);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<AnimatedRotation>(
+              find.byKey(const ValueKey<String>('p3k-topic-chevron-$t2')),
+            )
+            .turns,
+        0.0,
+      );
     });
   });
 }

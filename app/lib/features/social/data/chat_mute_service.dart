@@ -30,9 +30,9 @@ class _MuteEntry {
   final bool pendingSync;
 }
 
-/// Mengelola pengaturan bisu notifikasi per ruang obrolan (`chat_notification_mutes`,
-/// `group_members`, & `community_members`) sebagai sumber kebenaran tunggal per `user_id`
-/// lintas isolate (foreground, background FCM isolate, dan Hiqeo Mesh offline).
+/// Mengelola pengaturan bisu notifikasi per ruang komunitas (`chat_notification_mutes`
+/// & `community_members`) sebagai sumber kebenaran tunggal per `user_id`
+/// lintas isolate (foreground dan background FCM isolate).
 class ChatMuteService extends ChangeNotifier {
   ChatMuteService({
     MutePrefsLoader? prefsLoader,
@@ -53,7 +53,6 @@ class ChatMuteService extends ChangeNotifier {
   static const String _legacyPrefsKey = 'hiqeo_chat_mutes_v1';
   static const String _activeUidKey = 'hiqeo_chat_mutes_active_uid_v2';
   static const String _scopedMapPrefix = 'hiqeo_chat_mutes_v2_u_';
-  static const String _mutedGroupsPrefix = 'muted_group_ids_u_';
   static const String _mutedCommunitiesPrefix = 'muted_community_ids_u_';
 
   final MutePrefsLoader _prefsLoader;
@@ -100,17 +99,6 @@ class ChatMuteService extends ChangeNotifier {
     final until = mutedUntil(roomType, roomId);
     if (until == null) return false;
     return until.toUtc().year >= 9999;
-  }
-
-  Set<String> get mutedGroupIds {
-    final now = DateTime.now().toUtc();
-    return <String>{
-      for (final e in _entries.entries)
-        if (e.key.startsWith('group:') &&
-            e.value.mutedUntilUtc != null &&
-            e.value.mutedUntilUtc!.isAfter(now))
-          e.key.substring('group:'.length),
-    };
   }
 
   Set<String> get mutedCommunityIds {
@@ -208,19 +196,8 @@ class ChatMuteService extends ChangeNotifier {
       } catch (_) {}
     }
 
-    // Pastikan daftar cepat `muted_group_ids` & `muted_community_ids` juga ikut terhidrasi
+    // Pastikan daftar cepat `muted_community_ids` ikut terhidrasi
     final nowUtc = DateTime.now().toUtc();
-    for (final gid in prefs.getStringList('$_mutedGroupsPrefix$scope') ??
-        const <String>[]) {
-      final k = _roomKey('group', gid);
-      _entries.putIfAbsent(
-        k,
-        () => _MuteEntry(
-          mutedUntilUtc: foreverMutedAtUtc,
-          pendingSync: false,
-        ),
-      );
-    }
     for (final cid in prefs.getStringList('$_mutedCommunitiesPrefix$scope') ??
         const <String>[]) {
       final k = _roomKey('community', cid);
@@ -389,10 +366,6 @@ class ChatMuteService extends ChangeNotifier {
       };
       await prefs.setString('$_scopedMapPrefix$resolvedScope', jsonEncode(map));
       await prefs.setStringList(
-        '$_mutedGroupsPrefix$resolvedScope',
-        mutedGroupIds.toList(growable: false),
-      );
-      await prefs.setStringList(
         '$_mutedCommunitiesPrefix$resolvedScope',
         mutedCommunityIds.toList(growable: false),
       );
@@ -415,7 +388,6 @@ class ChatMuteService extends ChangeNotifier {
           : _resolveScopeSync(prefs);
       await prefs.remove(_legacyPrefsKey);
       await prefs.remove('$_scopedMapPrefix$scopeToDelete');
-      await prefs.remove('$_mutedGroupsPrefix$scopeToDelete');
       await prefs.remove('$_mutedCommunitiesPrefix$scopeToDelete');
       if (targetScope == null) {
         await prefs.remove(_activeUidKey);

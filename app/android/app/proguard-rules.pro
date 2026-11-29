@@ -61,3 +61,16 @@
 -keep class kotlin.Metadata { *; }
 -keep class kotlinx.coroutines.** { *; }
 -dontwarn kotlinx.coroutines.**
+
+# Geolocator, Permission Handler, Google Sign-In, Camera, Pedometer, Compass, Plus plugins
+-keep class com.baseflow.geolocator.** { *; }
+-keep class com.baseflow.permissionhandler.** { *; }
+-keep class com.google.android.gms.auth.** { *; }
+-dontwarn com.google.android.gms.auth.**
+-keep class io.flutter.plugins.camera.** { *; }
+-keep class androidx.camera.** { *; }
+-dontwarn androidx.camera.**
+-keep class com.example.pedometer.** { *; }
+-keep class com.hemanthraj.fluttercompass.** { *; }
+-keep class dev.fluttercommunity.plus.** { *; }
+-dontwarn dev.fluttercommunity.plus.**

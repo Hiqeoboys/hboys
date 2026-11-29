@@ -1,55 +1,11 @@
 import 'package:drift/drift.dart' hide isNull;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nama_app/infrastructure/database/app_database.dart';
-import 'package:nama_app/infrastructure/database/daos/chat_dao.dart';
-import 'package:nama_app/infrastructure/database/daos/group_dao.dart';
 import 'package:nama_app/infrastructure/database/daos/safety_dao.dart';
 import 'package:nama_app/infrastructure/database/daos/tracking_dao.dart';
 import 'package:nama_app/infrastructure/database/database_connection.dart';
 
 final t0 = DateTime.utc(2027, 6, 1, 8);
-
-GroupsCompanion groupRow(String id) => GroupsCompanion.insert(
-      id: id,
-      name: 'Rombongan $id',
-      ownerId: 'owner_01',
-      mountain: const Value('Gede'),
-      createdAtUtc: t0,
-    );
-
-MembersCompanion member(
-  String groupId,
-  String userId, {
-  String role = 'member',
-  DateTime? joinedAtUtc,
-}) =>
-    MembersCompanion.insert(
-      groupId: groupId,
-      userId: userId,
-      username: userId,
-      role: Value(role),
-      joinedAtUtc: joinedAtUtc ?? t0,
-    );
-
-MessagesCompanion message(
-  String id, {
-  String groupId = 'g1',
-  int? seq,
-  int typeCode = 1,
-  DateTime? sentAtUtc,
-}) {
-  final messageSeq = seq ?? int.parse(id.split(':').last);
-  return MessagesCompanion.insert(
-    id: id,
-    authorId: id.split(':').first,
-    seq: messageSeq,
-    groupId: groupId,
-    typeCode: typeCode,
-    sentAtUtc: sentAtUtc ?? t0.add(Duration(minutes: messageSeq)),
-    receivedAtUtc: t0,
-    payload: Uint8List.fromList([messageSeq]),
-  );
-}
 
 SessionsCompanion session(String id, {DateTime? startedAtUtc}) =>
     SessionsCompanion.insert(
@@ -111,107 +67,17 @@ void main() {
   setUp(() => db = openInMemoryAppDatabase());
   tearDown(() => db.close());
 
-  group('GroupDao', () {
-    test('upsert anggota, urutan, dan cascade saat grup dihapus', () async {
-      final dao = GroupDao(db);
-      await dao.upsertGroup(groupRow('g1'));
-      await dao.upsertMember(
-        member('g1', 'budi_99', joinedAtUtc: t0.add(const Duration(minutes: 1))),
-      );
-      await dao.upsertMember(member('g1', 'ani_88'));
-
-      final members = await dao.membersOf('g1');
-      expect(members.map((m) => m.userId), ['ani_88', 'budi_99']);
-      expect(members.first.role, 'member');
-
-      await dao.upsertMember(member('g1', 'ani_88', role: 'owner'));
-      final updated = await dao.membersOf('g1');
-      expect(updated.first.role, 'owner');
-
-      await dao.deleteGroup('g1');
-      expect(await dao.groupById('g1'), isNull);
-      expect(await dao.membersOf('g1'), isEmpty);
-    });
-
-    test('menolak anggota dengan grup yang tidak ada', () async {
-      final dao = GroupDao(db);
-      await expectLater(
-        dao.upsertMember(member('tidak_ada', 'budi_99')),
-        throwsA(isA<Exception>()),
-      );
-    });
-
-    test('menolak role di luar owner/member', () async {
-      final dao = GroupDao(db);
-      await dao.upsertGroup(groupRow('g1'));
-      await expectLater(
-        dao.upsertMember(member('g1', 'budi_99', role: 'leader')),
-        throwsA(isA<Exception>()),
-      );
-    });
-  });
-
-  group('ChatDao', () {
-    test('pesan terbaru, halaman sebelumnya, dan media terlampir', () async {
-      final dao = ChatDao(db);
-      for (var i = 1; i <= 3; i++) {
-        await dao.upsertMessage(message('aaaaaaaaaaaaaaaa:$i'));
-      }
-      await dao.upsertMessage(message('bbbbbbbbbbbbbbbb:9', groupId: 'g2'));
-
-      final latest = await dao.recentMessages('g1', limit: 2);
-      expect(latest.map((m) => m.id), ['aaaaaaaaaaaaaaaa:2', 'aaaaaaaaaaaaaaaa:3']);
-
-      final older = await dao.recentMessages(
-        'g1',
-        limit: 2,
-        beforeUtc: t0.add(const Duration(minutes: 3)),
-      );
-      expect(older.map((m) => m.id), ['aaaaaaaaaaaaaaaa:1', 'aaaaaaaaaaaaaaaa:2']);
-
-      await dao.upsertMedia(
-        MediaCompanion.insert(
-          id: 'media_1',
-          messageId: const Value('aaaaaaaaaaaaaaaa:1'),
-          groupId: const Value('g1'),
-          kind: 'image',
-          relativePath: 'media/foto.jpg',
-          mimeType: 'image/jpeg',
-          byteSize: 2048,
-          createdAtUtc: t0,
-        ),
-      );
-      final media = await dao.mediaForMessage('aaaaaaaaaaaaaaaa:1');
-      expect(media.single.relativePath, 'media/foto.jpg');
-      expect(await dao.mediaForMessage('aaaaaaaaaaaaaaaa:2'), isEmpty);
-    });
-
-    test('menolak media yang menunjuk pesan tidak ada', () async {
-      final dao = ChatDao(db);
-      await expectLater(
-        dao.upsertMedia(
-          MediaCompanion.insert(
-            id: 'media_1',
-            messageId: const Value('tidak_ada'),
-            kind: 'image',
-            relativePath: 'media/foto.jpg',
-            mimeType: 'image/jpeg',
-            byteSize: 1,
-            createdAtUtc: t0,
-          ),
-        ),
-        throwsA(isA<Exception>()),
-      );
-    });
-  });
-
   group('TrackingDao', () {
     test('titik diurutkan menurut waktu dan ikut terhapus dengan sesi',
         () async {
       final dao = TrackingDao(db);
       await dao.upsertSession(session('s1'));
-      await dao.insertPoint(point('s1', recordedAtUtc: t0.add(const Duration(seconds: 2))));
-      await dao.insertPoint(point('s1', recordedAtUtc: t0.add(const Duration(seconds: 1))));
+      await dao.insertPoint(
+        point('s1', recordedAtUtc: t0.add(const Duration(seconds: 2))),
+      );
+      await dao.insertPoint(
+        point('s1', recordedAtUtc: t0.add(const Duration(seconds: 1))),
+      );
 
       final points = await dao.points('s1');
       expect(
@@ -251,7 +117,10 @@ void main() {
       final active = await dao.activeSosEvents();
       expect(active.map((s) => s.id), ['s1']);
 
-      expect(await dao.cancelSosEvent('s1', t0.add(const Duration(minutes: 1))), isTrue);
+      expect(
+        await dao.cancelSosEvent('s1', t0.add(const Duration(minutes: 1))),
+        isTrue,
+      );
       expect(await dao.activeSosEvents(), isEmpty);
       final cancelled = await dao.sosEventById('s1');
       expect(cancelled!.status, 'cancelled');

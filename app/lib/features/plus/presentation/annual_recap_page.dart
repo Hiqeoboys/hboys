@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../design/background/page_background.dart';
+import '../../../core/ui/prism/prism.dart';
 import '../../../design/gooey/gooey_switch.dart';
 import '../../../design/tokens.dart';
 import '../../../design/widgets/hiqeo_button.dart';
@@ -134,11 +134,65 @@ class _AnnualRecapPageState extends State<AnnualRecapPage> {
     }
   }
 
+  ThemeData _buildDarkRecapTheme(BuildContext context) =>
+      Theme.of(context).copyWith(
+        brightness: Brightness.dark,
+        extensions: const <ThemeExtension<dynamic>>[
+          HiqeoColors.dark,
+          HiqeoPrismTheme.obsidian,
+        ],
+      );
+
   Future<void> _shareCard() async {
     if (_sharing) return;
     setState(() => _sharing = true);
+    OverlayEntry? exportOverlay;
     try {
-      final bytes = await widget.exporter.capturePng(_boundaryKey);
+      var targetKey = _boundaryKey;
+      final recap = _recap;
+      final overlay = Overlay.maybeOf(context, rootOverlay: true);
+      if (recap != null && overlay != null) {
+        final exportKey = GlobalKey();
+        final peakBadges =
+            PlusScope.maybeOf(context)?.peakBadgesEnabled ?? false;
+        final darkTheme = _buildDarkRecapTheme(context);
+        final mediaQuery = MediaQuery.of(context).copyWith(
+          textScaler: TextScaler.noScaling,
+        );
+        exportOverlay = OverlayEntry(
+          builder: (_) => Positioned(
+            left: -10000,
+            top: 0,
+            width: AnnualRecapStoryExportCanvas.logicalWidth,
+            height: AnnualRecapStoryExportCanvas.logicalHeight,
+            child: MediaQuery(
+              data: mediaQuery,
+              child: Theme(
+                data: darkTheme,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: RepaintBoundary(
+                    key: exportKey,
+                    child: AnnualRecapStoryExportCanvas(
+                      recap: recap,
+                      hideLocations: _hideLocations,
+                      peakBadgesEnabled: peakBadges,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        overlay.insert(exportOverlay);
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted) return;
+        targetKey = exportKey;
+      }
+
+      final bytes = await widget.exporter.capturePng(targetKey);
+      exportOverlay?.remove();
+      exportOverlay = null;
       if (!mounted) return;
       if (bytes == null) {
         _notify('Kartu belum bisa dibuat. Coba lagi.');
@@ -155,6 +209,7 @@ class _AnnualRecapPageState extends State<AnnualRecapPage> {
             : 'Lembar berbagi belum bisa dibuka di perangkat ini.',
       );
     } finally {
+      exportOverlay?.remove();
       if (mounted) setState(() => _sharing = false);
     }
   }
@@ -167,49 +222,51 @@ class _AnnualRecapPageState extends State<AnnualRecapPage> {
 
   @override
   Widget build(BuildContext context) {
-    final darkTheme = Theme.of(context).copyWith(
-      extensions: const <ThemeExtension<dynamic>>[HiqeoColors.dark],
-    );
+    final darkTheme = _buildDarkRecapTheme(context);
     return Theme(
       data: darkTheme,
       child: Builder(
-        builder: (context) => PageBackground(
-          child: Scaffold(
-            backgroundColor: Colors.transparent,
-            body: SafeArea(
-              child: Column(
-                children: <Widget>[
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      HiqeoSpacing.lg,
-                      HiqeoSpacing.sm,
-                      HiqeoSpacing.lg,
-                      HiqeoSpacing.sm,
+        builder: (context) => Scaffold(
+          backgroundColor: HiqeoPrismTheme.obsidian.canvasColor,
+          body: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              const Positioned.fill(child: HiqeoMicroDotGrid()),
+              SafeArea(
+                child: Column(
+                  children: <Widget>[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        HiqeoSpacing.lg,
+                        HiqeoSpacing.sm,
+                        HiqeoSpacing.lg,
+                        HiqeoSpacing.sm,
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          PlusCircleButton(
+                            icon: HiqeoIcons.chevronLeft,
+                            label: 'Kembali',
+                            onTap: () => Navigator.of(context).maybePop(),
+                          ),
+                          const Spacer(),
+                          const _RecapBadgePill(),
+                        ],
+                      ),
                     ),
-                    child: Row(
-                      children: <Widget>[
-                        PlusCircleButton(
-                          icon: HiqeoIcons.chevronLeft,
-                          label: 'Kembali',
-                          onTap: () => Navigator.of(context).maybePop(),
-                        ),
-                        const Spacer(),
-                        const _RecapBadgePill(),
-                      ],
+                    Expanded(
+                      child: SingleChildScrollView(
+                        physics: const ClampingScrollPhysics(),
+                        padding: const EdgeInsets.only(bottom: HiqeoSpacing.lg),
+                        child: _content(context),
+                      ),
                     ),
-                  ),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      physics: const ClampingScrollPhysics(),
-                      padding: const EdgeInsets.only(bottom: HiqeoSpacing.lg),
-                      child: _content(context),
-                    ),
-                  ),
-                  if (_recap != null && !_recap!.isEmpty)
-                    _bottomControls(context),
-                ],
+                    if (_recap != null && !_recap!.isEmpty)
+                      _bottomControls(context),
+                  ],
+                ),
               ),
-            ),
+            ],
           ),
         ),
       ),

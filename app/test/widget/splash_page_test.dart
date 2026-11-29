@@ -7,12 +7,8 @@ import 'package:nama_app/design/tokens.dart';
 import 'package:nama_app/features/auth/application/account_controller.dart';
 import 'package:nama_app/features/auth/domain/auth_service.dart';
 import 'package:nama_app/features/auth/domain/profile_repository.dart';
-import 'package:nama_app/features/groups/application/group_selection.dart';
-import 'package:nama_app/features/groups/domain/group.dart';
-import 'package:nama_app/features/groups/domain/group_remote_service.dart';
 import 'package:nama_app/features/home/beranda_page.dart';
 import 'package:nama_app/features/kartu/domain/kartu_data.dart';
-import 'package:nama_app/features/preparation/application/packing_list_store.dart';
 import 'package:nama_app/features/splash/presentation/startup_gate_screen.dart';
 import 'package:nama_app/features/tracking/domain/track_point.dart';
 import 'package:nama_app/features/tracking/domain/tracking_session.dart';
@@ -137,35 +133,6 @@ void main() {
         isProfileComplete: true,
       ),
     );
-    await cache.writeGroups('u-1', <CachedGroupEntry>[
-      CachedGroupEntry(
-        remote: RemoteGroup(
-          group: Group(
-            id: 'g-deleted',
-            name: 'Grup Lama',
-            ownerId: 'u-1',
-            createdAtUtc: DateTime.utc(2026, 1, 1),
-          ),
-          role: GroupRole.owner,
-        ),
-        memberCount: 2,
-      ),
-      CachedGroupEntry(
-        remote: RemoteGroup(
-          group: Group(
-            id: 'g-active',
-            name: 'Tim Rinjani',
-            ownerId: 'u-1',
-            createdAtUtc: DateTime.utc(2026, 2, 1),
-          ),
-          role: GroupRole.owner,
-        ),
-        memberCount: 3,
-      ),
-    ]);
-
-    final groupsStore = SocialGroupsStore();
-    await groupsStore.markGroupDeleted('g-deleted');
     final profileRepo = _CountingProfileRepo();
 
     final controller = AccountController(
@@ -176,7 +143,6 @@ void main() {
       keyDirectory: FakeKeyDirectory(),
       identity: FakeIdentity(Uint8List(32)),
       cache: cache,
-      groupsStore: groupsStore,
       connectivityStream: const Stream<bool>.empty(),
     );
     addTearDown(controller.dispose);
@@ -185,29 +151,6 @@ void main() {
 
     expect(profileRepo.currentProfileCalls, 0);
     expect(controller.profile?.fullName, 'Alya');
-    expect(controller.groups.map((g) => g.group.id), <String>['g-active']);
-  });
-
-  test('pruneDeletedGroups menghapus rencana aktif milik grup terhapus',
-      () async {
-    final planStore = GroupHikePlanStore();
-    await planStore.setPlan(
-      const GroupHikePlan(
-        inviteId: 'inv-1',
-        groupId: 'g-deleted',
-        groupName: 'Grup Lama',
-        mountainId: 'merbabu',
-        mountainName: 'Gunung Merbabu',
-        organizerUserId: 'u-1',
-        organizerName: 'Alya',
-        readyUserIds: <String>{'u-1', 'u-2'},
-        memberCount: 2,
-      ),
-    );
-    expect(planStore.activePlan, isNotNull);
-
-    await planStore.pruneDeletedGroups(const <String>{'g-deleted'});
-    expect(planStore.activePlan, isNull);
   });
 
   testWidgets(

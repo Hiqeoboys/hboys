@@ -99,17 +99,50 @@ class DriftTrackingRepository implements TrackingRepository {
   Future<void> _upsertMetadata(TrackingSession session) async {
     final activityType = TrackingSession.normalizeActivityType(session.activityType);
     final owner = _normalizeOwner(session.ownerUserId) ?? _activeOwner();
+    final localUuid = session.localUuid?.trim().isNotEmpty == true
+        ? session.localUuid!.trim()
+        : null;
+    final syncStatus = session.syncStatus == TrackingSession.syncStatusSynced
+        ? TrackingSession.syncStatusSynced
+        : TrackingSession.syncStatusPending;
+    final mountainId = session.mountainId?.trim().isNotEmpty == true
+        ? session.mountainId!.trim()
+        : null;
+    final rawMaxEle = session.maxElevationM;
+    final maxElevationM = !session.isJogging &&
+            rawMaxEle != null &&
+            rawMaxEle.isFinite &&
+            rawMaxEle > 0
+        ? rawMaxEle
+        : null;
     try {
       await _db.customStatement(
         '''
-        INSERT INTO session_metadata (session_id, reached_summit, mountain_name, trail_name, activity_type, owner_user_id)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO session_metadata (
+          session_id, reached_summit, mountain_name, trail_name, activity_type,
+          owner_user_id, local_uuid, sync_status, mountain_id, max_elevation_m
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(session_id) DO UPDATE SET
           reached_summit = CASE WHEN excluded.activity_type = 'jogging' THEN 0 WHEN excluded.reached_summit = 1 THEN 1 ELSE session_metadata.reached_summit END,
           mountain_name = CASE WHEN excluded.activity_type = 'jogging' THEN NULL ELSE COALESCE(excluded.mountain_name, session_metadata.mountain_name) END,
           trail_name = CASE WHEN excluded.activity_type = 'jogging' THEN NULL ELSE COALESCE(excluded.trail_name, session_metadata.trail_name) END,
           activity_type = CASE WHEN excluded.activity_type = 'jogging' THEN 'jogging' ELSE session_metadata.activity_type END,
-          owner_user_id = COALESCE(excluded.owner_user_id, session_metadata.owner_user_id)
+          owner_user_id = COALESCE(excluded.owner_user_id, session_metadata.owner_user_id),
+          local_uuid = COALESCE(session_metadata.local_uuid, excluded.local_uuid),
+          sync_status = CASE
+            WHEN excluded.sync_status = 'synced' THEN 'synced'
+            ELSE COALESCE(session_metadata.sync_status, excluded.sync_status, 'pending')
+          END,
+          mountain_id = COALESCE(excluded.mountain_id, session_metadata.mountain_id),
+          max_elevation_m = CASE
+            WHEN excluded.activity_type = 'jogging' THEN NULL
+            WHEN excluded.max_elevation_m IS NOT NULL AND (
+              session_metadata.max_elevation_m IS NULL OR
+              excluded.max_elevation_m > session_metadata.max_elevation_m
+            ) THEN excluded.max_elevation_m
+            ELSE session_metadata.max_elevation_m
+          END
         ''',
         <Object?>[
           session.id,
@@ -118,6 +151,10 @@ class DriftTrackingRepository implements TrackingRepository {
           session.isJogging ? null : session.trailName,
           activityType,
           owner,
+          localUuid,
+          syncStatus,
+          mountainId,
+          maxElevationM,
         ],
       );
     } catch (_) {
@@ -129,7 +166,10 @@ class DriftTrackingRepository implements TrackingRepository {
     try {
       final rows = await _db
           .customSelect(
-            'SELECT session_id, reached_summit, mountain_name, trail_name, activity_type, owner_user_id FROM session_metadata',
+            'SELECT session_id, reached_summit, mountain_name, trail_name, '
+            'activity_type, owner_user_id, local_uuid, sync_status, '
+            'mountain_id, max_elevation_m '
+            'FROM session_metadata',
           )
           .get();
       return <String, _SessionMeta>{
@@ -142,6 +182,11 @@ class DriftTrackingRepository implements TrackingRepository {
               row.readNullable<String>('activity_type'),
             ),
             ownerUserId: _normalizeOwner(row.readNullable<String>('owner_user_id')),
+            localUuid: row.readNullable<String>('local_uuid'),
+            syncStatus: row.readNullable<String>('sync_status') ??
+                TrackingSession.syncStatusPending,
+            mountainId: row.readNullable<String>('mountain_id'),
+            maxElevationM: row.readNullable<double>('max_elevation_m'),
           ),
       };
     } catch (_) {
@@ -153,7 +198,9 @@ class DriftTrackingRepository implements TrackingRepository {
     try {
       final row = await _db
           .customSelect(
-            'SELECT reached_summit, mountain_name, trail_name, activity_type, owner_user_id FROM session_metadata WHERE session_id = ?',
+            'SELECT reached_summit, mountain_name, trail_name, activity_type, '
+            'owner_user_id, local_uuid, sync_status, mountain_id, max_elevation_m '
+            'FROM session_metadata WHERE session_id = ?',
             variables: <Variable<Object>>[Variable.withString(sessionId)],
           )
           .getSingleOrNull();
@@ -166,10 +213,70 @@ class DriftTrackingRepository implements TrackingRepository {
           row.readNullable<String>('activity_type'),
         ),
         ownerUserId: _normalizeOwner(row.readNullable<String>('owner_user_id')),
+        localUuid: row.readNullable<String>('local_uuid'),
+        syncStatus: row.readNullable<String>('sync_status') ??
+            TrackingSession.syncStatusPending,
+        mountainId: row.readNullable<String>('mountain_id'),
+        maxElevationM: row.readNullable<double>('max_elevation_m'),
       );
     } catch (_) {
       return null;
     }
+  }
+
+  /// Mengembalikan sesi selesai yang masih berstatus `pending` pada outbox lokal.
+  Future<List<TrackingSession>> pendingSyncSessions() async {
+    final all = await watchSessions().first;
+    final pending = all
+        .where(
+          (s) =>
+              s.status == TrackingSessionStatus.completed &&
+              s.syncStatus != TrackingSession.syncStatusSynced,
+        )
+        .toList(growable: false)
+      ..sort((a, b) => a.startedAtUtc.compareTo(b.startedAtUtc));
+    return pending;
+  }
+
+  /// Menandai sesi sudah tersinkron ke Supabase TANPA menghapus salinan lokal.
+  Future<void> markSessionSynced(
+    String sessionId, {
+    DateTime? syncedAtUtc,
+    String? localUuid,
+  }) async {
+    final nowMs =
+        (syncedAtUtc ?? DateTime.now().toUtc()).millisecondsSinceEpoch;
+    try {
+      await _db.customStatement(
+        '''
+        UPDATE session_metadata
+        SET sync_status = 'synced',
+            synced_at_utc = ?,
+            local_uuid = COALESCE(local_uuid, ?)
+        WHERE session_id = ?
+        ''',
+        <Object?>[nowMs, localUuid, sessionId],
+      );
+      notifyExternalChange();
+    } catch (_) {}
+  }
+
+  /// Memastikan sesi tercatat sebagai `pending` dengan [localUuid] unik.
+  Future<void> markSessionPending(
+    String sessionId, {
+    required String localUuid,
+  }) async {
+    try {
+      await _db.customStatement(
+        '''
+        UPDATE session_metadata
+        SET sync_status = 'pending',
+            local_uuid = COALESCE(local_uuid, ?)
+        WHERE session_id = ?
+        ''',
+        <Object?>[localUuid, sessionId],
+      );
+    } catch (_) {}
   }
 
   @override
@@ -271,6 +378,10 @@ class DriftTrackingRepository implements TrackingRepository {
         trailName: meta?.trailName,
         activityType: meta?.activityType ?? TrackingSession.activityHiking,
         ownerUserId: meta?.ownerUserId,
+        localUuid: meta?.localUuid,
+        syncStatus: meta?.syncStatus ?? TrackingSession.syncStatusPending,
+        mountainId: meta?.mountainId,
+        maxElevationM: meta?.maxElevationM,
       );
 
   TrackPoint _toPoint(TrackPointRow row) => TrackPoint(
@@ -296,6 +407,10 @@ class _SessionMeta {
     this.trailName,
     this.activityType = TrackingSession.activityHiking,
     this.ownerUserId,
+    this.localUuid,
+    this.syncStatus = TrackingSession.syncStatusPending,
+    this.mountainId,
+    this.maxElevationM,
   });
 
   final bool reachedSummit;
@@ -303,4 +418,8 @@ class _SessionMeta {
   final String? trailName;
   final String activityType;
   final String? ownerUserId;
+  final String? localUuid;
+  final String syncStatus;
+  final String? mountainId;
+  final double? maxElevationM;
 }

@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../design/background/app_background.dart';
 import '../../../design/background/page_background.dart';
-import '../../../design/glass/hiqeo_liquid_glass.dart';
 import '../../../design/tokens.dart';
 import '../../../design/widgets/hiqeo_back_button.dart';
 import '../../../design/widgets/hiqeo_state_view.dart';
@@ -25,11 +26,19 @@ class _FirstAidGuidePageState extends State<FirstAidGuidePage> {
   final TextEditingController _searchCtrl = TextEditingController();
   String _query = '';
   String _category = 'Semua';
+  String? _expandedTopicId;
 
   @override
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  void _toggleTopic(String topicId) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _expandedTopicId = _expandedTopicId == topicId ? null : topicId;
+    });
   }
 
   List<FirstAidTopic> get _filteredTopics {
@@ -115,8 +124,8 @@ class _FirstAidGuidePageState extends State<FirstAidGuidePage> {
                 child: Row(
                   children: <Widget>[
                     Icon(
-                      Icons.search_rounded,
-                      size: 20,
+                      LucideIcons.search,
+                      size: 19,
                       color: colors.textSecondary,
                     ),
                     const SizedBox(width: 8),
@@ -135,7 +144,7 @@ class _FirstAidGuidePageState extends State<FirstAidGuidePage> {
                           counterText: '',
                           isDense: true,
                           hintText:
-                              'Cari gejala, tindakan P3K, atau survival…',
+                              'Cari gejala, tindakan P3K, atau survival...',
                           hintStyle: TextStyle(
                             fontSize: 13.5,
                             color: colors.textSecondary,
@@ -159,7 +168,7 @@ class _FirstAidGuidePageState extends State<FirstAidGuidePage> {
                             height: 44,
                             child: Center(
                               child: Icon(
-                                Icons.close_rounded,
+                                LucideIcons.x,
                                 size: 18,
                                 color: colors.textSecondary,
                               ),
@@ -193,7 +202,10 @@ class _FirstAidGuidePageState extends State<FirstAidGuidePage> {
                       behavior: HitTestBehavior.opaque,
                       onTap: () {
                         HapticFeedback.selectionClick();
-                        setState(() => _category = cat);
+                        setState(() {
+                          _category = cat;
+                          _expandedTopicId = null;
+                        });
                       },
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(
@@ -240,7 +252,7 @@ class _FirstAidGuidePageState extends State<FirstAidGuidePage> {
                       child: Padding(
                         padding: const EdgeInsets.all(20),
                         child: HiqeoStateView(
-                          icon: Icons.search_off_rounded,
+                          icon: LucideIcons.search,
                           title: 'Panduan tidak ditemukan',
                           message:
                               'Tidak ada panduan keselamatan atau survival yang cocok dengan pencarian ini.',
@@ -250,6 +262,7 @@ class _FirstAidGuidePageState extends State<FirstAidGuidePage> {
                             setState(() {
                               _query = '';
                               _category = kFirstAidCategories.first;
+                              _expandedTopicId = null;
                             });
                           },
                         ),
@@ -272,7 +285,12 @@ class _FirstAidGuidePageState extends State<FirstAidGuidePage> {
                           ),
                           const SizedBox(height: 10),
                           for (final topic in p3kTopics) ...<Widget>[
-                            _FirstAidTopicCard(topic: topic, colors: colors),
+                            _FirstAidTopicCard(
+                              topic: topic,
+                              colors: colors,
+                              expanded: _expandedTopicId == topic.id,
+                              onToggle: () => _toggleTopic(topic.id),
+                            ),
                             const SizedBox(height: 10),
                           ],
                           const SizedBox(height: 10),
@@ -286,12 +304,22 @@ class _FirstAidGuidePageState extends State<FirstAidGuidePage> {
                           ),
                           const SizedBox(height: 10),
                           for (final topic in survivalTopics) ...<Widget>[
-                            _FirstAidTopicCard(topic: topic, colors: colors),
+                            _FirstAidTopicCard(
+                              topic: topic,
+                              colors: colors,
+                              expanded: _expandedTopicId == topic.id,
+                              onToggle: () => _toggleTopic(topic.id),
+                            ),
                             const SizedBox(height: 10),
                           ],
                         ] else ...<Widget>[
                           for (final topic in topics) ...<Widget>[
-                            _FirstAidTopicCard(topic: topic, colors: colors),
+                            _FirstAidTopicCard(
+                              topic: topic,
+                              colors: colors,
+                              expanded: _expandedTopicId == topic.id,
+                              onToggle: () => _toggleTopic(topic.id),
+                            ),
                             const SizedBox(height: 10),
                           ],
                         ],
@@ -320,27 +348,20 @@ class _ChapterBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final prism = HiqeoPrismTheme.of(context);
+    return HiqeoTelemetrySurface(
+      borderRadius: 18,
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: isSurvival
-            ? colors.primary.withValues(alpha: 0.10)
-            : colors.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: isSurvival
-              ? colors.primary.withValues(alpha: 0.28)
-              : colors.hairline,
-        ),
-      ),
+      backgroundColor: isSurvival
+          ? prism.accentTeal.withValues(alpha: 0.10)
+          : prism.cardSurface,
+      borderColor: isSurvival ? prism.accentTeal.withValues(alpha: 0.30) : null,
       child: Row(
         children: <Widget>[
           Icon(
-            isSurvival
-                ? Icons.forest_outlined
-                : Icons.medical_services_outlined,
+            isSurvival ? LucideIcons.compass : LucideIcons.cross,
             size: 20,
-            color: colors.primary,
+            color: prism.textPrimary,
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -372,25 +393,22 @@ class _ChapterBanner extends StatelessWidget {
   }
 }
 
-class _FirstAidTopicCard extends StatefulWidget {
+class _FirstAidTopicCard extends StatelessWidget {
   const _FirstAidTopicCard({
     required this.topic,
     required this.colors,
+    required this.expanded,
+    required this.onToggle,
   });
 
   final FirstAidTopic topic;
   final HiqeoColors colors;
-
-  @override
-  State<_FirstAidTopicCard> createState() => _FirstAidTopicCardState();
-}
-
-class _FirstAidTopicCardState extends State<_FirstAidTopicCard> {
-  bool _expanded = false;
+  final bool expanded;
+  final VoidCallback onToggle;
 
   List<GuideStep> _buildIllustratedSteps() {
-    final steps = widget.topic.firstAidSteps;
-    final sketches = widget.topic.stepSketches;
+    final steps = topic.firstAidSteps;
+    final sketches = topic.stepSketches;
     return <GuideStep>[
       for (var i = 0; i < steps.length; i++)
         GuideStep(
@@ -405,28 +423,28 @@ class _FirstAidTopicCardState extends State<_FirstAidTopicCard> {
 
   @override
   Widget build(BuildContext context) {
-    final topic = widget.topic;
-    final colors = widget.colors;
+    final prism = HiqeoPrismTheme.of(context);
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 250);
     final hasSketches =
         topic.stepSketches.length == topic.firstAidSteps.length &&
             topic.firstAidSteps.isNotEmpty;
 
-    return HiqeoGlassCard(
+    return HiqeoTelemetrySurface(
       borderRadius: 20,
+      padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Semantics(
             button: true,
-            expanded: _expanded,
+            expanded: expanded,
             label: topic.title,
             child: InkWell(
               key: ValueKey<String>('p3k-topic-${topic.id}'),
               borderRadius: BorderRadius.circular(20),
-              onTap: () {
-                HapticFeedback.selectionClick();
-                setState(() => _expanded = !_expanded);
-              },
+              onTap: onToggle,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                 child: Row(
@@ -442,8 +460,8 @@ class _FirstAidTopicCardState extends State<_FirstAidTopicCard> {
                               fontWeight: FontWeight.w800,
                               letterSpacing: 0.7,
                               color: topic.isSurvivalChapter
-                                  ? colors.successText
-                                  : colors.textSecondary,
+                                  ? prism.emerald
+                                  : prism.textSecondary,
                             ),
                           ),
                           const SizedBox(height: 3),
@@ -452,80 +470,93 @@ class _FirstAidTopicCardState extends State<_FirstAidTopicCard> {
                             style: TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w700,
-                              color: colors.textPrimary,
+                              color: prism.textPrimary,
                             ),
                           ),
                           const SizedBox(height: 3),
                           Text(
                             topic.summary,
-                            maxLines: _expanded ? 4 : 2,
+                            maxLines: expanded ? 4 : 2,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 12.5,
-                              color: colors.textSecondary,
+                              color: prism.textSecondary,
                             ),
                           ),
                         ],
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Icon(
-                      _expanded
-                          ? Icons.keyboard_arrow_up_rounded
-                          : Icons.keyboard_arrow_down_rounded,
-                      color: colors.textSecondary,
+                    AnimatedRotation(
+                      key: ValueKey<String>('p3k-topic-chevron-${topic.id}'),
+                      turns: expanded ? 0.5 : 0.0,
+                      duration: duration,
+                      curve: Curves.easeInOutCubic,
+                      child: Icon(
+                        LucideIcons.chevronDown,
+                        size: 20,
+                        color: prism.textSecondary,
+                      ),
                     ),
                   ],
                 ),
               ),
             ),
           ),
-          if (_expanded)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  _SectionBlock(
-                    title: 'Tanda Bahaya (SOS / Evakuasi Segera)',
-                    icon: Icons.warning_amber_rounded,
-                    accent: colors.warningText,
-                    items: topic.dangerSigns,
-                    colors: colors,
-                  ),
-                  const SizedBox(height: 12),
-                  if (hasSketches)
-                    IllustratedStepDeck(
-                      deckKeyPrefix: 'safety-${topic.id}',
-                      sectionTitle: topic.isSurvivalChapter
-                          ? 'Protokol Bertahan Hidup'
-                          : 'Langkah Pertolongan Pertama',
-                      sectionIcon: topic.isSurvivalChapter
-                          ? Icons.explore_outlined
-                          : Icons.medical_services_outlined,
-                      accentColor: colors.primary,
-                      steps: _buildIllustratedSteps(),
+          ClipRect(
+            child: AnimatedSize(
+              duration: duration,
+              curve: Curves.easeInOutCubic,
+              alignment: Alignment.topCenter,
+              child: expanded
+                  ? Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          _SectionBlock(
+                            title: 'Tanda Bahaya (SOS / Evakuasi Segera)',
+                            icon: LucideIcons.triangleAlert,
+                            accent: colors.warningText,
+                            items: topic.dangerSigns,
+                            colors: colors,
+                          ),
+                          const SizedBox(height: 12),
+                          if (hasSketches)
+                            IllustratedStepDeck(
+                              deckKeyPrefix: 'safety-${topic.id}',
+                              sectionTitle: topic.isSurvivalChapter
+                                  ? 'Protokol Bertahan Hidup'
+                                  : 'Langkah Pertolongan Pertama',
+                              sectionIcon: topic.isSurvivalChapter
+                                  ? LucideIcons.compass
+                                  : LucideIcons.heartPulse,
+                              accentColor: prism.accentTeal,
+                              steps: _buildIllustratedSteps(),
+                            )
+                          else
+                            _SectionBlock(
+                              title: 'Langkah Pertolongan Pertama',
+                              icon: LucideIcons.heartPulse,
+                              accent: prism.accentTeal,
+                              items: topic.firstAidSteps,
+                              numbered: true,
+                              colors: colors,
+                            ),
+                          const SizedBox(height: 12),
+                          _SectionBlock(
+                            title: 'Larangan & Mitos Berbahaya',
+                            icon: LucideIcons.shieldAlert,
+                            accent: colors.warningText,
+                            items: topic.prohibitionsAndMyths,
+                            colors: colors,
+                          ),
+                        ],
+                      ),
                     )
-                  else
-                    _SectionBlock(
-                      title: 'Langkah Pertolongan Pertama',
-                      icon: Icons.medical_services_outlined,
-                      accent: colors.primary,
-                      items: topic.firstAidSteps,
-                      numbered: true,
-                      colors: colors,
-                    ),
-                  const SizedBox(height: 12),
-                  _SectionBlock(
-                    title: 'Larangan & Mitos Berbahaya',
-                    icon: Icons.do_not_disturb_alt_rounded,
-                    accent: colors.warningText,
-                    items: topic.prohibitionsAndMyths,
-                    colors: colors,
-                  ),
-                ],
-              ),
+                  : const SizedBox.shrink(),
             ),
+          ),
         ],
       ),
     );

@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+import '../../../core/monitoring/sentry_service.dart';
 import '../../../core/utils/clock.dart';
 import '../../onboarding/permission_service.dart';
 import '../../../infrastructure/auth/active_account_scope.dart';
@@ -10,9 +12,7 @@ import '../../../infrastructure/database/app_database.dart';
 import '../../../infrastructure/database/database_connection.dart';
 import '../../../infrastructure/database/repositories/drift_tracking_repository.dart';
 import '../../../infrastructure/location/location_source.dart';
-import '../../../infrastructure/supabase/supabase_services.dart';
-import '../../plus/domain/cloud_backup_bundle.dart';
-import '../../plus/infrastructure/supabase_cloud_backup_service.dart';
+import '../../../infrastructure/supabase/app_presence_service.dart';
 import '../../preparation/application/packing_list_store.dart';
 import '../../../infrastructure/tracking/android_foreground_tracking_backend.dart';
 import '../../../infrastructure/tracking/ios_local_tracking_backend.dart';
@@ -21,6 +21,8 @@ import '../../trails/domain/track_route.dart';
 import '../domain/track_point.dart';
 import '../domain/tracking_repository.dart';
 import '../domain/tracking_session.dart';
+import 'active_hike_session_store.dart';
+import 'hike_sync_outbox_worker.dart';
 import 'tracking_backend.dart';
 import 'tracking_status.dart';
 
@@ -64,43 +66,49 @@ class TrackingController extends ChangeNotifier {
   String _simulationRouteAsset = GpxLoader.defaultGpxAssetPath;
   SimulatedLocationSource? _simulatedLocationSource;
 
+  String? _activeMountainId;
   String? _activeMountainName;
   String? _activeTrailName;
   String? _activeTrailId;
-  String? _activeGroupId;
   String _activeActivityType = TrackingSession.activityHiking;
 
+  /// Sumber tunggal timer bergerak & durasi berjalan untuk MapPage dan TrackingPage.
+  final ValueNotifier<int> liveMovingSecondsNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<int> liveElapsedSecondsNotifier = ValueNotifier<int>(0);
+  Timer? _liveClockTimer;
+  String? _timerSessionId;
+
+  int get liveMovingSeconds => liveMovingSecondsNotifier.value;
+  int get liveElapsedSeconds => liveElapsedSecondsNotifier.value;
+  String? get activeMountainId => _activeMountainId;
   String? get activeMountainName => _activeMountainName;
   String? get activeTrailName => _activeTrailName;
   String? get activeTrailId => _activeTrailId;
-  String? get activeGroupId => _activeGroupId;
   String get activeActivityType => _status?.activityType ?? _activeActivityType;
   bool get isJoggingSession =>
       activeActivityType == TrackingSession.activityJogging;
 
-  /// Menetapkan gunung, jalur, dan grup opsional yang sedang didaki agar
-  /// tercatat di Riwayat, disinkronkan ke Supabase, serta mengarahkan mode SOS.
+  /// Menetapkan gunung dan jalur yang sedang didaki agar tercatat di Riwayat
+  /// dan disinkronkan ke Supabase.
   void setActiveRoute({
+    String? mountainId,
     String? mountainName,
     String? trailName,
     String? trailId,
-    String? groupId,
   }) {
     _activeActivityType = TrackingSession.activityHiking;
+    _activeMountainId = mountainId;
     _activeMountainName = mountainName;
     _activeTrailName = trailName;
     _activeTrailId = trailId;
-    final trimmedGroup = groupId?.trim();
-    _activeGroupId =
-        (trimmedGroup != null && trimmedGroup.isNotEmpty) ? trimmedGroup : null;
   }
 
-  /// Menghapus konteks rute & grup aktif setelah sesi pendakian berhenti.
+  /// Menghapus konteks rute aktif setelah sesi pendakian berhenti.
   void clearActiveRoute() {
+    _activeMountainId = null;
     _activeMountainName = null;
     _activeTrailName = null;
     _activeTrailId = null;
-    _activeGroupId = null;
   }
 
   bool get simulationEnabled => kDebugMode && _simulationEnabled;
@@ -149,10 +157,16 @@ class TrackingController extends ChangeNotifier {
   }
 
   Future<TrackPoint?> latestRecordedPoint() async {
+    final livePoint = _status?.lastValidPoint;
     final sessionId = _status?.sessionId;
     final repository = _repository;
-    if (sessionId == null || repository == null) return null;
-    return repository.latestPoint(sessionId);
+    if (sessionId == null || repository == null) return livePoint;
+    final dbPoint = await repository.latestPoint(sessionId);
+    if (livePoint == null) return dbPoint;
+    if (dbPoint == null) return livePoint;
+    return livePoint.timestampUtc.isAfter(dbPoint.timestampUtc)
+        ? livePoint
+        : dbPoint;
   }
 
   Future<void> initialize() {
@@ -182,6 +196,7 @@ class TrackingController extends ChangeNotifier {
         debugPrint('INIT_LAP $name ${sw.elapsedMilliseconds}ms');
       }
     }
+
     _error = null;
     _phase = TrackingPhase.initializing;
     notifyListeners();
@@ -223,11 +238,17 @@ class TrackingController extends ChangeNotifier {
       } else if (active != null) {
         _activeActivityType = active.activityType;
         _recoveryPending = true;
-        if (_permission!.readyForBackground) {
-          await _startBackend(auto: true, activityType: active.activityType);
+        final canResumeForeground = _permission!.locationServiceEnabled &&
+            (_permission!.locationWhileInUse || _permission!.locationAlways);
+        if (_permission!.readyForBackground || canResumeForeground) {
+          await _startBackend(
+            auto: true,
+            activityType: active.activityType,
+            allowForegroundOnly: !_permission!.readyForBackground,
+          );
         } else {
           _notice =
-              'Sesi aktif ditemukan. Lengkapi izin "Selalu" agar rekaman dapat dilanjutkan.';
+              'Sesi aktif ditemukan. Aktifkan GPS dan izin lokasi agar rekaman dapat dilanjutkan.';
           _phase = TrackingPhase.idle;
         }
       } else {
@@ -236,13 +257,21 @@ class TrackingController extends ChangeNotifier {
       _error = null;
       _initialized = true;
       lap('initialized');
-    } catch (error) {
+    } catch (error, stackTrace) {
       if (kDebugMode) {
         debugPrint('TrackingController.initialize failed: $error');
       }
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'tracking.initialize',
+        ),
+      );
       _initializationFuture = null;
       _phase = TrackingPhase.error;
-      _error = 'Pelacakan di perangkat belum siap. Coba buka ulang halaman ini.';
+      _error =
+          'Pelacakan di perangkat belum siap. Coba buka ulang halaman ini.';
     } finally {
       notifyListeners();
     }
@@ -251,15 +280,27 @@ class TrackingController extends ChangeNotifier {
   @visibleForTesting
   Future<bool> Function()? startOverride;
 
+  bool get hasCustomStartOverride => startOverride != null;
+
   @visibleForTesting
   void setRecordingForTesting({
     bool recording = true,
     TrackingStatus? status,
+    bool startLiveClock = false,
   }) {
     _phase = recording ? TrackingPhase.recording : TrackingPhase.idle;
     _status = status;
     _activeActivityType =
         status?.activityType ?? TrackingSession.activityHiking;
+    _timerSessionId = status?.sessionId;
+    liveMovingSecondsNotifier.value = status?.movingSeconds ?? 0;
+    liveElapsedSecondsNotifier.value = status?.elapsedSeconds ?? 0;
+    if (recording && startLiveClock) {
+      _syncLiveClockTimer();
+    } else {
+      _liveClockTimer?.cancel();
+      _liveClockTimer = null;
+    }
     notifyListeners();
   }
 
@@ -283,10 +324,10 @@ class TrackingController extends ChangeNotifier {
     _activeActivityType = normalizedType;
     _error = null;
     if (normalizedType == TrackingSession.activityJogging) {
+      _activeMountainId = null;
       _activeMountainName = null;
       _activeTrailName = null;
       _activeTrailId = null;
-      _activeGroupId = null;
     }
     if (startOverride != null) return startOverride!();
     await initialize();
@@ -295,7 +336,10 @@ class TrackingController extends ChangeNotifier {
     if (simulationEnabled) {
       await _ensureSimulationBackendReady();
       _simulatedLocationSource?.reset();
-      return _startBackend(activityType: normalizedType);
+      return _startBackend(
+        activityType: normalizedType,
+        allowForegroundOnly: allowForegroundOnly,
+      );
     }
     final permission = await _safeCheckPermissions();
     _permission = permission;
@@ -305,13 +349,17 @@ class TrackingController extends ChangeNotifier {
         ? hasAnyLocationPermission
         : permission.readyForBackground;
     if (!allowed) {
-      _notice =
-          'Izin lokasi "Selalu", lokasi presisi, layanan lokasi, dan notifikasi perlu diaktifkan.';
+      _notice = allowForegroundOnly
+          ? 'Layanan lokasi (GPS) dan izin lokasi perlu diaktifkan untuk merekam.'
+          : 'Izin lokasi "Selalu", lokasi presisi, layanan lokasi, dan notifikasi perlu diaktifkan.';
       _phase = TrackingPhase.idle;
       notifyListeners();
       return false;
     }
-    return _startBackend(activityType: normalizedType);
+    return _startBackend(
+      activityType: normalizedType,
+      allowForegroundOnly: allowForegroundOnly,
+    );
   }
 
   /// Mengaktifkan atau menonaktifkan sumber lokasi simulasi (khusus `kDebugMode`).
@@ -459,6 +507,7 @@ class TrackingController extends ChangeNotifier {
   Future<bool> _startBackend({
     bool auto = false,
     String? activityType,
+    bool allowForegroundOnly = false,
   }) async {
     final backend = _backend;
     if (backend == null) return false;
@@ -468,19 +517,37 @@ class TrackingController extends ChangeNotifier {
     _activeActivityType = resolvedType;
     _error = null;
     _phase = TrackingPhase.preparing;
+    if (!auto) {
+      _timerSessionId = null;
+      liveMovingSecondsNotifier.value = 0;
+      liveElapsedSecondsNotifier.value = 0;
+    }
+    _syncLiveClockTimer();
     notifyListeners();
     try {
-      await backend.start(activityType: resolvedType);
+      await backend.start(
+        activityType: resolvedType,
+        allowForegroundOnly: allowForegroundOnly,
+      );
       _recoveryPending = false;
       if (auto) {
         _notice = 'Melanjutkan sesi yang belum selesai...';
       }
       return true;
-    } catch (error) {
+    } catch (error, stackTrace) {
       if (kDebugMode) {
         debugPrint('TrackingController._startBackend failed: $error');
       }
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'tracking.start',
+          extras: <String, Object?>{'activity_type': resolvedType},
+        ),
+      );
       _phase = TrackingPhase.error;
+      _syncLiveClockTimer();
       _error = 'Rekaman belum bisa dimulai. Pastikan GPS aktif lalu coba lagi.';
       notifyListeners();
       return false;
@@ -495,10 +562,18 @@ class TrackingController extends ChangeNotifier {
       if (_phase == TrackingPhase.recording) {
         _phase = TrackingPhase.paused;
       }
-    } catch (error) {
+      _syncLiveClockTimer();
+    } catch (error, stackTrace) {
       if (kDebugMode) {
         debugPrint('TrackingController.pause failed: $error');
       }
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'tracking.pause',
+        ),
+      );
       _error = 'Rekaman belum bisa dijeda. Coba lagi.';
     }
     notifyListeners();
@@ -512,10 +587,18 @@ class TrackingController extends ChangeNotifier {
       if (_phase == TrackingPhase.paused) {
         _phase = TrackingPhase.recording;
       }
-    } catch (error) {
+      _syncLiveClockTimer();
+    } catch (error, stackTrace) {
       if (kDebugMode) {
         debugPrint('TrackingController.resume failed: $error');
       }
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'tracking.resume',
+        ),
+      );
       _error = 'Rekaman belum bisa dilanjutkan. Coba lagi.';
     }
     notifyListeners();
@@ -523,6 +606,7 @@ class TrackingController extends ChangeNotifier {
 
   Future<void> stop({
     bool reachedSummit = false,
+    String? mountainId,
     String? mountainName,
     String? trailName,
   }) async {
@@ -530,30 +614,59 @@ class TrackingController extends ChangeNotifier {
     if (backend == null) return;
     if (_phase == TrackingPhase.stopping) return;
     _phase = TrackingPhase.stopping;
+    _syncLiveClockTimer();
     notifyListeners();
-    final sessionIdBeforeStop = _status?.sessionId;
+
+    final repo = _repository;
+    final activeBeforeStop = await repo?.findActiveSession();
+    final sessionIdBeforeStop = _status?.sessionId ?? activeBeforeStop?.id;
+    final finalMovingSeconds = math.max(
+      _status?.movingSeconds ?? 0,
+      liveMovingSecondsNotifier.value,
+    );
     final resolvedActivity = activeActivityType;
     final isJogging = resolvedActivity == TrackingSession.activityJogging;
     final resolvedReachedSummit = isJogging ? false : reachedSummit;
-    final resolvedMountain = isJogging ? null : (mountainName ?? _activeMountainName);
+    final resolvedMountainId =
+        isJogging ? null : (mountainId ?? _activeMountainId);
+    final resolvedMountain =
+        isJogging ? null : (mountainName ?? _activeMountainName);
     final resolvedTrail = isJogging ? null : (trailName ?? _activeTrailName);
+
     try {
       final result = await backend.stop();
       final closedOrphan = await _closeActiveSessionIfAny(
         reachedSummit: resolvedReachedSummit,
+        mountainId: resolvedMountainId,
         mountainName: resolvedMountain,
         trailName: resolvedTrail,
         activityType: resolvedActivity,
+        movingSecondsOverride: finalMovingSeconds,
       );
+      var savedByMetadata = false;
       if (sessionIdBeforeStop != null) {
-        await _persistCompletionMetadata(
+        savedByMetadata = await _persistCompletionMetadata(
           sessionId: sessionIdBeforeStop,
           reachedSummit: resolvedReachedSummit,
+          mountainId: resolvedMountainId,
           mountainName: resolvedMountain,
           trailName: resolvedTrail,
           activityType: resolvedActivity,
+          movingSecondsOverride: finalMovingSeconds,
         );
       }
+      if (!closedOrphan && !savedByMetadata && repo != null) {
+        await _saveFallbackCompletedSession(
+          repo: repo,
+          reachedSummit: resolvedReachedSummit,
+          mountainId: resolvedMountainId,
+          mountainName: resolvedMountain,
+          trailName: resolvedTrail,
+          activityType: resolvedActivity,
+          movingSeconds: finalMovingSeconds,
+        );
+      }
+
       _phase = TrackingPhase.finished;
       final notes = <String>[
         if (result.warning != null) result.warning!,
@@ -562,21 +675,35 @@ class TrackingController extends ChangeNotifier {
               'mengonfirmasi selesai.',
       ];
       _notice = notes.isEmpty ? null : notes.join(' ');
-      if (_status?.sessionStatus == TrackingSessionStatus.active) {
+      if (_status != null) {
         _status = _status!.copyWith(
           sessionStatus: TrackingSessionStatus.completed,
+          movingSeconds: finalMovingSeconds,
           isMoving: false,
           isPaused: false,
         );
       }
+      liveMovingSecondsNotifier.value = finalMovingSeconds;
       if (!isJogging) {
         await _resetPrepareHikeAfterStop();
       }
       DriftTrackingRepository.notifyExternalChange();
-    } catch (error) {
+      unawaited(
+        HikeSyncOutboxWorker.instance.flushPending(
+          repositoryOverride: repo is DriftTrackingRepository ? repo : null,
+        ),
+      );
+    } catch (error, stackTrace) {
       if (kDebugMode) {
         debugPrint('TrackingController.stop failed: $error');
       }
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'tracking.stop',
+        ),
+      );
       _phase = TrackingPhase.error;
       _error = 'Rekaman belum bisa dihentikan dengan aman. Coba lagi.';
     }
@@ -586,6 +713,9 @@ class TrackingController extends ChangeNotifier {
   Future<void> _resetPrepareHikeAfterStop() async {
     clearActiveRoute();
     try {
+      await ActiveHikeSessionStore.instance.clear();
+    } catch (_) {}
+    try {
       await PackingListStore.instance.clearAll();
     } catch (_) {}
     try {
@@ -593,11 +723,35 @@ class TrackingController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  Future<double?> _resolveMaxElevationM(
+    TrackingRepository repo,
+    String sessionId, {
+    double? initial,
+  }) async {
+    var best =
+        (initial != null && initial.isFinite && initial > 0) ? initial : null;
+    final statusAlt = _status?.lastAltitudeM;
+    if (statusAlt != null && statusAlt.isFinite && statusAlt > 0) {
+      if (best == null || statusAlt > best) best = statusAlt;
+    }
+    try {
+      final points = await repo.points(sessionId);
+      for (final pt in points) {
+        final alt = pt.altitudeM;
+        if (alt == null || !alt.isFinite || alt <= 0) continue;
+        if (best == null || alt > best) best = alt;
+      }
+    } catch (_) {}
+    return best;
+  }
+
   Future<bool> _closeActiveSessionIfAny({
     bool reachedSummit = false,
+    String? mountainId,
     String? mountainName,
     String? trailName,
     String? activityType,
+    int? movingSecondsOverride,
   }) async {
     final repository = _repository;
     if (repository == null) return false;
@@ -607,89 +761,126 @@ class TrackingController extends ChangeNotifier {
       activityType ?? active.activityType,
     );
     final isJogging = resolvedType == TrackingSession.activityJogging;
+    final maxElevationM = isJogging
+        ? null
+        : await _resolveMaxElevationM(
+            repository,
+            active.id,
+            initial: active.maxElevationM,
+          );
+    final resolvedUuid = active.localUuid?.trim().isNotEmpty == true
+        ? active.localUuid!
+        : generateLocalUuid();
     final completed = active.copyWith(
       endedAtUtc: _clock.nowUtc(),
       status: TrackingSessionStatus.completed,
+      movingSeconds: movingSecondsOverride != null
+          ? math.max(active.movingSeconds, movingSecondsOverride)
+          : active.movingSeconds,
       reachedSummit: isJogging ? false : reachedSummit,
+      mountainId: isJogging ? null : (mountainId ?? active.mountainId),
       mountainName: isJogging ? null : (mountainName ?? active.mountainName),
       trailName: isJogging ? null : (trailName ?? active.trailName),
       trailId: isJogging ? null : (_activeTrailId ?? active.trailId),
       activityType: resolvedType,
       ownerUserId: active.ownerUserId ?? ActiveAccountScope.currentUserId(),
+      localUuid: resolvedUuid,
+      syncStatus: TrackingSession.syncStatusPending,
+      maxElevationM: maxElevationM,
     );
     await repository.saveSession(completed);
-    unawaited(_syncSessionToSupabase(completed));
     return true;
   }
 
-  Future<void> _persistCompletionMetadata({
+  Future<bool> _persistCompletionMetadata({
     required String sessionId,
     required bool reachedSummit,
+    String? mountainId,
     String? mountainName,
     String? trailName,
+    String? trailId,
     String? activityType,
+    int? movingSecondsOverride,
   }) async {
     final repository = _repository;
-    if (repository == null) return;
+    if (repository == null) return false;
     final existing = await repository.findSession(sessionId);
-    if (existing == null) return;
+    if (existing == null) return false;
     final resolvedType = TrackingSession.normalizeActivityType(
       activityType ?? existing.activityType,
     );
     final isJogging = resolvedType == TrackingSession.activityJogging;
+    final maxElevationM = isJogging
+        ? null
+        : await _resolveMaxElevationM(
+            repository,
+            sessionId,
+            initial: existing.maxElevationM,
+          );
+    final resolvedUuid = existing.localUuid?.trim().isNotEmpty == true
+        ? existing.localUuid!
+        : generateLocalUuid();
     final updated = existing.copyWith(
       status: TrackingSessionStatus.completed,
       endedAtUtc: existing.endedAtUtc ?? _clock.nowUtc(),
-      reachedSummit: isJogging ? false : (reachedSummit || existing.reachedSummit),
+      movingSeconds: movingSecondsOverride != null
+          ? math.max(existing.movingSeconds, movingSecondsOverride)
+          : existing.movingSeconds,
+      reachedSummit:
+          isJogging ? false : (reachedSummit || existing.reachedSummit),
+      mountainId: isJogging ? null : (mountainId ?? existing.mountainId),
       mountainName: isJogging ? null : (mountainName ?? existing.mountainName),
       trailName: isJogging ? null : (trailName ?? existing.trailName),
-      trailId: isJogging ? null : (_activeTrailId ?? existing.trailId),
+      trailId:
+          isJogging ? null : (_activeTrailId ?? existing.trailId ?? trailId),
       activityType: resolvedType,
       ownerUserId: existing.ownerUserId ?? ActiveAccountScope.currentUserId(),
+      localUuid: resolvedUuid,
+      syncStatus: existing.syncStatus == TrackingSession.syncStatusSynced
+          ? TrackingSession.syncStatusSynced
+          : TrackingSession.syncStatusPending,
+      maxElevationM: maxElevationM,
     );
     await repository.saveSession(updated);
-    unawaited(_syncSessionToSupabase(updated));
+    return true;
   }
 
-  Future<void> _syncSessionToSupabase(TrackingSession session) async {
-    try {
-      final client = SupabaseServices.clientOrNull;
-      final user = client?.auth.currentUser;
-      if (client == null || user == null) return;
-      final repo = _repository;
-      String? routePolylineB64;
-      if (repo != null) {
-        final pts = await repo.points(session.id);
-        routePolylineB64 = encodeSimplifiedRoutePolyline(pts)?.gzipBase64;
-      }
-      await client.from('hike_sessions').upsert(<String, dynamic>{
-        'id': session.id,
-        'user_id': user.id,
-        'activity_type': session.activityType,
-        'mountain_name': session.isJogging
-            ? null
-            : (session.mountainName ?? session.trailId ?? 'Pendakian'),
-        'trail_name': session.isJogging ? null : session.trailName,
-        'started_at': session.startedAtUtc.toUtc().toIso8601String(),
-        'ended_at': (session.endedAtUtc ?? _clock.nowUtc())
-            .toUtc()
-            .toIso8601String(),
-        'distance_m': session.distanceM,
-        'elevation_gain_m': session.elevationGainM,
-        'elevation_loss_m': session.elevationLossM,
-        'moving_seconds': session.movingSeconds,
-        'reached_summit': session.isJogging ? false : session.reachedSummit,
-        if (routePolylineB64 != null) 'route_polyline_b64': routePolylineB64,
-      });
-      if (repo != null) {
-        unawaited(
-          SupabaseCloudBackupService.instance
-              .backupSingleSessionIfAllowed(session, repo),
-        );
-      }
-    } catch (_) {
-      // Tetap aman secara offline: riwayat lokal selalu tersedia di SQLite.
-    }
+  Future<void> _saveFallbackCompletedSession({
+    required TrackingRepository repo,
+    required bool reachedSummit,
+    String? mountainId,
+    String? mountainName,
+    String? trailName,
+    required String activityType,
+    required int movingSeconds,
+  }) async {
+    final now = _clock.nowUtc();
+    final status = _status;
+    final sessionId = status?.sessionId ?? 'sesi-${now.microsecondsSinceEpoch}';
+    final isJogging = activityType == TrackingSession.activityJogging;
+    final maxElevationM =
+        isJogging ? null : await _resolveMaxElevationM(repo, sessionId);
+    final session = TrackingSession(
+      id: sessionId,
+      startedAtUtc: status?.startedAtUtc ?? now,
+      endedAtUtc: now,
+      trailId: _activeTrailId,
+      distanceM: status?.distanceM ?? 0,
+      movingSeconds: movingSeconds,
+      elevationGainM: status?.elevationGainM ?? 0,
+      elevationLossM: status?.elevationLossM ?? 0,
+      status: TrackingSessionStatus.completed,
+      reachedSummit: reachedSummit,
+      mountainId: mountainId,
+      mountainName: mountainName,
+      trailName: trailName,
+      activityType: activityType,
+      ownerUserId: ActiveAccountScope.currentUserId(),
+      localUuid: generateLocalUuid(),
+      syncStatus: TrackingSession.syncStatusPending,
+      maxElevationM: maxElevationM,
+    );
+    await repo.saveSession(session);
   }
 
   /// Dipanggil setelah halaman onboarding ditutup, tab Track dibuka, atau aplikasi aktif kembali.
@@ -728,19 +919,32 @@ class TrackingController extends ChangeNotifier {
         _phase = TrackingPhase.finished;
         _recoveryPending = false;
         _notice = 'Layanan latar sudah berhenti dan tidak ada sesi aktif.';
+        _syncLiveClockTimer();
       } else {
         _recoveryPending = true;
-        if (_permission!.readyForBackground) {
-          await _startBackend(auto: true);
+        final canResumeForeground = _permission!.locationServiceEnabled &&
+            (_permission!.locationWhileInUse || _permission!.locationAlways);
+        if (_permission!.readyForBackground || canResumeForeground) {
+          await _startBackend(
+            auto: true,
+            activityType: active.activityType,
+            allowForegroundOnly: !_permission!.readyForBackground,
+          );
         } else {
           _phase = TrackingPhase.idle;
+          _syncLiveClockTimer();
           _notice = 'Layanan latar berhenti. Lengkapi izin agar sesi aktif '
               'dapat dilanjutkan.';
         }
       }
     } else if (!running && _recoveryPending) {
-      if (_permission!.readyForBackground) {
-        await _startBackend(auto: true);
+      final canResumeForeground = _permission!.locationServiceEnabled &&
+          (_permission!.locationWhileInUse || _permission!.locationAlways);
+      if (_permission!.readyForBackground || canResumeForeground) {
+        await _startBackend(
+          auto: true,
+          allowForegroundOnly: !_permission!.readyForBackground,
+        );
       }
     }
     notifyListeners();
@@ -753,6 +957,49 @@ class TrackingController extends ChangeNotifier {
     return opened;
   }
 
+  void _syncLiveClockTimer() {
+    final active = isRecording && !isPaused;
+    if (active && _liveClockTimer == null) {
+      _liveClockTimer = Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => _onLiveClockTick(),
+      );
+    } else if (!active && _liveClockTimer != null) {
+      _liveClockTimer?.cancel();
+      _liveClockTimer = null;
+    }
+  }
+
+  void _onLiveClockTick() {
+    if (!isRecording || isPaused) {
+      _syncLiveClockTimer();
+      return;
+    }
+    final status = _status;
+    if (status == null) return;
+    final nowUtc = _clock.nowUtc();
+    final elapsedFromClock = nowUtc.difference(status.startedAtUtc).inSeconds;
+    final nextElapsed = math.max(
+      status.elapsedSeconds,
+      math.max(liveElapsedSecondsNotifier.value, elapsedFromClock),
+    );
+    if (nextElapsed != liveElapsedSecondsNotifier.value) {
+      liveElapsedSecondsNotifier.value = nextElapsed;
+    }
+    final fixAt = status.lastValidFixAtUtc;
+    final stale =
+        fixAt != null && nowUtc.difference(fixAt) > const Duration(seconds: 10);
+    if (status.isMoving && !stale) {
+      final nextMoving = math.max(
+        liveMovingSecondsNotifier.value + 1,
+        status.movingSeconds,
+      );
+      if (nextMoving != liveMovingSecondsNotifier.value) {
+        liveMovingSecondsNotifier.value = nextMoving;
+      }
+    }
+  }
+
   void _onEvent(TrackingEvent event) {
     switch (event) {
       case TrackingProgressEvent(:final status):
@@ -761,31 +1008,107 @@ class TrackingController extends ChangeNotifier {
             status.sessionStatus == TrackingSessionStatus.completed;
         _phase = completed
             ? TrackingPhase.finished
-            : (status.isPaused ? TrackingPhase.paused : TrackingPhase.recording);
+            : (status.isPaused
+                ? TrackingPhase.paused
+                : TrackingPhase.recording);
         _error = null;
+        if (_timerSessionId != status.sessionId) {
+          _timerSessionId = status.sessionId;
+          liveMovingSecondsNotifier.value = status.movingSeconds;
+          liveElapsedSecondsNotifier.value = status.elapsedSeconds;
+        } else {
+          final currentMoving = liveMovingSecondsNotifier.value;
+          final nextMoving = status.movingSeconds >= currentMoving
+              ? status.movingSeconds
+              : currentMoving;
+          if (nextMoving != currentMoving) {
+            liveMovingSecondsNotifier.value = nextMoving;
+          }
+          final nextElapsed = math.max(
+            status.elapsedSeconds,
+            _clock.nowUtc().difference(status.startedAtUtc).inSeconds,
+          );
+          if (nextElapsed != liveElapsedSecondsNotifier.value) {
+            liveElapsedSecondsNotifier.value = nextElapsed;
+          }
+        }
+        _syncLiveClockTimer();
+        if (!simulationEnabled && status.lastValidPoint != null) {
+          final pt = status.lastValidPoint!;
+          unawaited(
+            AppPresenceService.instance.syncDeviceLocation(
+              lat: pt.lat,
+              lon: pt.lon,
+              accuracyM: pt.accuracyM.isFinite ? pt.accuracyM.round() : null,
+            ),
+          );
+        }
         if (completed) {
           DriftTrackingRepository.notifyExternalChange();
         }
       case TrackingStoppedEvent(:final status, :final warning):
         final wasStopping = _phase == TrackingPhase.stopping;
-        if (status != null) _status = status;
+        if (status != null) {
+          _status = status;
+          if (status.movingSeconds > liveMovingSecondsNotifier.value) {
+            liveMovingSecondsNotifier.value = status.movingSeconds;
+          }
+        }
         _error = null;
         _phase = TrackingPhase.finished;
         _notice = warning;
-        if (!wasStopping && !isJoggingSession) {
-          unawaited(_resetPrepareHikeAfterStop());
+        _syncLiveClockTimer();
+        if (!wasStopping) {
+          unawaited(_completeStoppedFromNotification(status));
+        } else {
+          DriftTrackingRepository.notifyExternalChange();
         }
-        DriftTrackingRepository.notifyExternalChange();
       case TrackingFailureEvent(:final message, :final fatal):
         if (fatal) {
           _error = message;
           _phase = TrackingPhase.error;
+          _syncLiveClockTimer();
           unawaited(_abortServiceAfterFailure());
         } else {
           _notice = message;
         }
     }
     notifyListeners();
+  }
+
+  Future<void> _completeStoppedFromNotification(TrackingStatus? status) async {
+    final repo = _repository;
+    ActiveHikeSession? activeHike;
+    try {
+      activeHike = await ActiveHikeSessionStore.instance.load();
+    } catch (_) {}
+
+    final resolvedActivity = activeActivityType;
+    final isJogging = resolvedActivity == TrackingSession.activityJogging;
+    final sessionId = status?.sessionId ?? activeHike?.sessionId;
+    if (repo != null && sessionId != null) {
+      await _persistCompletionMetadata(
+        sessionId: sessionId,
+        reachedSummit: false,
+        mountainId:
+            isJogging ? null : (_activeMountainId ?? activeHike?.mountainId),
+        mountainName: isJogging
+            ? null
+            : (_activeMountainName ?? activeHike?.mountainName),
+        trailName:
+            isJogging ? null : (_activeTrailName ?? activeHike?.trailName),
+        trailId: isJogging ? null : (_activeTrailId ?? activeHike?.routeId),
+        activityType: resolvedActivity,
+        movingSecondsOverride: status?.movingSeconds,
+      );
+    }
+    if (!isJogging) {
+      await _resetPrepareHikeAfterStop();
+    }
+    DriftTrackingRepository.notifyExternalChange();
+    await HikeSyncOutboxWorker.instance.flushPending(
+      repositoryOverride: repo is DriftTrackingRepository ? repo : null,
+    );
   }
 
   Future<void> _abortServiceAfterFailure() async {
@@ -804,6 +1127,10 @@ class TrackingController extends ChangeNotifier {
     clearActiveRoute();
     _activeActivityType = TrackingSession.activityHiking;
     _recoveryPending = false;
+    _timerSessionId = null;
+    liveMovingSecondsNotifier.value = 0;
+    liveElapsedSecondsNotifier.value = 0;
+    _syncLiveClockTimer();
     _error = null;
     _notice = null;
     if (_initialized) {
@@ -814,6 +1141,10 @@ class TrackingController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _liveClockTimer?.cancel();
+    _liveClockTimer = null;
+    liveMovingSecondsNotifier.dispose();
+    liveElapsedSecondsNotifier.dispose();
     unawaited(_events?.cancel());
     unawaited(_backend?.dispose());
     unawaited(_database?.close());

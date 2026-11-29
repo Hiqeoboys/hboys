@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../design/glass/glass_surface.dart';
+import '../../../core/ui/prism/prism.dart';
 import '../../../design/gooey/gooey_selector.dart';
 import '../../../design/tokens.dart';
 import '../../../design/widgets/hiqeo_button.dart';
@@ -292,42 +292,49 @@ class _AdvancedAnalyticsPageState extends State<AdvancedAnalyticsPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        PlusCard(
+        HiqeoGradientCard(
+          key: const ValueKey<String>('analytics-summary-hero'),
+          preset: HiqeoGradientPreset.glacialPine,
+          borderRadius: 26,
+          padding: const EdgeInsets.all(20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(
                 '${analytics.sampleCount} pendakian',
-                style: theme.textTheme.titleMedium,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  color: HiqeoGradientCard.foregroundColor,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
               const SizedBox(height: HiqeoSpacing.md),
               Row(
                 children: <Widget>[
                   Expanded(
-                    child: PlusStatTile(
-                      stat: PlusStat(
-                        value: formatKm(analytics.distanceM),
-                        label: 'Jarak',
-                      ),
-                      valueSize: 18,
+                    child: _AnalyticsHeroMetric(
+                      valueDigits:
+                          (analytics.distanceM / 1000).toStringAsFixed(1),
+                      unit: 'km',
+                      label: 'Jarak',
+                      semanticValue: formatKm(analytics.distanceM),
                     ),
                   ),
+                  const SizedBox(width: 8),
                   Expanded(
-                    child: PlusStatTile(
-                      stat: PlusStat(
-                        value: formatMeters(analytics.elevationGainM),
-                        label: 'Elevasi naik',
-                      ),
-                      valueSize: 18,
+                    child: _AnalyticsHeroMetric(
+                      valueDigits: '${analytics.elevationGainM.round()}',
+                      unit: 'm',
+                      label: 'Elevasi naik',
+                      semanticValue: formatMeters(analytics.elevationGainM),
                     ),
                   ),
+                  const SizedBox(width: 8),
                   Expanded(
-                    child: PlusStatTile(
-                      stat: PlusStat(
-                        value: formatDuration(analytics.movingSeconds),
-                        label: 'Waktu gerak',
-                      ),
-                      valueSize: 18,
+                    child: _AnalyticsHeroMetric(
+                      valueDigits: _hhMmDigits(analytics.movingSeconds),
+                      unit: 'jam',
+                      label: 'Waktu gerak',
+                      semanticValue: formatDuration(analytics.movingSeconds),
                     ),
                   ),
                 ],
@@ -412,12 +419,33 @@ class _AdvancedAnalyticsPageState extends State<AdvancedAnalyticsPage> {
                 ),
               ),
               const SizedBox(width: HiqeoSpacing.md),
-              Text(
-                analytics.verticalSpeedMPerHour == null
-                    ? '—'
-                    : '${analytics.verticalSpeedMPerHour!.round()} m/jam',
-                style: theme.textTheme.headlineSmall,
-              ),
+              if (analytics.verticalSpeedMPerHour == null)
+                Text('-', style: theme.textTheme.headlineSmall)
+              else
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: <Widget>[
+                    DotMatrixText(
+                      '${analytics.verticalSpeedMPerHour!.round()}',
+                      dotSize: 2.4,
+                      dotGap: 0.9,
+                      letterSpacing: 2.2,
+                      color: colors.primary,
+                      inactiveDotColor: colors.primary.withValues(alpha: 0.16),
+                      semanticLabel:
+                          '${analytics.verticalSpeedMPerHour!.round()} m/jam',
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      'm/jam',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
             ],
           ),
         ),
@@ -628,9 +656,8 @@ class _SegmentComparisonSheetState extends State<_SegmentComparisonSheet> {
         ? groups[_selectedGroupIndex.clamp(0, groups.length - 1)]
         : null;
 
-    return GlassSurface(
+    return HiqeoTelemetrySurface(
       key: const ValueKey<String>('segment-comparison-sheet'),
-      tier: GlassTier.panel,
       borderRadius: 28,
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
       child: ConstrainedBox(
@@ -875,13 +902,13 @@ class _SegmentMetricCard extends StatelessWidget {
                 context,
                 'Pace',
                 m.paceSecondsPerKm == null
-                    ? '—'
+                    ? '-'
                     : formatPace(m.paceSecondsPerKm!),
               ),
               _tinyChip(
                 context,
                 'VAM',
-                m.vamMPerHour == null ? '—' : '${m.vamMPerHour!.round()} m/jam',
+                m.vamMPerHour == null ? '-' : '${m.vamMPerHour!.round()} m/jam',
               ),
             ],
           ),
@@ -914,4 +941,82 @@ class _SegmentMetricCard extends StatelessWidget {
       ],
     );
   }
+}
+
+class _AnalyticsHeroMetric extends StatelessWidget {
+  const _AnalyticsHeroMetric({
+    required this.valueDigits,
+    required this.unit,
+    required this.label,
+    required this.semanticValue,
+  });
+
+  final String valueDigits;
+  final String unit;
+  final String label;
+  final String semanticValue;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Semantics(
+      label: '$semanticValue $label',
+      excludeSemantics: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          SizedBox(
+            height: 24,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: <Widget>[
+                  DotMatrixText(
+                    valueDigits,
+                    dotSize: 2.15,
+                    dotGap: 0.8,
+                    letterSpacing: 1.8,
+                    color: HiqeoGradientCard.foregroundColor,
+                    inactiveDotColor: HiqeoGradientCard.foregroundColor
+                        .withValues(alpha: 0.16),
+                  ),
+                  if (unit.isNotEmpty) ...<Widget>[
+                    const SizedBox(width: 3),
+                    Text(
+                      unit,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: HiqeoGradientCard.foregroundColor
+                            .withValues(alpha: 0.85),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: HiqeoGradientCard.foregroundColor.withValues(alpha: 0.84),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _hhMmDigits(int seconds) {
+  final totalMinutes = (seconds <= 0 ? 0 : seconds) ~/ 60;
+  final h = totalMinutes ~/ 60;
+  final m = totalMinutes % 60;
+  return '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}';
 }

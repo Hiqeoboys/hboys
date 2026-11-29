@@ -1,11 +1,28 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show immutable;
 import 'package:geo_utils/geo_utils.dart';
 
+import '../../map/domain/mountain_pack_data.dart';
 import '../../tracking/domain/track_point.dart';
 import '../../tracking/domain/tracking_session.dart';
+import '../../trails/data/gpx_loader.dart';
 import '../../trails/domain/track_route.dart';
+
+/// Koordinat geografis nyata (`lat`, `lon`, `altitudeM`) untuk render peta 2D/3D pada Kartu.
+@immutable
+class KartuGeoPoint {
+  const KartuGeoPoint({
+    required this.lat,
+    required this.lon,
+    this.altitudeM,
+  });
+
+  final double lat;
+  final double lon;
+  final double? altitudeM;
+}
 
 /// Ringkasan satu pendakian yang selesai, dipakai layar Kartu Pendakian.
 ///
@@ -21,7 +38,10 @@ class KartuData {
     required this.profile,
     required this.peakFraction,
     required this.route,
+    this.geoPoints = const <KartuGeoPoint>[],
     this.activityType = TrackingSession.activityHiking,
+    this.maxElevationM,
+    this.mountainName,
   });
 
   final String sessionId;
@@ -30,8 +50,12 @@ class KartuData {
   final int movingSeconds;
   final double elevationGainM;
   final String activityType;
+  final double? maxElevationM;
+  final String? mountainName;
+  final List<KartuGeoPoint> geoPoints;
 
   bool get isJogging => activityType == TrackingSession.activityJogging;
+  bool get hasRealGeoPoints => geoPoints.length >= 2;
 
   /// Titik grafik elevasi dengan x 0..1 menurut jarak tempuh. Null bila titik
   /// ber-altitude kurang dari dua, sehingga kurva tidak bisa digambar jujur.
@@ -148,6 +172,47 @@ class KartuData {
       ];
     }
 
+    final rawGeoPoints = points.length >= 2
+        ? <KartuGeoPoint>[
+            for (final p in points)
+              KartuGeoPoint(
+                lat: p.lat,
+                lon: p.lon,
+                altitudeM: p.altitudeM,
+              ),
+          ]
+        : (fallbackRoutePoints != null && fallbackRoutePoints.length >= 2
+            ? <KartuGeoPoint>[
+                for (final p in fallbackRoutePoints)
+                  KartuGeoPoint(
+                    lat: p.lat,
+                    lon: p.lon,
+                    altitudeM: p.ele,
+                  ),
+              ]
+            : const <KartuGeoPoint>[]);
+    final geoPoints = _downsampleGeoPoints(rawGeoPoints, maxCount: 250);
+
+    double? maxAltitude = session.maxElevationM != null &&
+            session.maxElevationM!.isFinite &&
+            session.maxElevationM! > 0
+        ? session.maxElevationM
+        : null;
+    for (final point in points) {
+      final alt = point.altitudeM;
+      if (alt == null || !alt.isFinite) continue;
+      if (maxAltitude == null || alt > maxAltitude) {
+        maxAltitude = alt;
+      }
+    }
+    if (maxAltitude == null && altitudes.isNotEmpty) {
+      for (final entry in altitudes) {
+        if (maxAltitude == null || entry.altitude > maxAltitude) {
+          maxAltitude = entry.altitude;
+        }
+      }
+    }
+
     return KartuData(
       sessionId: session.id,
       startedAtUtc: session.startedAtUtc,
@@ -157,7 +222,36 @@ class KartuData {
       profile: profile,
       peakFraction: peakFraction,
       route: route,
+      geoPoints: geoPoints,
       activityType: session.activityType,
+      maxElevationM: maxAltitude,
+      mountainName: session.mountainName,
+    );
+  }
+
+  static List<KartuGeoPoint> _downsampleGeoPoints(
+    List<KartuGeoPoint> raw, {
+    required int maxCount,
+  }) {
+    if (raw.length <= maxCount) return List<KartuGeoPoint>.unmodifiable(raw);
+    var peakIdx = 0;
+    var peakEle = double.negativeInfinity;
+    for (var i = 0; i < raw.length; i++) {
+      final ele = raw[i].altitudeM;
+      if (ele != null && ele.isFinite && ele > peakEle) {
+        peakEle = ele;
+        peakIdx = i;
+      }
+    }
+    final indices = <int>{0, raw.length - 1};
+    if (peakEle.isFinite) indices.add(peakIdx);
+    final step = (raw.length - 1) / (maxCount - 1);
+    for (var i = 1; i < maxCount - 1; i++) {
+      indices.add((i * step).round().clamp(0, raw.length - 1));
+    }
+    final sorted = indices.toList()..sort();
+    return List<KartuGeoPoint>.unmodifiable(
+      <KartuGeoPoint>[for (final idx in sorted) raw[idx]],
     );
   }
 
@@ -195,14 +289,30 @@ class KartuData {
 
   String get gainLabel {
     final meters = elevationGainM.round();
-    final digits = meters.abs().toString();
+    final sign = meters > 0 ? '+' : (meters < 0 ? '−' : '');
+    return '$sign${_groupThousands(meters.abs())} m';
+  }
+
+  String get maxElevationLabel {
+    final ele = maxElevationM;
+    if (ele == null || !ele.isFinite || ele <= 0) return '—';
+    return '${_groupThousands(ele.round())} mdpl';
+  }
+
+  String get mountainTitle {
+    final trimmed = mountainName?.trim();
+    if (trimmed != null && trimmed.isNotEmpty) return trimmed;
+    return 'Pendakian';
+  }
+
+  static String _groupThousands(int value) {
+    final digits = value.abs().toString();
     final buffer = StringBuffer();
     for (var i = 0; i < digits.length; i++) {
       if (i > 0 && (digits.length - i) % 3 == 0) buffer.write('.');
       buffer.write(digits[i]);
     }
-    final sign = meters > 0 ? '+' : (meters < 0 ? '−' : '');
-    return '$sign$buffer m';
+    return buffer.toString();
   }
 
   String get timeLabel {
@@ -211,6 +321,34 @@ class KartuData {
     final minutes = (total % 3600) ~/ 60;
     return '${hours.toString().padLeft(2, '0')}:'
         '${minutes.toString().padLeft(2, '0')}';
+  }
+
+  /// Durasi khusus jogging: "30:00" di bawah 1 jam, "1:05:12" untuk >= 1 jam.
+  String get joggingTimeLabel {
+    final total = movingSeconds < 0 ? 0 : movingSeconds;
+    final hours = total ~/ 3600;
+    final minutes = (total % 3600) ~/ 60;
+    final seconds = total % 60;
+    if (hours > 0) {
+      return '$hours:${minutes.toString().padLeft(2, '0')}:'
+          '${seconds.toString().padLeft(2, '0')}';
+    }
+    return '${minutes.toString().padLeft(2, '0')}:'
+        '${seconds.toString().padLeft(2, '0')}';
+  }
+
+  /// Rata-rata pace jogging (menit:detik /km) dalam rentang wajar 3:00..60:00 /km.
+  /// Mengembalikan '—' bila jarak terlalu pendek atau waktu bergerak 0.
+  String get averagePaceLabel {
+    if (distanceM < 10 || movingSeconds <= 0) return '—';
+    final secondsPerKm = movingSeconds / (distanceM / 1000.0);
+    if (!secondsPerKm.isFinite || secondsPerKm < 180 || secondsPerKm > 3600) {
+      return '—';
+    }
+    final rounded = secondsPerKm.round();
+    final minutes = rounded ~/ 60;
+    final seconds = (rounded % 60).toString().padLeft(2, '0');
+    return '$minutes:$seconds /km';
   }
 
   String get rightAxisLabel => distanceLabel;
@@ -270,7 +408,11 @@ class KartuData {
       profile: profile,
       peakFraction: peakFraction,
       route: route,
+      geoPoints: geoPoints,
       activityType: activityType,
+      maxElevationM:
+          maxElevationM != null ? maxElevationM! * fraction : null,
+      mountainName: mountainName,
     );
   }
 
@@ -291,8 +433,78 @@ class KartuData {
     ];
   }
 
+  /// Menskalakan bounding box ketat rute secara proporsional ke persegi panjang
+  /// [size] agar memenuhi area kartu persegi panjang tanpa distorsi aspek.
+  static List<Offset> fitRouteToRect(
+    List<Offset> route,
+    Size size, {
+    double padding = 6,
+  }) {
+    if (route.isEmpty || size.isEmpty) return const <Offset>[];
+    var minX = route.first.dx;
+    var maxX = route.first.dx;
+    var minY = route.first.dy;
+    var maxY = route.first.dy;
+    for (final p in route.skip(1)) {
+      if (p.dx < minX) minX = p.dx;
+      if (p.dx > maxX) maxX = p.dx;
+      if (p.dy < minY) minY = p.dy;
+      if (p.dy > maxY) maxY = p.dy;
+    }
+    final availW = math.max(1.0, size.width - padding * 2);
+    final availH = math.max(1.0, size.height - padding * 2);
+    final spanX = math.max(1e-4, maxX - minX);
+    final spanY = math.max(1e-4, maxY - minY);
+    final scale = math.min(availW / spanX, availH / spanY);
+    final drawnW = spanX * scale;
+    final drawnH = spanY * scale;
+    final left = (size.width - drawnW) / 2;
+    final top = (size.height - drawnH) / 2;
+    return <Offset>[
+      for (final p in route)
+        Offset(
+          left + (p.dx - minX) * scale,
+          top + (p.dy - minY) * scale,
+        ),
+    ];
+  }
+
   static String _decimal(double value) =>
       value.toStringAsFixed(1).replaceAll('.', ',');
+
+  /// Memuat titik rute cadangan dari paket GPX lokal saat rekaman GPS sesi tidak memadai.
+  static Future<List<TrackRoutePoint>?> resolveFallbackRoutePoints(
+    TrackingSession session,
+  ) async {
+    try {
+      final packs = MountainPackData.createDefaultPacks();
+      String? assetPath;
+      final trailId = session.trailId?.trim().toLowerCase();
+      final mountainName = session.mountainName?.trim().toLowerCase();
+      for (final pack in packs) {
+        for (final trail in pack.package.trails) {
+          if (trailId != null &&
+              trailId.isNotEmpty &&
+              trail.id.toLowerCase() == trailId) {
+            assetPath = trail.gpxAssetPath;
+            break;
+          }
+        }
+        if (assetPath != null) break;
+        if (mountainName != null &&
+            mountainName.isNotEmpty &&
+            pack.name.toLowerCase().contains(mountainName)) {
+          assetPath = pack.gpxAssetPath;
+          break;
+        }
+      }
+      if (assetPath == null || assetPath.isEmpty) return null;
+      final route = await GpxLoader.loadAsset(assetPath);
+      return route.points.length >= 2 ? route.points : null;
+    } catch (_) {
+      return null;
+    }
+  }
 }
 
 class KartuProfilePoint {

@@ -2,37 +2,48 @@ import 'dart:io';
 
 import 'package:drift_dev/api/migrations_native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nama_app/features/groups/domain/group.dart';
+import 'package:nama_app/features/safety/domain/sos_category.dart';
+import 'package:nama_app/features/safety/domain/sos_event.dart';
 import 'package:nama_app/infrastructure/database/app_database.dart';
 import 'package:nama_app/infrastructure/database/database_connection.dart';
-import 'package:nama_app/infrastructure/database/repositories/drift_group_repository.dart';
+import 'package:nama_app/infrastructure/database/repositories/drift_safety_repository.dart';
 
 import '../generated_migrations/schema.dart';
 
 final t0 = DateTime.utc(2027, 6, 1, 8);
 
-const _expectedTables = [
-  'members',
-  'groups',
-  'invitations',
-  'messages',
-  'media',
+const List<String> _expectedDriftTables = <String>[
   'track_points',
   'sessions',
-  'outbox',
   'sos_events',
   'emergency_contacts',
 ];
 
-const _expectedIndexes = [
-  'invitations_invitee_status',
-  'invitations_one_pending',
-  'messages_group_sent',
-  'media_message',
+const List<String> _expectedRawCacheTables = <String>[
+  'cached_public_profiles',
+  'cached_user_profiles',
+  'session_metadata',
+  'local_hiqeo_emergency_contacts',
+];
+
+const List<String> _removedGroupAndMeshTables = <String>[
+  'groups',
+  'members',
+  'invitations',
+  'messages',
+  'media',
+  'outbox',
+  'local_group_messages',
+  'local_member_locations',
+  'local_mesh_acks',
+  'cached_group_members',
+  'cached_invitations',
+  'cached_remote_groups',
+];
+
+const List<String> _expectedIndexes = <String>[
   'sessions_started',
   'track_points_session_time',
-  'outbox_due',
-  'outbox_order',
   'sos_status_created',
   'contacts_user',
 ];
@@ -42,17 +53,33 @@ void main() {
 
   setUpAll(() => verifier = SchemaVerifier(GeneratedHelper()));
 
-  test('skema v1 yang dibuat runtime sama dengan snapshot drift', () async {
+  test('migrasi v1 -> v2 menghapus tabel grup/mesh & melepas FK sos_events',
+      () async {
     final connection = await verifier.startAt(1);
-    final db = AppDatabase(connection);
+    final rawExecutor = connection;
+    final db = AppDatabase(rawExecutor);
     try {
-      await verifier.migrateAndValidate(db, 1);
+      final tables = await db
+          .customSelect("SELECT name FROM sqlite_master WHERE type = 'table'")
+          .get();
+      final tableNames =
+          tables.map((row) => row.read<String>('name')).toSet();
+
+      expect(tableNames, containsAll(_expectedDriftTables));
+      expect(tableNames, containsAll(_expectedRawCacheTables));
+      for (final legacy in _removedGroupAndMeshTables) {
+        expect(tableNames.contains(legacy), isFalse);
+      }
+
+      final version =
+          await db.customSelect('PRAGMA user_version').getSingle();
+      expect(version.read<int>('user_version'), 2);
     } finally {
       await db.close();
     }
   });
 
-  test('database baru berisi 10 tabel, indeks, foreign key, dan versi 1',
+  test('database baru berisi tabel inti, indeks, foreign key, dan versi 2',
       () async {
     final db = openInMemoryAppDatabase();
     try {
@@ -61,7 +88,11 @@ void main() {
           .get();
       final tableNames =
           tables.map((row) => row.read<String>('name')).toSet();
-      expect(tableNames, containsAll(_expectedTables));
+      expect(tableNames, containsAll(_expectedDriftTables));
+      expect(tableNames, containsAll(_expectedRawCacheTables));
+      for (final legacy in _removedGroupAndMeshTables) {
+        expect(tableNames.contains(legacy), isFalse);
+      }
 
       final indexes = await db
           .customSelect("SELECT name FROM sqlite_master WHERE type = 'index'")
@@ -72,7 +103,7 @@ void main() {
 
       final version =
           await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 1);
+      expect(version.read<int>('user_version'), 2);
 
       final foreignKeys =
           await db.customSelect('PRAGMA foreign_keys').getSingle();
@@ -82,40 +113,39 @@ void main() {
     }
   });
 
-  test('data bertahan setelah file database ditutup dan dibuka ulang',
+  test('data SOS bertahan setelah file database ditutup dan dibuka ulang',
       () async {
     final dir = await Directory.systemTemp.createTemp('nama_migrasi_');
     final file = File('${dir.path}/app.sqlite');
 
     var db = openAppDatabase(file);
     try {
-      final repo = DriftGroupRepository(db);
-      await repo.saveGroup(
-        Group(
-          id: 'g1',
-          name: 'Sukamaju',
-          ownerId: 'owner_01',
+      final repo = DriftSafetyRepository(db);
+      await repo.saveSosEvent(
+        SosEvent(
+          id: 'sos-persist-1',
+          authorId: 'user-1',
+          category: SosCategory.injury,
+          lat: -7.454,
+          lon: 110.44,
+          accuracyM: 5,
+          batteryPercent: 80,
           createdAtUtc: t0,
-        ),
-      );
-      await repo.saveMember(
-        GroupMember(
-          groupId: 'g1',
-          userId: 'budi_99',
-          username: 'budi_99',
-          joinedAtUtc: t0,
+          receivedAtUtc: t0,
         ),
       );
       await db.close();
 
       db = openAppDatabase(file);
-      final reopened = DriftGroupRepository(db);
-      expect((await reopened.findGroup('g1'))!.name, 'Sukamaju');
-      expect((await reopened.membersOf('g1')).single.username, 'budi_99');
+      final reopened = DriftSafetyRepository(db);
+      final restored = await reopened.findSosEvent('sos-persist-1');
+      expect(restored, isNotNull);
+      expect(restored!.authorId, 'user-1');
+      expect(restored.category, SosCategory.injury);
 
       final version =
           await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 1);
+      expect(version.read<int>('user_version'), 2);
     } finally {
       await db.close();
       await dir.delete(recursive: true);

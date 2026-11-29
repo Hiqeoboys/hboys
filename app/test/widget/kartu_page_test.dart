@@ -119,6 +119,8 @@ TrackingSession _session({
   double distanceM = 12840,
   int movingSeconds = 25920,
   double elevationGainM = 1140,
+  String? mountainName,
+  double? maxElevationM,
 }) =>
     TrackingSession(
       id: id,
@@ -130,6 +132,8 @@ TrackingSession _session({
       movingSeconds: movingSeconds,
       elevationGainM: elevationGainM,
       status: status,
+      mountainName: mountainName,
+      maxElevationM: maxElevationM,
     );
 
 List<TrackPoint> _points() => <TrackPoint>[
@@ -233,19 +237,26 @@ void main() {
 
   testWidgets('menampilkan metrik dan profil dari sesi yang tersimpan',
       (tester) async {
-    await _pump(tester);
+    await _pump(
+      tester,
+      sessions: <TrackingSession>[
+        _session(mountainName: 'Gunung Merbabu', maxElevationM: 3145),
+      ],
+    );
 
     expect(find.byKey(const ValueKey('kartu-card-profil')), findsOneWidget);
+    expect(find.text('Gunung Merbabu'), findsOneWidget);
     expect(find.text('JARAK'), findsOneWidget);
-    expect(find.text('TANJAKAN'), findsOneWidget);
+    expect(find.text('ELEVASI MAKS'), findsOneWidget);
+    expect(find.text('TANJAKAN'), findsNothing);
     expect(find.text('WAKTU'), findsOneWidget);
     expect(find.text('12,8 km'), findsNWidgets(2));
-    expect(find.text('+1.140 m'), findsOneWidget);
+    expect(find.text('3.145 mdpl'), findsOneWidget);
     expect(find.text('07:12'), findsOneWidget);
-    expect(find.text('HIQEO · 30 OKT 2026'), findsOneWidget);
+    expect(find.text('HIQEO'), findsOneWidget);
     expect(find.byKey(const ValueKey('kartu-profile')), findsOneWidget);
-    expect(find.byKey(const ValueKey('kartu-start-marker')), findsOneWidget);
-    expect(find.byKey(const ValueKey('kartu-end-marker')), findsOneWidget);
+    expect(find.byKey(const ValueKey('kartu-start-marker')), findsNothing);
+    expect(find.byKey(const ValueKey('kartu-end-marker')), findsNothing);
   });
 
   testWidgets('memilih sesi selesai terbaru dan mengabaikan sesi aktif',
@@ -277,31 +288,31 @@ void main() {
     expect(find.text('10,0 km'), findsNothing);
   });
 
-  testWidgets('tiga gaya kartu bisa dipilih', (tester) async {
+  testWidgets('hanya dua gaya kartu tersedia (Profil dan Tengah, tanpa Peta)',
+      (tester) async {
     await _pump(tester);
+
+    expect(find.byKey(const ValueKey('kartu-style-profil')), findsOneWidget);
+    expect(find.byKey(const ValueKey('kartu-style-tengah')), findsOneWidget);
+    expect(find.byKey(const ValueKey('kartu-style-peta')), findsNothing);
+    expect(find.text('Peta'), findsNothing);
 
     await _tapAndPump(tester, 'kartu-style-tengah');
     expect(find.byKey(const ValueKey('kartu-card-tengah')), findsOneWidget);
-
-    await _tapAndPump(tester, 'kartu-style-peta');
-    expect(find.byKey(const ValueKey('kartu-card-peta')), findsOneWidget);
-    expect(find.byKey(const ValueKey('kartu-route')), findsOneWidget);
 
     await _tapAndPump(tester, 'kartu-style-profil');
     expect(find.byKey(const ValueKey('kartu-card-profil')), findsOneWidget);
   });
 
-  testWidgets('sembunyikan titik awal dan akhir melepas penanda',
+  testWidgets('sakelar titik awal/akhir dan penandanya tidak lagi tampil',
       (tester) async {
     await _pump(tester);
-    expect(find.byKey(const ValueKey('kartu-start-marker')), findsOneWidget);
-
-    await _tapAndPump(tester, 'kartu-hide-endpoints');
+    expect(find.text('Sembunyikan titik awal dan akhir'), findsNothing);
+    expect(find.byKey(const ValueKey('kartu-hide-endpoints')), findsNothing);
     expect(find.byKey(const ValueKey('kartu-start-marker')), findsNothing);
     expect(find.byKey(const ValueKey('kartu-end-marker')), findsNothing);
 
-    await _tapAndPump(tester, 'kartu-style-peta');
-    expect(find.byKey(const ValueKey('kartu-route')), findsOneWidget);
+    await _tapAndPump(tester, 'kartu-style-tengah');
     expect(find.byKey(const ValueKey('kartu-start-marker')), findsNothing);
     expect(find.byKey(const ValueKey('kartu-end-marker')), findsNothing);
   });

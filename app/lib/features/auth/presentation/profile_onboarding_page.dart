@@ -198,11 +198,13 @@ class _ProfileOnboardingPageState extends State<ProfileOnboardingPage> {
       if (result.available) {
         _usernameStatusError = null;
       } else if (result.reason == 'taken') {
-        _usernameStatusError = 'Username sudah dipakai. Pilih yang lain.';
+        _usernameStatusError = 'Username sudah dipakai, coba kombinasi lain.';
       } else if (result.reason == 'blocked') {
         _usernameStatusError = 'Username ini tidak diperbolehkan. Pilih yang lain.';
-      } else if (result.reason == 'network_error') {
-        _usernameStatusError = 'Tidak bisa mengecek sekarang. Periksa koneksi internet.';
+      } else if (result.reason == 'network_error' ||
+          result.reason == 'AUTH_DISABLED') {
+        _usernameStatusError =
+            'Gagal mengecek ketersediaan username. Periksa koneksi lalu coba lagi.';
       } else {
         _usernameStatusError = 'Format username tidak sesuai aturan.';
       }

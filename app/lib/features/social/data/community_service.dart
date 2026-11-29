@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -7,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/ui/prism/hiqeo_avatar_border_painters.dart';
 import '../../../infrastructure/cache/public_profile_cache_service.dart';
 import '../../../infrastructure/storage/media_url_normalizer.dart';
 import '../../../infrastructure/storage/r2_media_service.dart';
@@ -147,6 +149,87 @@ class CommunityMessage {
   final bool replyToIsDeleted;
   final List<String> mentionedUserIds;
   final DateTime createdAt;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+        'id': id,
+        'community_id': communityId,
+        'sender_id': senderId,
+        'sender_name': senderName,
+        if (senderUsername != null) 'sender_username': senderUsername,
+        if (senderAvatarUrl != null) 'sender_avatar_url': senderAvatarUrl,
+        'message_type': messageType.name,
+        if (content != null) 'content': content,
+        if (mediaUrl != null) 'media_url': mediaUrl,
+        if (mediaThumbnailUrl != null)
+          'media_thumbnail_url': mediaThumbnailUrl,
+        if (mediaDurationSec != null) 'media_duration_sec': mediaDurationSec,
+        'is_deleted': isDeleted,
+        if (deletedAt != null)
+          'deleted_at': deletedAt!.toUtc().toIso8601String(),
+        if (replyToMessageId != null) 'reply_to_message_id': replyToMessageId,
+        if (replyToSenderId != null) 'reply_to_sender_id': replyToSenderId,
+        if (replyToSenderName != null)
+          'reply_to_sender_name': replyToSenderName,
+        if (replyToContent != null) 'reply_to_content': replyToContent,
+        if (replyToMessageType != null)
+          'reply_to_message_type': replyToMessageType!.name,
+        'reply_to_is_deleted': replyToIsDeleted,
+        if (mentionedUserIds.isNotEmpty) 'mentioned_user_ids': mentionedUserIds,
+        'created_at': createdAt.toUtc().toIso8601String(),
+      };
+
+  static CommunityMessage? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id']?.toString() ?? '';
+    final communityId = raw['community_id']?.toString() ?? '';
+    final senderId = raw['sender_id']?.toString() ?? '';
+    if (id.isEmpty || communityId.isEmpty || senderId.isEmpty) return null;
+    final rawMentions = raw['mentioned_user_ids'];
+    final mentions = <String>[
+      if (rawMentions is List)
+        for (final m in rawMentions)
+          if (m != null && m.toString().trim().isNotEmpty) m.toString().trim(),
+    ];
+    final isDeleted = raw['is_deleted'] == true || raw['deleted_at'] != null;
+    final rawReplyType = raw['reply_to_message_type']?.toString();
+    return CommunityMessage(
+      id: id,
+      communityId: communityId,
+      senderId: senderId,
+      senderName: raw['sender_name']?.toString() ?? 'Pendaki',
+      senderUsername: raw['sender_username']?.toString(),
+      senderAvatarUrl:
+          MediaUrlNormalizer.normalize(raw['sender_avatar_url']?.toString()),
+      messageType: CommunityService._parseMessageType(
+        raw['message_type']?.toString(),
+      ),
+      content: isDeleted ? null : raw['content']?.toString(),
+      mediaUrl: isDeleted
+          ? null
+          : MediaUrlNormalizer.normalize(raw['media_url']?.toString()),
+      mediaThumbnailUrl: isDeleted
+          ? null
+          : MediaUrlNormalizer.normalize(raw['media_thumbnail_url']?.toString()),
+      mediaDurationSec:
+          isDeleted ? null : (raw['media_duration_sec'] as num?)?.toInt(),
+      isDeleted: isDeleted,
+      deletedAt: raw['deleted_at'] != null
+          ? DateTime.tryParse(raw['deleted_at'].toString())?.toUtc()
+          : null,
+      replyToMessageId: raw['reply_to_message_id']?.toString(),
+      replyToSenderId: raw['reply_to_sender_id']?.toString(),
+      replyToSenderName: raw['reply_to_sender_name']?.toString(),
+      replyToContent: raw['reply_to_content']?.toString(),
+      replyToMessageType: rawReplyType != null
+          ? CommunityService._parseMessageType(rawReplyType)
+          : null,
+      replyToIsDeleted: raw['reply_to_is_deleted'] == true,
+      mentionedUserIds: mentions,
+      createdAt: DateTime.tryParse(raw['created_at']?.toString() ?? '')
+              ?.toUtc() ??
+          DateTime.now().toUtc(),
+    );
+  }
 }
 
 @immutable
@@ -246,9 +329,94 @@ class CommunityService extends ChangeNotifier {
   void clearForAccountChange() {
     _communities = const <CommunitySummary>[];
     _firstEnteredCache.clear();
+    _messagesCache.clear();
     _loading = false;
     _error = null;
     notifyListeners();
+  }
+
+  final Map<String, List<CommunityMessage>> _messagesCache =
+      <String, List<CommunityMessage>>{};
+
+  static String _messagesCachePrefKey(String userId, String communityId) =>
+      'hiqeo_comm_msgs_v1_${userId}_$communityId';
+
+  Future<List<CommunityMessage>> loadCachedMessages(
+    String communityId, {
+    DateTime? sinceUtc,
+  }) async {
+    var list = _messagesCache[communityId];
+    if (list == null || list.isEmpty) {
+      try {
+        final uid = SupabaseServices.clientOrNull?.auth.currentUser?.id ?? 'anon';
+        final prefs = await SharedPreferences.getInstance();
+        final raw = prefs.getString(_messagesCachePrefKey(uid, communityId));
+        if (raw != null && raw.isNotEmpty) {
+          final decoded = jsonDecode(raw);
+          if (decoded is List) {
+            list = decoded
+                .map(CommunityMessage.fromJson)
+                .whereType<CommunityMessage>()
+                .toList(growable: false);
+            if (list.isNotEmpty) {
+              _storeMessagesInMemory(communityId, list);
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (list == null || list.isEmpty) return const <CommunityMessage>[];
+    final filtered = sinceUtc == null
+        ? list
+        : list
+            .where((m) => !m.createdAt.isBefore(sinceUtc.toUtc()))
+            .toList(growable: false);
+    if (filtered.isEmpty) return const <CommunityMessage>[];
+
+    final senderIds = filtered
+        .map((m) => m.senderId.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    if (senderIds.isNotEmpty) {
+      await PublicProfileCacheService.instance.hydrateFromDisk(senderIds);
+    }
+    return filtered;
+  }
+
+  void _storeMessagesInMemory(
+    String communityId,
+    List<CommunityMessage> messages,
+  ) {
+    final capped = messages.length > 40
+        ? messages.sublist(messages.length - 40)
+        : List<CommunityMessage>.of(messages);
+    if (_messagesCache.containsKey(communityId)) {
+      _messagesCache.remove(communityId);
+    } else if (_messagesCache.length >= 6) {
+      _messagesCache.remove(_messagesCache.keys.first);
+    }
+    _messagesCache[communityId] = capped;
+  }
+
+  Future<void> _saveMessagesCache(
+    String communityId,
+    List<CommunityMessage> messages,
+  ) async {
+    _storeMessagesInMemory(communityId, messages);
+    try {
+      final uid = SupabaseServices.clientOrNull?.auth.currentUser?.id ?? 'anon';
+      final prefs = await SharedPreferences.getInstance();
+      final toPersist = messages.length > 30
+          ? messages.sublist(messages.length - 30)
+          : messages;
+      await prefs.setString(
+        _messagesCachePrefKey(uid, communityId),
+        jsonEncode(
+          toPersist.map((m) => m.toJson()).toList(growable: false),
+        ),
+      );
+    } catch (_) {}
   }
 
   Future<void> loadCommunities() async {
@@ -741,6 +909,8 @@ class CommunityService extends ChangeNotifier {
       ).timeout(_timeout);
       if (raw is List) {
         final profilesToSeed = <PublicProfile>[];
+        final sendersNeedingTierFetch = <String>{};
+        final nowUtc = DateTime.now().toUtc();
         final messages = <CommunityMessage>[];
         for (final item in raw) {
           if (item is! Map) continue;
@@ -754,14 +924,44 @@ class CommunityService extends ChangeNotifier {
             username: username,
           );
           if (sid.isNotEmpty) {
-            profilesToSeed.add(
-              PublicProfile(
-                userId: sid,
-                username: username,
-                fullName: senderName,
-                avatarUrl: senderAvatar,
-              ),
-            );
+            final hasTierCols = r.containsKey('sender_plus_plan_id') ||
+                r.containsKey('sender_has_plus_rim') ||
+                r.containsKey('sender_is_plus');
+            if (hasTierCols) {
+              final tierInfo = resolveAvatarTierFromRemoteRow(
+                r,
+                planKey: 'sender_plus_plan_id',
+                rimKey: 'sender_has_plus_rim',
+                isPlusKey: 'sender_is_plus',
+                expiresKey: 'sender_plus_expires_at',
+                isUltimaKey: 'sender_is_ultima',
+                isFounderKey: 'sender_is_founder',
+                nowUtc: nowUtc,
+              );
+              profilesToSeed.add(
+                PublicProfile(
+                  userId: sid,
+                  username: username,
+                  fullName: senderName,
+                  avatarUrl: senderAvatar,
+                  isOfficial: r['sender_is_official'] == true,
+                  hasPlusRim: tierInfo.hasPlusRim,
+                  plusPlanId: tierInfo.canonicalPlanId,
+                  updatedAtUtc: nowUtc,
+                ),
+              );
+            } else {
+              profilesToSeed.add(
+                PublicProfile(
+                  userId: sid,
+                  username: username,
+                  fullName: senderName,
+                  avatarUrl: senderAvatar,
+                  isOfficial: r['sender_is_official'] == true,
+                ),
+              );
+              sendersNeedingTierFetch.add(sid);
+            }
           }
           final rawMentions = r['mentioned_user_ids'];
           final mentions = <String>[
@@ -813,10 +1013,21 @@ class CommunityService extends ChangeNotifier {
         if (profilesToSeed.isNotEmpty) {
           unawaited(PublicProfileCacheService.instance.putAll(profilesToSeed));
         }
+        if (sendersNeedingTierFetch.isNotEmpty) {
+          unawaited(
+            PublicProfileCacheService.instance.fetchProfiles(
+              sendersNeedingTierFetch,
+              forceRefresh: true,
+            ),
+          );
+        }
         final hasMore = messages.length > effectiveLimit;
         final trimmed = hasMore
             ? messages.sublist(messages.length - effectiveLimit)
             : messages;
+        if (beforeUtc == null) {
+          unawaited(_saveMessagesCache(communityId, trimmed));
+        }
         return (messages: trimmed, hasMore: hasMore);
       }
     } on PostgrestException catch (error) {
@@ -925,6 +1136,9 @@ class CommunityService extends ChangeNotifier {
     final hasMore = parsed.length > effectiveLimit;
     final trimmed =
         hasMore ? parsed.sublist(parsed.length - effectiveLimit) : parsed;
+    if (beforeUtc == null) {
+      unawaited(_saveMessagesCache(communityId, trimmed));
+    }
     return (messages: trimmed, hasMore: hasMore);
   }
 
@@ -949,6 +1163,8 @@ class CommunityService extends ChangeNotifier {
       if (raw is List) {
         final members = <CommunityMemberEntry>[];
         final profiles = <PublicProfile>[];
+        final membersNeedingTier = <String>{};
+        final nowUtc = DateTime.now().toUtc();
         for (final item in raw) {
           if (item is! Map) continue;
           final r = Map<String, dynamic>.from(item);
@@ -962,16 +1178,37 @@ class CommunityService extends ChangeNotifier {
               ? DateTime.tryParse(r['last_seen_at'].toString())?.toUtc()
               : null;
           final isOfficial = r['is_official'] == true;
-          profiles.add(
-            PublicProfile(
-              userId: uid,
-              username: username.isNotEmpty ? username : null,
-              fullName: fullName,
-              avatarUrl: avatarUrl,
-              lastSeenAtUtc: lastSeen,
-              isOfficial: isOfficial,
-            ),
-          );
+          final hasTierCols = r.containsKey('plus_plan_id') ||
+              r.containsKey('has_plus_rim') ||
+              r.containsKey('is_plus');
+          if (hasTierCols) {
+            final tierInfo = resolveAvatarTierFromRemoteRow(r, nowUtc: nowUtc);
+            profiles.add(
+              PublicProfile(
+                userId: uid,
+                username: username.isNotEmpty ? username : null,
+                fullName: fullName,
+                avatarUrl: avatarUrl,
+                lastSeenAtUtc: lastSeen,
+                isOfficial: isOfficial,
+                hasPlusRim: tierInfo.hasPlusRim,
+                plusPlanId: tierInfo.canonicalPlanId,
+                updatedAtUtc: nowUtc,
+              ),
+            );
+          } else {
+            profiles.add(
+              PublicProfile(
+                userId: uid,
+                username: username.isNotEmpty ? username : null,
+                fullName: fullName,
+                avatarUrl: avatarUrl,
+                lastSeenAtUtc: lastSeen,
+                isOfficial: isOfficial,
+              ),
+            );
+            membersNeedingTier.add(uid);
+          }
           members.add(
             CommunityMemberEntry(
               userId: uid,
@@ -989,6 +1226,11 @@ class CommunityService extends ChangeNotifier {
         }
         if (profiles.isNotEmpty) {
           unawaited(PublicProfileCacheService.instance.putAll(profiles));
+        }
+        if (membersNeedingTier.isNotEmpty) {
+          unawaited(
+            PublicProfileCacheService.instance.fetchProfiles(membersNeedingTier),
+          );
         }
         return members;
       }
@@ -1237,6 +1479,7 @@ class CommunityService extends ChangeNotifier {
   RealtimeChannel? subscribeMessages({
     required String communityId,
     required VoidCallback onChange,
+    void Function(String senderId)? onSenderActivity,
   }) {
     final client = SupabaseServices.clientOrNull;
     if (client == null) return null;
@@ -1251,7 +1494,13 @@ class CommunityService extends ChangeNotifier {
             column: 'community_id',
             value: communityId,
           ),
-          callback: (_) => onChange(),
+          callback: (payload) {
+            final sid = payload.newRecord['sender_id']?.toString().trim();
+            if (sid != null && sid.isNotEmpty) {
+              onSenderActivity?.call(sid);
+            }
+            onChange();
+          },
         )
         .subscribe();
   }

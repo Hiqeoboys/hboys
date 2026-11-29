@@ -5,13 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../../../infrastructure/crypto/flutter_secure_value_store.dart';
-import '../../../infrastructure/crypto/secure_group_key_store.dart';
 import '../../../infrastructure/notifications/push_notification_service.dart';
 import '../../../infrastructure/supabase/supabase_services.dart';
-import '../../chat/application/group_chat_crypto.dart';
-import '../../chat/domain/group_chat_models.dart';
-import '../../preparation/application/packing_list_store.dart';
 
 /// Membandingkan dua ruang obrolan berdasarkan aktivitas/pesan terbaru
 /// (`lastMessageAtUtc DESC NULLS LAST`, lalu fallback `createdAtUtc DESC`).
@@ -39,24 +34,6 @@ int compareRoomsByLatestActivity({
   return 0;
 }
 
-/// Membentuk cuplikan pesan ringkas dari rekaman obrolan grup lokal / Hiqeo Mesh.
-String formatGroupPreviewSnippetFromRecord(GroupMessageRecord record) {
-  if (record.isDeleted) return 'Pesan telah dihapus';
-  if (record.isCancelled) return 'Ajakan pendakian dibatalkan';
-  final sender = record.senderName.trim();
-  if (record.messageType == GroupMessageType.audio) {
-    return sender.isNotEmpty ? '$sender: Pesan suara' : 'Pesan suara';
-  }
-  final rawText = record.content?.trim() ?? '';
-  if (rawText.isEmpty) return 'Pesan baru';
-  final invite = GroupHikeInviteMessage.tryDecodeInvite(rawText);
-  if (invite != null) return 'Ajakan pendakian: ${invite.mountainName}';
-  if (GroupHikeInviteMessage.tryDecodeReady(rawText) != null) {
-    return 'Anggota siap naik';
-  }
-  return sender.isNotEmpty ? '$sender: $rawText' : rawText;
-}
-
 @immutable
 class SocialLatestPreview {
   const SocialLatestPreview({
@@ -69,7 +46,7 @@ class SocialLatestPreview {
     this.lastMessageId,
   });
 
-  final String roomKind; // 'group' | 'community'
+  final String roomKind; // 'community'
   final String roomId;
   final String snippet;
   final String senderId;
@@ -128,6 +105,7 @@ class RoomReadCursor {
     }
   }
 
+  final hasReadTimestamp = cursor.lastReadAtUtc != null;
   final lastReadMs = cursor.lastReadAtUtc?.toUtc().millisecondsSinceEpoch ?? 0;
   int? firstIdx;
   var unreadCount = 0;
@@ -136,12 +114,13 @@ class RoomReadCursor {
     final m = messages[i];
     final sid = senderIdOf(m);
     final isOwn = sid.isNotEmpty && sid == currentUserId;
-    if (startSearchIdx > 0 ||
-        createdAtOf(m).toUtc().millisecondsSinceEpoch > lastReadMs) {
-      if (!isOwn) {
-        firstIdx ??= i;
-        unreadCount++;
-      }
+    final msgMs = createdAtOf(m).toUtc().millisecondsSinceEpoch;
+    final isAfterCursor = hasReadTimestamp
+        ? msgMs > lastReadMs
+        : startSearchIdx > 0;
+    if (isAfterCursor && !isOwn) {
+      firstIdx ??= i;
+      unreadCount++;
     }
   }
 
@@ -149,13 +128,6 @@ class RoomReadCursor {
 }
 
 typedef SocialLatestFetcher = Future<List<Map<String, dynamic>>> Function();
-typedef SocialGroupDecryptor = Future<Map<String, dynamic>> Function({
-  required String kind,
-  required String groupId,
-  required String recordId,
-  required int keyVersion,
-  required String ciphertextBase64,
-});
 typedef SocialPrefsLoader = Future<SharedPreferences> Function();
 typedef SocialUserIdProvider = String? Function();
 typedef SocialRoomReadSyncer = Future<void> Function({
@@ -164,39 +136,39 @@ typedef SocialRoomReadSyncer = Future<void> Function({
   required DateTime lastReadAtUtc,
   String? lastMessageId,
 });
+typedef SocialRoomCursorFetcher = Future<RoomReadCursor?> Function({
+  required String roomKind,
+  required String roomId,
+});
 
-/// Menyimpan stempel `last_read_at` & `last_read_message_id` per ruang obrolan
+/// Menyimpan stempel `last_read_at` & `last_read_message_id` per ruang komunitas
 /// secara LOKAL di SharedPreferences dan mensinkronkannya ke server RPC
 /// (`mark_room_read`), lalu menggunakan stempel terbesar antara lokal & server
 /// saat memuat ulang cuplikan (`social_latest_messages`).
 class SocialUnreadStore extends ChangeNotifier {
   SocialUnreadStore({
     SocialLatestFetcher? fetcher,
-    SocialGroupDecryptor? decryptor,
     SocialPrefsLoader? prefsLoader,
     SocialUserIdProvider? currentUserIdProvider,
     SocialRoomReadSyncer? roomReadSyncer,
+    SocialRoomCursorFetcher? roomCursorFetcher,
   })  : _fetcher = fetcher ?? _defaultFetcher,
-        _decryptor = decryptor ?? _defaultDecryptor,
         _prefsLoader = prefsLoader ?? SharedPreferences.getInstance,
         _currentUserIdProvider = currentUserIdProvider ?? _defaultUserId,
-        _roomReadSyncer = roomReadSyncer ?? _defaultRoomReadSyncer;
+        _roomReadSyncer = roomReadSyncer ?? _defaultRoomReadSyncer,
+        _roomCursorFetcher = roomCursorFetcher ?? _defaultRoomCursorFetcher;
 
   static final SocialUnreadStore instance = SocialUnreadStore();
 
-  static const String _groupPrefix = 'hiqeo_last_read_group_';
   static const String _communityPrefix = 'hiqeo_last_read_community_';
-  static const String _groupMsgPrefix = 'hiqeo_last_read_msg_group_';
   static const String _communityMsgPrefix = 'hiqeo_last_read_msg_community_';
 
   final SocialLatestFetcher _fetcher;
-  final SocialGroupDecryptor _decryptor;
   final SocialPrefsLoader _prefsLoader;
   final SocialUserIdProvider _currentUserIdProvider;
   final SocialRoomReadSyncer _roomReadSyncer;
+  final SocialRoomCursorFetcher _roomCursorFetcher;
 
-  final Map<String, SocialLatestPreview> _groupPreviews =
-      <String, SocialLatestPreview>{};
   final Map<String, SocialLatestPreview> _communityPreviews =
       <String, SocialLatestPreview>{};
   final Map<String, int> _localLastReadMs = <String, int>{};
@@ -204,20 +176,14 @@ class SocialUnreadStore extends ChangeNotifier {
   bool _refreshing = false;
   RealtimeChannel? _realtimeChannel;
   String? _realtimeUserId;
-  Timer? _realtimeRefreshTimer;
-
-  SocialLatestPreview? groupPreview(String groupId) => _groupPreviews[groupId];
 
   SocialLatestPreview? communityPreview(String communityId) =>
       _communityPreviews[communityId];
 
-  bool get hasAnyUnread =>
-      _groupPreviews.values.any((e) => e.hasUnread) ||
-      _communityPreviews.values.any((e) => e.hasUnread);
+  bool get hasAnyUnread => _communityPreviews.values.any((e) => e.hasUnread);
 
-  /// Berlangganan Supabase Realtime (`group_messages` & `community_messages`)
-  /// untuk akun aktif agar daftar Grup & Komunitas langsung naik ke teratas
-  /// begitu pesan baru tiba tanpa harus membuka ruang terlebih dahulu.
+  /// Berlangganan Supabase Realtime (`community_messages`) untuk akun aktif agar
+  /// daftar Komunitas langsung naik ke teratas begitu pesan baru tiba.
   void ensureRealtimeSubscribed() {
     final client = SupabaseServices.clientOrNull;
     final uid = _currentUserIdProvider()?.trim();
@@ -228,34 +194,6 @@ class SocialUnreadStore extends ChangeNotifier {
     try {
       final channel = client.channel('hiqeo_social_activity_$uid');
       channel
-          .onPostgresChanges(
-            event: PostgresChangeEvent.insert,
-            schema: 'public',
-            table: 'group_messages',
-            callback: (payload) {
-              final r = payload.newRecord;
-              final gid = r['group_id']?.toString() ?? '';
-              if (gid.isEmpty) return;
-              final rawCreated = r['created_at']?.toString() ??
-                  r['client_created_at']?.toString() ??
-                  '';
-              final ts = DateTime.tryParse(rawCreated)?.toUtc() ??
-                  DateTime.now().toUtc();
-              final senderId = r['sender_id']?.toString() ?? '';
-              final msgId =
-                  (r['client_id'] ?? r['client_msg_id'] ?? r['id'])?.toString();
-              final existing = _groupPreviews[gid];
-              recordGroupActivity(
-                groupId: gid,
-                createdAtUtc: ts,
-                snippet: existing?.snippet ?? 'Pesan terenkripsi',
-                senderId: senderId,
-                messageId: msgId,
-                markUnread: senderId.isNotEmpty && senderId != uid,
-              );
-              _scheduleDebouncedRefresh();
-            },
-          )
           .onPostgresChanges(
             event: PostgresChangeEvent.insert,
             schema: 'public',
@@ -287,16 +225,7 @@ class SocialUnreadStore extends ChangeNotifier {
     }
   }
 
-  void _scheduleDebouncedRefresh() {
-    _realtimeRefreshTimer?.cancel();
-    _realtimeRefreshTimer = Timer(const Duration(milliseconds: 300), () {
-      unawaited(refresh());
-    });
-  }
-
   Future<void> unsubscribeRealtime() async {
-    _realtimeRefreshTimer?.cancel();
-    _realtimeRefreshTimer = null;
     _realtimeUserId = null;
     final ch = _realtimeChannel;
     _realtimeChannel = null;
@@ -305,29 +234,6 @@ class SocialUnreadStore extends ChangeNotifier {
         await SupabaseServices.clientOrNull?.removeChannel(ch);
       } catch (_) {}
     }
-  }
-
-  /// Mencatat aktivitas pesan grup terbaru secara langsung di memori (dari pesan
-  /// terkirim, Hiqeo Mesh offline, maupun Supabase Realtime) agar grup otomatis
-  /// naik ke posisi teratas tanpa menunggu polling server.
-  void recordGroupActivity({
-    required String groupId,
-    required DateTime createdAtUtc,
-    String? snippet,
-    String? senderId,
-    String? messageId,
-    bool? markUnread,
-  }) {
-    _recordRoomActivity(
-      roomKind: 'group',
-      roomId: groupId,
-      cache: _groupPreviews,
-      createdAtUtc: createdAtUtc,
-      snippet: snippet,
-      senderId: senderId,
-      messageId: messageId,
-      markUnread: markUnread,
-    );
   }
 
   /// Mencatat aktivitas pesan komunitas terbaru secara langsung di memori.
@@ -398,10 +304,6 @@ class SocialUnreadStore extends ChangeNotifier {
   }
 
   static const Duration _timeout = Duration(seconds: 8);
-  static final GroupChatCrypto _sharedCrypto = GroupChatCrypto(
-    keyStore: const SecureGroupKeyStore(store: FlutterSecureValueStore()),
-    allowDeterministicFallback: true,
-  );
 
   static String? _defaultUserId() =>
       SupabaseServices.clientOrNull?.auth.currentUser?.id;
@@ -441,6 +343,41 @@ class SocialUnreadStore extends ChangeNotifier {
     } catch (_) {}
   }
 
+  static Future<RoomReadCursor?> _defaultRoomCursorFetcher({
+    required String roomKind,
+    required String roomId,
+  }) async {
+    if (roomKind != 'community') return null;
+    final client = SupabaseServices.clientOrNull;
+    final uid = client?.auth.currentUser?.id;
+    if (client == null || uid == null || uid.isEmpty) return null;
+    if (!RegExp(
+      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+    ).hasMatch(roomId)) {
+      return null;
+    }
+    try {
+      final row = await client
+          .from('community_room_visits')
+          .select('last_read_at, last_read_message_id')
+          .eq('community_id', roomId)
+          .eq('user_id', uid)
+          .maybeSingle()
+          .timeout(_timeout);
+      if (row == null) return null;
+      final rawReadAt = row['last_read_at']?.toString() ?? '';
+      final readAtUtc = DateTime.tryParse(rawReadAt)?.toUtc();
+      final rawMsgId = row['last_read_message_id']?.toString().trim();
+      return RoomReadCursor(
+        lastReadAtUtc: readAtUtc,
+        lastReadMessageId:
+            (rawMsgId != null && rawMsgId.isNotEmpty) ? rawMsgId : null,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<List<Map<String, dynamic>>> _defaultFetcher() async {
     final client = SupabaseServices.clientOrNull;
     if (client == null || client.auth.currentUser == null) {
@@ -454,68 +391,125 @@ class SocialUnreadStore extends ChangeNotifier {
         .toList(growable: false);
   }
 
-  static Future<Map<String, dynamic>> _defaultDecryptor({
-    required String kind,
-    required String groupId,
-    required String recordId,
-    required int keyVersion,
-    required String ciphertextBase64,
-  }) {
-    return _sharedCrypto.decryptJson(
-      kind: kind,
-      groupId: groupId,
-      recordId: recordId,
-      keyVersion: keyVersion,
-      ciphertextBase64: ciphertextBase64,
-    );
-  }
-
-  Future<RoomReadCursor> getGroupReadCursor(String groupId) =>
-      _getReadCursor(_groupPrefix, _groupMsgPrefix, groupId);
-
-  Future<RoomReadCursor> getCommunityReadCursor(String communityId) =>
-      _getReadCursor(_communityPrefix, _communityMsgPrefix, communityId);
+  Future<RoomReadCursor> getCommunityReadCursor(
+    String communityId, {
+    bool syncFromServer = false,
+  }) =>
+      _getReadCursor(
+        'community',
+        _communityPrefix,
+        _communityMsgPrefix,
+        communityId,
+        syncFromServer: syncFromServer,
+      );
 
   Future<RoomReadCursor> _getReadCursor(
+    String roomKind,
     String timePrefix,
     String msgPrefix,
-    String roomId,
-  ) async {
-    if (roomId.isEmpty) return const RoomReadCursor();
-    try {
-      final prefs = await _prefsLoader();
-      final tsMs = prefs.getInt(_scopedRoomKey(timePrefix, roomId));
-      final msgId = prefs.getString(_scopedRoomKey(msgPrefix, roomId));
-      return RoomReadCursor(
-        lastReadAtUtc: tsMs != null && tsMs > 0
-            ? DateTime.fromMillisecondsSinceEpoch(tsMs, isUtc: true)
-            : null,
-        lastReadMessageId: (msgId != null && msgId.isNotEmpty) ? msgId : null,
-      );
-    } catch (_) {
-      return const RoomReadCursor();
-    }
-  }
-
-  Future<void> markGroupRead(
-    String groupId, {
-    DateTime? at,
-    String? lastMessageId,
+    String roomId, {
+    bool syncFromServer = false,
   }) async {
+    if (roomId.isEmpty) return const RoomReadCursor();
+    final timeKey = _scopedRoomKey(timePrefix, roomId);
+    final msgKey = _scopedRoomKey(msgPrefix, roomId);
+
+    var bestMs = _localLastReadMs[timeKey] ?? 0;
+    final memMsgId = _localLastReadMsgId[msgKey];
+    String? bestMsgId =
+        (memMsgId != null && memMsgId.isNotEmpty) ? memMsgId : null;
+
+    SharedPreferences? prefs;
     try {
-      await PushNotificationService.instance.clearRoomNotifications(
-        type: 'group',
-        id: groupId,
-      );
+      prefs = await _prefsLoader();
+      final prefsMs = prefs.getInt(timeKey) ?? 0;
+      final rawPrefsMsgId = prefs.getString(msgKey);
+      final prefsMsgId =
+          (rawPrefsMsgId != null && rawPrefsMsgId.isNotEmpty)
+              ? rawPrefsMsgId
+              : null;
+      if (prefsMs > bestMs) {
+        bestMs = prefsMs;
+        bestMsgId = prefsMsgId;
+        _localLastReadMs[timeKey] = bestMs;
+        if (bestMsgId != null) {
+          _localLastReadMsgId[msgKey] = bestMsgId;
+        } else {
+          _localLastReadMsgId.remove(msgKey);
+        }
+      } else if (prefsMs == bestMs &&
+          bestMsgId == null &&
+          prefsMsgId != null) {
+        bestMsgId = prefsMsgId;
+        _localLastReadMsgId[msgKey] = bestMsgId;
+      }
     } catch (_) {}
-    await _markRead(
-      'group',
-      _groupPrefix,
-      _groupMsgPrefix,
-      groupId,
-      _groupPreviews,
-      at: at,
-      lastMessageId: lastMessageId,
+
+    if (syncFromServer) {
+      try {
+        final server = await _roomCursorFetcher(
+          roomKind: roomKind,
+          roomId: roomId,
+        );
+        if (server != null) {
+          final serverMs =
+              server.lastReadAtUtc?.toUtc().millisecondsSinceEpoch ?? 0;
+          final rawServerMsgId = server.lastReadMessageId?.trim();
+          final serverMsgId =
+              (rawServerMsgId != null && rawServerMsgId.isNotEmpty)
+                  ? rawServerMsgId
+                  : null;
+          if (serverMs > bestMs) {
+            bestMs = serverMs;
+            bestMsgId = serverMsgId;
+            _localLastReadMs[timeKey] = bestMs;
+            if (bestMsgId != null) {
+              _localLastReadMsgId[msgKey] = bestMsgId;
+            } else {
+              _localLastReadMsgId.remove(msgKey);
+            }
+            if (prefs != null) {
+              try {
+                await prefs.setInt(timeKey, bestMs);
+                if (bestMsgId != null) {
+                  await prefs.setString(msgKey, bestMsgId);
+                } else {
+                  await prefs.remove(msgKey);
+                }
+              } catch (_) {}
+            }
+          } else if (serverMs == bestMs &&
+              bestMsgId == null &&
+              serverMsgId != null) {
+            bestMsgId = serverMsgId;
+            _localLastReadMsgId[msgKey] = bestMsgId;
+            if (prefs != null) {
+              try {
+                await prefs.setString(msgKey, bestMsgId);
+              } catch (_) {}
+            }
+          } else if (bestMs > serverMs && bestMs > 0) {
+            unawaited(
+              _roomReadSyncer(
+                roomKind: roomKind,
+                roomId: roomId,
+                lastReadAtUtc: DateTime.fromMillisecondsSinceEpoch(
+                  bestMs,
+                  isUtc: true,
+                ),
+                lastMessageId: bestMsgId,
+              ).catchError((_) {}),
+            );
+          }
+        }
+      } catch (_) {}
+    }
+
+    return RoomReadCursor(
+      lastReadAtUtc: bestMs > 0
+          ? DateTime.fromMillisecondsSinceEpoch(bestMs, isUtc: true)
+          : null,
+      lastReadMessageId: bestMsgId,
     );
   }
 
@@ -524,12 +518,11 @@ class SocialUnreadStore extends ChangeNotifier {
     DateTime? at,
     String? lastMessageId,
   }) async {
-    try {
-      await PushNotificationService.instance.clearRoomNotifications(
-        type: 'community',
-        id: communityId,
-      );
-    } catch (_) {}
+    unawaited(
+      PushNotificationService.instance
+          .clearRoomNotifications(type: 'community', id: communityId)
+          .catchError((_) {}),
+    );
     await _markRead(
       'community',
       _communityPrefix,
@@ -552,56 +545,72 @@ class SocialUnreadStore extends ChangeNotifier {
   }) async {
     if (roomId.isEmpty) return;
     final preview = cache[roomId];
-    var stampMs = (at ?? DateTime.now()).toUtc().millisecondsSinceEpoch;
-    if (preview != null &&
-        preview.createdAtUtc.millisecondsSinceEpoch > stampMs) {
-      stampMs = preview.createdAtUtc.millisecondsSinceEpoch;
-    }
     final memKey = _scopedRoomKey(prefix, roomId);
     final memMsgKey = _scopedRoomKey(msgPrefix, roomId);
     final memPrev = _localLastReadMs[memKey] ?? 0;
+
+    var stampMs = (at ?? DateTime.now()).toUtc().millisecondsSinceEpoch;
+    final previewMs = preview?.createdAtUtc.toUtc().millisecondsSinceEpoch ?? 0;
+    if (previewMs > stampMs) {
+      stampMs = previewMs;
+    }
     if (memPrev > stampMs) {
       stampMs = memPrev;
     }
-    final cleanMsgId =
-        (lastMessageId?.trim().isNotEmpty == true)
-            ? lastMessageId!.trim()
-            : preview?.lastMessageId;
 
+    final explicitMsgId = lastMessageId?.trim();
+    final previewMsgId =
+        (preview?.lastMessageId?.trim().isNotEmpty == true &&
+                previewMs >= memPrev)
+            ? preview!.lastMessageId!.trim()
+            : null;
+    final cleanMsgId = (explicitMsgId != null && explicitMsgId.isNotEmpty)
+        ? explicitMsgId
+        : previewMsgId;
+
+    // Mutasi cache in-memory bersifat sinkron sebelum await agar navigasi cepat
+    // keluar-masuk ruang obrolan langsung membaca kursor terbaru.
     _localLastReadMs[memKey] = stampMs;
-    if (cleanMsgId != null && cleanMsgId.isNotEmpty) {
+    if (cleanMsgId != null) {
       _localLastReadMsgId[memMsgKey] = cleanMsgId;
+    } else if (stampMs > memPrev) {
+      _localLastReadMsgId.remove(memMsgKey);
     }
-
-    try {
-      final prefs = await _prefsLoader();
-      final prev = prefs.getInt(memKey) ?? 0;
-      final nextMs = math.max(stampMs, prev);
-      _localLastReadMs[memKey] = nextMs;
-      stampMs = nextMs;
-      await prefs.setInt(memKey, nextMs);
-      if (cleanMsgId != null && cleanMsgId.isNotEmpty) {
-        await prefs.setString(memMsgKey, cleanMsgId);
-      }
-    } catch (_) {}
 
     if (preview != null && preview.hasUnread) {
       cache[roomId] = preview.copyWith(hasUnread: false);
       notifyListeners();
     }
 
+    try {
+      final prefs = await _prefsLoader();
+      final prevPrefsMs = prefs.getInt(memKey) ?? 0;
+      final nextMs = math.max(stampMs, prevPrefsMs);
+      _localLastReadMs[memKey] = nextMs;
+      stampMs = nextMs;
+      await prefs.setInt(memKey, nextMs);
+      if (cleanMsgId != null && stampMs >= prevPrefsMs) {
+        _localLastReadMsgId[memMsgKey] = cleanMsgId;
+        await prefs.setString(memMsgKey, cleanMsgId);
+      } else if (cleanMsgId == null && stampMs > prevPrefsMs) {
+        _localLastReadMsgId.remove(memMsgKey);
+        await prefs.remove(memMsgKey);
+      }
+    } catch (_) {}
+
+    final persistedMsgId = _localLastReadMsgId[memMsgKey] ?? cleanMsgId;
     unawaited(
       _roomReadSyncer(
         roomKind: roomKind,
         roomId: roomId,
         lastReadAtUtc: DateTime.fromMillisecondsSinceEpoch(stampMs, isUtc: true),
-        lastMessageId: cleanMsgId,
+        lastMessageId: persistedMsgId,
       ).catchError((_) {}),
     );
   }
 
   /// Menjalankan 1 kueri ringan untuk memperbarui cuplikan pesan terakhir dan
-  /// status titik belum dibaca pada tab Grup & Komunitas.
+  /// status titik belum dibaca pada tab Komunitas.
   Future<void> refresh() async {
     if (_refreshing) return;
     final currentUserId = _currentUserIdProvider();
@@ -611,7 +620,6 @@ class SocialUnreadStore extends ChangeNotifier {
     try {
       final rows = await _fetcher();
       final prefs = await _prefsLoader();
-      final nextGroups = <String, SocialLatestPreview>{};
       final nextCommunities = <String, SocialLatestPreview>{};
 
       for (final row in rows) {
@@ -621,13 +629,12 @@ class SocialUnreadStore extends ChangeNotifier {
         final senderId = row['sender_id']?.toString() ?? '';
         final rawCreated = row['created_at']?.toString() ?? '';
         final createdAt = DateTime.tryParse(rawCreated)?.toUtc();
-        if (roomId.isEmpty || createdAt == null) continue;
+        if (roomKind != 'community' || roomId.isEmpty || createdAt == null) {
+          continue;
+        }
 
-        final prefix = roomKind == 'group' ? _groupPrefix : _communityPrefix;
-        final msgPrefix =
-            roomKind == 'group' ? _groupMsgPrefix : _communityMsgPrefix;
-        final scopedTimeKey = _scopedRoomKey(prefix, roomId);
-        final scopedMsgKey = _scopedRoomKey(msgPrefix, roomId);
+        final scopedTimeKey = _scopedRoomKey(_communityPrefix, roomId);
+        final scopedMsgKey = _scopedRoomKey(_communityMsgPrefix, roomId);
         final localMs = math.max(
           prefs.getInt(scopedTimeKey) ?? 0,
           _localLastReadMs[scopedTimeKey] ?? 0,
@@ -635,17 +642,28 @@ class SocialUnreadStore extends ChangeNotifier {
         final serverReadAt =
             DateTime.tryParse(row['last_read_at']?.toString() ?? '')?.toUtc();
         final serverMs = serverReadAt?.millisecondsSinceEpoch ?? 0;
+        final rawServerMsgId = row['last_read_message_id']?.toString().trim();
+        final serverMsgId =
+            (rawServerMsgId != null && rawServerMsgId.isNotEmpty)
+                ? rawServerMsgId
+                : null;
         final lastReadMs = math.max(localMs, serverMs);
         if (serverMs > localMs) {
           _localLastReadMs[scopedTimeKey] = lastReadMs;
           try {
             await prefs.setInt(scopedTimeKey, lastReadMs);
+            if (serverMsgId != null) {
+              _localLastReadMsgId[scopedMsgKey] = serverMsgId;
+              await prefs.setString(scopedMsgKey, serverMsgId);
+            } else {
+              _localLastReadMsgId.remove(scopedMsgKey);
+              await prefs.remove(scopedMsgKey);
+            }
           } catch (_) {}
         }
 
         final localMsgId = _localLastReadMsgId[scopedMsgKey] ??
             prefs.getString(scopedMsgKey);
-        final serverMsgId = row['last_read_message_id']?.toString();
         final alreadyReadById = msgId.isNotEmpty &&
             (msgId == localMsgId || msgId == serverMsgId);
         final hasUnread = senderId.isNotEmpty &&
@@ -653,38 +671,18 @@ class SocialUnreadStore extends ChangeNotifier {
             !alreadyReadById &&
             createdAt.millisecondsSinceEpoch > lastReadMs;
 
-        if (roomKind == 'group') {
-          final snippet = await _resolveGroupSnippet(row, roomId);
-          nextGroups[roomId] = SocialLatestPreview(
-            roomKind: 'group',
-            roomId: roomId,
-            snippet: snippet,
-            senderId: senderId,
-            createdAtUtc: createdAt,
-            hasUnread: hasUnread,
-            lastMessageId: msgId.isNotEmpty ? msgId : null,
-          );
-        } else if (roomKind == 'community') {
-          final snippet = _resolveCommunitySnippet(row);
-          nextCommunities[roomId] = SocialLatestPreview(
-            roomKind: 'community',
-            roomId: roomId,
-            snippet: snippet,
-            senderId: senderId,
-            createdAtUtc: createdAt,
-            hasUnread: hasUnread,
-            lastMessageId: msgId.isNotEmpty ? msgId : null,
-          );
-        }
+        final snippet = _resolveCommunitySnippet(row);
+        nextCommunities[roomId] = SocialLatestPreview(
+          roomKind: 'community',
+          roomId: roomId,
+          snippet: snippet,
+          senderId: senderId,
+          createdAtUtc: createdAt,
+          hasUnread: hasUnread,
+          lastMessageId: msgId.isNotEmpty ? msgId : null,
+        );
       }
 
-      for (final entry in _groupPreviews.entries) {
-        final incoming = nextGroups[entry.key];
-        if (incoming == null ||
-            entry.value.createdAtUtc.isAfter(incoming.createdAtUtc)) {
-          nextGroups[entry.key] = entry.value;
-        }
-      }
       for (final entry in _communityPreviews.entries) {
         final incoming = nextCommunities[entry.key];
         if (incoming == null ||
@@ -693,9 +691,6 @@ class SocialUnreadStore extends ChangeNotifier {
         }
       }
 
-      _groupPreviews
-        ..clear()
-        ..addAll(nextGroups);
       _communityPreviews
         ..clear()
         ..addAll(nextCommunities);
@@ -704,55 +699,6 @@ class SocialUnreadStore extends ChangeNotifier {
       // Abaikan bila offline atau RPC belum aktif agar tab Sosial tetap mulus.
     } finally {
       _refreshing = false;
-    }
-  }
-
-  Future<String> _resolveGroupSnippet(
-    Map<String, dynamic> row,
-    String groupId,
-  ) async {
-    if (row['is_deleted'] == true) {
-      return 'Pesan telah dihapus';
-    }
-    if (row['is_cancelled'] == true) {
-      return 'Ajakan pendakian dibatalkan';
-    }
-    final msgType = row['message_type']?.toString() ?? 'text';
-    final isVoice = msgType == 'voice' || msgType == 'audio';
-    final recordId = row['message_id']?.toString() ?? '';
-    final ciphertext = row['ciphertext']?.toString() ?? '';
-    final keyVersion = (row['key_version'] as num?)?.toInt() ?? 1;
-
-    if (ciphertext.isEmpty || recordId.isEmpty) {
-      return isVoice ? 'Pesan suara' : 'Pesan terenkripsi';
-    }
-    try {
-      final clear = await _decryptor(
-        kind: isVoice ? 'voice' : 'text',
-        groupId: groupId,
-        recordId: recordId,
-        keyVersion: keyVersion,
-        ciphertextBase64: ciphertext,
-      );
-      if (isVoice) {
-        final sender = clear['sender_name']?.toString().trim();
-        return (sender != null && sender.isNotEmpty)
-            ? '$sender: Pesan suara'
-            : 'Pesan suara';
-      }
-      final rawText = clear['text']?.toString().trim() ?? '';
-      if (rawText.isEmpty) return 'Pesan baru';
-      final invite = GroupHikeInviteMessage.tryDecodeInvite(rawText);
-      if (invite != null) return 'Ajakan pendakian: ${invite.mountainName}';
-      if (GroupHikeInviteMessage.tryDecodeReady(rawText) != null) {
-        return 'Anggota siap naik';
-      }
-      final sender = clear['sender_name']?.toString().trim();
-      return (sender != null && sender.isNotEmpty)
-          ? '$sender: $rawText'
-          : rawText;
-    } catch (_) {
-      return 'Pesan terenkripsi';
     }
   }
 
@@ -771,19 +717,7 @@ class SocialUnreadStore extends ChangeNotifier {
   String _resolveCommunitySnippet(Map<String, dynamic> row) =>
       resolveCommunitySnippetFromRow(row);
 
-  Future<void> clearGroup(String groupId) async {
-    if (groupId.isEmpty) return;
-    _groupPreviews.remove(groupId);
-    try {
-      final prefs = await _prefsLoader();
-      await prefs.remove(_scopedRoomKey(_groupPrefix, groupId));
-      await prefs.remove(_scopedRoomKey(_groupMsgPrefix, groupId));
-    } catch (_) {}
-    notifyListeners();
-  }
-
   void clear() {
-    _groupPreviews.clear();
     _communityPreviews.clear();
     notifyListeners();
   }
@@ -791,7 +725,6 @@ class SocialUnreadStore extends ChangeNotifier {
   /// Mengosongkan seluruh cache unread & kursor baca di memori saat akun berganti.
   void clearForAccountChange() {
     unawaited(unsubscribeRealtime());
-    _groupPreviews.clear();
     _communityPreviews.clear();
     _localLastReadMs.clear();
     _localLastReadMsgId.clear();

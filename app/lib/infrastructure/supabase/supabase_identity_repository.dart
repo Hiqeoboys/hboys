@@ -1,9 +1,12 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../core/monitoring/sentry_service.dart';
 import '../../features/auth/domain/auth_service.dart';
 import '../../features/auth/domain/profile_repository.dart';
 import '../../features/auth/domain/username_policy.dart';
-import '../../features/groups/domain/username.dart';
 
 /// Profil publik dan direktori kunci. Keduanya memakai fungsi server agar
 /// tabel profiles tidak bisa dibaca atau diubah kolom username-nya bebas oleh klien.
@@ -23,7 +26,15 @@ class SupabaseIdentityRepository implements ProfileRepository, KeyDirectory {
           .eq('id', user.id)
           .maybeSingle();
       return row == null ? null : _profileFromMap(row);
-    } on PostgrestException catch (error) {
+    } on PostgrestException catch (error, stackTrace) {
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'supabase_auth.current_profile',
+          extras: <String, Object?>{'code': error.code},
+        ),
+      );
       throw _profileError(error);
     }
   }
@@ -56,25 +67,65 @@ class SupabaseIdentityRepository implements ProfileRepository, KeyDirectory {
           reason: r['reason']?.toString(),
         );
       }
-    } on PostgrestException catch (error) {
+    } on PostgrestException catch (error, stackTrace) {
+      debugPrint(
+        '[HiqeoAuth] rpc check_username_available failed '
+        '(code=${error.code}, message=${error.message}, details=${error.details})',
+      );
       final msgLower = error.message.toLowerCase();
-      if (error.code != 'PGRST202' &&
-          error.code != '42883' &&
-          !msgLower.contains('check_username_available')) {
+      final missingRpc = error.code == 'PGRST202' ||
+          error.code == '42883' ||
+          msgLower.contains('could not find the function');
+      if (!missingRpc) {
+        unawaited(
+          HiqeoMonitoring.captureException(
+            error,
+            stackTrace,
+            context: 'account_setup.check_username',
+            extras: <String, Object?>{
+              'rpc': 'check_username_available',
+              'code': error.code
+            },
+          ),
+        );
         rethrow;
       }
     }
 
-    // Fallback bila RPC belum terdeploy
-    final rows = await _client
-        .from('profiles')
-        .select('id')
-        .ilike('username', validation.normalized)
-        .limit(1);
-    final taken = rows.any((r) => r['id']?.toString() != user?.id);
-    return UsernameAvailabilityResult(
-      available: !taken,
-      reason: taken ? 'taken' : null,
+    // Fallback ke RPC boolean SECURITY DEFINER agar tidak terbentur RLS tabel profiles.
+    try {
+      final rawBool = await _client.rpc(
+        'is_username_available',
+        params: <String, dynamic>{'p_username': validation.normalized},
+      );
+      if (rawBool is bool) {
+        return UsernameAvailabilityResult(
+          available: rawBool,
+          reason: rawBool ? null : 'taken',
+        );
+      }
+    } on PostgrestException catch (error, stackTrace) {
+      debugPrint(
+        '[HiqeoAuth] rpc is_username_available failed '
+        '(code=${error.code}, message=${error.message}, details=${error.details})',
+      );
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'account_setup.check_username',
+          extras: <String, Object?>{
+            'rpc': 'is_username_available',
+            'code': error.code
+          },
+        ),
+      );
+      rethrow;
+    }
+
+    throw const AccountException(
+      'USERNAME_CHECK_UNAVAILABLE',
+      'Layanan pengecekan username belum merespons.',
     );
   }
 
@@ -105,7 +156,17 @@ class SupabaseIdentityRepository implements ProfileRepository, KeyDirectory {
       final registered = _profileFromMap(_firstRow(data));
       final current = await currentProfile();
       return current ?? registered;
-    } on PostgrestException catch (error) {
+    } on PostgrestException catch (error, stackTrace) {
+      if (error.code != '23505') {
+        unawaited(
+          HiqeoMonitoring.captureException(
+            error,
+            stackTrace,
+            context: 'account_setup.register_profile',
+            extras: <String, Object?>{'code': error.code},
+          ),
+        );
+      }
       throw _profileError(error);
     }
   }
@@ -119,8 +180,7 @@ class SupabaseIdentityRepository implements ProfileRepository, KeyDirectory {
     if (!validation.isValid) {
       throw AccountException(
         validation.isReserved ? 'blocked' : 'invalid_format',
-        validation.errorMessage ??
-            'Format username tidak sesuai aturan.',
+        validation.errorMessage ?? 'Format username tidak sesuai aturan.',
       );
     }
     try {
@@ -154,12 +214,20 @@ class SupabaseIdentityRepository implements ProfileRepository, KeyDirectory {
       );
     } on AccountException {
       rethrow;
-    } on PostgrestException catch (error) {
+    } on PostgrestException catch (error, stackTrace) {
       final text = '${error.message} ${error.details ?? ''}';
       final mapped = UsernamePolicy.mapServerError(text);
       if (mapped.code != 'server_error') {
         throw AccountException(mapped.code, mapped.message);
       }
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'account_setup.set_username',
+          extras: <String, Object?>{'code': error.code},
+        ),
+      );
       throw _profileError(error);
     }
   }
@@ -183,7 +251,15 @@ class SupabaseIdentityRepository implements ProfileRepository, KeyDirectory {
       return UserProfile(userId: user.id, avatarUrl: avatarUrl);
     } on AccountException {
       rethrow;
-    } on PostgrestException catch (error) {
+    } on PostgrestException catch (error, stackTrace) {
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'account_setup.update_avatar',
+          extras: <String, Object?>{'code': error.code},
+        ),
+      );
       throw _profileError(error);
     }
   }
@@ -219,10 +295,8 @@ class SupabaseIdentityRepository implements ProfileRepository, KeyDirectory {
         if (rpcError.code == 'PGRST202' ||
             rpcError.code == '42883' ||
             msgLower.contains('update_my_full_name')) {
-          await _client
-              .from('profiles')
-              .update(<String, dynamic>{'full_name': trimmed})
-              .eq('id', user.id);
+          await _client.from('profiles').update(
+              <String, dynamic>{'full_name': trimmed}).eq('id', user.id);
         } else {
           rethrow;
         }
@@ -248,7 +322,85 @@ class SupabaseIdentityRepository implements ProfileRepository, KeyDirectory {
       );
     } on AccountException {
       rethrow;
-    } on PostgrestException catch (error) {
+    } on PostgrestException catch (error, stackTrace) {
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'account_setup.update_full_name',
+          extras: <String, Object?>{'code': error.code},
+        ),
+      );
+      throw _profileError(error);
+    }
+  }
+
+  @override
+  Future<UserProfile> updateBirthDate(DateTime birthDate) async {
+    final user = _client.auth.currentUser;
+    if (user == null) {
+      throw const AccountException(
+        'AUTH_REQUIRED',
+        'Sesi login sudah berakhir. Masuk kembali.',
+      );
+    }
+    final normalizedDate = DateTime(
+      birthDate.year,
+      birthDate.month,
+      birthDate.day,
+    );
+    final isoDate = _formatIsoDate(normalizedDate);
+    try {
+      try {
+        await _client.rpc(
+          'update_my_birth_date',
+          params: <String, dynamic>{'p_birth_date': isoDate},
+        );
+      } on PostgrestException catch (rpcError) {
+        final msgLower = rpcError.message.toLowerCase();
+        if (rpcError.code == 'PGRST202' ||
+            rpcError.code == '42883' ||
+            msgLower.contains('update_my_birth_date')) {
+          try {
+            await _client.from('profiles').update(
+                <String, dynamic>{'birth_date': isoDate}).eq('id', user.id);
+          } on PostgrestException catch (colError) {
+            final colLower = colError.message.toLowerCase();
+            if (colError.code != 'PGRST204' &&
+                colError.code != '42703' &&
+                !colLower.contains('birth_date')) {
+              rethrow;
+            }
+          }
+        } else {
+          rethrow;
+        }
+      }
+      try {
+        await _client.auth.updateUser(
+          UserAttributes(data: <String, dynamic>{'birth_date': isoDate}),
+        );
+      } catch (_) {}
+      final refreshed = await currentProfile();
+      if (refreshed != null) {
+        return refreshed.copyWith(birthDate: normalizedDate);
+      }
+      return UserProfile(
+        userId: user.id,
+        email: user.email,
+        birthDate: normalizedDate,
+      );
+    } on AccountException {
+      rethrow;
+    } on PostgrestException catch (error, stackTrace) {
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'account_setup.update_birth_date',
+          extras: <String, Object?>{'code': error.code},
+        ),
+      );
       throw _profileError(error);
     }
   }
@@ -270,7 +422,15 @@ class SupabaseIdentityRepository implements ProfileRepository, KeyDirectory {
         username: row['username'] as String,
         publicKeyBase64: row['public_key'] as String,
       );
-    } on PostgrestException catch (error) {
+    } on PostgrestException catch (error, stackTrace) {
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'account_setup.lookup_user',
+          extras: <String, Object?>{'code': error.code},
+        ),
+      );
       throw _profileError(error);
     }
   }
@@ -291,6 +451,15 @@ class SupabaseIdentityRepository implements ProfileRepository, KeyDirectory {
     if (rawPlusExp is String && rawPlusExp.isNotEmpty) {
       plusExpiresAt = DateTime.tryParse(rawPlusExp)?.toUtc();
     }
+    DateTime? birthDate;
+    final rawBirth = row['birth_date'] ??
+        _client.auth.currentUser?.userMetadata?['birth_date'];
+    if (rawBirth is String && rawBirth.trim().isNotEmpty) {
+      final parsed = DateTime.tryParse(rawBirth.trim());
+      if (parsed != null) {
+        birthDate = DateTime(parsed.year, parsed.month, parsed.day);
+      }
+    }
     final rawIsPlus = row['is_plus'];
     final isPlus = rawIsPlus is bool ? rawIsPlus : false;
     final rawOfficial = row['is_official'];
@@ -306,6 +475,7 @@ class SupabaseIdentityRepository implements ProfileRepository, KeyDirectory {
       fullName: row['full_name'] as String?,
       avatarUrl: row['avatar_url'] as String?,
       email: email,
+      birthDate: birthDate,
       usernameChangedAtUtc: changedAt,
       isPlus: isPlus,
       plusPlanId: row['plus_plan_id'] as String?,
@@ -313,6 +483,13 @@ class SupabaseIdentityRepository implements ProfileRepository, KeyDirectory {
       plusExpiresAtUtc: plusExpiresAt,
       isOfficial: isOfficial,
     );
+  }
+
+  String _formatIsoDate(DateTime date) {
+    final y = date.year.toString().padLeft(4, '0');
+    final m = date.month.toString().padLeft(2, '0');
+    final d = date.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
   }
 
   Map<String, dynamic> _firstRow(dynamic data) {

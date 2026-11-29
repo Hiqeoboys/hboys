@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../../design/glass/hiqeo_liquid_glass.dart';
 import '../../../../design/tokens.dart';
@@ -83,7 +84,7 @@ class _SketchAssetFallback extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
               const Icon(
-                Icons.architecture_rounded,
+                LucideIcons.compass,
                 size: 32,
                 color: FieldSketchPalette.sage,
               ),
@@ -183,6 +184,9 @@ class FieldSketchCanvas extends StatelessWidget {
     this.stepLabel,
     this.stepTitle,
     this.stepInstruction,
+    this.steps,
+    this.initialStepIndex = 0,
+    this.onStepChanged,
   });
 
   final FieldSketchId sketchId;
@@ -193,6 +197,9 @@ class FieldSketchCanvas extends StatelessWidget {
   final String? stepLabel;
   final String? stepTitle;
   final String? stepInstruction;
+  final List<GuideStep>? steps;
+  final int initialStepIndex;
+  final ValueChanged<int>? onStepChanged;
 
   void _openZoom(BuildContext context) {
     HapticFeedback.selectionClick();
@@ -208,6 +215,9 @@ class FieldSketchCanvas extends StatelessWidget {
           stepLabel: stepLabel,
           stepTitle: stepTitle,
           stepInstruction: stepInstruction,
+          steps: steps,
+          initialStepIndex: initialStepIndex,
+          onStepChanged: onStepChanged,
         ),
       ),
     );
@@ -229,59 +239,12 @@ class FieldSketchCanvas extends StatelessWidget {
           child: SizedBox(
             width: double.infinity,
             height: height,
-            child: Stack(
-              fit: StackFit.expand,
-              children: <Widget>[
-                _GuideSketchImage(
-                  sketchId: sketchId,
-                  overlay: overlay,
-                  fit: BoxFit.cover,
-                  isZoom: false,
-                  fallbackTitle: stepTitle,
-                ),
-                if (enableZoom)
-                  Positioned(
-                    right: 10,
-                    bottom: 10,
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: FieldSketchPalette.canvas
-                              .withValues(alpha: 0.86),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: FieldSketchPalette.ink.withValues(alpha: 0.25),
-                          ),
-                        ),
-                        child: const Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 5,
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Icon(
-                                Icons.zoom_in_rounded,
-                                size: 15,
-                                color: FieldSketchPalette.ink,
-                              ),
-                              SizedBox(width: 4),
-                              Text(
-                                'Perbesar',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: FieldSketchPalette.ink,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
+            child: _GuideSketchImage(
+              sketchId: sketchId,
+              overlay: overlay,
+              fit: BoxFit.cover,
+              isZoom: false,
+              fallbackTitle: stepTitle,
             ),
           ),
         ),
@@ -304,7 +267,23 @@ class FieldSketchCanvas extends StatelessWidget {
   }
 }
 
-/// Layar penuh Tap-to-Zoom dengan `InteractiveViewer` (pinch, pan, double-tap).
+class _ZoomStepItem {
+  const _ZoomStepItem({
+    required this.sketchId,
+    this.overlay,
+    this.label,
+    this.title,
+    this.instruction,
+  });
+
+  final FieldSketchId sketchId;
+  final FieldSketchOverlay? overlay;
+  final String? label;
+  final String? title;
+  final String? instruction;
+}
+
+/// Layar penuh Tap-to-Zoom dengan swipe antar-langkah + `InteractiveViewer` (pinch, pan, double-tap).
 class FieldSketchZoomDialog extends StatefulWidget {
   const FieldSketchZoomDialog({
     super.key,
@@ -313,6 +292,9 @@ class FieldSketchZoomDialog extends StatefulWidget {
     this.stepLabel,
     this.stepTitle,
     this.stepInstruction,
+    this.steps,
+    this.initialStepIndex = 0,
+    this.onStepChanged,
   });
 
   final FieldSketchId sketchId;
@@ -320,42 +302,119 @@ class FieldSketchZoomDialog extends StatefulWidget {
   final String? stepLabel;
   final String? stepTitle;
   final String? stepInstruction;
+  final List<GuideStep>? steps;
+  final int initialStepIndex;
+  final ValueChanged<int>? onStepChanged;
 
   @override
   State<FieldSketchZoomDialog> createState() => _FieldSketchZoomDialogState();
 }
 
 class _FieldSketchZoomDialogState extends State<FieldSketchZoomDialog> {
-  final TransformationController _transformCtrl = TransformationController();
+  late final List<_ZoomStepItem> _items;
+  late final PageController _pageController;
+  final Map<int, TransformationController> _controllers =
+      <int, TransformationController>{};
+  int _currentIndex = 0;
+  bool _isZoomed = false;
   Offset _doubleTapLocal = Offset.zero;
 
   @override
+  void initState() {
+    super.initState();
+    final stepList = widget.steps;
+    if (stepList != null && stepList.isNotEmpty) {
+      _items = <_ZoomStepItem>[
+        for (var i = 0; i < stepList.length; i++)
+          _ZoomStepItem(
+            sketchId: stepList[i].sketchId,
+            overlay: stepList[i].overlay,
+            label: 'Langkah ${i + 1} dari ${stepList.length}',
+            title: stepList[i].title,
+            instruction: stepList[i].instruction,
+          ),
+      ];
+      _currentIndex = widget.initialStepIndex.clamp(0, _items.length - 1);
+    } else {
+      _items = <_ZoomStepItem>[
+        _ZoomStepItem(
+          sketchId: widget.sketchId,
+          overlay: widget.overlay,
+          label: widget.stepLabel,
+          title: widget.stepTitle,
+          instruction: widget.stepInstruction,
+        ),
+      ];
+      _currentIndex = 0;
+    }
+    _pageController = PageController(initialPage: _currentIndex);
+  }
+
+  TransformationController _controllerFor(int index) {
+    return _controllers.putIfAbsent(index, () {
+      final ctrl = TransformationController();
+      ctrl.addListener(() {
+        if (index == _currentIndex) {
+          _syncZoomStateFor(index);
+        }
+      });
+      return ctrl;
+    });
+  }
+
+  void _syncZoomStateFor(int index) {
+    if (index != _currentIndex || !mounted) return;
+    final ctrl = _controllers[index];
+    final scale = ctrl?.value.getMaxScaleOnAxis() ?? 1.0;
+    final zoomed = scale > 1.02;
+    if (zoomed != _isZoomed) {
+      setState(() => _isZoomed = zoomed);
+    }
+  }
+
+  @override
   void dispose() {
-    _transformCtrl.dispose();
+    _pageController.dispose();
+    for (final ctrl in _controllers.values) {
+      ctrl.dispose();
+    }
     super.dispose();
   }
 
-  void _toggleDoubleTapZoom() {
-    final currentScale = _transformCtrl.value.getMaxScaleOnAxis();
-    if (currentScale > 1.2) {
-      _transformCtrl.value = Matrix4.identity();
+  void _toggleDoubleTapZoom(int index) {
+    final ctrl = _controllerFor(index);
+    final currentScale = ctrl.value.getMaxScaleOnAxis();
+    if (currentScale > 1.05) {
+      ctrl.value = Matrix4.identity();
+      if (_isZoomed && mounted) {
+        setState(() => _isZoomed = false);
+      }
     } else {
       const targetScale = 2.4;
       final dx = -_doubleTapLocal.dx * (targetScale - 1);
       final dy = -_doubleTapLocal.dy * (targetScale - 1);
-      _transformCtrl.value = Matrix4.identity()
+      ctrl.value = Matrix4.identity()
         ..translateByDouble(dx, dy, 0.0, 1.0)
         ..scaleByDouble(targetScale, targetScale, 1.0, 1.0);
+      if (!_isZoomed && mounted) {
+        setState(() => _isZoomed = true);
+      }
     }
   }
 
-  void _resetZoom() {
+  void _resetZoom([int? index]) {
     HapticFeedback.selectionClick();
-    _transformCtrl.value = Matrix4.identity();
+    final target = index ?? _currentIndex;
+    _controllers[target]?.value = Matrix4.identity();
+    if (_isZoomed && mounted) {
+      setState(() => _isZoomed = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final activeItem = _items[_currentIndex.clamp(0, _items.length - 1)];
+
     return Scaffold(
       backgroundColor: FieldSketchPalette.canvas,
       body: SafeArea(
@@ -369,9 +428,9 @@ class _FieldSketchZoomDialogState extends State<FieldSketchZoomDialog> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        if (widget.stepLabel != null)
+                        if (activeItem.label != null)
                           Text(
-                            widget.stepLabel!,
+                            activeItem.label!,
                             style: const TextStyle(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w700,
@@ -379,7 +438,7 @@ class _FieldSketchZoomDialogState extends State<FieldSketchZoomDialog> {
                             ),
                           ),
                         Text(
-                          widget.stepTitle ?? 'Detail Sketsa Lapangan',
+                          activeItem.title ?? 'Detail Sketsa Lapangan',
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -397,15 +456,15 @@ class _FieldSketchZoomDialogState extends State<FieldSketchZoomDialog> {
                     label: 'Reset zoom',
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onTap: _resetZoom,
+                      onTap: () => _resetZoom(),
                       child: const SizedBox(
                         width: 44,
                         height: 44,
                         child: Center(
                           child: Icon(
-                            Icons.fit_screen_rounded,
+                            LucideIcons.minimize2,
                             color: FieldSketchPalette.ink,
-                            size: 22,
+                            size: 20,
                           ),
                         ),
                       ),
@@ -418,7 +477,7 @@ class _FieldSketchZoomDialogState extends State<FieldSketchZoomDialog> {
                     brightness: Brightness.dark,
                     onTap: () => Navigator.of(context).pop(),
                     child: const Icon(
-                      Icons.close_rounded,
+                      LucideIcons.x,
                       size: 20,
                       color: FieldSketchPalette.ink,
                     ),
@@ -427,30 +486,63 @@ class _FieldSketchZoomDialogState extends State<FieldSketchZoomDialog> {
               ),
             ),
             Expanded(
-              child: GestureDetector(
-                onDoubleTapDown: (d) => _doubleTapLocal = d.localPosition,
-                onDoubleTap: _toggleDoubleTapZoom,
-                child: InteractiveViewer(
-                  key: const ValueKey<String>('field-sketch-interactive-viewer'),
-                  transformationController: _transformCtrl,
-                  minScale: 1.0,
-                  maxScale: 4.5,
-                  boundaryMargin: const EdgeInsets.all(64),
-                  child: Center(
-                    child: AspectRatio(
-                      aspectRatio: 400 / 240,
-                      child: RepaintBoundary(
-                        child: _GuideSketchImage(
-                          sketchId: widget.sketchId,
-                          overlay: widget.overlay,
-                          fit: BoxFit.contain,
-                          isZoom: true,
-                          fallbackTitle: widget.stepTitle,
+              child: PageView.builder(
+                key: const ValueKey<String>('field-sketch-zoom-pageview'),
+                controller: _pageController,
+                itemCount: _items.length,
+                physics: _isZoomed
+                    ? const NeverScrollableScrollPhysics()
+                    : const PageScrollPhysics(),
+                onPageChanged: (index) {
+                  _controllers[_currentIndex]?.value = Matrix4.identity();
+                  _controllers[index]?.value = Matrix4.identity();
+                  setState(() {
+                    _currentIndex = index;
+                    _isZoomed = false;
+                  });
+                  widget.onStepChanged?.call(index);
+                },
+                itemBuilder: (context, index) {
+                  final item = _items[index];
+                  final ctrl = _controllerFor(index);
+                  return GestureDetector(
+                    onDoubleTapDown: (d) => _doubleTapLocal = d.localPosition,
+                    onDoubleTap: () => _toggleDoubleTapZoom(index),
+                    child: InteractiveViewer(
+                      key: index == _currentIndex
+                          ? const ValueKey<String>(
+                              'field-sketch-interactive-viewer',
+                            )
+                          : ValueKey<String>(
+                              'field-sketch-interactive-viewer-$index',
+                            ),
+                      transformationController: ctrl,
+                      minScale: 1.0,
+                      maxScale: 4.0,
+                      scaleEnabled: true,
+                      panEnabled: _isZoomed,
+                      boundaryMargin: _isZoomed
+                          ? const EdgeInsets.all(64)
+                          : EdgeInsets.zero,
+                      onInteractionUpdate: (_) => _syncZoomStateFor(index),
+                      onInteractionEnd: (_) => _syncZoomStateFor(index),
+                      child: Center(
+                        child: AspectRatio(
+                          aspectRatio: 400 / 240,
+                          child: RepaintBoundary(
+                            child: _GuideSketchImage(
+                              sketchId: item.sketchId,
+                              overlay: item.overlay,
+                              fit: BoxFit.contain,
+                              isZoom: true,
+                              fallbackTitle: item.title,
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ),
+                  );
+                },
               ),
             ),
             Container(
@@ -468,9 +560,9 @@ class _FieldSketchZoomDialogState extends State<FieldSketchZoomDialog> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  if (widget.stepInstruction != null)
+                  if (activeItem.instruction != null)
                     Text(
-                      widget.stepInstruction!,
+                      activeItem.instruction!,
                       style: const TextStyle(
                         fontSize: 13.5,
                         height: 1.45,
@@ -479,7 +571,7 @@ class _FieldSketchZoomDialogState extends State<FieldSketchZoomDialog> {
                     ),
                   const SizedBox(height: 6),
                   const Text(
-                    'Cubit atau ketuk dua kali untuk memperbesar detail sudut, pasak, dan simpul.',
+                    'Geser untuk pindah langkah, cubit untuk memperbesar detail.',
                     style: TextStyle(
                       fontSize: 11.5,
                       color: FieldSketchPalette.inkSoft,
@@ -502,7 +594,7 @@ class IllustratedStepDeck extends StatefulWidget {
     super.key,
     required this.steps,
     this.sectionTitle,
-    this.sectionIcon = Icons.architecture_rounded,
+    this.sectionIcon = LucideIcons.compass,
     this.accentColor,
     this.deckKeyPrefix = 'guide',
   });
@@ -559,6 +651,16 @@ class _IllustratedStepDeckState extends State<IllustratedStepDeck> {
         duration: HiqeoMotion.fast,
         curve: HiqeoMotion.standard,
       );
+    }
+  }
+
+  void _syncStepFromFullscreen(int index) {
+    if (index < 0 || index >= widget.steps.length || index == _currentIndex) {
+      return;
+    }
+    setState(() => _currentIndex = index);
+    if (_pageController.hasClients) {
+      _pageController.jumpToPage(index);
     }
   }
 
@@ -628,6 +730,9 @@ class _IllustratedStepDeckState extends State<IllustratedStepDeck> {
                   stepLabel: 'Langkah ${index + 1} dari ${widget.steps.length}',
                   stepTitle: step.title,
                   stepInstruction: step.instruction,
+                  steps: widget.steps,
+                  initialStepIndex: index,
+                  onStepChanged: _syncStepFromFullscreen,
                 ),
               );
             },
@@ -704,7 +809,7 @@ class _IllustratedStepDeckState extends State<IllustratedStepDeck> {
               child: IconButton(
                 onPressed:
                     safeIndex > 0 ? () => _goToStep(safeIndex - 1) : null,
-                icon: const Icon(Icons.chevron_left_rounded),
+                icon: const Icon(LucideIcons.chevronLeft),
                 constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
               ),
             ),
@@ -716,7 +821,7 @@ class _IllustratedStepDeckState extends State<IllustratedStepDeck> {
                 onPressed: safeIndex < widget.steps.length - 1
                     ? () => _goToStep(safeIndex + 1)
                     : null,
-                icon: const Icon(Icons.chevron_right_rounded),
+                icon: const Icon(LucideIcons.chevronRight),
                 constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
               ),
             ),
@@ -758,7 +863,7 @@ class _IllustratedStepDeckState extends State<IllustratedStepDeck> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     Icon(
-                      Icons.check_circle_outline_rounded,
+                      LucideIcons.circleCheck,
                       size: 16,
                       color: colors.successText,
                     ),
@@ -782,7 +887,7 @@ class _IllustratedStepDeckState extends State<IllustratedStepDeck> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     Icon(
-                      Icons.cancel_outlined,
+                      LucideIcons.circleX,
                       size: 16,
                       color: colors.warningText,
                     ),

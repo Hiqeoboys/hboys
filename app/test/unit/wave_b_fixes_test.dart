@@ -11,11 +11,6 @@ import 'package:nama_app/design/app_theme.dart';
 import 'package:nama_app/design/glass/hiqeo_liquid_glass.dart';
 import 'package:nama_app/design/widgets/nav_bar_visibility.dart';
 import 'package:nama_app/design/widgets/persistent_media_image.dart';
-import 'package:nama_app/features/auth/application/account_controller.dart';
-import 'package:nama_app/features/auth/domain/auth_service.dart';
-import 'package:nama_app/features/auth/domain/profile_repository.dart';
-import 'package:nama_app/features/groups/domain/group.dart';
-import 'package:nama_app/features/groups/domain/group_remote_service.dart';
 import 'package:nama_app/features/preparation/application/packing_list_store.dart';
 import 'package:nama_app/features/preparation/presentation/siap_naik_page.dart';
 import 'package:nama_app/features/social/data/community_service.dart';
@@ -24,41 +19,9 @@ import 'package:nama_app/infrastructure/cache/avatar_disk_cache.dart';
 import 'package:nama_app/infrastructure/cache/hiqeo_media_cache_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../support/account_fakes.dart';
-
 final Uint8List _kSamplePng = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
 );
-
-class _StubAccount extends AccountController {
-  _StubAccount(this.fixedGroup)
-      : super(
-          authService: FakeAuthService(
-            currentUser: const AuthUser(id: 'u-1'),
-          ),
-          profileRepository: FakeProfileRepository(),
-          keyDirectory: FakeKeyDirectory(),
-          identity: FakeIdentity(Uint8List(32)),
-        );
-
-  final RemoteGroup fixedGroup;
-
-  @override
-  void initialize() {}
-
-  @override
-  UserProfile? get profile => const UserProfile(
-        userId: 'u-1',
-        username: 'rani',
-        publicKeyBase64: 'pk',
-      );
-
-  @override
-  AuthUser? get user => const AuthUser(id: 'u-1');
-
-  @override
-  List<RemoteGroup> get groups => <RemoteGroup>[fixedGroup];
-}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -135,20 +98,6 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      final account = _StubAccount(
-        RemoteGroup(
-          group: Group(
-            id: '11111111-1111-4111-8111-111111111111',
-            name: 'Tim Prau',
-            ownerId: 'u-1',
-            mountain: 'Gunung Prau',
-            createdAtUtc: DateTime.utc(2026, 11, 20),
-          ),
-          role: GroupRole.owner,
-        ),
-      );
-      addTearDown(account.dispose);
-
       final router = GoRouter(
         initialLocation: '/siap-naik',
         routes: <RouteBase>[
@@ -160,7 +109,6 @@ void main() {
                 padding: EdgeInsets.only(top: 56, bottom: 34),
               ),
               child: SiapNaikPage(
-                accountController: account,
                 offlineMapCheck: (_) async => true,
               ),
             ),

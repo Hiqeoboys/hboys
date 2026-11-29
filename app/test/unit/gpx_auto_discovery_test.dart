@@ -98,22 +98,26 @@ void main() {
       expect(c.trailName, 'Via Ranu Pani');
     });
 
-    test('IndonesiaRegionResolver memetakan koordinat gunung & fallback metadata', () {
+    test('IndonesiaRegionResolver memetakan koordinat gunung ke Provinsi standar saja', () {
       expect(
         IndonesiaRegionResolver.resolve(lat: -7.3043, lon: 107.8812),
-        'Garut, Jawa Barat',
+        'Jawa Barat',
       );
       expect(
         IndonesiaRegionResolver.resolve(lat: -8.0180, lon: 112.9449),
-        'Lumajang, Jawa Timur',
+        'Jawa Timur',
       );
       expect(
         IndonesiaRegionResolver.resolve(lat: -1.7507, lon: 101.2595),
-        'Kerinci, Jambi',
+        'Jambi',
       );
       expect(
         IndonesiaRegionResolver.resolve(lat: -8.3476, lon: 116.4953),
-        'Lombok Timur, Nusa Tenggara Barat',
+        'Nusa Tenggara Barat',
+      );
+      expect(
+        IndonesiaRegionResolver.resolve(lat: -4.08, lon: 137.18),
+        'Papua Tengah',
       );
       expect(
         IndonesiaRegionResolver.resolve(
@@ -121,11 +125,19 @@ void main() {
           lon: 0.0,
           regionHint: 'Toraja, Sulawesi Selatan',
         ),
-        'Toraja, Sulawesi Selatan',
+        'Sulawesi Selatan',
+      );
+      expect(
+        IndonesiaRegionResolver.resolve(
+          lat: 0.0,
+          lon: 0.0,
+          regionHint: 'Garut, Jawa Barat',
+        ),
+        'Jawa Barat',
       );
     });
 
-    test('loadHydratedPacks menggrupkan gunung otomatis dari assets/routes & assets/gpx', () async {
+    test('loadHydratedPacks menggrupkan gunung otomatis dari assets/routes & assets/gpx dalam filter Provinsi', () async {
       final bundle = _FakeGpxAssetBundle(<String, String>{
         'assets/routes/GUNUNG PRAU VIA DIENG.gpx': _sampleGpx(
           startLat: -7.2110,
@@ -158,7 +170,7 @@ void main() {
 
       final cikuray = packs.firstWhere((p) => p.id == 'cikuray');
       expect(cikuray.name, 'Gunung Cikuray');
-      expect(cikuray.province, 'Garut, Jawa Barat');
+      expect(cikuray.province, 'Jawa Barat');
       expect(cikuray.elevationM, 2807);
       expect(cikuray.trailCount, 1);
       expect(cikuray.package.trails.first.name, 'Via Pamancar');
@@ -168,12 +180,24 @@ void main() {
 
       final prau = packs.firstWhere((p) => p.id == 'prau');
       expect(prau.name, 'Gunung Prau');
-      expect(prau.province, 'Wonosobo, Jawa Tengah');
+      expect(prau.province, 'Jawa Tengah');
       expect(prau.trailCount, 2);
       expect(
         prau.package.trails.map((t) => t.name).toList(),
         <String>['Via Dieng', 'Via Patak Banteng'],
       );
+
+      // Pastikan seluruh provinsi bebas dari nama kabupaten/koma dan tergabung di filter Provinsi
+      final combined = <String>{
+        for (final p in MountainPackData.createDefaultPacks()) p.province,
+        for (final p in packs) p.province,
+      };
+      for (final label in combined) {
+        expect(label, isNot(contains(',')));
+      }
+      expect(combined, isNot(contains('Garut')));
+      expect(combined, contains('Jawa Barat'));
+      expect(combined, contains('Jawa Tengah'));
     });
   });
 }

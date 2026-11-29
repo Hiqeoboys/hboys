@@ -2,35 +2,38 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui show Size;
 
-import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_compass/flutter_compass.dart';
 import 'package:geo_utils/geo_utils.dart';
 import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart';
 
 import '../../../core/config/supabase_config.dart';
-import '../../../design/app_theme.dart';
+import '../../../core/ui/prism/hiqeo_prism_theme.dart';
+import '../../../core/ui/prism/mountain_terrain_3d_view.dart';
+import '../../../design/background/app_background.dart';
 import '../../../design/glass/glass_surface.dart';
 import '../../../design/glass/hiqeo_liquid_glass.dart';
 import '../../../design/system_ui.dart';
 import '../../../design/tokens.dart';
-import '../../../design/widgets/hiqeo_back_button.dart';
 import '../../../design/widgets/hiqeo_button.dart';
 import '../../../design/widgets/line_icons.dart';
 import '../../../design/widgets/nav_bar_visibility.dart';
+import '../../../infrastructure/auth/active_account_scope.dart';
 import '../../../infrastructure/location/shared_location_service.dart';
 import '../../../infrastructure/map/asset_map_catalog_repository.dart';
 import '../../../infrastructure/map/mapbox_offline_map_service.dart';
-import '../../../infrastructure/supabase/supabase_services.dart';
 import '../../compass/domain/compass_calibration.dart';
 import '../../onboarding/permission_service.dart';
 import '../../preparation/application/packing_list_store.dart';
 import '../../safety/presentation/sos_page.dart';
+import '../../tracking/application/active_hike_session_store.dart';
 import '../../tracking/application/tracking_controller.dart';
 import '../../tracking/domain/track_point.dart';
 import '../../tracking/domain/tracking_session.dart';
@@ -40,7 +43,6 @@ import '../../trails/data/gpx_loader.dart';
 import '../../trails/domain/guidance_state.dart';
 import '../../trails/domain/heading_provider.dart';
 import '../../trails/domain/track_route.dart';
-import '../application/group_hike_member_tracker.dart';
 import '../application/map_track_source.dart';
 import '../application/offline_download_controller.dart';
 import '../application/offline_map_service.dart';
@@ -50,7 +52,10 @@ import '../domain/mountain_pack_data.dart';
 import '../domain/track_geojson.dart';
 import 'offline_sheet.dart';
 import 'widgets/directions_panel.dart';
+import 'widgets/map_compass_card.dart';
+import 'widgets/map_liquid_glass.dart';
 import 'widgets/trail_map_bottom_panel.dart';
+import 'widgets/trail_maplibre_3d_view.dart';
 
 /// Konfigurasi titik awal tracking untuk pembaruan berikutnya.
 const bool kRequireStartPointToTrack = false;
@@ -158,10 +163,7 @@ class MapPage extends StatefulWidget {
     this.initialTrail,
     this.allowStartAscent = true,
     this.autoStartTracking = false,
-    this.activeGroupId,
-    this.activeGroupName,
     this.startButtonLabel = 'Mulai tracking',
-    this.memberTracker,
     MapCatalogLoader? catalogLoader,
     GpxRouteLoader? gpxRouteLoader,
     OfflineMapService? offlineService,
@@ -174,9 +176,13 @@ class MapPage extends StatefulWidget {
     this.guidanceService,
     this.permissionService = const PermissionService(),
     this.groupHikePlanStore,
+    this.restoredActiveHike,
+    this.initialDescentMode = false,
+    @visibleForTesting this.initialMapBearingDeg,
     this.onCompassReset,
     this.onRecenterPressed,
   })  : catalogLoader = catalogLoader ?? _loadAssetCatalog,
+        _hasCustomGpxLoader = gpxRouteLoader != null,
         gpxRouteLoader = gpxRouteLoader ?? _loadDefaultGpxRoute,
         offlineService = offlineService ?? MapboxOfflineMapService(),
         trackSource = trackSource ?? const TrackingControllerMapTrackSource();
@@ -194,20 +200,23 @@ class MapPage extends StatefulWidget {
 
   final MountainMapPackage? initialPackage;
   final MapTrail? initialTrail;
+  final ActiveHikeSession? restoredActiveHike;
+  final bool initialDescentMode;
+
+  @visibleForTesting
+  final double? initialMapBearingDeg;
 
   /// Menentukan apakah tombol "Mulai pendakian" / "Mulai tracking" ditampilkan.
   /// Saat dibuka langsung lewat tab Peta, bernilai `false` (hanya "Mulai turun").
   final bool allowStartAscent;
 
-  /// Jika `true` (dipicu event grup `hike_started`), langsung memulai tracking
+  /// Jika `true`, langsung memulai tracking
   /// atau menahan lewat kartu izin GPS di tempat bila izin/GPS belum aktif.
   final bool autoStartTracking;
-  final String? activeGroupId;
-  final String? activeGroupName;
   final String startButtonLabel;
-  final GroupHikeMemberTracker? memberTracker;
 
   final MapCatalogLoader catalogLoader;
+  final bool _hasCustomGpxLoader;
   final GpxRouteLoader gpxRouteLoader;
   final OfflineMapService offlineService;
   final MapTrackSource trackSource;
@@ -230,7 +239,7 @@ class MapPage extends StatefulWidget {
   /// Layanan pengecekan izin lokasi dan notifikasi.
   final PermissionService permissionService;
 
-  /// Store rencana pendakian grup; null memakai [GroupHikePlanStore.instance].
+  /// Store rencana pendakian; null memakai [GroupHikePlanStore.instance].
   final GroupHikePlanStore? groupHikePlanStore;
 
   /// Hook opsional untuk uji tombol Kompas (reset arah ke utara).
@@ -250,7 +259,6 @@ class _MapPageState extends State<MapPage>
   static const _gpxEndSourceId = 'nama-gpx-end-source';
   static const _trackSourceId = 'nama-track-source';
   static const _positionSourceId = 'nama-position-source';
-  static const _groupMembersSourceId = 'nama-group-members-source';
   static const _gpxRouteCasingLayerId = 'nama-gpx-route-casing';
   static const _gpxRouteLayerId = 'nama-gpx-route-line';
   static const _gpxStartMarkerLayerId = 'nama-gpx-start-marker';
@@ -259,9 +267,6 @@ class _MapPageState extends State<MapPage>
   static const _trackLayerId = 'nama-track-line';
   static const _positionHaloLayerId = 'nama-position-halo';
   static const _positionDotLayerId = 'nama-position-dot';
-  static const _groupMembersRingLayerId = 'nama-group-members-ring';
-  static const _groupMembersAvatarLayerId = 'nama-group-members-avatar';
-  static const _groupMembersLabelLayerId = 'nama-group-members-label';
   static const _guidanceTrailSourceId = 'nama-guidance-trail-source';
   static const _guidanceStraightSourceId = 'nama-guidance-straight-source';
   static const _guidanceTargetSourceId = 'nama-guidance-target-source';
@@ -276,17 +281,11 @@ class _MapPageState extends State<MapPage>
   late final OfflineDownloadController _offlineController;
 
   late final AnimationController _entranceController;
-  late final AnimationController _pulsingController;
-  late final Animation<double> _pulsingAnimation;
   late final AnimationController _panelTrackingController;
   late final Animation<double> _panelTrackingAnimation;
-  late final AnimationController _directionsAnimController;
-  late final Animation<double> _directionsScaleAnimation;
 
   final GlobalKey<TrailMapBottomPanelState> _bottomPanelKey =
       GlobalKey<TrailMapBottomPanelState>();
-
-  bool _isOnline = true;
 
   MapPackageCatalog? _catalog;
   bool _catalogLoading = true;
@@ -309,7 +308,6 @@ class _MapPageState extends State<MapPage>
   GeoJsonSource? _gpxEndSource;
   GeoJsonSource? _trackSource;
   GeoJsonSource? _positionSource;
-  GeoJsonSource? _groupMembersSource;
   GeoJsonSource? _guidanceTrailSource;
   GeoJsonSource? _guidanceStraightSource;
   GeoJsonSource? _guidanceTargetSource;
@@ -327,8 +325,6 @@ class _MapPageState extends State<MapPage>
   // tidak berebut dengan rekaman di tab Track.
   late final SharedLocationService _location;
   late final GroupHikePlanStore _groupPlanStore;
-  late final GroupHikeMemberTracker _memberTracker;
-  late final bool _ownsMemberTracker;
   late final RecoveryGuidanceService _guidanceService;
   late final bool _ownsGuidanceService;
   StreamSubscription<GuidanceState>? _guidanceSub;
@@ -339,26 +335,49 @@ class _MapPageState extends State<MapPage>
   bool _directionsOpen = false;
   bool _directionsMinimized = false;
   bool _directionsBusy = false;
+  bool _compassOpen = false;
+  bool _controlsExpanded = false;
+  bool _isSatelliteStyle = false;
+  bool _is3dMode = false;
+  final TrailMapLibre3DController _trail3dController =
+      TrailMapLibre3DController();
+  double? _last2dCenterLat;
+  double? _last2dCenterLon;
+  double? _last2dZoom;
+  bool _trail3dOffline = false;
+  bool _acquiringInitialGps = false;
   bool _showDebugSimulation = false;
-  bool _isMapTracking = false;
   bool _isDescentMode = false;
   bool _summitHandled = false;
   TrackRoute? _ascentGpxRoute;
-  int _localTrackingSeconds = 0;
-  Timer? _localTrackingTimer;
+  double _bottomPanelHeight = 0.0;
+  double _currentBottomPanelOffset = 0.0;
+  double _lastAppliedOrnamentMargin = -1.0;
+  bool _lastOrnamentSheetVisible = false;
+  late final ValueNotifier<double> _mapBearingDeg;
   PermissionReport? _blockingPermissionReport;
   bool _pendingAutoStartTracking = false;
   bool _autoStartAttempted = false;
   bool _hasRequestedLocationPrompt = false;
   Timer? _permissionPollTimer;
-  bool _staleBannerCollapsed = false;
-  final Set<String> _registeredMemberImageIds = <String>{};
 
   static const double _summitArrivalToleranceM = 80.0;
 
+  static double _normalizeMapBearing(double degrees) {
+    final wrapped = degrees % 360.0;
+    return wrapped < 0 ? wrapped + 360.0 : wrapped;
+  }
+
   bool get _isTrackingActive =>
-      !_isDescentMode &&
-      (_isMapTracking || TrackingController.instance.isRecording);
+      !_isDescentMode && TrackingController.instance.isRecording;
+
+  bool get _isHikingActive =>
+      _isTrackingActive ||
+      (!_isDescentMode && TrackingController.instance.isPaused);
+
+  bool get _isDescendingActive => _isDescentMode;
+
+  bool get _showDirectionsButton => _isHikingActive || _isDescendingActive;
 
   String get _token =>
       (widget.mapboxToken ?? SupabaseConfig.mapboxAccessToken).trim();
@@ -370,9 +389,10 @@ class _MapPageState extends State<MapPage>
 
   bool get _mapAvailable => _token.isNotEmpty && _platformSupportsMap;
 
-  /// Posisi pengguna untuk titik di peta: fix segar dari layanan lokasi
-  /// bersama, jatuh ke titik rekaman terakhir bila belum ada.
-  TrackPoint? get _userPoint => _location.freshPoint ?? _latestPoint;
+  /// Posisi pengguna untuk titik di peta: fix segar atau fix valid terakhir
+  /// dari layanan lokasi bersama, jatuh ke titik rekaman terakhir bila belum ada.
+  TrackPoint? get _userPoint =>
+      _location.freshPoint ?? _location.lastValidPoint ?? _latestPoint;
 
   bool get _hasRoute =>
       _selectedTrail != null || (_gpxRoute != null && _gpxRoute!.isNotEmpty);
@@ -397,6 +417,12 @@ class _MapPageState extends State<MapPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    ActiveHikeSessionStore.instance.clearUserLeftMapFlag();
+    _mapBearingDeg = ValueNotifier<double>(
+      _normalizeMapBearing(widget.initialMapBearingDeg ?? 0.0),
+    );
+    _isDescentMode = widget.initialDescentMode ||
+        widget.restoredActiveHike?.mode == ActiveHikeMode.descent;
 
     final defaultPkg = widget.initialPackage ??
         MountainPackData.createDefaultPacks().first.package;
@@ -414,15 +440,6 @@ class _MapPageState extends State<MapPage>
       _syncMapTrackingNavVisibility(deferred: true);
     }
 
-    _pulsingController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 600),
-    );
-    if (isRecording) {
-      _pulsingController.repeat(reverse: true);
-    }
-    _pulsingAnimation =
-        Tween<double>(begin: 0.35, end: 1.0).animate(_pulsingController);
     _panelTrackingController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 260),
@@ -433,27 +450,11 @@ class _MapPageState extends State<MapPage>
       curve: const Cubic(0.4, 0.0, 0.2, 1.0),
     );
 
-    _directionsAnimController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 350),
-      value: isRecording ? 1.0 : 0.0,
-    );
-    _directionsScaleAnimation = Tween<double>(begin: 0.6, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _directionsAnimController,
-        curve: Curves.easeOutBack,
-      ),
-    );
-
     _location = widget.locationService ?? SharedLocationService.instance;
     _location.addListener(_onLocationChanged);
     _groupPlanStore = widget.groupHikePlanStore ?? GroupHikePlanStore.instance;
-    _groupPlanStore.addListener(_onGroupPlanChanged);
-    _memberTracker = widget.memberTracker ?? GroupHikeMemberTracker();
-    _ownsMemberTracker = widget.memberTracker == null;
-    _memberTracker.onNewStaleMembers = _onNewStaleMembers;
-    _memberTracker.addListener(_onMemberTrackerChanged);
-    unawaited(_refreshGroupHikePlan());
+    _groupPlanStore.addListener(_onHikePlanChanged);
+    unawaited(_groupPlanStore.load());
     _ownsGuidanceService = widget.guidanceService == null;
     _guidanceService = widget.guidanceService ??
         RecoveryGuidanceService(
@@ -475,14 +476,25 @@ class _MapPageState extends State<MapPage>
       (_) => unawaited(_refreshTrack()),
     );
     unawaited(_refreshTrack());
-    unawaited(_checkConnectivity());
     _entranceController.forward();
     if (widget.autoStartTracking) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_attemptAutoStartGroupTracking());
+        if (mounted) unawaited(_attemptAutoStartTracking());
+      });
+    } else if (widget.restoredActiveHike != null &&
+        widget.restoredActiveHike!.mode == ActiveHikeMode.ascent &&
+        !TrackingController.instance.isRecording) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          unawaited(
+            _startTrackingFromMap(
+              skipPackingConfirmation: true,
+              isAutoStart: true,
+            ),
+          );
+        }
       });
     }
-    _syncGroupMemberTracking();
   }
 
   @override
@@ -490,24 +502,7 @@ class _MapPageState extends State<MapPage>
     super.didUpdateWidget(oldWidget);
     if (widget.autoStartTracking && !oldWidget.autoStartTracking) {
       _autoStartAttempted = false;
-      unawaited(_attemptAutoStartGroupTracking());
-    }
-    if (widget.activeGroupId != oldWidget.activeGroupId ||
-        widget.initialPackage?.id != oldWidget.initialPackage?.id) {
-      _syncGroupMemberTracking();
-    }
-  }
-
-  Future<void> _checkConnectivity() async {
-    try {
-      final results = await Connectivity().checkConnectivity();
-      if (mounted) {
-        setState(() {
-          _isOnline = results.any((r) => r != ConnectivityResult.none);
-        });
-      }
-    } catch (_) {
-      if (mounted) setState(() => _isOnline = true);
+      unawaited(_attemptAutoStartTracking());
     }
   }
 
@@ -543,7 +538,7 @@ class _MapPageState extends State<MapPage>
         // Pengguna mungkin baru menyalakan lokasi atau memberi izin di
         // pengaturan.
         unawaited(_location.refresh());
-        unawaited(_refreshGroupHikePlan());
+        unawaited(_groupPlanStore.load());
         if (_blockingPermissionReport != null) {
           unawaited(_recheckInPlaceLocationGate());
         }
@@ -604,91 +599,9 @@ class _MapPageState extends State<MapPage>
     }
   }
 
-  GroupHikePlan? get _blockingGroupPlan {
-    if (!widget.allowStartAscent) return null;
-    final plan = _activeGroupPlan;
-    if (plan == null || plan.isStarted || plan.allMembersReady) return null;
-    return plan;
-  }
-
-  GroupHikePlan? get _activeGroupPlan {
-    final explicitGroupId = widget.activeGroupId?.trim();
-    if (explicitGroupId != null && explicitGroupId.isNotEmpty) {
-      return _groupPlanStore.activePlanForGroup(explicitGroupId);
-    }
-    return _groupPlanStore.activePlan;
-  }
-
-  String? get _activeGroupIdForTracking {
-    final explicit = widget.activeGroupId?.trim();
-    if (explicit != null && explicit.isNotEmpty) return explicit;
-    return _groupPlanStore.activePlan?.groupId;
-  }
-
-  bool get _isGroupHikeActive {
-    final gid = _activeGroupIdForTracking;
-    if (gid == null || gid.isEmpty) return false;
-    final plan = _activeGroupPlan;
-    return _isTrackingActive || (plan != null && plan.isStarted);
-  }
-
-  bool get _isTrackingLockedByGroup => _blockingGroupPlan != null;
-
-  void _onGroupPlanChanged() {
+  void _onHikePlanChanged() {
     if (!mounted) return;
-    _syncGroupMemberTracking();
     setState(() {});
-  }
-
-  void _onNewStaleMembers(List<GroupHikeMemberState> newlyStale) {
-    if (!mounted || newlyStale.isEmpty) return;
-    unawaited(HapticFeedback.mediumImpact());
-    setState(() => _staleBannerCollapsed = false);
-  }
-
-  void _onMemberTrackerChanged() {
-    if (!mounted) return;
-    if (SchedulerBinding.instance.schedulerPhase ==
-        SchedulerPhase.persistentCallbacks) {
-      SchedulerBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _onMemberTrackerChanged();
-      });
-      return;
-    }
-    unawaited(_pushGroupMembersData());
-    setState(() {});
-  }
-
-  void _syncGroupMemberTracking() {
-    final gid = _activeGroupIdForTracking;
-    if (gid != null && gid.isNotEmpty && _isGroupHikeActive) {
-      final uid = SupabaseServices.sharedAccountController?.user?.id ??
-          SupabaseServices.clientOrNull?.auth.currentUser?.id ??
-          '';
-      unawaited(_memberTracker.start(groupId: gid, currentUserId: uid));
-    } else if (_memberTracker.activeGroupId != null) {
-      unawaited(_memberTracker.stop());
-      unawaited(_pushGroupMembersData());
-    }
-  }
-
-  Future<void> _refreshGroupHikePlan() async {
-    await _groupPlanStore.load();
-    final active = _groupPlanStore.activePlan;
-    if (active != null) {
-      await _groupPlanStore.refreshForGroup(
-        active.groupId,
-        groupName: active.groupName,
-      );
-      return;
-    }
-    final account = SupabaseServices.sharedAccountController;
-    if (account == null || account.groups.isEmpty) return;
-    final groupIds = <String>[for (final g in account.groups) g.group.id];
-    final names = <String, String>{
-      for (final g in account.groups) g.group.id: g.group.name,
-    };
-    await _groupPlanStore.refreshForGroups(groupIds, groupNamesById: names);
   }
 
   @override
@@ -697,19 +610,10 @@ class _MapPageState extends State<MapPage>
     NavBarVisibilityController.instance.setMapTrackingActive(false);
     _permissionPollTimer?.cancel();
     _permissionPollTimer = null;
-    _localTrackingTimer?.cancel();
-    _localTrackingTimer = null;
     _guidanceSub?.cancel();
     _guidanceSub = null;
     WidgetsBinding.instance.removeObserver(this);
-    _memberTracker.onNewStaleMembers = null;
-    _memberTracker.removeListener(_onMemberTrackerChanged);
-    if (_ownsMemberTracker) {
-      _memberTracker.dispose();
-    } else {
-      unawaited(_memberTracker.stop());
-    }
-    _groupPlanStore.removeListener(_onGroupPlanChanged);
+    _groupPlanStore.removeListener(_onHikePlanChanged);
     _location.removeListener(_onLocationChanged);
     _lease?.release();
     _lease = null;
@@ -718,51 +622,33 @@ class _MapPageState extends State<MapPage>
     if (_ownsGuidanceService) {
       _guidanceService.dispose();
     }
+    _mapBearingDeg.dispose();
+    unawaited(_trail3dController.destroyMap());
     _offlineController.dispose();
     _entranceController.dispose();
-    _pulsingController.dispose();
     _panelTrackingController.dispose();
-    _directionsAnimController.dispose();
     super.dispose();
   }
 
   void _onLiveTrackingTick() {
     if (!mounted) return;
-    if (!TrackingController.instance.isRecording &&
-        TrackingController.instance.phase == TrackingPhase.finished) {
-      _isMapTracking = false;
-      _localTrackingTimer?.cancel();
-      _localTrackingTimer = null;
-    }
     final isRecording = _isTrackingActive;
+    final hasGuidanceAccess = _showDirectionsButton;
     NavBarVisibilityController.instance.setMapTrackingActive(
       _tabVisible && isRecording,
     );
     if (isRecording) {
-      _syncGroupMemberTracking();
-      if (!_pulsingController.isAnimating) {
-        _pulsingController.repeat(reverse: true);
-      }
       if (_panelTrackingController.status != AnimationStatus.reverse &&
           _panelTrackingController.value > 0) {
         _panelTrackingController.reverse();
       }
-      if (_directionsAnimController.status != AnimationStatus.forward &&
-          _directionsAnimController.value < 1.0) {
-        _directionsAnimController.forward();
-      }
     } else {
-      if (_pulsingController.isAnimating) {
-        _pulsingController.stop();
-      }
       if (_panelTrackingController.status != AnimationStatus.forward &&
           _panelTrackingController.value < 1.0) {
         _panelTrackingController.forward();
       }
-      if (_directionsAnimController.status != AnimationStatus.reverse &&
-          _directionsAnimController.value > 0.0) {
-        _directionsAnimController.reverse();
-      }
+    }
+    if (!hasGuidanceAccess) {
       if (_directionsOpen) {
         _closeDirections();
       }
@@ -774,36 +660,42 @@ class _MapPageState extends State<MapPage>
 
   Future<void> _loadGpxRoute() async {
     try {
-      final trailAsset =
-          _selectedTrail?.gpxAssetPath ?? _selectedPackage?.gpxAssetPath;
       TrackRoute? route;
-      if (trailAsset != null && trailAsset.isNotEmpty) {
-        try {
-          route = await GpxLoader.loadAsset(
-            trailAsset,
-            id: _selectedTrail?.id ?? _selectedPackage?.id,
-            defaultName:
-                _selectedTrail?.name ?? _selectedPackage?.name ?? 'Jalur',
-          );
-        } catch (_) {
-          route = null;
+      if (widget._hasCustomGpxLoader &&
+          widget.initialPackage == null &&
+          widget.initialTrail == null) {
+        route = await widget.gpxRouteLoader();
+      } else {
+        final trailAsset =
+            _selectedTrail?.gpxAssetPath ?? _selectedPackage?.gpxAssetPath;
+        if (trailAsset != null && trailAsset.isNotEmpty) {
+          try {
+            route = await GpxLoader.loadAsset(
+              trailAsset,
+              id: _selectedTrail?.id ?? _selectedPackage?.id,
+              defaultName:
+                  _selectedTrail?.name ?? _selectedPackage?.name ?? 'Jalur',
+            );
+          } catch (_) {
+            route = null;
+          }
         }
+        // Gunakan fallback ke koordinat trail hanya jika berkas GPX tidak ada,
+        // agar tidak menggambar garis lurus buatan di atas jalur gunung asli.
+        if ((route == null || route.isEmpty) &&
+            (trailAsset == null || trailAsset.isEmpty) &&
+            _selectedTrail != null &&
+            _selectedTrail!.points.length >= 2) {
+          route = TrackRoute.fromPoints(
+            id: _selectedTrail!.id,
+            name: _selectedTrail!.name,
+            points: _selectedTrail!.points
+                .map((p) => TrackRoutePoint(lat: p.lat, lon: p.lon))
+                .toList(growable: false),
+          );
+        }
+        route ??= await widget.gpxRouteLoader();
       }
-      // Gunakan fallback ke koordinat trail hanya jika berkas GPX tidak ada,
-      // agar tidak menggambar garis lurus buatan di atas jalur gunung asli.
-      if ((route == null || route.isEmpty) &&
-          (trailAsset == null || trailAsset.isEmpty) &&
-          _selectedTrail != null &&
-          _selectedTrail!.points.length >= 2) {
-        route = TrackRoute.fromPoints(
-          id: _selectedTrail!.id,
-          name: _selectedTrail!.name,
-          points: _selectedTrail!.points
-              .map((p) => TrackRoutePoint(lat: p.lat, lon: p.lon))
-              .toList(growable: false),
-        );
-      }
-      route ??= await widget.gpxRouteLoader();
       if (!mounted || route == null || route.isEmpty) return;
       setState(() {
         _ascentGpxRoute = route;
@@ -897,46 +789,10 @@ class _MapPageState extends State<MapPage>
     }
   }
 
-  Future<void> _pushGroupMembersData() async {
-    final source = _groupMembersSource;
-    final map = _map;
-    if (source == null || map == null || !_styleReady) return;
-    final teammates = _memberTracker.teammates;
-    final imageIdByUserId = <String, String>{};
-    for (final m in teammates) {
-      final imageId = 'member_${m.userId}_${m.isStale ? 'stale' : 'live'}';
-      if (!_registeredMemberImageIds.contains(imageId)) {
-        final png = await renderMemberMarkerPng(
-          userId: m.userId,
-          initial: m.initial,
-          avatarUrl: m.avatarUrl,
-          isStale: m.isStale,
-        );
-        if (!mounted) return;
-        if (png != null && png.isNotEmpty) {
-          try {
-            await map.addImage(imageId, 2.0, StyleImage.bytes(png));
-            _registeredMemberImageIds.add(imageId);
-          } catch (_) {}
-        }
-      }
-      if (_registeredMemberImageIds.contains(imageId)) {
-        imageIdByUserId[m.userId] = imageId;
-      }
-    }
-    try {
-      await source.updateGeoJSON(
-        groupMembersToGeoJson(
-          teammates,
-          imageIdByUserId: imageIdByUserId,
-        ),
-      );
-    } catch (error) {
-      _reportMapIssue('Gagal memperbarui layer anggota grup: $error');
-    }
-  }
-
   Future<void> _pushGpxRouteData() async {
+    if (_is3dMode) {
+      unawaited(_trail3dController.updateTrail(_gpxRoute, fitBounds: false));
+    }
     final routeSource = _gpxRouteSource;
     final startSource = _gpxStartSource;
     final endSource = _gpxEndSource;
@@ -955,6 +811,9 @@ class _MapPageState extends State<MapPage>
   }
 
   Future<void> _pushTrackData() async {
+    if (_is3dMode) {
+      unawaited(_trail3dController.updateRecordedTrack(_trackPoints));
+    }
     final source = _trackSource;
     if (source == null) return;
     try {
@@ -965,6 +824,9 @@ class _MapPageState extends State<MapPage>
   }
 
   Future<void> _pushPositionData() async {
+    if (_is3dMode) {
+      unawaited(_trail3dController.updateUserLocation(_userPoint));
+    }
     final source = _positionSource;
     if (source == null) return;
     try {
@@ -983,20 +845,48 @@ class _MapPageState extends State<MapPage>
 
   void _onMapCreated(MapboxMap map) {
     _map = map;
-    // Skala bawaan Mapbox berada di bawah status bar dan tidak ada di desain.
+    // Matikan skala & kompas bawaan Mapbox (diganti tombol indikator utara Hiqeo).
     unawaited(
       map.scaleBar
           .updateSettings(ScaleBarSettings(enabled: false))
           .catchError((Object _) {}),
     );
+    unawaited(
+      map.compass
+          .updateSettings(CompassSettings(enabled: false))
+          .catchError((Object _) {}),
+    );
+    _updateMapOrnaments(force: true);
+  }
+
+  void _onCameraChanged(CameraChangedEventData event) {
+    final cam = event.cameraState;
+    _last2dCenterLat = cam.center.coordinates.lat.toDouble();
+    _last2dCenterLon = cam.center.coordinates.lng.toDouble();
+    _last2dZoom = cam.zoom;
+    final next = _normalizeMapBearing(cam.bearing);
+    if ((next - _mapBearingDeg.value).abs() < 0.25) return;
+    _mapBearingDeg.value = next;
+  }
+
+  void _onBottomPanelSizeChanged(ui.Size size) {
+    if (!mounted) return;
+    if ((size.height - _bottomPanelHeight).abs() < 1.0) return;
+    _bottomPanelHeight = size.height;
     _updateMapOrnaments();
   }
 
-  /// Menaikkan logo dan tombol atribusi Mapbox ke atas navbar mengambang.
-  void _updateMapOrnaments() {
+  /// Menaikkan logo dan tombol atribusi Mapbox tepat di atas panel bawah aktif.
+  void _updateMapOrnaments({bool force = false}) {
     final map = _map;
     if (map == null) return;
-    final margin = mapOrnamentBottomMargin(_systemInset);
+    final double margin = (!_sheetVisible && _bottomPanelHeight > 0)
+        ? (_currentBottomPanelOffset + _bottomPanelHeight + 10.0)
+        : mapOrnamentBottomMargin(_systemInset);
+    if (!force && (margin - _lastAppliedOrnamentMargin).abs() < 1.0) {
+      return;
+    }
+    _lastAppliedOrnamentMargin = margin;
     unawaited(
       map.logo
           .updateSettings(LogoSettings(marginBottom: margin))
@@ -1044,10 +934,6 @@ class _MapPageState extends State<MapPage>
         id: _positionSourceId,
         data: trackPointToGeoJson(_userPoint),
       );
-      final groupMembersSource = GeoJsonSource(
-        id: _groupMembersSourceId,
-        data: groupMembersToGeoJson(_memberTracker.teammates),
-      );
       final guidanceTrailSource = GeoJsonSource(
         id: _guidanceTrailSourceId,
         data: latLngsToGeoJsonLine(const <LatLng>[]),
@@ -1066,7 +952,6 @@ class _MapPageState extends State<MapPage>
       await map.addSource(gpxEndSource);
       await map.addSource(trackSource);
       await map.addSource(positionSource);
-      await map.addSource(groupMembersSource);
       await map.addSource(guidanceTrailSource);
       await map.addSource(guidanceStraightSource);
       await map.addSource(guidanceTargetSource);
@@ -1079,7 +964,6 @@ class _MapPageState extends State<MapPage>
       _gpxEndSource = gpxEndSource;
       _trackSource = trackSource;
       _positionSource = positionSource;
-      _groupMembersSource = groupMembersSource;
       _guidanceTrailSource = guidanceTrailSource;
       _guidanceStraightSource = guidanceStraightSource;
       _guidanceTargetSource = guidanceTargetSource;
@@ -1087,9 +971,6 @@ class _MapPageState extends State<MapPage>
       setState(() {
         _styleReady = true;
       });
-      if (_memberTracker.teammates.isNotEmpty) {
-        unawaited(_pushGroupMembersData());
-      }
       await _maybeApplyInitialCamera();
     } catch (error) {
       if (!mounted) return;
@@ -1200,71 +1081,6 @@ class _MapPageState extends State<MapPage>
           circleRadius: 7,
           circleStrokeColor: colors.background.toARGB32(),
           circleStrokeWidth: 3,
-        ),
-        CircleLayer(
-          id: _groupMembersRingLayerId,
-          sourceId: _groupMembersSourceId,
-          circleRadius: 15.0,
-          circleColorExpression: const <Object>[
-            'case',
-            <Object>[
-              '==',
-              <Object>['get', 'stale'],
-              1
-            ],
-            '#64748B',
-            '#2563EB',
-          ],
-          circleOpacityExpression: const <Object>[
-            'case',
-            <Object>[
-              '==',
-              <Object>['get', 'stale'],
-              1
-            ],
-            0.55,
-            0.9,
-          ],
-          circleStrokeWidth: 2.5,
-          circleStrokeColorExpression: const <Object>[
-            'case',
-            <Object>[
-              '==',
-              <Object>['get', 'stale'],
-              1
-            ],
-            '#D97706',
-            '#FFFFFF',
-          ],
-        ),
-        SymbolLayer(
-          id: _groupMembersAvatarLayerId,
-          sourceId: _groupMembersSourceId,
-          iconImageExpression: const <Object>['get', 'icon_id'],
-          iconSize: 0.68,
-          iconAllowOverlap: true,
-          iconIgnorePlacement: true,
-          iconOpacityExpression: const <Object>[
-            'case',
-            <Object>[
-              '==',
-              <Object>['get', 'stale'],
-              1
-            ],
-            0.65,
-            1.0,
-          ],
-        ),
-        SymbolLayer(
-          id: _groupMembersLabelLayerId,
-          sourceId: _groupMembersSourceId,
-          textFieldExpression: const <Object>['get', 'label'],
-          textSize: 11.5,
-          textOffset: const <double>[0.0, 2.25],
-          textAllowOverlap: true,
-          textColor: colors.textPrimary.toARGB32(),
-          textHaloColor: colors.surface.toARGB32(),
-          textHaloWidth: 1.6,
         ),
       ];
 
@@ -1411,7 +1227,7 @@ class _MapPageState extends State<MapPage>
       if (!mounted) return;
       final block = directionsBlockFor(
         location: _location.state,
-        hasFreshFix: _location.freshPoint != null,
+        hasFreshFix: _userPoint != null,
         hasRoute: _hasRoute,
       );
       if (block == null || block == DirectionsBlock.searchingGps) {
@@ -1420,6 +1236,7 @@ class _MapPageState extends State<MapPage>
           _startGuidance(route);
         }
         setState(() {
+          _compassOpen = false;
           _directionsOpen = true;
           _directionsMinimized = false;
         });
@@ -1431,15 +1248,34 @@ class _MapPageState extends State<MapPage>
     }
   }
 
+  void _toggleCompassCard() {
+    if (_compassOpen) {
+      setState(() => _compassOpen = false);
+      return;
+    }
+    if (_directionsOpen) {
+      _closeDirections();
+    }
+    setState(() => _compassOpen = true);
+  }
+
   void _startGuidance(TrackRoute route) {
     _userPannedMap = false;
     _guidanceSub?.cancel();
     _guidanceSub = _guidanceService.states.listen(_onGuidanceStateChanged);
-    _guidanceService.start(route, initialTrail: _trackPoints);
+    _guidanceService.start(
+      route,
+      initialTrail: _trackPoints,
+      initialFix: _userPoint,
+    );
     _onGuidanceStateChanged(_guidanceService.currentState);
   }
 
   Future<void> _updateGuidanceMapLayers(GuidanceState state) async {
+    if (_is3dMode) {
+      unawaited(_trail3dController.updateGuidance(state, _userPoint));
+      return;
+    }
     final map = _map;
     if (map == null || !_styleReady) return;
     final colors = HiqeoColors.of(context);
@@ -1505,6 +1341,11 @@ class _MapPageState extends State<MapPage>
   }
 
   Future<void> _frameGuidanceTarget({bool force = false}) async {
+    if (_is3dMode) {
+      if (_userPannedMap && !force) return;
+      await _trail3dController.flyToUser(_userPoint);
+      return;
+    }
     final map = _map;
     if (map == null || !_styleReady) return;
     if (_userPannedMap && !force) return;
@@ -1710,6 +1551,11 @@ class _MapPageState extends State<MapPage>
   /// Mereset arah peta (bearing & pitch) kembali menghadap utara (0°).
   Future<void> _resetBearingToNorth() async {
     widget.onCompassReset?.call();
+    _mapBearingDeg.value = 0.0;
+    if (_is3dMode) {
+      await _trail3dController.resetNorth();
+      return;
+    }
     final map = _map;
     if (map == null) return;
     try {
@@ -1719,6 +1565,106 @@ class _MapPageState extends State<MapPage>
       );
     } catch (error) {
       _reportMapIssue('Gagal mereset arah peta ke utara: $error');
+    }
+  }
+
+  /// Mengganti gaya peta Default <-> Satelit dan memasang ulang layer GPX.
+  Future<void> _toggleMapStyle() async {
+    unawaited(HapticFeedback.selectionClick());
+    final nextSatellite = !_isSatelliteStyle;
+    setState(() => _isSatelliteStyle = nextSatellite);
+    if (_is3dMode) {
+      await _trail3dController.setStyle(satellite: nextSatellite);
+      return;
+    }
+    final map = _map;
+    if (map == null) return;
+    _layersInstalled = false;
+    _styleReady = false;
+    final styleUri = nextSatellite
+        ? MapboxStyles.SATELLITE_STREETS
+        : MapboxStyles.OUTDOORS;
+    try {
+      await map.loadStyleURI(styleUri);
+    } catch (error) {
+      _reportMapIssue('Gagal mengganti gaya peta: $error');
+    }
+  }
+
+  /// Mengganti tampilan peta 2D (Mapbox offline) <-> 3D nyata (MapLibre GL JS + AWS Terrarium).
+  Future<void> _toggle3dMode() async {
+    unawaited(HapticFeedback.selectionClick());
+    final next3d = !_is3dMode;
+    if (next3d) {
+      final map = _map;
+      if (map != null) {
+        try {
+          final cam = await map.getCameraState();
+          _last2dCenterLat = cam.center.coordinates.lat.toDouble();
+          _last2dCenterLon = cam.center.coordinates.lng.toDouble();
+          _last2dZoom = cam.zoom;
+          _mapBearingDeg.value = _normalizeMapBearing(cam.bearing);
+        } catch (_) {}
+      }
+      _map = null;
+      _gpxRouteSource = null;
+      _gpxStartSource = null;
+      _gpxEndSource = null;
+      _trackSource = null;
+      _positionSource = null;
+      _guidanceTrailSource = null;
+      _guidanceStraightSource = null;
+      _guidanceTargetSource = null;
+      _layersInstalled = false;
+      _styleReady = false;
+      if (!mounted) return;
+      setState(() {
+        _is3dMode = true;
+        _trail3dOffline = false;
+      });
+      return;
+    }
+
+    await _trail3dController.destroyMap();
+    if (!mounted) return;
+    setState(() {
+      _is3dMode = false;
+      _trail3dOffline = false;
+      _cameraInitialized = false;
+    });
+  }
+
+  Future<void> _onAscentButtonPressed() async {
+    if (!widget.allowStartAscent) {
+      final pkg = _selectedPackage;
+      if (pkg != null) {
+        await _groupPlanStore.setSoloPlan(
+          SoloHikePlan(
+            mountainId: pkg.id,
+            mountainName: pkg.name,
+            trailId: _selectedTrail?.id,
+            trailName: _selectedTrail?.name,
+            isStarted: false,
+          ),
+        );
+      }
+      if (!mounted) return;
+      final router = GoRouter.maybeOf(context);
+      if (router != null) {
+        await router.push('/siap-naik');
+      }
+      return;
+    }
+    await _startTrackingFromMap();
+  }
+
+  void _openTrackingFromHud() {
+    unawaited(HapticFeedback.selectionClick());
+    ActiveHikeSessionStore.instance.markUserLeftMapInCurrentRun();
+    NavBarVisibilityController.instance.setMapTrackingActive(false);
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      unawaited(router.push('/lacak/hiking'));
     }
   }
 
@@ -1795,160 +1741,6 @@ class _MapPageState extends State<MapPage>
     );
   }
 
-  Widget _buildTopBar(BuildContext context, HiqeoColors colors) {
-    final isRecording = _isTrackingActive;
-    final status = TrackingController.instance.status;
-    final mountainName = _selectedPackage?.name ?? 'Peta Jalur';
-
-    return Row(
-      children: [
-        HiqeoBackButton(
-          key: const ValueKey('map-back-button'),
-          overMap: true,
-          onTap: () => unawaited(_handleBack()),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: HiqeoLiquidGlassSurface(
-            overMap: true,
-            borderRadius: 26,
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: SizedBox(
-              height: 52,
-              child: Row(
-                children: [
-                  // Judul Nama Gunung + Nama Via Jalur (tanpa pernah menampilkan nama file .gpx)
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          mountainName,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            color: colors.textPrimary,
-                            height: 1.15,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        if (_selectedTrail != null)
-                          Text(
-                            _isDescentMode
-                                ? '${_selectedTrail!.name} · Turun'
-                                : _selectedTrail!.name,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w500,
-                              color: colors.textSecondary,
-                              height: 1.15,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-
-                  // Chip Status Kanan
-                  GestureDetector(
-                    key: const ValueKey('map-status-chip'),
-                    behavior: HitTestBehavior.opaque,
-                    onTap: isRecording
-                        ? () {
-                            NavBarVisibilityController.instance
-                                .setMapTrackingActive(false);
-                            context.go('/lacak');
-                          }
-                        : null,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: colors.hairline,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (_isDescentMode) ...[
-                            Icon(
-                              Icons.trending_down_rounded,
-                              size: 14,
-                              color: colors.primary,
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              'Mode turun',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: colors.textPrimary,
-                              ),
-                            ),
-                          ] else if (isRecording) ...[
-                            // Titik warning berdenyut
-                            FadeTransition(
-                              opacity: _pulsingAnimation,
-                              child: Container(
-                                width: 7,
-                                height: 7,
-                                decoration: BoxDecoration(
-                                  color: colors.warning,
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              'Merekam ${_formatRecordingTimer(status?.movingSeconds ?? _localTrackingSeconds)}',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: colors.textPrimary,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ] else ...[
-                            // Titik primary + Offline / Online
-                            Container(
-                              width: 7,
-                              height: 7,
-                              decoration: BoxDecoration(
-                                color: colors.primary,
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              _isOnline ? 'Online' : 'Offline',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w500,
-                                color: colors.textPrimary,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
   Future<bool> _handleBack() async {
     if (_isTrackingActive) {
       final choice = await showDialog<String>(
@@ -2016,10 +1808,57 @@ class _MapPageState extends State<MapPage>
         if (!confirmed) return false;
         await _finishActiveTracking(reachedSummit: false);
       } else {
+        ActiveHikeSessionStore.instance.markUserLeftMapInCurrentRun();
         NavBarVisibilityController.instance.setMapTrackingActive(false);
       }
       if (mounted) {
         Navigator.of(context).pop();
+      }
+      return false;
+    }
+
+    if (_isDescentMode) {
+      final stopDescent = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) {
+          final colors = HiqeoColors.of(dialogContext);
+          return AlertDialog(
+            backgroundColor: colors.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+            title: Text(
+              'Hentikan mode turun?',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: colors.textPrimary,
+              ),
+            ),
+            content: Text(
+              'Navigasi jalur turun sedang aktif. Pilih Hentikan untuk kembali ke pratinjau jalur atau keluar dari peta.',
+              style: TextStyle(
+                fontSize: 14,
+                color: colors.textSecondary,
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Tetap turun'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('Hentikan'),
+              ),
+            ],
+          );
+        },
+      );
+      if (stopDescent != true || !mounted) return false;
+      await _stopDescentMode();
+      if (mounted) {
+        Navigator.of(context).maybePop();
       }
       return false;
     }
@@ -2069,13 +1908,12 @@ class _MapPageState extends State<MapPage>
   }
 
   Future<void> _finishActiveTracking({required bool reachedSummit}) async {
-    _isMapTracking = false;
-    _localTrackingTimer?.cancel();
-    _localTrackingTimer = null;
     NavBarVisibilityController.instance.setMapTrackingActive(false);
+    await ActiveHikeSessionStore.instance.clear();
     if (TrackingController.instance.isRecording) {
       await TrackingController.instance.stop(
         reachedSummit: reachedSummit,
+        mountainId: _selectedPackage?.id,
         mountainName: _selectedPackage?.name,
         trailName: _selectedTrail?.name,
       );
@@ -2088,10 +1926,6 @@ class _MapPageState extends State<MapPage>
       if (_panelTrackingController.value < 1.0) {
         _panelTrackingController.forward();
       }
-      if (_directionsAnimController.value > 0.0) {
-        _directionsAnimController.reverse();
-      }
-      _syncGroupMemberTracking();
       setState(() {});
     }
   }
@@ -2162,7 +1996,69 @@ class _MapPageState extends State<MapPage>
     }
   }
 
+  Future<TrackPoint?> _lockInitialGpsFix() async {
+    if (TrackingController.instance.simulationEnabled ||
+        TrackingController.instance.hasCustomStartOverride) {
+      final existing = _userPoint;
+      if (existing != null) _guidanceService.seedInitialFix(existing);
+      return existing;
+    }
+    final cached = _userPoint;
+    if (cached != null) {
+      _guidanceService.seedInitialFix(cached);
+      return cached;
+    }
+    if (!mounted) return null;
+    setState(() => _acquiringInitialGps = true);
+    try {
+      final fix = await _location.acquireInitialFix(
+        timeout: const Duration(seconds: 6),
+      );
+      if (!mounted) return fix;
+      if (fix != null) {
+        _latestPoint = fix;
+        _guidanceService.seedInitialFix(fix);
+        unawaited(_pushPositionData());
+        unawaited(_maybeApplyInitialCamera());
+      }
+      return fix;
+    } finally {
+      if (mounted) {
+        setState(() => _acquiringInitialGps = false);
+      }
+    }
+  }
+
+  Future<void> _persistActiveHikeSession({
+    required ActiveHikeMode mode,
+    required bool isRecording,
+  }) async {
+    final pkg = _selectedPackage;
+    if (pkg == null) return;
+    final trail = _selectedTrail;
+    await ActiveHikeSessionStore.instance.save(
+      ActiveHikeSession(
+        isActiveHike: true,
+        mountainId: pkg.id,
+        mountainName: pkg.name,
+        routeId: trail?.id,
+        trailName: trail?.name,
+        gpxAssetPath: trail?.gpxAssetPath ?? pkg.gpxAssetPath,
+        mode: mode,
+        startedAtUtc:
+            TrackingController.instance.status?.startedAtUtc ??
+                DateTime.now().toUtc(),
+        isRecording: isRecording,
+        allowStartAscent: widget.allowStartAscent,
+        ownerUserId: ActiveAccountScope.currentUserId(),
+        sessionId: TrackingController.instance.currentSessionId,
+      ),
+    );
+  }
+
   Future<void> _startDescentMode() async {
+    await _lockInitialGpsFix();
+    if (!mounted) return;
     final baseRoute = _ascentGpxRoute ?? _effectiveRoute;
     if (baseRoute == null || baseRoute.isEmpty) {
       if (mounted) {
@@ -2178,10 +2074,13 @@ class _MapPageState extends State<MapPage>
       _isDescentMode = true;
       _gpxRoute = reversed;
     });
+    unawaited(
+      _persistActiveHikeSession(
+        mode: ActiveHikeMode.descent,
+        isRecording: false,
+      ),
+    );
     await _pushGpxRouteData();
-    if (_directionsAnimController.value < 1.0) {
-      _directionsAnimController.forward();
-    }
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -2201,11 +2100,9 @@ class _MapPageState extends State<MapPage>
         _gpxRoute = original;
       }
     });
+    await ActiveHikeSessionStore.instance.clear();
     if (_directionsOpen) {
       _closeDirections();
-    }
-    if (_directionsAnimController.value > 0.0 && !_isTrackingActive) {
-      _directionsAnimController.reverse();
     }
     await _pushGpxRouteData();
   }
@@ -2254,6 +2151,9 @@ class _MapPageState extends State<MapPage>
         _ascentGpxRoute = route;
         _gpxRoute = _isDescentMode ? route.reversed() : route;
         await _pushGpxRouteData();
+        if (_is3dMode) {
+          unawaited(_trail3dController.updateTrail(_gpxRoute, fitBounds: true));
+        }
       }
     }
   }
@@ -2296,8 +2196,15 @@ class _MapPageState extends State<MapPage>
 
   Future<void> _recenterPosition() async {
     widget.onRecenterPressed?.call();
-    final map = _map;
     final userPt = _userPoint;
+    if (_is3dMode) {
+      await _trail3dController.flyToUser(userPt);
+      if (mounted) {
+        setState(() => _userPannedMap = false);
+      }
+      return;
+    }
+    final map = _map;
     if (map != null && userPt != null) {
       try {
         await map.flyTo(
@@ -2457,7 +2364,7 @@ class _MapPageState extends State<MapPage>
     return mounted;
   }
 
-  Future<void> _attemptAutoStartGroupTracking() async {
+  Future<void> _attemptAutoStartTracking() async {
     if (!mounted || !widget.autoStartTracking || _autoStartAttempted) return;
     _autoStartAttempted = true;
     await _startTrackingFromMap(
@@ -2555,17 +2462,10 @@ class _MapPageState extends State<MapPage>
     }
   }
 
-  Future<void> _focusCameraOnMember(GroupHikeMemberState member) async {
-    if (!member.hasValidCoord) return;
-    setState(() => _userPannedMap = true);
-    await _centerOn(LatLng(member.lat!, member.lon!), 15.2);
-  }
-
   Future<void> _startTrackingFromMap({
     bool skipPackingConfirmation = false,
     bool isAutoStart = false,
   }) async {
-    if (!isAutoStart && _isTrackingLockedByGroup) return;
     if (!skipPackingConfirmation) {
       final canProceed = await _confirmPackingBeforeTracking();
       if (!canProceed || !mounted) return;
@@ -2576,24 +2476,22 @@ class _MapPageState extends State<MapPage>
     );
     if (!locationReady || !mounted) return;
 
+    await _lockInitialGpsFix();
+    if (!mounted) return;
+
     try {
       if (_isDescentMode) {
         await _stopDescentMode();
       }
       _summitHandled = false;
       _straightLineAcknowledged = false;
-      final activeGroupId =
-          (_activeGroupPlan?.groupId ?? widget.activeGroupId)?.trim();
       TrackingController.instance.setActiveRoute(
+        mountainId: _selectedPackage?.id,
         mountainName: _selectedPackage?.name,
         trailName: _selectedTrail?.name,
         trailId: _selectedTrail?.id,
-        groupId: (activeGroupId != null && activeGroupId.isNotEmpty)
-            ? activeGroupId
-            : null,
       );
-      if ((activeGroupId == null || activeGroupId.isEmpty) &&
-          _selectedPackage != null) {
+      if (_selectedPackage != null) {
         unawaited(
           _groupPlanStore.setSoloPlan(
             SoloHikePlan(
@@ -2612,51 +2510,26 @@ class _MapPageState extends State<MapPage>
       );
       if (!mounted) return;
       if (!started && !TrackingController.instance.isRecording) {
-        _isMapTracking = true;
-        _localTrackingSeconds = 0;
-        _localTrackingTimer?.cancel();
-        _localTrackingTimer = Timer.periodic(
-          const Duration(seconds: 1),
-          (_) {
-            if (!mounted) return;
-            setState(() => _localTrackingSeconds++);
-          },
-        );
-      }
-
-      final activePlan = _activeGroupPlan;
-      if (!isAutoStart &&
-          activePlan != null &&
-          !activePlan.isStarted &&
-          !activePlan.isCancelled &&
-          (_selectedPackage == null ||
-              activePlan.mountainId.toLowerCase() ==
-                  _selectedPackage!.id.toLowerCase())) {
-        final uid = SupabaseServices.sharedAccountController?.user?.id ??
-            SupabaseServices.clientOrNull?.auth.currentUser?.id ??
-            '';
-        unawaited(
-          _groupPlanStore.startGroupHikeRemote(
-            activePlan,
-            startedByUserId: uid,
-            mountainId: _selectedPackage?.id,
-            trailId: _selectedTrail?.id,
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              TrackingController.instance.notice ??
+                  'Rekaman perjalanan belum bisa dimulai. Pastikan GPS aktif lalu coba lagi.',
+            ),
           ),
         );
+        return;
       }
 
-      _syncGroupMemberTracking();
+      await _persistActiveHikeSession(
+        mode: ActiveHikeMode.ascent,
+        isRecording: true,
+      );
+
       _syncMapTrackingNavVisibility();
-      if (!_pulsingController.isAnimating) {
-        _pulsingController.repeat(reverse: true);
-      }
       if (_panelTrackingController.status != AnimationStatus.reverse &&
           _panelTrackingController.value > 0) {
         _panelTrackingController.reverse();
-      }
-      if (_directionsAnimController.status != AnimationStatus.forward &&
-          _directionsAnimController.value < 1.0) {
-        _directionsAnimController.forward();
       }
       setState(() {});
     } catch (e) {
@@ -2673,34 +2546,52 @@ class _MapPageState extends State<MapPage>
     }
   }
 
-  static String _formatRecordingTimer(int seconds) {
-    final safe = seconds < 0 ? 0 : seconds;
-    final hours = safe ~/ 3600;
-    final minutes = (safe % 3600) ~/ 60;
-    final secs = safe % 60;
-    final mm = minutes.toString().padLeft(2, '0');
-    final ss = secs.toString().padLeft(2, '0');
-    if (hours > 0) {
-      return '$hours:$mm:$ss';
-    }
-    return '$mm:$ss';
-  }
-
   @override
   Widget build(BuildContext context) {
-    final dimOpacity = mapDimOpacityFor(Theme.of(context).brightness);
+    final dimOpacity = _isSatelliteStyle
+        ? 0.0
+        : mapDimOpacityFor(Theme.of(context).brightness);
     final colors = HiqeoColors.of(context);
     final systemInset = HiqeoSystemInset.bottomOf(context);
     final safeTop = MediaQuery.paddingOf(context).top;
     final safeRight = MediaQuery.paddingOf(context).right;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final hasShellBackdrop = AppBackgroundScope.maybeOf(context) != null;
+    final bottomSafe =
+        math.max(systemInset, MediaQuery.paddingOf(context).bottom);
+
+    final bottomPanelOffset =
+        (!hasShellBackdrop || _isTrackingActive || kHideNavbarOnRouteScreen)
+            ? (bottomSafe + 16.0)
+            : mapBottomPanelOffset(systemInset);
+    if ((_currentBottomPanelOffset - bottomPanelOffset).abs() >= 1.0 ||
+        _lastOrnamentSheetVisible != _sheetVisible) {
+      _currentBottomPanelOffset = bottomPanelOffset;
+      _lastOrnamentSheetVisible = _sheetVisible;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _updateMapOrnaments();
+      });
+    }
 
     if (disableAnimations && _entranceController.value < 1.0) {
       _entranceController.value = 1.0;
     }
 
+    final targetDestination = (_isTrackingActive || _isDescentMode)
+        ? (_isDescentMode
+            ? (_ascentGpxRoute ?? _effectiveRoute)?.startPoint?.position
+            : (_ascentGpxRoute ?? _effectiveRoute)?.summitPoint?.position)
+        : null;
+    final targetLabel = _isDescentMode ? 'Basecamp' : 'Puncak';
+    final nextProgress = computeNextPostProgress(
+      route: _effectiveRoute,
+      userPosition: _userPoint?.position,
+      isDescentMode: _isDescentMode,
+      ascentWaypoints: _ascentGpxRoute?.waypoints,
+    );
+
     return PopScope(
-      canPop: !_isTrackingActive,
+      canPop: !_isTrackingActive && !_isDescentMode,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) {
           unawaited(_handleBack());
@@ -2716,7 +2607,7 @@ class _MapPageState extends State<MapPage>
               Positioned.fill(
                 child: _mapAvailable ? _buildMap() : _buildMapUnavailable(),
               ),
-              if (_mapAvailable && dimOpacity > 0)
+              if (_mapAvailable && dimOpacity > 0 && !_is3dMode)
                 Positioned.fill(
                   child: IgnorePointer(
                     child: ColoredBox(
@@ -2726,70 +2617,174 @@ class _MapPageState extends State<MapPage>
                   ),
                 ),
 
-              // 2. Bar Atas (Judul Gunung, Status Chip, Tombol Kembali)
+              if (_is3dMode && _trail3dOffline && !_acquiringInitialGps)
+                Positioned(
+                  left: 72,
+                  right: 72,
+                  top: safeTop + 14,
+                  child: const Center(
+                    child: MapLiquidGlass(
+                      borderRadius: 999,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            LucideIcons.wifiOff,
+                            size: 13.5,
+                            color: Colors.white,
+                          ),
+                          SizedBox(width: 6),
+                          Text(
+                            'Offline · Memuat jalur lokal',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+
+              // 2. Kiri Atas: Tombol Kembali Liquid Glass
               Positioned(
                 left: 16,
-                right: 16,
-                top: safeTop + 8,
+                top: safeTop + 10,
                 child: _buildStaggeredTopBar(
                   disableAnimations: disableAnimations,
-                  child: _buildTopBar(context, colors),
+                  child: MapLiquidGlassCircleButton(
+                    key: const ValueKey<String>('map-back-button'),
+                    semanticLabel: 'Kembali',
+                    icon: LucideIcons.chevronLeft,
+                    onTap: () => unawaited(_handleBack()),
+                  ),
                 ),
               ),
 
-              // 3. Kolom Tombol Kanan (44 dp, kanan 16, atas 104, jarak 8):
-              //    (a) Kompas (reset arah ke utara)
-              //    (b) Lokasiku (pusatkan kamera ke pengguna)
-              //    (c) Petunjuk jalur (hanya tampil saat tracking aktif)
+              if (_acquiringInitialGps)
+                Positioned(
+                  left: 72,
+                  right: 72,
+                  top: safeTop + 14,
+                  child: Center(
+                    child: _GpsReadingLoadingBadge(
+                      key: const ValueKey('map-gps-loading-badge'),
+                      colors: colors,
+                    ),
+                  ),
+                ),
+
+              // 3. Kanan Atas: Hamburger + 5 Tombol Kontrol Liquid Glass + Indikator Utara
               Positioned(
                 right: mapControlRightMargin + safeRight,
-                top: math.max(mapControlTopOffset, safeTop + 8 + 52 + 8),
+                top: safeTop + 10,
                 child: _buildStaggeredFabs(
                   disableAnimations: disableAnimations,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _GlassCircleButton(
-                        key: const ValueKey('map-compass-button'),
-                        icon: HiqeoIcons.compass,
-                        semanticLabel: 'Reset arah ke utara',
-                        onPressed: () => unawaited(_resetBearingToNorth()),
+                    children: <Widget>[
+                      MapLiquidGlassCircleButton(
+                        key: const ValueKey<String>('map-menu-toggle'),
+                        semanticLabel: _controlsExpanded
+                            ? 'Tutup menu kontrol peta'
+                            : 'Buka menu kontrol peta',
+                        icon: _controlsExpanded
+                            ? LucideIcons.x
+                            : LucideIcons.menu,
+                        active: _controlsExpanded,
+                        onTap: () {
+                          unawaited(HapticFeedback.selectionClick());
+                          setState(() => _controlsExpanded = !_controlsExpanded);
+                        },
                       ),
-                      const SizedBox(height: mapControlGap),
-                      _GlassCircleButton(
-                        key: const ValueKey('map-recenter-button'),
-                        icon: HiqeoIcons.crosshair,
-                        semanticLabel: 'Lokasiku',
-                        onPressed: () => unawaited(_recenterPosition()),
-                      ),
-                      AnimatedBuilder(
-                        animation: _directionsAnimController,
-                        builder: (context, _) {
-                          final progress = _directionsAnimController.value;
-                          if (progress <= 0.0) return const SizedBox.shrink();
-                          final scale = disableAnimations
-                              ? 1.0
-                              : _directionsScaleAnimation.value;
-
-                          return Padding(
-                            padding: const EdgeInsets.only(top: mapControlGap),
-                            child: Transform.scale(
-                              scale: scale,
-                              child: Opacity(
-                                opacity: progress.clamp(0.0, 1.0),
-                                child: _GlassCircleButton(
-                                  key: const ValueKey('map-directions-button'),
-                                  icon: HiqeoIcons.locate,
-                                  semanticLabel: 'Petunjuk jalur',
-                                  active: _directionsOpen,
-                                  filledPrimary: false,
-                                  onPressed: () =>
-                                      unawaited(_onDirectionsPressed()),
-                                ),
-                              ),
-                            ),
+                      Builder(
+                        builder: (context) {
+                          final content = _controlsExpanded
+                              ? Padding(
+                                  padding: const EdgeInsets.only(top: 10),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      MapLiquidGlassCircleButton(
+                                        key: const ValueKey<String>(
+                                          'map-compass-button',
+                                        ),
+                                        icon: LucideIcons.compass,
+                                        semanticLabel: 'Kompas',
+                                        active: _compassOpen,
+                                        onTap: _toggleCompassCard,
+                                      ),
+                                      const SizedBox(height: 10),
+                                      MapLiquidGlassCircleButton(
+                                        key: const ValueKey<String>(
+                                          'map-recenter-button',
+                                        ),
+                                        icon: LucideIcons.crosshair,
+                                        semanticLabel: 'Lokasiku',
+                                        onTap: () =>
+                                            unawaited(_recenterPosition()),
+                                      ),
+                                      const SizedBox(height: 10),
+                                      MapLiquidGlassCircleButton(
+                                        key: const ValueKey<String>(
+                                          'map-style-toggle-button',
+                                        ),
+                                        icon: LucideIcons.layers,
+                                        semanticLabel: _isSatelliteStyle
+                                            ? 'Ganti gaya peta ke Default'
+                                            : 'Ganti gaya peta ke Satelit',
+                                        active: _isSatelliteStyle,
+                                        onTap: () =>
+                                            unawaited(_toggleMapStyle()),
+                                      ),
+                                      if (_showDirectionsButton) ...<Widget>[
+                                        const SizedBox(height: 10),
+                                        MapLiquidGlassCircleButton(
+                                          key: const ValueKey<String>(
+                                            'map-directions-button',
+                                          ),
+                                          icon: LucideIcons.navigation,
+                                          semanticLabel: 'Rute jalur',
+                                          active: _directionsOpen,
+                                          onTap: () =>
+                                              unawaited(_onDirectionsPressed()),
+                                        ),
+                                      ],
+                                      const SizedBox(height: 10),
+                                      MapLiquidGlassCircleButton(
+                                        key: const ValueKey<String>(
+                                          'map-3d-toggle-button',
+                                        ),
+                                        label: _is3dMode ? '3D' : '2D',
+                                        semanticLabel: _is3dMode
+                                            ? 'Beralih ke peta 2D'
+                                            : 'Beralih ke peta 3D',
+                                        active: _is3dMode,
+                                        onTap: () => unawaited(_toggle3dMode()),
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              : const SizedBox.shrink();
+                          if (disableAnimations) return content;
+                          return AnimatedSize(
+                            duration: const Duration(milliseconds: 240),
+                            curve: Curves.easeOutCubic,
+                            alignment: Alignment.topCenter,
+                            child: content,
                           );
                         },
+                      ),
+                      _NorthIndicatorButton(
+                        bearingDeg: _mapBearingDeg,
+                        disableAnimations: disableAnimations,
+                        onResetNorth: () => unawaited(_resetBearingToNorth()),
                       ),
                     ],
                   ),
@@ -2800,8 +2795,8 @@ class _MapPageState extends State<MapPage>
                 Positioned(
                   left: HiqeoSpacing.lg,
                   right: HiqeoSpacing.lg,
-                  top: safeTop + 8 + 52 + 12,
-                  bottom: mapBottomPanelOffset(systemInset) + 8,
+                  top: safeTop + 68,
+                  bottom: bottomPanelOffset + 12,
                   child: DebugSimulationPanel(
                     onClose: () => setState(() => _showDebugSimulation = false),
                   ),
@@ -2810,11 +2805,10 @@ class _MapPageState extends State<MapPage>
               if (_directionsOpen && _userPannedMap)
                 Positioned(
                   right: mapControlRightMargin,
-                  bottom: (_isTrackingActive
-                          ? (systemInset + 16.0)
-                          : (HiqeoMetrics.floatingBottomInset(systemInset) +
-                              12.0)) +
-                      (_directionsMinimized ? 84.0 : 170.0),
+                  bottom: bottomPanelOffset +
+                      (_bottomPanelHeight > 0
+                          ? _bottomPanelHeight + 12.0
+                          : (_directionsMinimized ? 84.0 : 170.0)),
                   child: Semantics(
                     button: true,
                     label: 'Pusatkan peta',
@@ -2825,46 +2819,37 @@ class _MapPageState extends State<MapPage>
                         setState(() => _userPannedMap = false);
                         await _frameGuidanceTarget(force: true);
                       },
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          minWidth: 44,
-                          minHeight: 44,
+                      child: const MapLiquidGlass(
+                        borderRadius: 999,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
                         ),
-                        child: Center(
-                          child: LightweightGlassSurface(
-                            borderRadius: HiqeoRadius.pill,
-                            useMapFill: true,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 8,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Icon(
+                              LucideIcons.crosshair,
+                              size: 16,
+                              color: Colors.white,
                             ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                Icon(
-                                  Icons.center_focus_strong_rounded,
-                                  size: 16,
-                                  color: colors.primary,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  'Pusatkan',
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: colors.primary,
-                                  ),
-                                ),
-                              ],
+                            SizedBox(width: 6),
+                            Text(
+                              'Pusatkan',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white,
+                              ),
                             ),
-                          ),
+                          ],
                         ),
                       ),
                     ),
                   ),
                 ),
 
-              // 4. Panel Bawah (atau DirectionsPanel bila dibuka saat tracking)
+              // 4. Panel Bawah Liquid Glass
               if (!_sheetVisible)
                 AnimatedPositioned(
                   duration: disableAnimations
@@ -2873,225 +2858,106 @@ class _MapPageState extends State<MapPage>
                   curve: const Cubic(0.4, 0.0, 0.2, 1.0),
                   left: 16,
                   right: 16,
-                  bottom: (_isTrackingActive || kHideNavbarOnRouteScreen)
-                      ? (systemInset + 16.0)
-                      : mapBottomPanelOffset(systemInset),
-                  child: _directionsOpen
-                      ? DirectionsPanel(
-                          key: const ValueKey('map-directions-panel'),
-                          guidanceService: _guidanceService,
-                          straightLineAcknowledged: _straightLineAcknowledged,
-                          initialMinimized: _directionsMinimized,
-                          onMinimizedChanged: (min) {
-                            if (mounted) {
-                              setState(() => _directionsMinimized = min);
-                            }
-                          },
-                          onClose: _closeDirections,
-                          onSos: () => _openSos(),
-                          onAcknowledge: () {
-                            setState(() => _straightLineAcknowledged = true);
-                          },
-                          onActionUnavailable: (reason) {
-                            final block = switch (reason) {
-                              GuidanceUnavailableReason.needsLocation =>
-                                DirectionsBlock.locationOff,
-                              GuidanceUnavailableReason.needsPermission =>
-                                DirectionsBlock.permissionDenied,
-                              GuidanceUnavailableReason.noRoute =>
-                                DirectionsBlock.noRoute,
-                              GuidanceUnavailableReason.waitingGps =>
-                                DirectionsBlock.searchingGps,
-                            };
-                            unawaited(_showDirectionsBlockSheet(block));
-                          },
-                        )
-                      : _isDescentMode
-                          ? GlassSurface(
-                              key: const ValueKey('map-descent-panel'),
-                              tier: GlassTier.overMap,
-                              borderRadius: 24,
-                              padding:
-                                  const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.trending_down_rounded,
-                                    color: colors.primary,
-                                    size: 22,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          'Mode turun aktif',
-                                          style: TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w700,
-                                            color: colors.textPrimary,
+                  bottom: bottomPanelOffset,
+                  child: _MeasureSize(
+                    onChange: _onBottomPanelSizeChanged,
+                    child: _directionsOpen
+                        ? DirectionsPanel(
+                            key: const ValueKey('map-directions-panel'),
+                            guidanceService: _guidanceService,
+                            straightLineAcknowledged:
+                                _straightLineAcknowledged,
+                            initialMinimized: _directionsMinimized,
+                            onMinimizedChanged: (min) {
+                              if (mounted) {
+                                setState(() => _directionsMinimized = min);
+                              }
+                            },
+                            onClose: _closeDirections,
+                            onSos: () => _openSos(),
+                            onAcknowledge: () {
+                              setState(() => _straightLineAcknowledged = true);
+                            },
+                            onActionUnavailable: (reason) {
+                              final block = switch (reason) {
+                                GuidanceUnavailableReason.needsLocation =>
+                                  DirectionsBlock.locationOff,
+                                GuidanceUnavailableReason.needsPermission =>
+                                  DirectionsBlock.permissionDenied,
+                                GuidanceUnavailableReason.noRoute =>
+                                  DirectionsBlock.noRoute,
+                                GuidanceUnavailableReason.waitingGps =>
+                                  DirectionsBlock.searchingGps,
+                              };
+                              unawaited(_showDirectionsBlockSheet(block));
+                            },
+                          )
+                        : _compassOpen
+                            ? MapCompassCard(
+                                key: const ValueKey('map-compass-card'),
+                                compassEvents: widget.compassEvents,
+                                onClose: () =>
+                                    setState(() => _compassOpen = false),
+                                userPoint: _userPoint,
+                                destinationPoint: targetDestination,
+                                destinationLabel: targetLabel,
+                              )
+                            : (_isTrackingActive || _isDescentMode)
+                                ? ActiveTrailHudCard(
+                                    key: const ValueKey<String>(
+                                      'map-active-hud-card',
+                                    ),
+                                    mountainName:
+                                        _selectedPackage?.name ?? 'Pendakian Aktif',
+                                    progress: nextProgress,
+                                    onOpenTracking: _openTrackingFromHud,
+                                  )
+                                : AnimatedBuilder(
+                                    animation: _panelTrackingAnimation,
+                                    builder: (context, child) {
+                                      final t = _panelTrackingAnimation.value;
+                                      if (t >= 1.0) return child!;
+                                      if (t <= 0.0) {
+                                        return const SizedBox.shrink();
+                                      }
+                                      final dy = (1.0 - t) * 28.0;
+                                      return Transform.translate(
+                                        offset: Offset(0, dy),
+                                        child: Opacity(
+                                          opacity: t,
+                                          child: IgnorePointer(
+                                            ignoring: t < 0.5,
+                                            child: child,
                                           ),
                                         ),
-                                        Text(
-                                          'Rute puncak → awal · tidak direkam',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: colors.textSecondary,
-                                          ),
+                                      );
+                                    },
+                                    child: _buildStaggeredBottomPanel(
+                                      disableAnimations: disableAnimations,
+                                      child: TrailMapBottomPanel(
+                                        key: _bottomPanelKey,
+                                        mountainName:
+                                            _selectedPackage?.name ?? '',
+                                        trails: _selectedPackage?.trails ??
+                                            const [],
+                                        selectedTrail: _selectedTrail,
+                                        onSelectTrail: _onTrailSelected,
+                                        onStartTracking: () => unawaited(
+                                          _onAscentButtonPressed(),
                                         ),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  FilledButton(
-                                    key: const ValueKey(
-                                        'map-stop-descent-button'),
-                                    onPressed: () =>
-                                        unawaited(_stopDescentMode()),
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: colors.primary,
-                                      foregroundColor: colors.onPrimary,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 14,
-                                        vertical: 10,
+                                        onStartDescent: () => unawaited(
+                                          _startDescentMode(),
+                                        ),
+                                        showStartTracking:
+                                            widget.allowStartAscent,
+                                        startButtonLabel: 'Naik',
                                       ),
                                     ),
-                                    child: const Text('Selesai'),
                                   ),
-                                ],
-                              ),
-                            )
-                          : _isTrackingActive
-                              ? GlassSurface(
-                                  key: const ValueKey(
-                                      'map-active-tracking-panel'),
-                                  tier: GlassTier.overMap,
-                                  borderRadius: 24,
-                                  padding:
-                                      const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              'Tracking berlangsung',
-                                              style: TextStyle(
-                                                fontSize: 14,
-                                                fontWeight: FontWeight.w700,
-                                                color: colors.textPrimary,
-                                              ),
-                                            ),
-                                            Text(
-                                              '${((TrackingController.instance.status?.distanceM ?? 0) / 1000).toStringAsFixed(2)} km · +${(TrackingController.instance.status?.elevationGainM ?? 0).round()} m',
-                                              style: TextStyle(
-                                                fontSize: 12.5,
-                                                color: colors.textSecondary,
-                                                fontFeatures: const [
-                                                  FontFeature.tabularFigures(),
-                                                ],
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      FilledButton(
-                                        key: const ValueKey(
-                                          'map-stop-tracking-button',
-                                        ),
-                                        onPressed: () async {
-                                          final ok =
-                                              await _confirmStopBeforeSummit();
-                                          if (ok && mounted) {
-                                            await _finishActiveTracking(
-                                              reachedSummit: false,
-                                            );
-                                          }
-                                        },
-                                        style: FilledButton.styleFrom(
-                                          backgroundColor: colors.warning,
-                                          foregroundColor: Colors.white,
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 16,
-                                            vertical: 10,
-                                          ),
-                                        ),
-                                        child: const Text('Selesai'),
-                                      ),
-                                    ],
-                                  ),
-                                )
-                              : AnimatedBuilder(
-                                  animation: _panelTrackingAnimation,
-                                  builder: (context, child) {
-                                    final t = _panelTrackingAnimation.value;
-                                    if (t >= 1.0) return child!;
-                                    if (t <= 0.0) {
-                                      return const SizedBox.shrink();
-                                    }
-                                    final dy = (1.0 - t) * 28.0;
-                                    return Transform.translate(
-                                      offset: Offset(0, dy),
-                                      child: Opacity(
-                                        opacity: t,
-                                        child: IgnorePointer(
-                                          ignoring: t < 0.5,
-                                          child: child,
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                  child: _buildStaggeredBottomPanel(
-                                    disableAnimations: disableAnimations,
-                                    child: TrailMapBottomPanel(
-                                      key: _bottomPanelKey,
-                                      trails:
-                                          _selectedPackage?.trails ?? const [],
-                                      selectedTrail: _selectedTrail,
-                                      onSelectTrail: _onTrailSelected,
-                                      onStartTracking: () =>
-                                          unawaited(_startTrackingFromMap()),
-                                      onStartDescent: () =>
-                                          unawaited(_startDescentMode()),
-                                      showStartTracking:
-                                          widget.allowStartAscent,
-                                      startButtonLabel: widget.startButtonLabel,
-                                      isTrackingLocked:
-                                          widget.allowStartAscent &&
-                                              _isTrackingLockedByGroup,
-                                      trackingLockNote: _blockingGroupPlan
-                                          ?.waitingLockMessage,
-                                    ),
-                                  ),
-                                ),
-                ),
-
-              // 5. Peringatan non-blocking jika ada anggota grup >= 5 menit tidak
-              //    terdeteksi saat pendakian aktif.
-              if (_isGroupHikeActive && _memberTracker.staleMembers.isNotEmpty)
-                Positioned(
-                  left: 16,
-                  right: 16 + mapControlSize + 8 + safeRight,
-                  top: safeTop + 8 + 52 + 8,
-                  child: _StaleMemberWarningBanner(
-                    key: const ValueKey('map-stale-member-banner'),
-                    staleMembers: _memberTracker.staleMembers,
-                    collapsed: _staleBannerCollapsed,
-                    onToggleCollapsed: () => setState(
-                      () => _staleBannerCollapsed = !_staleBannerCollapsed,
-                    ),
-                    onLocateMember: (member) =>
-                        unawaited(_focusCameraOnMember(member)),
                   ),
                 ),
 
-              // 6. Overlay izin lokasi & GPS non-dismissible di tempat (tanpa keluar peta).
+              // 6. Overlay izin lokasi & GPS non-dismissible di tempat
               if (_blockingPermissionReport != null)
                 Positioned.fill(
                   child: _InPlaceLocationGateOverlay(
@@ -3111,6 +2977,48 @@ class _MapPageState extends State<MapPage>
   }
 
   Widget _buildMap() {
+    if (_is3dMode) {
+      final seed = (_selectedTrail?.maxElevationM ??
+              _selectedPackage?.elevationM?.toDouble() ??
+              3145.0)
+          .round();
+      return Listener(
+        onPointerDown: (_) {
+          _bottomPanelKey.currentState?.closeSelection();
+        },
+        child: TrailMapLibre3DView(
+          key: const ValueKey<String>('map-3d-maplibre-view'),
+          controller: _trail3dController,
+          route: _effectiveRoute,
+          recordedTrack: _trackPoints,
+          userPoint: _userPoint,
+          isSatellite: _isSatelliteStyle,
+          initialBearingDeg: _mapBearingDeg.value,
+          initialCenterLat: _last2dCenterLat,
+          initialCenterLon: _last2dCenterLon,
+          initialZoom: _last2dZoom,
+          guidanceState: _directionsOpen ? _guidanceService.currentState : null,
+          fallbackMountainSeed: seed,
+          onBearingChanged: (deg) {
+            final next = _normalizeMapBearing(deg);
+            if ((next - _mapBearingDeg.value).abs() >= 0.25) {
+              _mapBearingDeg.value = next;
+            }
+          },
+          onUserPan: () {
+            if (!_userPannedMap && mounted) {
+              setState(() => _userPannedMap = true);
+            }
+          },
+          onOfflineChanged: (offline) {
+            if (mounted && _trail3dOffline != offline) {
+              setState(() => _trail3dOffline = offline);
+            }
+          },
+        ),
+      );
+    }
+
     return Listener(
       onPointerDown: (_) {
         _bottomPanelKey.currentState?.closeSelection();
@@ -3121,12 +3029,29 @@ class _MapPageState extends State<MapPage>
         }
       },
       child: MapWidget(
-        styleUri: MapboxStyles.OUTDOORS,
+        styleUri: _isSatelliteStyle
+            ? MapboxStyles.SATELLITE_STREETS
+            : MapboxStyles.OUTDOORS,
         onMapCreated: _onMapCreated,
         onStyleLoadedListener: (_) => unawaited(_onStyleLoaded()),
+        onCameraChangeListener: _onCameraChanged,
         onMapLoadErrorListener: _onMapLoadError,
       ),
     );
+  }
+
+  List<TerrainRoutePoint> _routePointsFor3d() {
+    final route = _effectiveRoute;
+    if (route == null || route.points.isEmpty) {
+      return const <TerrainRoutePoint>[];
+    }
+    final step = math.max(1, route.points.length ~/ 60);
+    final sampled = <({double lat, double lng, double? eleMeters})>[];
+    for (var i = 0; i < route.points.length; i += step) {
+      final p = route.points[i];
+      sampled.add((lat: p.lat, lng: p.lon, eleMeters: p.ele));
+    }
+    return TerrainRoutePoint.fromGeoCoordinates(sampled);
   }
 
   Widget _buildMapUnavailable() {
@@ -3135,6 +3060,38 @@ class _MapPageState extends State<MapPage>
     final bottomClearance = HiqeoMetrics.floatingBottomInset(
       HiqeoSystemInset.bottomOf(context),
     );
+    if (_is3dMode) {
+      final routePts = _routePointsFor3d();
+      final seed = (_selectedTrail?.maxElevationM ??
+              _selectedPackage?.elevationM?.toDouble() ??
+              3145.0)
+          .round();
+      return DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: <Color>[Color(0xFF0A101B), Color(0xFF141D2D)],
+          ),
+        ),
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 74, 20, 220),
+            child: Center(
+              child: MountainTerrain3DView(
+                key: const ValueKey<String>('map-3d-relief-fallback'),
+                mountainSeed: seed,
+                recordedRoutePoints: routePts.length >= 2 ? routePts : null,
+                height: 280,
+                terrainBaseColor: const Color(0xFF1E293B),
+                terrainPeakColor: const Color(0xFF2DD4BF),
+                routeColor: const Color(0xFFF59E0B),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     final tokenMissing = _token.isEmpty;
     final body = tokenMissing
         ? 'Layanan peta belum siap dipakai sekarang. Periksa pengaturan atau '
@@ -3195,134 +3152,6 @@ class _MapPageState extends State<MapPage>
   }
 }
 
-class _GlassCircleButton extends StatefulWidget {
-  const _GlassCircleButton({
-    super.key,
-    required this.icon,
-    required this.semanticLabel,
-    this.onPressed,
-    this.active = false,
-    this.filledPrimary = false,
-  });
-
-  final HiqeoIconData icon;
-  final String semanticLabel;
-  final VoidCallback? onPressed;
-  final bool active;
-  final bool filledPrimary;
-
-  @override
-  State<_GlassCircleButton> createState() => _GlassCircleButtonState();
-}
-
-class _GlassCircleButtonState extends State<_GlassCircleButton>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _pulseController;
-  late final Animation<double> _scaleAnimation;
-
-  @override
-  void initState() {
-    super.initState();
-    _pulseController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 360),
-    );
-    _scaleAnimation = TweenSequence<double>(<TweenSequenceItem<double>>[
-      TweenSequenceItem(
-        tween: Tween<double>(begin: 1.0, end: 1.14)
-            .chain(CurveTween(curve: Curves.easeOutCubic)),
-        weight: 50,
-      ),
-      TweenSequenceItem(
-        tween: Tween<double>(begin: 1.14, end: 1.0)
-            .chain(CurveTween(curve: Curves.easeInCubic)),
-        weight: 50,
-      ),
-    ]).animate(_pulseController);
-
-    if (widget.active) {
-      _pulseController.forward(from: 0.0);
-    }
-  }
-
-  @override
-  void didUpdateWidget(_GlassCircleButton oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.active && !oldWidget.active) {
-      _pulseController.forward(from: 0.0);
-    }
-  }
-
-  @override
-  void dispose() {
-    _pulseController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = widget.onPressed != null;
-    final colors = HiqeoColors.of(context);
-    final showPrimary = widget.active || widget.filledPrimary;
-
-    Widget buttonContent = showPrimary
-        ? DecoratedBox(
-            key: const ValueKey('map-circle-button-active'),
-            decoration: BoxDecoration(
-              color: colors.primary,
-              shape: BoxShape.circle,
-              boxShadow: <BoxShadow>[HiqeoGlass.shadow(colors)],
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(10),
-              child: HiqeoIcon(
-                widget.icon,
-                size: 22,
-                color: colors.onPrimary,
-              ),
-            ),
-          )
-        : GlassSurface(
-            tier: GlassTier.overMap,
-            shape: BoxShape.circle,
-            padding: const EdgeInsets.all(10),
-            child: HiqeoIcon(
-              widget.icon,
-              size: 22,
-              color: colors.textPrimary,
-            ),
-          );
-
-    return Semantics(
-      button: true,
-      enabled: enabled,
-      selected: widget.active,
-      label: widget.semanticLabel,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onPressed,
-        child: Opacity(
-          opacity: enabled ? 1.0 : 0.45,
-          child: SizedBox(
-            width: mapControlSize,
-            height: mapControlSize,
-            child: AnimatedBuilder(
-              animation: _scaleAnimation,
-              builder: (context, child) {
-                return Transform.scale(
-                  scale: _scaleAnimation.value,
-                  child: child,
-                );
-              },
-              child: buttonContent,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// Alasan singkat dan jalan keluar saat petunjuk jalur belum bisa dibuka.
 class _DirectionsReasonSheet extends StatelessWidget {
   const _DirectionsReasonSheet({
@@ -3338,51 +3167,162 @@ class _DirectionsReasonSheet extends StatelessWidget {
   final String? actionLabel;
   final VoidCallback? onAction;
 
+  IconData _iconForTitle() {
+    final lower = title.toLowerCase();
+    if (lower.contains('lokasi mati') || lower.contains('lokasi belum')) {
+      return LucideIcons.mapPinOff;
+    }
+    if (lower.contains('izin')) {
+      return LucideIcons.shieldAlert;
+    }
+    return LucideIcons.compass;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = hiqeoDarkTheme;
-    const colors = HiqeoColors.dark;
+    final prism = HiqeoPrismTheme.of(context);
+    final theme = Theme.of(context);
     // Navbar mengambang menutupi dasar layar, jadi sheet diangkat di atasnya.
     final bottom =
         HiqeoMetrics.floatingBottomInset(HiqeoSystemInset.bottomOf(context)) +
             HiqeoSpacing.sm;
-    return Theme(
-      data: theme,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          HiqeoSpacing.lg,
-          0,
-          HiqeoSpacing.lg,
-          bottom,
-        ),
-        child: GlassSurface(
-          tier: GlassTier.overMap,
-          borderRadius: HiqeoRadius.hero,
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(title, style: theme.textTheme.titleLarge),
-              const SizedBox(height: HiqeoSpacing.xs),
-              Text(
-                message,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: colors.textSecondary,
+    final fillColor = prism.isDark
+        ? const Color(0xDE131926)
+        : const Color(0xEBFFFFFF);
+    final iconBgColor = prism.isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : Colors.black.withValues(alpha: 0.05);
+    final secondaryBtnBg = prism.isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : Colors.black.withValues(alpha: 0.05);
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        HiqeoSpacing.lg,
+        0,
+        HiqeoSpacing.lg,
+        bottom,
+      ),
+      child: HiqeoLiquidGlassSurface(
+        borderRadius: 28,
+        blurSigma: 14,
+        fillColor: fillColor,
+        borderColor: prism.cardSpecularTop,
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: prism.textSecondary.withValues(alpha: 0.30),
+                  borderRadius: BorderRadius.circular(999),
                 ),
               ),
-              const SizedBox(height: HiqeoSpacing.lg),
-              if (actionLabel != null && onAction != null) ...<Widget>[
-                HiqeoButton(label: actionLabel!, onPressed: onAction),
-                const SizedBox(height: HiqeoSpacing.sm),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: iconBgColor,
+                    border: Border.all(color: prism.cardBorderSubtle),
+                  ),
+                  child: Center(
+                    child: Icon(
+                      _iconForTitle(),
+                      size: 20,
+                      color: prism.textPrimary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        title,
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          fontSize: 18.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.3,
+                          color: prism.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        message,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontSize: 13.5,
+                          height: 1.4,
+                          color: prism.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ],
-              HiqeoButton(
-                label: 'Tutup',
-                variant: HiqeoButtonVariant.secondary,
-                onPressed: () => Navigator.of(context).pop(),
+            ),
+            const SizedBox(height: 20),
+            if (actionLabel != null && onAction != null) ...<Widget>[
+              SizedBox(
+                height: 48,
+                child: Material(
+                  color: prism.ctaBackground,
+                  borderRadius: BorderRadius.circular(999),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: onAction,
+                    child: Center(
+                      child: Text(
+                        actionLabel!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                          color: prism.ctaForeground,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ),
+              const SizedBox(height: 10),
             ],
-          ),
+            SizedBox(
+              height: 48,
+              child: Material(
+                color: secondaryBtnBg,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(999),
+                  side: BorderSide(color: prism.cardBorderSubtle),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => Navigator.of(context).pop(),
+                  child: Center(
+                    child: Text(
+                      'Tutup',
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        color: prism.textPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -3585,171 +3525,191 @@ class _PermissionStatusRow extends StatelessWidget {
 
 /// Banner peringatan non-blocking saat ada anggota rombongan >= 5 menit tidak
 /// mengirim pembaruan lokasi saat pendakian berlangsung.
-class _StaleMemberWarningBanner extends StatelessWidget {
-  const _StaleMemberWarningBanner({
+class _GpsReadingLoadingBadge extends StatelessWidget {
+  const _GpsReadingLoadingBadge({
     super.key,
-    required this.staleMembers,
-    required this.collapsed,
-    required this.onToggleCollapsed,
-    required this.onLocateMember,
+    required this.colors,
   });
 
-  final List<GroupHikeMemberState> staleMembers;
-  final bool collapsed;
-  final VoidCallback onToggleCollapsed;
-  final ValueChanged<GroupHikeMemberState> onLocateMember;
+  final HiqeoColors colors;
 
   @override
   Widget build(BuildContext context) {
-    final colors = HiqeoColors.of(context);
-    final first = staleMembers.first;
-    final title = formatStaleBannerTitle(staleMembers);
-    final body = formatStaleBannerBody(staleMembers);
-
-    if (collapsed) {
-      return Align(
-        alignment: Alignment.centerLeft,
-        child: Material(
-          color: colors.glassFillMap,
-          shape: StadiumBorder(
-            side: BorderSide(color: colors.warning, width: 1.2),
-          ),
-          child: InkWell(
-            key: const ValueKey('map-stale-collapsed-pill'),
-            customBorder: const StadiumBorder(),
-            onTap: onToggleCollapsed,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 44),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Icon(
-                      Icons.location_off_rounded,
-                      size: 16,
-                      color: colors.warningText,
-                    ),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: colors.warningText,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+    return const MapLiquidGlass(
+      borderRadius: 999,
+      padding: EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          SizedBox(
+            width: 14,
+            height: 14,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: Colors.white,
             ),
           ),
-        ),
-      );
-    }
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.glassFillMap,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: colors.warning, width: 1.2),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.16),
-            blurRadius: 14,
-            offset: const Offset(0, 6),
+          SizedBox(width: 8),
+          Text(
+            'Membaca sinyal GPS...',
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: Colors.white,
+            ),
           ),
         ],
       ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Padding(
-                  padding: const EdgeInsets.only(top: 1),
-                  child: Icon(
-                    Icons.location_off_rounded,
-                    size: 18,
-                    color: colors.warningText,
-                  ),
+    );
+  }
+}
+
+class _NorthIndicatorButton extends StatelessWidget {
+  const _NorthIndicatorButton({
+    required this.bearingDeg,
+    required this.disableAnimations,
+    required this.onResetNorth,
+  });
+
+  final ValueListenable<double> bearingDeg;
+  final bool disableAnimations;
+  final VoidCallback onResetNorth;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<double>(
+      valueListenable: bearingDeg,
+      builder: (context, bearing, _) {
+        final deltaFromNorth = bearing > 180.0 ? 360.0 - bearing : bearing;
+        final visible = deltaFromNorth >= 0.8;
+        if (!visible && disableAnimations) {
+          return const SizedBox.shrink();
+        }
+        final buttonChild = MapLiquidGlassCircleButton(
+          key: const ValueKey<String>(
+            'map-north-indicator-button',
+          ),
+          semanticLabel: 'Reset arah ke utara',
+          onTap: onResetNorth,
+          child: RepaintBoundary(
+            child: Transform.rotate(
+              angle: -bearing * math.pi / 180.0,
+              child: const CustomPaint(
+                size: ui.Size(22, 22),
+                painter: _NorthNeedlePainter(
+                  northColor: Color(0xFFEF4444),
+                  southColor: Colors.white,
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: colors.textPrimary,
+              ),
+            ),
+          ),
+        );
+        if (disableAnimations) {
+          return Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: buttonChild,
+          );
+        }
+        return AnimatedSize(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          child: visible
+              ? Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: AnimatedOpacity(
+                    opacity: visible ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 200),
+                    child: AnimatedScale(
+                      scale: visible ? 1.0 : 0.6,
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutBack,
+                      child: buttonChild,
                     ),
                   ),
-                ),
-                IconButton(
-                  key: const ValueKey('map-stale-collapse-button'),
-                  tooltip: 'Ringkas peringatan',
-                  onPressed: onToggleCollapsed,
-                  visualDensity: VisualDensity.compact,
-                  constraints: const BoxConstraints(
-                    minWidth: 36,
-                    minHeight: 36,
-                  ),
-                  icon: Icon(
-                    Icons.keyboard_arrow_up_rounded,
-                    size: 20,
-                    color: colors.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 2),
-            Text(
-              body,
-              style: TextStyle(
-                fontSize: 12,
-                height: 1.35,
-                color: colors.textSecondary,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerRight,
-              child: FilledButton.tonalIcon(
-                key: const ValueKey('map-stale-locate-button'),
-                onPressed: () => onLocateMember(first),
-                style: FilledButton.styleFrom(
-                  minimumSize: const ui.Size(44, 40),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  textStyle: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                icon: const Icon(Icons.my_location_rounded, size: 15),
-                label: Text(
-                  staleMembers.length == 1
-                      ? 'Lihat lokasi terakhir'
-                      : 'Lihat ${first.displayName}',
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+                )
+              : const SizedBox.shrink(),
+        );
+      },
     );
+  }
+}
+
+class _NorthNeedlePainter extends CustomPainter {
+  const _NorthNeedlePainter({
+    required this.northColor,
+    required this.southColor,
+  });
+
+  final Color northColor;
+  final Color southColor;
+
+  @override
+  void paint(Canvas canvas, ui.Size size) {
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+    final halfW = size.width * 0.22;
+    final tipY = size.height * 0.08;
+    final bottomY = size.height * 0.92;
+
+    final northPath = Path()
+      ..moveTo(cx, tipY)
+      ..lineTo(cx - halfW, cy)
+      ..lineTo(cx + halfW, cy)
+      ..close();
+    canvas.drawPath(northPath, Paint()..color = northColor);
+
+    final southPath = Path()
+      ..moveTo(cx, bottomY)
+      ..lineTo(cx - halfW, cy)
+      ..lineTo(cx + halfW, cy)
+      ..close();
+    canvas.drawPath(
+      southPath,
+      Paint()..color = southColor.withValues(alpha: 0.45),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _NorthNeedlePainter oldDelegate) =>
+      oldDelegate.northColor != northColor ||
+      oldDelegate.southColor != southColor;
+}
+
+class _MeasureSize extends SingleChildRenderObjectWidget {
+  const _MeasureSize({
+    required this.onChange,
+    required super.child,
+  });
+
+  final ValueChanged<ui.Size> onChange;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderMeasureSize(onChange);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant _RenderMeasureSize renderObject,
+  ) {
+    renderObject.onChange = onChange;
+  }
+}
+
+class _RenderMeasureSize extends RenderProxyBox {
+  _RenderMeasureSize(this.onChange);
+
+  ValueChanged<ui.Size> onChange;
+  ui.Size? _oldSize;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final newSize = child?.size ?? ui.Size.zero;
+    if (_oldSize == newSize) return;
+    _oldSize = newSize;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      onChange(newSize);
+    });
   }
 }

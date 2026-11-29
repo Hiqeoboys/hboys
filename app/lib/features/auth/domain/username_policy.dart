@@ -23,6 +23,8 @@ abstract final class UsernamePolicy {
       username != null && normalizeInput(username) == officialUsername;
 
   static final RegExp _allowedChars = RegExp(r'^[a-z0-9_.]+$');
+  static final RegExp _uppercaseChars = RegExp(r'[A-Z]');
+  static final RegExp _whitespaceChars = RegExp(r'\s');
   static final RegExp _edgePunctuation = RegExp(r'^[._]|[._]$');
   static final RegExp _doubleDot = RegExp(r'\.\.');
 
@@ -124,15 +126,30 @@ abstract final class UsernamePolicy {
 
   /// Memvalidasi format dan kata cadangan di klien untuk umpan balik langsung.
   ///
+  /// Spasi di awal/akhir input (mis. dari keyboard autocomplete) dipangkas
+  /// otomatis, sedangkan spasi di tengah username tetap ditolak dengan alasan jelas.
   /// Jika [userEmail] adalah akun resmi terverifikasi (`hiqeoofficial@gmail.com`),
   /// username `@hiqeo` diizinkan tanpa peringatan penolakan.
   static UsernameValidationResult validate(
     String rawInput, {
     String? userEmail,
   }) {
-    final value = normalizeInput(rawInput);
+    final trimmed = rawInput.trim();
+    final candidate =
+        trimmed.startsWith('@') ? trimmed.substring(1) : trimmed;
+    final hasWhitespace = _whitespaceChars.hasMatch(candidate);
+    final hasUppercase = _uppercaseChars.hasMatch(candidate);
+    final value = candidate.toLowerCase();
+
     final lengthOk = value.length >= minLength && value.length <= maxLength;
-    final charsOk = value.isNotEmpty && _allowedChars.hasMatch(value);
+    final charsOnlyAllowed =
+        candidate.isNotEmpty && _allowedChars.hasMatch(candidate);
+    final charsOk =
+        candidate.isNotEmpty && !hasWhitespace && !hasUppercase && charsOnlyAllowed;
+    final startsOrEndsWithDot =
+        value.startsWith('.') || value.endsWith('.');
+    final startsOrEndsWithUnderscore =
+        value.startsWith('_') || value.endsWith('_');
     final edgesOk = value.isNotEmpty && !_edgePunctuation.hasMatch(value);
     final noDoubleDot = !_doubleDot.hasMatch(value);
 
@@ -146,16 +163,22 @@ abstract final class UsernamePolicy {
                 (value.contains('hiqeo') || normalizedMod.contains('hiqeo'))));
 
     String? error;
-    if (value.isEmpty) {
-      error = 'Masukkan username baru.';
-    } else if (!lengthOk) {
-      error = 'Username harus 3–20 karakter.';
-    } else if (!charsOk) {
+    if (candidate.isEmpty) {
+      error = 'Username wajib diisi.';
+    } else if (hasWhitespace) {
+      error = 'Username tidak boleh mengandung spasi.';
+    } else if (hasUppercase) {
+      error = 'Gunakan huruf kecil saja (a-z).';
+    } else if (!charsOnlyAllowed) {
       error = 'Hanya boleh huruf kecil, angka, titik (.), atau garis bawah (_).';
-    } else if (!edgesOk) {
-      error = 'Tidak boleh diawali atau diakhiri titik atau garis bawah.';
-    } else if (!noDoubleDot) {
-      error = 'Tidak boleh mengandung dua titik berurutan (..).';
+    } else if (startsOrEndsWithDot || !noDoubleDot) {
+      error = 'Tidak boleh diawali/diakhiri titik atau memakai titik beruntun.';
+    } else if (startsOrEndsWithUnderscore) {
+      error = 'Tidak boleh diawali atau diakhiri garis bawah (_).';
+    } else if (value.length < minLength) {
+      error = 'Username minimal 3 karakter.';
+    } else if (value.length > maxLength) {
+      error = 'Username maksimal 20 karakter.';
     } else if (isReserved) {
       error = 'Username ini tidak diperbolehkan. Pilih yang lain.';
     }
@@ -258,7 +281,7 @@ abstract final class UsernamePolicy {
     if (lower.contains('taken') || lower.contains('username_taken')) {
       return const UsernameServerError(
         code: 'taken',
-        message: 'Username sudah dipakai. Pilih yang lain.',
+        message: 'Username sudah dipakai, coba kombinasi lain.',
       );
     }
 
@@ -303,3 +326,9 @@ class UsernameServerError {
   final String message;
   final int? cooldownDays;
 }
+
+/// Menormalkan username masukan pengguna (`@nama` -> `nama`).
+String normalizeUsername(String input) => UsernamePolicy.normalizeInput(input);
+
+/// Memvalidasi format username Hiqeo sesuai [UsernamePolicy].
+bool isValidUsername(String input) => UsernamePolicy.validate(input).isValid;

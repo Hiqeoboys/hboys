@@ -1,3 +1,3 @@
 import 'bootstrap.dart';
 
-void main() => bootstrap(Flavor.prod);
+Future<void> main() => bootstrap(Flavor.prod);

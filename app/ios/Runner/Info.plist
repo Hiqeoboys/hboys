@@ -63,7 +63,7 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Hiqeo memerlukan akses lokasi untuk menampilkan posisi Anda di peta jalur pendakian dan fitur SOS.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Hiqeo memerlukan akses lokasi di latar belakang agar perekaman rute pendakian dan berbagi lokasi grup tetap akurat saat layar terkunci.</string>
+	<string>Hiqeo memerlukan akses lokasi di latar belakang agar perekaman rute pendakian tetap akurat saat layar terkunci.</string>
 	<key>NSContactsUsageDescription</key>
 	<string>Akses kontak hanya dipakai saat kamu memilih kontak darurat untuk disimpan di HP ini.</string>
 	<key>NSCameraUsageDescription</key>
@@ -76,8 +76,6 @@
 	<string>Mikrofon dipakai saat merekam video di ruang obrolan komunitas.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>Hiqeo memerlukan akses sensor gerak untuk menghitung langkah dan aktivitas pendakian Anda.</string>
-	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Hiqeo memerlukan akses Bluetooth untuk komunikasi grup off-grid saat tidak ada sinyal seluler.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>

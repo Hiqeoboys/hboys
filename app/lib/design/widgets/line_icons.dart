@@ -2,18 +2,17 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../tokens.dart';
 
-/// Ikon garis khas Hiqeo: digambar sebagai path vektor pada kisi 24×24
-/// dengan goresan 1,8 px dan ujung membulat.
-///
-/// Ikon Material tidak bisa diatur tebal goresannya, jadi seluruh ikon
-/// rancangan digambar sendiri di sini.
+/// Ikon vektor tipis standar Hiqeo berbasis Lucide Icons, mempertahankan
+/// kompatibilitas path vektor bila diakses langsung oleh ekspor logo/test.
 class HiqeoIconData {
-  HiqeoIconData(this._builder);
+  HiqeoIconData(this._builder, {this.lucide});
 
   final List<ui.Path> Function() _builder;
+  final IconData? lucide;
 
   late final List<ui.Path> paths = _builder();
 }
@@ -32,7 +31,7 @@ class HiqeoIcon extends StatelessWidget {
   final double size;
   final Color? color;
 
-  /// Dalam satuan kisi 24×24, jadi ikut terukur bersama [size].
+  /// Dalam satuan kisi 24x24 untuk fallback path painter.
   final double strokeWidth;
   final String? semanticLabel;
 
@@ -41,6 +40,26 @@ class HiqeoIcon extends StatelessWidget {
     final resolved = color ??
         IconTheme.of(context).color ??
         HiqeoColors.of(context).textPrimary;
+    final lucideIcon = data.lucide;
+    if (lucideIcon != null) {
+      return Semantics(
+        label: semanticLabel,
+        container: semanticLabel != null,
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: Center(
+            child: ExcludeSemantics(
+              child: Icon(
+                lucideIcon,
+                size: size,
+                color: resolved,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return Semantics(
       label: semanticLabel,
       container: semanticLabel != null,
@@ -110,6 +129,7 @@ class HiqeoIcons {
         ..lineTo(18.2, 20.2)
         ..lineTo(18.2, 9.4),
     ],
+    lucide: LucideIcons.house,
   );
 
   static final HiqeoIconData map = HiqeoIconData(
@@ -131,6 +151,7 @@ class HiqeoIcons {
         ..moveTo(15, 6.6)
         ..lineTo(15, 19.6),
     ],
+    lucide: LucideIcons.map,
   );
 
   static final HiqeoIconData activity = HiqeoIconData(
@@ -143,6 +164,7 @@ class HiqeoIcons {
         ..lineTo(16.6, 12.6)
         ..lineTo(21.2, 12.6),
     ],
+    lucide: LucideIcons.activity,
   );
 
   static final HiqeoIconData group = HiqeoIconData(
@@ -158,6 +180,7 @@ class HiqeoIcons {
         ),
       _dome(17.8, 19.8, 3.6),
     ],
+    lucide: LucideIcons.users,
   );
 
   static final HiqeoIconData user = HiqeoIconData(
@@ -168,6 +191,7 @@ class HiqeoIcons {
         ),
       _dome(12, 20.8, 7.2),
     ],
+    lucide: LucideIcons.user,
   );
 
   static final HiqeoIconData mountain = HiqeoIconData(
@@ -183,6 +207,7 @@ class HiqeoIcons {
           ui.Rect.fromCircle(center: const ui.Offset(17.1, 6.6), radius: 1.5),
         ),
     ],
+    lucide: LucideIcons.mountain,
   );
 
   static final HiqeoIconData trail = HiqeoIconData(
@@ -196,6 +221,7 @@ class HiqeoIcons {
           ui.Rect.fromCircle(center: const ui.Offset(18.2, 5.4), radius: 2.4),
         ),
     ],
+    lucide: LucideIcons.route,
   );
 
   static final HiqeoIconData compass = HiqeoIconData(
@@ -211,6 +237,7 @@ class HiqeoIcons {
         ..lineTo(10.8, 10.8)
         ..close(),
     ],
+    lucide: LucideIcons.compass,
   );
 
   static final HiqeoIconData pin = HiqeoIconData(
@@ -227,6 +254,7 @@ class HiqeoIcons {
           ui.Rect.fromCircle(center: const ui.Offset(12, 10.2), radius: 2.2),
         ),
     ],
+    lucide: LucideIcons.mapPin,
   );
 
   static final HiqeoIconData image = HiqeoIconData(
@@ -249,6 +277,7 @@ class HiqeoIcons {
           ui.Rect.fromCircle(center: const ui.Offset(16.4, 8.6), radius: 1.2),
         ),
     ],
+    lucide: LucideIcons.image,
   );
 
   static final HiqeoIconData warning = HiqeoIconData(
@@ -265,6 +294,7 @@ class HiqeoIcons {
         ..moveTo(12, 16.4)
         ..lineTo(12, 16.7),
     ],
+    lucide: LucideIcons.triangleAlert,
   );
 
   static final HiqeoIconData check = HiqeoIconData(
@@ -274,6 +304,7 @@ class HiqeoIcons {
         ..lineTo(9.6, 17)
         ..lineTo(19, 7),
     ],
+    lucide: LucideIcons.check,
   );
 
   static final HiqeoIconData locate = HiqeoIconData(
@@ -285,6 +316,7 @@ class HiqeoIcons {
         ..lineTo(4, 20.4)
         ..close(),
     ],
+    lucide: LucideIcons.locateFixed,
   );
 
   static final HiqeoIconData mic = HiqeoIconData(
@@ -304,6 +336,7 @@ class HiqeoIcons {
         ..moveTo(8.5, 21)
         ..lineTo(15.5, 21),
     ],
+    lucide: LucideIcons.mic,
   );
 
   static final HiqeoIconData close = HiqeoIconData(
@@ -315,6 +348,7 @@ class HiqeoIcons {
         ..moveTo(17.6, 6.4)
         ..lineTo(6.4, 17.6),
     ],
+    lucide: LucideIcons.x,
   );
 
   static final HiqeoIconData phone = HiqeoIconData(
@@ -336,6 +370,7 @@ class HiqeoIcons {
         ..cubicTo(3.2, 4.3, 4.0, 3.5, 5.0, 3.5)
         ..close(),
     ],
+    lucide: LucideIcons.phone,
   );
 
   static final HiqeoIconData send = HiqeoIconData(
@@ -348,6 +383,7 @@ class HiqeoIcons {
         ..lineTo(12.5, 20)
         ..lineTo(10.5, 13.5),
     ],
+    lucide: LucideIcons.send,
   );
 
   static final HiqeoIconData battery = HiqeoIconData(
@@ -363,6 +399,7 @@ class HiqeoIcons {
         ..moveTo(20.4, 10.2)
         ..lineTo(20.4, 13.8),
     ],
+    lucide: LucideIcons.battery,
   );
 
   static final HiqeoIconData lock = HiqeoIconData(
@@ -384,6 +421,7 @@ class HiqeoIcons {
         ..moveTo(12, 14)
         ..lineTo(12, 17),
     ],
+    lucide: LucideIcons.lock,
   );
 
   static final HiqeoIconData grid = HiqeoIconData(
@@ -414,6 +452,7 @@ class HiqeoIcons {
           ),
         ),
     ],
+    lucide: LucideIcons.layoutGrid,
   );
 
   static final HiqeoIconData chevronRight = HiqeoIconData(
@@ -423,6 +462,7 @@ class HiqeoIcons {
         ..lineTo(15.6, 12)
         ..lineTo(9.4, 18.2),
     ],
+    lucide: LucideIcons.chevronRight,
   );
 
   static final HiqeoIconData sun = HiqeoIconData(
@@ -456,6 +496,7 @@ class HiqeoIcons {
         ..moveTo(6.9, 17.1)
         ..lineTo(5.5, 18.5),
     ],
+    lucide: LucideIcons.sun,
   );
 
   static final HiqeoIconData chevronLeft = HiqeoIconData(
@@ -465,6 +506,7 @@ class HiqeoIcons {
         ..lineTo(8.4, 12)
         ..lineTo(14.6, 18.2),
     ],
+    lucide: LucideIcons.chevronLeft,
   );
 
   static final HiqeoIconData chevronDown = HiqeoIconData(
@@ -474,6 +516,7 @@ class HiqeoIcons {
         ..lineTo(12, 15.6)
         ..lineTo(18.2, 9.4),
     ],
+    lucide: LucideIcons.chevronDown,
   );
 
   static final HiqeoIconData cloud = HiqeoIconData(
@@ -488,6 +531,7 @@ class HiqeoIcons {
         ..cubicTo(21.4, 16.8, 19.7, 18.6, 17.4, 18.6)
         ..close(),
     ],
+    lucide: LucideIcons.cloud,
   );
 
   static final HiqeoIconData calendar = HiqeoIconData(
@@ -509,6 +553,7 @@ class HiqeoIcons {
         ..moveTo(16, 3.4)
         ..lineTo(16, 7),
     ],
+    lucide: LucideIcons.calendar,
   );
 
   static final HiqeoIconData download = HiqeoIconData(
@@ -526,6 +571,7 @@ class HiqeoIcons {
         ..lineTo(19.8, 20.4)
         ..lineTo(19.8, 18.6),
     ],
+    lucide: LucideIcons.download,
   );
 
   static final HiqeoIconData share = HiqeoIconData(
@@ -543,6 +589,7 @@ class HiqeoIcons {
         ..lineTo(18.6, 20)
         ..lineTo(18.6, 13.4),
     ],
+    lucide: LucideIcons.share2,
   );
 
   static final HiqeoIconData trophy = HiqeoIconData(
@@ -569,6 +616,7 @@ class HiqeoIcons {
         ..moveTo(8, 20.2)
         ..lineTo(16, 20.2),
     ],
+    lucide: LucideIcons.trophy,
   );
 
   static final HiqeoIconData more = HiqeoIconData(
@@ -586,6 +634,7 @@ class HiqeoIcons {
           ui.Rect.fromCircle(center: const ui.Offset(18.4, 12), radius: 0.9),
         ),
     ],
+    lucide: LucideIcons.ellipsis,
   );
 
   static final HiqeoIconData clock = HiqeoIconData(
@@ -599,6 +648,7 @@ class HiqeoIcons {
         ..lineTo(12, 12.2)
         ..lineTo(15.4, 14.2),
     ],
+    lucide: LucideIcons.clock,
   );
 
   static final HiqeoIconData devices = HiqeoIconData(
@@ -621,6 +671,7 @@ class HiqeoIcons {
         ..moveTo(17.6, 17.8)
         ..lineTo(18.8, 17.8),
     ],
+    lucide: LucideIcons.smartphone,
   );
 
   static final HiqeoIconData plus = HiqeoIconData(
@@ -632,6 +683,7 @@ class HiqeoIcons {
         ..moveTo(5.2, 12)
         ..lineTo(18.8, 12),
     ],
+    lucide: LucideIcons.plus,
   );
 
   static final HiqeoIconData moreVertical = HiqeoIconData(
@@ -649,6 +701,7 @@ class HiqeoIcons {
           ui.Rect.fromCircle(center: const ui.Offset(12, 18.4), radius: 0.9),
         ),
     ],
+    lucide: LucideIcons.ellipsisVertical,
   );
 
   static final HiqeoIconData userPlus = HiqeoIconData(
@@ -665,6 +718,7 @@ class HiqeoIcons {
         ..moveTo(16.2, 11.2)
         ..lineTo(21.0, 11.2),
     ],
+    lucide: LucideIcons.userPlus,
   );
 
   static final HiqeoIconData trash = HiqeoIconData(
@@ -689,6 +743,7 @@ class HiqeoIcons {
         ..moveTo(13.8, 10.4)
         ..lineTo(13.6, 16.2),
     ],
+    lucide: LucideIcons.trash2,
   );
 
   static final HiqeoIconData play = HiqeoIconData(
@@ -699,6 +754,7 @@ class HiqeoIcons {
         ..lineTo(8.0, 18.4)
         ..close(),
     ],
+    lucide: LucideIcons.play,
   );
 
   static final HiqeoIconData pause = HiqeoIconData(
@@ -710,6 +766,7 @@ class HiqeoIcons {
         ..moveTo(15.6, 5.6)
         ..lineTo(15.6, 18.4),
     ],
+    lucide: LucideIcons.pause,
   );
 
   static final HiqeoIconData crosshair = HiqeoIconData(
@@ -735,6 +792,7 @@ class HiqeoIcons {
         ..moveTo(18.8, 12)
         ..lineTo(21.4, 12),
     ],
+    lucide: LucideIcons.crosshair,
   );
 
   static final HiqeoIconData chevronUp = HiqeoIconData(
@@ -744,6 +802,7 @@ class HiqeoIcons {
         ..lineTo(12, 8.4)
         ..lineTo(18.2, 14.6),
     ],
+    lucide: LucideIcons.chevronUp,
   );
 
   static final HiqeoIconData firstAid = HiqeoIconData(
@@ -767,6 +826,7 @@ class HiqeoIcons {
         ..moveTo(8.7, 13.1)
         ..lineTo(15.3, 13.1),
     ],
+    lucide: LucideIcons.briefcaseMedical,
   );
 
   static final HiqeoIconData bell = HiqeoIconData(
@@ -785,5 +845,6 @@ class HiqeoIcons {
         ..cubicTo(10.5, 20.1, 11.2, 20.6, 12, 20.6)
         ..cubicTo(12.8, 20.6, 13.5, 20.1, 14.0, 19.2),
     ],
+    lucide: LucideIcons.bell,
   );
 }

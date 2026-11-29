@@ -176,7 +176,7 @@ class _NearbySosModalCardState extends State<_NearbySosModalCard> {
     final batteryText = batteryRaw.isNotEmpty ? '$batteryRaw%' : 'Tidak diketahui';
     final isNearby = widget.notif.type == 'sos_nearby' ||
         raw['sos_mode'] == 'nearby' ||
-        (raw['group_id']?.trim().isEmpty ?? true);
+        widget.notif.type == 'sos';
 
     return SafeArea(
       child: Center(

@@ -9,9 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show WidgetsFlutterBinding;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
-import '../../features/chat/domain/group_chat_models.dart';
 import '../../features/notifications/data/user_notifications_service.dart';
-import '../../features/preparation/application/packing_list_store.dart';
 import '../../features/social/data/chat_mute_service.dart';
 import '../../features/social/data/social_unread_store.dart';
 import '../storage/media_url_normalizer.dart';
@@ -23,15 +21,14 @@ import 'notification_avatar_helper.dart';
 const Color kHiqeoNotificationAccentColor = Color(0xFF242B40);
 const Color kHiqeoSosNotificationColor = Color(0xFFB3412F);
 
-/// 5 saluran notifikasi Android terpisah & rapi.
-const String kHiqeoGroupMessagesChannelId = 'hiqeo_group_messages';
+/// 4 saluran notifikasi Android terpisah & rapi.
 const String kHiqeoCommunityMessagesChannelId = 'hiqeo_community_messages';
 const String kHiqeoMentionsChannelId = 'hiqeo_mentions';
 const String kHiqeoSocialPrepChannelId = 'hiqeo_social_prep';
 const String kHiqeoSosChannelId = 'hiqeo_sos_urgent';
 
 /// Alias kompatibilitas dengan pemanggil lama.
-const String kHiqeoMessagesChannelId = kHiqeoGroupMessagesChannelId;
+const String kHiqeoMessagesChannelId = kHiqeoCommunityMessagesChannelId;
 
 /// Handler latar belakang top-level wajib untuk Firebase Cloud Messaging.
 /// Dijalankan di background isolate saat aplikasi berada di background / mati.
@@ -54,11 +51,9 @@ Future<void> hiqeoFirebaseMessagingBackgroundHandler(
   await PushNotificationService.instance.handleBackgroundRemoteMessage(message);
 }
 
-/// Niat navigasi langsung ke ruang obrolan / lokasi SOS saat notifikasi diketuk.
+/// Niat navigasi langsung ke ruang komunitas saat notifikasi diketuk.
 enum SocialNavigationTargetKind {
-  groupRoom,
   communityRoom,
-  groupLastLocation,
 }
 
 @immutable
@@ -87,7 +82,6 @@ class InAppPushNotification {
     required this.body,
     required this.route,
     this.targetId,
-    this.groupId,
     this.communityId,
     this.inviteId,
     this.sosId,
@@ -104,9 +98,9 @@ class InAppPushNotification {
 
   final String id;
 
-  /// Tipe kanonik: `group_chat`, `group_ready`, `group_hike_cancelled`,
-  /// `group_invitation`, `community_chat`, `community_mention`,
-  /// `friend_request`, `sos`, `emergency_contact_request`, atau `general`.
+  /// Tipe kanonik: `community_chat`, `community_mention`,
+  /// `community_message_deleted`, `friend_request`, `sos`, `sos_nearby`,
+  /// `emergency_contact_request`, atau `general`.
   final String type;
 
   /// Alias kompatibilitas dengan kode lama yang membaca `kind`.
@@ -116,7 +110,6 @@ class InAppPushNotification {
   final String body;
   final String route;
   final String? targetId;
-  final String? groupId;
   final String? communityId;
   final String? inviteId;
   final String? sosId;
@@ -134,33 +127,22 @@ class InAppPushNotification {
       type == 'sos' || type == 'sos_alert' || type == 'sos_nearby';
 
   bool get isRoomChatNotification =>
-      (type == 'group_chat' ||
-          type == 'community_chat' ||
-          type == 'community_mention') &&
+      (type == 'community_chat' || type == 'community_mention') &&
       roomType != null &&
       roomId != null &&
       roomId!.isNotEmpty;
 
-    String? get roomType {
-    if (type == 'group_chat' ||
-        type == 'group_ready' ||
-        type == 'group_hike_cancelled' ||
-        type == 'hike_started' ||
-        type == 'group_invitation') {
-      return 'group';
-    }
+  String? get roomType {
     if (type == 'community_chat' ||
         type == 'community_mention' ||
         type == 'community_message_deleted') {
       return 'community';
     }
-    if (groupId != null && groupId!.isNotEmpty) return 'group';
     if (communityId != null && communityId!.isNotEmpty) return 'community';
     return null;
   }
 
   String? get roomId {
-    if (roomType == 'group') return groupId ?? targetId;
     if (roomType == 'community') return communityId ?? targetId;
     return null;
   }
@@ -214,11 +196,6 @@ class InAppPushNotification {
         _nonEmpty(normalized['kind']) ??
         'general';
     final canonicalType = switch (rawType) {
-      'group_chat' || 'group_message' => 'group_chat',
-      'group_ready' || 'group_hike_invite' => 'group_ready',
-      'group_hike_cancelled' || 'hike_cancelled' => 'group_hike_cancelled',
-      'hike_started' || 'group_hike_started' => 'hike_started',
-      'group_invitation' => 'group_invitation',
       'community_chat' || 'community_message' => 'community_chat',
       'community_mention' => 'community_mention',
       'community_message_deleted' => 'community_message_deleted',
@@ -230,14 +207,6 @@ class InAppPushNotification {
     };
 
     final rawTarget = _nonEmpty(normalized['target_id']);
-    final groupId = _nonEmpty(normalized['group_id']) ??
-        ((canonicalType == 'group_chat' ||
-                canonicalType == 'group_ready' ||
-                canonicalType == 'group_hike_cancelled' ||
-                canonicalType == 'hike_started' ||
-                canonicalType == 'group_invitation')
-            ? rawTarget
-            : null);
     final communityId = _nonEmpty(normalized['community_id']) ??
         ((canonicalType == 'community_chat' ||
                 canonicalType == 'community_mention' ||
@@ -257,20 +226,15 @@ class InAppPushNotification {
     final senderName = _nonEmpty(normalized['sender_name']);
     final senderAvatarUrl =
         MediaUrlNormalizer.normalize(_nonEmpty(normalized['sender_avatar_url']));
-    final targetId = rawTarget ?? groupId ?? communityId ?? sosId;
+    final targetId = rawTarget ?? communityId ?? sosId;
 
     final defaultRoute = switch (canonicalType) {
-      'group_chat' => '/grup',
-      'group_ready' => groupId != null ? '/grup' : '/siap-naik',
-      'group_hike_cancelled' => '/grup',
-      'hike_started' => '/peta/jalur',
-      'group_invitation' => '/grup',
       'community_chat' ||
       'community_mention' ||
       'community_message_deleted' =>
         '/grup',
       'friend_request' => '/teman',
-      'sos' => groupId != null ? '/grup' : '/sos',
+      'sos' => '/sos',
       'sos_nearby' => '',
       'emergency_contact_request' => '/profil',
       _ => '/beranda',
@@ -281,11 +245,6 @@ class InAppPushNotification {
         _nonEmpty(normalized['title']) ??
         roomName ??
         switch (canonicalType) {
-          'group_chat' => 'Grup Pendakian',
-          'group_ready' => 'Ajakan Pendakian Grup',
-          'group_hike_cancelled' => 'Ajakan Pendakian Dibatalkan',
-          'hike_started' => 'Pendakian Grup Dimulai',
-          'group_invitation' => 'Undangan Grup Pendakian',
           'community_chat' => 'Komunitas Hiqeo',
           'community_mention' => 'Kamu Disebut di Komunitas',
           'friend_request' => 'Permintaan Pertemanan',
@@ -321,7 +280,6 @@ class InAppPushNotification {
       body: resolvedBody,
       route: route,
       targetId: targetId,
-      groupId: groupId,
       communityId: communityId,
       inviteId: inviteId,
       sosId: sosId,
@@ -358,7 +316,7 @@ class _NotificationChannelSpec {
 }
 
 /// Mengelola Firebase Cloud Messaging (FCM), `flutter_local_notifications`
-/// (5 channel Android rapi, ikon monokrom `ic_stat_hiqeo`, aksen `#242B40`,
+/// (4 channel Android rapi, ikon monokrom `ic_stat_hiqeo`, aksen `#242B40`,
 /// `MessagingStyleInformation` berkelompok per ruang dengan penghitung persisten),
 /// serta deep-link router saat notifikasi perangkat diketuk.
 class PushNotificationService {
@@ -372,11 +330,6 @@ class PushNotificationService {
   static const List<_NotificationChannelSpec> _channelSpecs =
       <_NotificationChannelSpec>[
     _NotificationChannelSpec(
-      id: kHiqeoGroupMessagesChannelId,
-      name: 'Pesan Grup',
-      description: 'Notifikasi obrolan grup pendakian.',
-    ),
-    _NotificationChannelSpec(
       id: kHiqeoCommunityMessagesChannelId,
       name: 'Pesan Komunitas',
       description: 'Notifikasi obrolan komunitas pendaki.',
@@ -389,14 +342,13 @@ class PushNotificationService {
     _NotificationChannelSpec(
       id: kHiqeoSocialPrepChannelId,
       name: 'Sosial & Persiapan',
-      description:
-          'Permintaan teman, undangan grup, kontak darurat, dan ajakan mendaki.',
+      description: 'Permintaan teman dan kontak darurat.',
     ),
     _NotificationChannelSpec(
       id: kHiqeoSosChannelId,
       name: 'Darurat SOS Hiqeo',
       description:
-          'Peringatan darurat SOS prioritas maksimum dari rombongan atau kontak darurat.',
+          'Peringatan darurat SOS prioritas maksimum dari pendaki terdekat atau kontak darurat.',
       importance: Importance.max,
     ),
   ];
@@ -404,7 +356,6 @@ class PushNotificationService {
   static String resolveChannelId(InAppPushNotification notif) =>
       switch (notif.type) {
         'sos' || 'sos_alert' || 'sos_nearby' => kHiqeoSosChannelId,
-        'group_chat' => kHiqeoGroupMessagesChannelId,
         'community_chat' => kHiqeoCommunityMessagesChannelId,
         'community_mention' => kHiqeoMentionsChannelId,
         _ => kHiqeoSocialPrepChannelId,
@@ -438,8 +389,7 @@ class PushNotificationService {
   @visibleForTesting
   Future<void> Function(int id)? cancelNotificationForTesting;
 
-  /// Sinyal navigasi mendalam ke [ChatPage] (buka ruang obrolan grup,
-  /// komunitas, atau layar Lokasi Terakhir SOS secara otomatis).
+  /// Sinyal navigasi mendalam ke ruang komunitas saat notifikasi diketuk.
   final ValueNotifier<SocialNavigationIntent?> pendingSocialIntent =
       ValueNotifier<SocialNavigationIntent?>(null);
 
@@ -451,10 +401,12 @@ class PushNotificationService {
   bool _messagingWired = false;
   bool _localNotifReady = false;
   String? _currentToken;
+  String? _persistedTokenUserId;
+  String? _persistedTokenValue;
   InAppPushNotification? _pendingInitialTap;
   int _intentNonce = 0;
 
-  /// Ruang obrolan yang sedang dibuka user saat ini (`'group'` / `'community'`)
+  /// Ruang komunitas yang sedang dibuka user saat ini (`'community'`)
   /// untuk mencegah notifikasi muncul di ruang yang sama.
   String? activeRoomType;
   String? activeRoomId;
@@ -500,7 +452,7 @@ class PushNotificationService {
     } catch (_) {}
   }
 
-  /// Properti kompatibilitas format `<type>:<id>` (mis. `group:uuid`).
+  /// Properti kompatibilitas format `<type>:<id>` (mis. `community:uuid`).
   String? get activeRoomKey {
     final t = activeRoomType;
     final id = activeRoomId;
@@ -680,29 +632,56 @@ class PushNotificationService {
     }
   }
 
+  /// Memastikan token FCM telah terdaftar dan tersimpan di server untuk sesi
+  /// aktif saat ini tanpa memunculkan dialog izin ulang secara agresif.
+  Future<void> ensureTokenRegistered() async {
+    final user = SupabaseServices.clientOrNull?.auth.currentUser;
+    if (user == null) return;
+    if (_persistedTokenUserId == user.id &&
+        _persistedTokenValue != null &&
+        _persistedTokenValue!.isNotEmpty) {
+      return;
+    }
+    await registerForCurrentUser(requestPermissions: false);
+  }
+
   /// Dipanggil setelah pengguna berhasil login: meminta izin notifikasi,
   /// mengambil token FCM, dan menyimpannya ke `profiles.fcm_token` +
   /// `user_fcm_tokens`.
-  Future<void> registerForCurrentUser() async {
+  Future<void> registerForCurrentUser({bool requestPermissions = true}) async {
     await initialize();
     if (!_firebaseInitialized) return;
     final client = SupabaseServices.clientOrNull;
     if (client == null || client.auth.currentUser == null) return;
     try {
       final messaging = FirebaseMessaging.instance;
-      await messaging.requestPermission(
-        alert: true,
-        badge: true,
-        sound: true,
-      );
-      final token = _currentToken ?? await messaging.getToken();
-      if (token == null || token.isEmpty) return;
+      if (requestPermissions) {
+        final settings = await messaging.requestPermission(
+          alert: true,
+          badge: true,
+          sound: true,
+        );
+        if (kDebugMode) {
+          debugPrint(
+            '[FCM] permission status: ${settings.authorizationStatus}',
+          );
+        }
+        if (!kIsWeb && Platform.isAndroid) {
+          final androidPlugin = _localNotifications
+              .resolvePlatformSpecificImplementation<
+                  AndroidFlutterLocalNotificationsPlugin>();
+          await androidPlugin?.requestNotificationsPermission();
+        }
+      }
+      final token = (await messaging.getToken()) ?? _currentToken;
+      if (token == null || token.isEmpty) {
+        debugPrint('[FCM] getToken returned empty; belum bisa simpan token');
+        return;
+      }
       _currentToken = token;
       await _persistToken(token);
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint('FCM registerForCurrentUser skipped: $e');
-      }
+    } catch (e, st) {
+      debugPrint('[FCM] registerForCurrentUser failed: $e\n$st');
     }
   }
 
@@ -715,6 +694,8 @@ class PushNotificationService {
     unawaited(DeviceNotificationGroupStore.instance.clearAll());
     final token = _currentToken;
     _currentToken = null;
+    _persistedTokenUserId = null;
+    _persistedTokenValue = null;
     final client = SupabaseServices.clientOrNull;
     final user = client?.auth.currentUser;
     if (client == null || user == null) return;
@@ -723,7 +704,9 @@ class PushNotificationService {
           .from('profiles')
           .update(<String, dynamic>{'fcm_token': null})
           .eq('id', user.id);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[FCM] clear profiles.fcm_token failed: $e');
+    }
     if (token != null && token.isNotEmpty) {
       try {
         await client
@@ -731,7 +714,9 @@ class PushNotificationService {
             .delete()
             .eq('user_id', user.id)
             .eq('token', token);
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[FCM] delete user_fcm_tokens failed: $e');
+      }
     }
   }
 
@@ -743,15 +728,16 @@ class PushNotificationService {
     final user = client?.auth.currentUser;
     if (client == null || user == null) return;
     final platform = Platform.isIOS ? 'ios' : 'android';
+    var wroteProfile = false;
+    var wroteTokenTable = false;
     try {
       await client
           .from('profiles')
           .update(<String, dynamic>{'fcm_token': token})
           .eq('id', user.id);
+      wroteProfile = true;
     } catch (e) {
-      if (kDebugMode) {
-        debugPrint('profiles.fcm_token update skipped: $e');
-      }
+      debugPrint('[FCM] profiles.fcm_token update failed: $e');
     }
     try {
       await client.from('user_fcm_tokens').upsert(
@@ -763,7 +749,14 @@ class PushNotificationService {
         },
         onConflict: 'user_id,token',
       );
-    } catch (_) {}
+      wroteTokenTable = true;
+    } catch (e) {
+      debugPrint('[FCM] user_fcm_tokens upsert failed: $e');
+    }
+    if (wroteProfile || wroteTokenTable) {
+      _persistedTokenUserId = user.id;
+      _persistedTokenValue = token;
+    }
   }
 
   Future<void> _handleForegroundRemoteMessage(RemoteMessage message) async {
@@ -773,23 +766,12 @@ class PushNotificationService {
       unawaited(UserNotificationsService.instance.loadNotifications());
       return;
     }
-    if (notif.type == 'hike_started') {
-      GroupHikePlanStore.instance.emitHikeStartedFromPush(notif.rawData);
-      unawaited(UserNotificationsService.instance.loadNotifications());
-    }
-    if (notif.type == 'group_chat' ||
-        notif.type == 'group_ready' ||
-        notif.type == 'group_hike_cancelled' ||
-        notif.type == 'community_chat' ||
-        notif.type == 'community_mention') {
-      // Tetap perbarui daftar obrolan secara senyap tanpa pop-up/suara bila bisu.
+    if (notif.type == 'community_chat' || notif.type == 'community_mention') {
+      // Tetap perbarui daftar komunitas secara senyap tanpa pop-up/suara bila bisu.
       unawaited(SocialUnreadStore.instance.refresh());
     }
     if (notif.type == 'community_mention' ||
         notif.type == 'friend_request' ||
-        notif.type == 'group_invitation' ||
-        notif.type == 'group_ready' ||
-        notif.type == 'group_hike_cancelled' ||
         notif.type == 'emergency_contact_request' ||
         notif.isUrgent) {
       unawaited(UserNotificationsService.instance.loadNotifications());
@@ -801,8 +783,13 @@ class PushNotificationService {
     }
   }
 
-  /// Dipanggil di background isolate FCM saat notifikasi data-only tiba.
+  /// Dipanggil di background isolate FCM saat notifikasi tiba.
   Future<void> handleBackgroundRemoteMessage(RemoteMessage message) async {
+    // Pada Android, jika payload sudah menyertakan blok `notification` + `channel_id`,
+    // sistem Android menampilkannya langsung agar tidak muncul ganda.
+    if (!kIsWeb && Platform.isAndroid && message.notification != null) {
+      return;
+    }
     await ChatMuteService.instance.ensureLoaded(forceReload: true);
     final notif = _toNotification(message);
     if (await isSuppressedByMuteAsync(notif, forceReloadPrefs: true)) {
@@ -858,15 +845,6 @@ class PushNotificationService {
 
   String _formatRoomMessageText(InAppPushNotification notif) {
     final raw = (notif.messageText ?? notif.body).trim();
-    if (notif.type == 'group_chat' &&
-        (raw.isEmpty || raw.toLowerCase().contains('terenkripsi'))) {
-      final rawHandle =
-          (notif.rawData['sender_username'] ?? notif.senderName ?? '')
-              .trim()
-              .replaceFirst(RegExp(r'^@+'), '');
-      final handle = rawHandle.isNotEmpty ? rawHandle : 'anggota';
-      return 'Ada pesan baru dari $handle';
-    }
     return raw.isNotEmpty ? raw : notif.body;
   }
 
@@ -896,7 +874,7 @@ class PushNotificationService {
       );
     }
 
-    // `largeIcon` selalu memakai foto profil/monogram Grup atau Komunitas,
+    // `largeIcon` selalu memakai foto profil/monogram Komunitas,
     // bukan foto profil pengirim.
     final largeBytes = await NotificationAvatarHelper.resolveCircularAvatarPng(
       cacheKey: '${state.roomType}_${state.roomId}',
@@ -952,10 +930,7 @@ class PushNotificationService {
     final title = state.formattedTitle;
     final body = latest == null
         ? notif.body
-        : ((state.roomType == 'group' &&
-                latest.text.startsWith('Ada pesan baru dari '))
-            ? latest.text
-            : '${latest.senderName}: ${latest.text}');
+        : '${latest.senderName}: ${latest.text}';
     final payload = notif.toPayloadJson();
     final details = NotificationDetails(
       android: androidDetails,
@@ -1000,10 +975,15 @@ class PushNotificationService {
     final channelSpec = _specForChannel(channelId);
     final isUrgent = notif.isUrgent;
 
-    const darwinDetails = DarwinNotificationDetails(
+    final darwinDetails = DarwinNotificationDetails(
       presentAlert: true,
+      presentBanner: true,
+      presentList: true,
       presentBadge: true,
       presentSound: true,
+      interruptionLevel: isUrgent
+          ? InterruptionLevel.timeSensitive
+          : InterruptionLevel.active,
     );
 
     if (notif.isRoomChatNotification) {
@@ -1012,8 +992,7 @@ class PushNotificationService {
       final incomingMsg = PendingRoomNotificationMessage(
         messageId: notif.messageId ?? notif.id,
         senderId: notif.senderId ?? '',
-        senderName: notif.senderName ??
-            (roomType == 'community' ? 'Pendaki' : 'Anggota'),
+        senderName: notif.senderName ?? 'Pendaki',
         text: _formatRoomMessageText(notif),
         senderAvatarUrl: notif.senderAvatarUrl,
         timestampUtc: notif.sentAtUtc ?? DateTime.now().toUtc(),
@@ -1055,6 +1034,7 @@ class PushNotificationService {
           : kHiqeoNotificationAccentColor,
       importance: isUrgent ? Importance.max : channelSpec.importance,
       priority: isUrgent ? Priority.max : Priority.high,
+      visibility: isUrgent ? NotificationVisibility.public : null,
       largeIcon:
           avatarBytes != null ? ByteArrayAndroidBitmap(avatarBytes) : null,
       styleInformation: BigTextStyleInformation(
@@ -1091,23 +1071,22 @@ class PushNotificationService {
         notificationDetails: details,
         payload: payload,
       );
-    } catch (_) {}
+    } catch (e, st) {
+      debugPrint('[FCM] showLocalNotification failed: $e\n$st');
+    }
   }
 
-  /// Memeriksa status mute untuk notifikasi obrolan grup atau komunitas secara sinkron.
-  /// Pengecualian keselamatan: sinyal darurat SOS (`isUrgent`) & `hike_started` selalu lolos.
+  /// Memeriksa status mute untuk notifikasi obrolan komunitas secara sinkron.
+  /// Pengecualian keselamatan: sinyal darurat SOS (`isUrgent`) selalu lolos.
   bool isSuppressedByMute(InAppPushNotification notif) {
-    if (notif.isUrgent || notif.type == 'hike_started') return false;
+    if (notif.isUrgent) return false;
     final incomingType = notif.roomType;
     final incomingId = notif.roomId;
     if (incomingType == null || incomingId == null || incomingId.isEmpty) {
       return false;
     }
-    if (notif.type == 'group_chat' ||
-        notif.type == 'community_chat' ||
+    if (notif.type == 'community_chat' ||
         notif.type == 'community_mention' ||
-        notif.type == 'group_ready' ||
-        notif.type == 'group_hike_cancelled' ||
         notif.type == 'community_message_deleted') {
       return ChatMuteService.instance.isMuted(incomingType, incomingId);
     }
@@ -1120,7 +1099,7 @@ class PushNotificationService {
     InAppPushNotification notif, {
     bool forceReloadPrefs = false,
   }) async {
-    if (notif.isUrgent || notif.type == 'hike_started') return false;
+    if (notif.isUrgent) return false;
     await ChatMuteService.instance.ensureLoaded(forceReload: forceReloadPrefs);
     return isSuppressedByMute(notif);
   }
@@ -1128,11 +1107,11 @@ class PushNotificationService {
   /// Anti-spam in-app & per-ruang mute (`chat_notification_mutes`):
   /// - Sinyal SOS (`isUrgent`) selalu ditampilkan menembus mute dan ruang aktif.
   /// - Ruang obrolan yang sedang dibuka user tidak memunculkan pop-up.
-  /// - Semua pesan obrolan grup & komunitas (termasuk mention) di ruang yang
-  ///   dibisukan diblokir 100% dari banner/suara/getar/notifikasi OS.
+  /// - Semua pesan komunitas (termasuk mention) di ruang yang dibisukan
+  ///   diblokir 100% dari banner/suara/getar/notifikasi OS.
   bool shouldShowForegroundBanner(InAppPushNotification notif) {
     if (notif.type == 'community_message_deleted') return false;
-    if (notif.isUrgent || notif.type == 'hike_started') return true;
+    if (notif.isUrgent) return true;
     final incomingType = notif.roomType;
     final incomingId = notif.roomId;
     if (incomingType != null &&
@@ -1145,62 +1124,6 @@ class PushNotificationService {
       return false;
     }
     return true;
-  }
-
-  /// Menampilkan notifikasi perangkat lokal OS (format & pengelompokan identik
-  /// notifikasi online) saat peer terdekat mengirim pesan via Hiqeo Mesh
-  /// offline sementara pengguna tidak sedang membuka ruang obrolan tersebut.
-  Future<void> showOfflineMeshMessageNotification({
-    required GroupMessageRecord record,
-    required String groupName,
-    String? groupAvatarUrl,
-    String? currentUserId,
-    bool isSos = false,
-  }) async {
-    if (currentUserId != null &&
-        currentUserId.isNotEmpty &&
-        record.senderId == currentUserId) {
-      return;
-    }
-    await ChatMuteService.instance.ensureLoaded();
-    final cleanRoomName =
-        groupName.trim().isNotEmpty ? groupName.trim() : 'Grup Pendakian';
-    final cleanSender =
-        record.senderName.trim().isNotEmpty ? record.senderName.trim() : 'Anggota';
-    final rawContent = record.messageType == GroupMessageType.audio
-        ? 'Pesan suara'
-        : (record.content?.trim().isNotEmpty == true
-            ? record.content!.trim()
-            : 'Pesan baru');
-    final type = isSos ? 'sos' : 'group_chat';
-    final notif = InAppPushNotification(
-      id: 'mesh_${record.clientMsgId}',
-      type: type,
-      title: isSos ? 'DARURAT SOS HIQEO' : cleanRoomName,
-      body: '$cleanSender: $rawContent',
-      route: '/grup',
-      targetId: record.groupId,
-      groupId: record.groupId,
-      messageId: record.clientMsgId,
-      roomName: cleanRoomName,
-      roomAvatarUrl: MediaUrlNormalizer.normalize(groupAvatarUrl),
-      senderId: record.senderId,
-      senderName: cleanSender,
-      messageText: rawContent,
-      sentAtUtc: record.clientCreatedAtUtc,
-      rawData: <String, String>{
-        'type': type,
-        'group_id': record.groupId,
-        'message_id': record.clientMsgId,
-        'room_name': cleanRoomName,
-        'sender_id': record.senderId,
-        'sender_name': cleanSender,
-        'message_text': rawContent,
-        'route': '/grup',
-      },
-    );
-    if (!shouldShowForegroundBanner(notif)) return;
-    await showLocalNotification(notif);
   }
 
   InAppPushNotification _toNotification(RemoteMessage message) {

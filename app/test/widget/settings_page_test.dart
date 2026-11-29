@@ -23,7 +23,7 @@ final Uint8List _identityKey =
     Uint8List.fromList(List<int>.generate(32, (i) => i + 1));
 
 class _MemoryThemeStore implements ThemeModeStore {
-  ThemeMode saved = ThemeMode.system;
+  ThemeMode saved = ThemeMode.light;
 
   @override
   Future<ThemeMode> readMode() async => saved;
@@ -326,7 +326,7 @@ void main() {
       (tester) async {
     final harness = await _pumpSettings(tester);
 
-    expect(harness.theme.mode, ThemeMode.system);
+    expect(harness.theme.mode, ThemeMode.light);
     await tester.tap(find.byKey(const ValueKey('settings-dropdown-theme')));
     await tester.pumpAndSettle();
 

@@ -100,8 +100,8 @@ void main() {
 
     expect(find.text('HIQEO · REKAP TAHUNAN'), findsOneWidget);
     expect(find.text('Rekap 2026'), findsOneWidget);
-    expect(find.text('Pendakian'), findsOneWidget);
-    expect(find.text('Jarak'), findsOneWidget);
+    expect(find.text('Pendakian'), findsNWidgets(2));
+    expect(find.text('Jarak'), findsNWidgets(2));
     expect(find.text('Tanjakan'), findsOneWidget);
     expect(find.text('8,0 km'), findsNWidgets(2));
     expect(find.text('700 m'), findsOneWidget);

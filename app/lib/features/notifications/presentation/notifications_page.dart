@@ -34,10 +34,6 @@ void navigateFromUserNotification(
       'room_type': item.roomType!,
     if (item.roomId != null && item.roomId!.isNotEmpty)
       'room_id': item.roomId!,
-    if (item.roomType == 'group' &&
-        item.roomId != null &&
-        item.roomId!.isNotEmpty)
-      'group_id': item.roomId!,
     if (item.roomType == 'community' &&
         item.roomId != null &&
         item.roomId!.isNotEmpty)
@@ -57,8 +53,8 @@ void navigateFromUserNotification(
   final isNearbyOrUnscopedSos = notif.type == 'sos_nearby' ||
       ((notif.type == 'sos' || notif.type == 'sos_alert') &&
           (sosMode == 'nearby' ||
-              notif.groupId == null ||
-              notif.groupId!.trim().isEmpty));
+              notif.rawData['lat']?.trim().isNotEmpty == true ||
+              notif.rawData['mountain_name']?.trim().isNotEmpty == true));
   if (isNearbyOrUnscopedSos) {
     unawaited(showNearbySosModalOverlay(context, notif));
     return;
@@ -71,14 +67,6 @@ void navigateFromUserNotification(
     case 'friend_request':
       router.pushReplacement('/teman');
       return;
-    case 'group_ready':
-      final gid = notif.groupId ?? notif.targetId;
-      if (gid == null || gid.isEmpty) {
-        router.pushReplacement('/siap-naik');
-        return;
-      }
-      dispatchPushNavigation(router, notif, dialogContext: context);
-      return;
     case 'sos':
     case 'sos_alert':
       dispatchPushNavigation(router, notif, dialogContext: context);
@@ -88,8 +76,6 @@ void navigateFromUserNotification(
       unawaited(CommunityService.instance.loadCommunities());
       dispatchPushNavigation(router, notif, dialogContext: context);
       return;
-    case 'group_invitation':
-    case 'group_hike_cancelled':
     case 'emergency_contact_request':
       dispatchPushNavigation(router, notif, dialogContext: context);
       return;
@@ -118,7 +104,7 @@ void navigateFromUserNotification(
 
 /// Halaman kotak masuk notifikasi Beranda.
 ///
-/// Menampilkan seluruh notifikasi masuk kecuali obrolan grup dan komunitas biasa.
+/// Menampilkan seluruh notifikasi masuk kecuali obrolan komunitas biasa.
 class NotificationsPage extends StatefulWidget {
   const NotificationsPage({
     super.key,
@@ -271,7 +257,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                       icon: Icons.notifications_none_rounded,
                       title: 'Belum ada notifikasi',
                       message:
-                          'Permintaan teman, undangan grup, sebutan @username, dan info darurat akan muncul di sini.',
+                          'Permintaan teman, sebutan @username, kontak darurat, dan info SOS akan muncul di sini.',
                     ),
                   ],
                 ),
@@ -343,21 +329,6 @@ class _NotificationCard extends StatelessWidget {
             icon: Icons.alternate_email_rounded,
             accent: colors.primary,
             categoryLabel: 'Sebutan',
-          ),
-        'group_invitation' => _NotificationMeta(
-            icon: Icons.group_add_rounded,
-            accent: colors.primary,
-            categoryLabel: 'Undangan grup',
-          ),
-        'group_ready' || 'group_hike_invite' => _NotificationMeta(
-            icon: Icons.terrain_rounded,
-            accent: colors.primary,
-            categoryLabel: 'Ajakan mendaki',
-          ),
-        'group_hike_cancelled' || 'hike_cancelled' => _NotificationMeta(
-            icon: Icons.event_busy_rounded,
-            accent: colors.warningText,
-            categoryLabel: 'Ajakan dibatalkan',
           ),
         'friend_request' => _NotificationMeta(
             icon: Icons.person_add_alt_1_rounded,

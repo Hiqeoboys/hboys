@@ -45,6 +45,7 @@ class IosLocalTrackingBackend implements TrackingBackend {
   @override
   Future<void> start({
     String activityType = TrackingSession.activityHiking,
+    bool allowForegroundOnly = false,
   }) async {
     if (_runtime != null) {
       await requestStatus();
@@ -68,6 +69,7 @@ class IosLocalTrackingBackend implements TrackingBackend {
       onError: (error) {
         _events.add(TrackingFailureEvent(error.message, fatal: error.fatal));
       },
+      allowForegroundOnly: allowForegroundOnly,
     );
     await runtime.start();
     _runtime = runtime;

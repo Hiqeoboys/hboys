@@ -31,6 +31,7 @@ KartuData _data({
   List<KartuProfilePoint>? profile = _profile,
   double? peakFraction = 0.5,
   List<Offset>? route = _route,
+  double? maxElevationM = 3145,
 }) =>
     KartuData(
       sessionId: 'sesi-1',
@@ -41,6 +42,7 @@ KartuData _data({
       profile: profile,
       peakFraction: peakFraction,
       route: route,
+      maxElevationM: maxElevationM,
     );
 
 Future<void> _pump(
@@ -121,10 +123,11 @@ void main() {
     expect(find.text('Gunung Gede'), findsOneWidget);
     expect(find.text('30 Okt 2026 · 07:12'), findsOneWidget);
     expect(find.text('JARAK'), findsOneWidget);
-    expect(find.text('TANJAKAN'), findsOneWidget);
+    expect(find.text('ELEVASI MAKS'), findsOneWidget);
+    expect(find.text('TANJAKAN'), findsNothing);
     expect(find.text('WAKTU'), findsOneWidget);
     expect(find.text('12,8 km'), findsOneWidget);
-    expect(find.text('+1.140 m'), findsOneWidget);
+    expect(find.text('3.145 mdpl'), findsOneWidget);
     expect(find.text('07:12'), findsOneWidget);
     expect(find.text('PUNCAK'), findsOneWidget);
     expect(find.text('Lihat kartu'), findsOneWidget);

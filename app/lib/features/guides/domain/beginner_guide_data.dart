@@ -256,8 +256,8 @@ List<GuideStep> buildTentPitchingSteps(TentType type, TentSizeCategory size) {
       instruction:
           'Tanam pasak miring 45° menjauh dari badan tenda agar gaya tarik tali guyline menekan pasak lebih dalam ke tanah. Hindari menancap pasak tegak 90° karena mudah tercabut saat diterpa angin.',
       sketchId: FieldSketchId.tentStake45Vs90,
-      tip: '45° Kuat ✓: gaya tarik membentuk sudut tahan terhadap tanah.',
-      warning: '90° Tegak Mudah Cabut ✗: pasak mudah miring dan terlepas ditarik angin.',
+      tip: '45° Kuat: gaya tarik membentuk sudut tahan terhadap tanah.',
+      warning: '90° Tegak Mudah Cabut: pasak mudah miring dan terlepas ditarik angin.',
     ),
   ];
 }
@@ -278,7 +278,7 @@ const List<BeginnerGuideTopic> kBeginnerGuideTopics = <BeginnerGuideTopic>[
         sketchId: FieldSketchId.layeringBase,
         tip: 'Pilih potongan pas di badan agar uap lembap cepat keluar.',
         warning:
-            'Dilarang memakai kaos katun atau celana jeans ✗ karena menyerap air dan memicu hipotermia saat berhenti.',
+            'Dilarang memakai kaos katun atau celana jeans karena menyerap air dan memicu hipotermia saat berhenti.',
       ),
       GuideStep(
         title: 'Mid Layer (Lapisan Penahan Hangat)',
@@ -430,7 +430,7 @@ const List<BeginnerGuideTopic> kBeginnerGuideTopics = <BeginnerGuideTopic>[
         instruction:
             'Dilarang keras menyalakan kompor di dalam inner tenda atau vestibule tertutup rapat karena menumpuk gas beracun karbon monoksida (CO) tak berbau.',
         sketchId: FieldSketchId.kitchenNoClosedTentCo,
-        warning: 'Risiko fatal keracunan CO dan kebakaran tenda dalam hitungan detik ✗.',
+        warning: 'Risiko fatal keracunan CO dan kebakaran tenda dalam hitungan detik.',
       ),
       GuideStep(
         title: 'Letakkan Tabung Gas di Permukaan Datar & Stabil',
@@ -522,7 +522,7 @@ const List<BeginnerGuideTopic> kBeginnerGuideTopics = <BeginnerGuideTopic>[
         instruction:
             'Simpan seluruh bungkus makanan, botol, kulit buah, hingga tisu basah ke dalam kantong sampah khusus di carrier.',
         sketchId: FieldSketchId.etiquetteCarryTrash,
-        warning: 'Jangan membakar plastik atau meninggalkan tisu basah di semak ✗.',
+        warning: 'Jangan membakar plastik atau meninggalkan tisu basah di semak.',
       ),
       GuideStep(
         title: 'Gali Lubang Sanitasi (Cathole) Min. 60-70 m dari Air',

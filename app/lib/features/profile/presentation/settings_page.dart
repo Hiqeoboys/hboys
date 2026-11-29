@@ -1,16 +1,16 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../../core/config/supabase_config.dart';
+import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../core/utils/safe_url_launcher.dart';
 import '../../../design/background/app_background.dart';
-import '../../../design/glass/hiqeo_liquid_glass.dart';
 import '../../../design/gooey/gooey_switch.dart';
 import '../../../design/layout.dart';
 import '../../../design/theme_mode_controller.dart';
@@ -20,12 +20,9 @@ import '../../../design/widgets/hiqeo_button.dart';
 import '../../auth/application/account_controller.dart';
 import '../../debug/glass_diagnostics_page.dart';
 import '../../onboarding/permission_service.dart';
-import '../../plus/application/plus_controller.dart';
-import '../../plus/application/plus_scope.dart';
-import '../../plus/domain/plus_format.dart';
 import '../application/body_metrics_store.dart';
+import '../application/profile_privacy_service.dart';
 import '../application/storage_settings_service.dart';
-import 'profil_page.dart';
 
 /// Ringkasan ukuran cache peta offline dan data sementara.
 class CacheUsageSummary {
@@ -56,14 +53,13 @@ enum SettingsDropdownSection {
   theme,
   privacyPolicy,
   clearCache,
-  cancelSubscription,
 }
 
 /// Halaman Pengaturan yang diakses dari Profil.
 ///
-/// Berisi: Izin & baterai, serta 4 menu dropdown akordeon (Tema, Kebijakan
-/// privasi, Hapus cache, dan Batalkan langganan). Keluar, ganti akun, dan
-/// hapus akun berada di halaman Akun agar tidak duplikat.
+/// Berisi: Izin & baterai, serta 3 menu dropdown akordeon (Tema Aplikasi,
+/// Kebijakan privasi, dan Hapus cache). Keluar, ganti akun, dan hapus akun
+/// berada di halaman Akun agar tidak duplikat.
 ///
 /// TIDAK ada sakelar efek kaca di Pengaturan. Pada build debug (atau
 /// `--dart-define=ENABLE_GLASS_DIAGNOSTICS=true`), tekan lama label versi
@@ -111,6 +107,8 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _cacheLoading = true;
   bool _clearingCache = false;
   bool _wifiOnlyDownload = true;
+  ProfileStatsVisibility _statsVisibility = ProfileStatsVisibility.everyone;
+  bool _savingPrivacy = false;
   SettingsDropdownSection? _expandedSection;
 
   void _toggleSection(SettingsDropdownSection section) {
@@ -129,6 +127,44 @@ class _SettingsPageState extends State<SettingsPage> {
     unawaited(_loadPermissions());
     unawaited(_loadCacheUsage());
     unawaited(_loadWifiOnlySetting());
+    unawaited(_loadStatsPrivacy());
+  }
+
+  Future<void> _loadStatsPrivacy() async {
+    final cached = await ProfilePrivacyService.instance.loadCached();
+    if (mounted && _statsVisibility != cached) {
+      setState(() => _statsVisibility = cached);
+    }
+    final synced = await ProfilePrivacyService.instance.syncFromServer();
+    if (mounted && _statsVisibility != synced) {
+      setState(() => _statsVisibility = synced);
+    }
+  }
+
+  Future<void> _onSelectStatsVisibility(ProfileStatsVisibility next) async {
+    if (_savingPrivacy || _statsVisibility == next) return;
+    HapticFeedback.selectionClick();
+    final previous = _statsVisibility;
+    setState(() {
+      _statsVisibility = next;
+      _savingPrivacy = true;
+    });
+    try {
+      await ProfilePrivacyService.instance.saveVisibility(next);
+      if (!mounted) return;
+      setState(() => _savingPrivacy = false);
+      _showNotice('Pengaturan privasi disimpan.');
+    } catch (e) {
+      debugPrint('SettingsPage save stats_visibility failed: $e');
+      if (!mounted) return;
+      setState(() {
+        _statsVisibility = previous;
+        _savingPrivacy = false;
+      });
+      _showNotice(
+        'Gagal menyimpan pengaturan privasi. Periksa koneksi lalu coba lagi.',
+      );
+    }
   }
 
   Future<void> _loadWifiOnlySetting() async {
@@ -210,8 +246,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<int> _directorySizeBytes(Directory dir) async {
     if (!await dir.exists()) return 0;
     var total = 0;
-    await for (final entity
-        in dir.list(recursive: true, followLinks: false)) {
+    await for (final entity in dir.list(recursive: true, followLinks: false)) {
       if (entity is File) {
         try {
           total += await entity.length();
@@ -353,8 +388,6 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     final colors = HiqeoColors.of(context);
     final theme = Theme.of(context);
-    final plus = PlusScope.maybeOf(context);
-    final hasPlus = plus?.hasPlus ?? false;
 
     return AppBackground(
       page: AppBackgroundPage.pengaturan,
@@ -392,24 +425,20 @@ class _SettingsPageState extends State<SettingsPage> {
                     _buildPermissionsAndBatterySection(theme, colors),
                     const SizedBox(height: 12),
 
-                    // 2. Tema (dropdown)
+                    // 2. Privasi (visibilitas statistik & riwayat)
+                    _buildPrivacyVisibilitySection(theme, colors),
+                    const SizedBox(height: 12),
+
+                    // 3. Tema (dropdown)
                     _buildThemeSection(theme, colors),
                     const SizedBox(height: 12),
 
-                    // 3. Kebijakan privasi (dropdown)
+                    // 4. Kebijakan privasi (dropdown)
                     _buildPrivacyPolicySection(theme, colors),
                     const SizedBox(height: 12),
 
-                    // 4. Hapus cache (dropdown)
+                    // 5. Hapus cache (dropdown)
                     _buildClearCacheSection(theme, colors),
-                    const SizedBox(height: 12),
-
-                    // 5. Batalkan langganan (dropdown, tampil untuk semua paket)
-                    _buildCancelSubscriptionSection(
-                      theme,
-                      colors,
-                      hasPlus ? plus : null,
-                    ),
 
                     const SizedBox(height: 24),
                     Center(
@@ -542,53 +571,138 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  Widget _buildPrivacyVisibilitySection(
+    ThemeData theme,
+    HiqeoColors colors,
+  ) {
+    return _SectionCard(
+      key: const ValueKey<String>('settings-section-privacy-visibility'),
+      title: 'Privasi',
+      subtitle: 'Visibilitas Statistik & Riwayat',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          for (var i = 0;
+              i < ProfileStatsVisibility.values.length;
+              i++) ...<Widget>[
+            () {
+              final option = ProfileStatsVisibility.values[i];
+              final selected = _statsVisibility == option;
+              return Semantics(
+                button: true,
+                selected: selected,
+                label: '${option.label}: ${option.description}',
+                child: InkWell(
+                  key: ValueKey<String>(
+                    'settings-privacy-${option.dbValue}',
+                  ),
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: _savingPrivacy
+                      ? null
+                      : () => unawaited(_onSelectStatsVisibility(option)),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 11,
+                    ),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? colors.primary.withValues(alpha: 0.10)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: selected ? colors.primary : colors.hairline,
+                        width: selected ? 1.4 : 1.0,
+                      ),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Padding(
+                          padding: const EdgeInsets.only(top: 1),
+                          child: Icon(
+                            selected
+                                ? Icons.radio_button_checked_rounded
+                                : Icons.radio_button_off_rounded,
+                            size: 19,
+                            color: selected
+                                ? colors.primary
+                                : colors.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                option.label,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  color: colors.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                option.description,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colors.textSecondary,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (selected && _savingPrivacy) ...<Widget>[
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: colors.primary,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }(),
+            if (i < ProfileStatsVisibility.values.length - 1)
+              const SizedBox(height: 8),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildThemeSection(ThemeData theme, HiqeoColors colors) {
+    final isDark = _theme.mode == ThemeMode.dark;
     return _SettingsAccordionCard(
       key: const ValueKey<String>('settings-section-theme'),
       headerKey: const ValueKey<String>('settings-dropdown-theme'),
       chevronKey: const ValueKey<String>('settings-chevron-theme'),
-      icon: Icons.palette_outlined,
-      title: 'Tema',
-      subtitle: themeModeLabel(_theme.mode),
+      icon: LucideIcons.palette,
+      title: 'Tema Aplikasi',
+      subtitle: isDark ? 'Obsidian (Gelap)' : 'Alpine Frost (Terang)',
       expanded: _expandedSection == SettingsDropdownSection.theme,
       onToggle: () => _toggleSection(SettingsDropdownSection.theme),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Text(
-            'Diterapkan langsung tanpa memulai ulang aplikasi.',
+            'Ketuk untuk beralih antara Alpine Frost dan Obsidian secara langsung.',
             style: theme.textTheme.bodySmall?.copyWith(
               color: colors.textSecondary,
             ),
           ),
-          const SizedBox(height: 6),
-          RadioGroup<ThemeMode>(
-            groupValue: _theme.mode,
-            onChanged: (selected) {
-              if (selected != null) {
-                unawaited(_theme.setMode(selected));
-              }
-            },
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                for (final mode in const <ThemeMode>[
-                  ThemeMode.system,
-                  ThemeMode.light,
-                  ThemeMode.dark,
-                ])
-                  RadioListTile<ThemeMode>(
-                    key: ValueKey<String>('settings-theme-${mode.name}'),
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    title: Text(
-                      themeModeLabel(mode),
-                      style: theme.textTheme.bodyLarge,
-                    ),
-                    value: mode,
-                  ),
-              ],
-            ),
+          const SizedBox(height: 12),
+          _AnimatedThemeTogglePill(
+            isDark: isDark,
+            onSelectLight: () => unawaited(_theme.setMode(ThemeMode.light)),
+            onSelectDark: () => unawaited(_theme.setMode(ThemeMode.dark)),
           ),
         ],
       ),
@@ -600,9 +714,9 @@ class _SettingsPageState extends State<SettingsPage> {
       key: const ValueKey<String>('settings-section-privacy'),
       headerKey: const ValueKey<String>('settings-dropdown-privacy'),
       chevronKey: const ValueKey<String>('settings-chevron-privacy'),
-      icon: Icons.privacy_tip_outlined,
+      icon: LucideIcons.shieldCheck,
       title: 'Kebijakan privasi',
-      subtitle: 'Enkripsi ujung ke ujung & penyimpanan lokal',
+      subtitle: 'Penyimpanan lokal & kendali data',
       expanded: _expandedSection == SettingsDropdownSection.privacyPolicy,
       onToggle: () => _toggleSection(SettingsDropdownSection.privacyPolicy),
       child: Column(
@@ -615,7 +729,7 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: 6),
           const _PrivacyPoint(
             text:
-                'Berbagi lokasi terakhir ke grup bersifat sukarela (baku nonaktif), hanya berjalan saat tracking aktif, dan dienkripsi dengan kunci grup sebelum diunggah.',
+                'Koordinat SOS darurat hanya dibagikan saat kamu menggeser pemicu SOS ke kontak darurat dan pendaki terdekat (radius 5 km).',
           ),
           const SizedBox(height: 6),
           const _PrivacyPoint(
@@ -693,7 +807,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 semanticsLabel: 'Unduh hanya lewat Wi-Fi',
                 onChanged: (val) async {
                   setState(() => _wifiOnlyDownload = val);
-                  await StorageSettingsService.instance.setWifiOnlyDownload(val);
+                  await StorageSettingsService.instance
+                      .setWifiOnlyDownload(val);
                 },
               ),
             ],
@@ -719,94 +834,136 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
     );
   }
+}
 
-  Widget _buildCancelSubscriptionSection(
-    ThemeData theme,
-    HiqeoColors colors,
-    PlusController? plus,
-  ) {
-    final isIos = defaultTargetPlatform == TargetPlatform.iOS;
-    final storeName = isIos ? 'App Store' : 'Google Play';
-    final storeUrl = isIos
-        ? 'https://apps.apple.com/account/subscriptions'
-        : 'https://play.google.com/store/account/subscriptions';
+class _AnimatedThemeTogglePill extends StatelessWidget {
+  const _AnimatedThemeTogglePill({
+    required this.isDark,
+    required this.onSelectLight,
+    required this.onSelectDark,
+  });
 
-    if (plus == null || !plus.hasPlus) {
-      return _SettingsAccordionCard(
-        key: const ValueKey<String>('settings-section-subscription'),
-        headerKey: const ValueKey<String>('settings-dropdown-subscription'),
-        chevronKey: const ValueKey<String>('settings-chevron-subscription'),
-        icon: Icons.credit_card_off_outlined,
-        title: 'Batalkan langganan',
-        subtitle: 'Paket Gratis · Tidak ada langganan aktif',
-        expanded:
-            _expandedSection == SettingsDropdownSection.cancelSubscription,
-        onToggle: () =>
-            _toggleSection(SettingsDropdownSection.cancelSubscription),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            const _StatusRow(label: 'Paket saat ini', value: 'Gratis'),
-            const SizedBox(height: 6),
-            const _StatusRow(label: 'Tagihan berulang', value: 'Tidak ada'),
-            const SizedBox(height: 10),
-            Text(
-              'Kamu sedang menggunakan paket Gratis. Tidak ada langganan '
-              'berbayar aktif yang perlu dibatalkan.',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: colors.textSecondary,
+  final bool isDark;
+  final VoidCallback onSelectLight;
+  final VoidCallback onSelectDark;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = HiqeoColors.of(context);
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 280);
+    return Container(
+      key: const ValueKey<String>('settings-theme-toggle'),
+      height: 52,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: colors.secondary.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(HiqeoRadius.pill),
+        border: Border.all(color: colors.hairline),
+      ),
+      child: Stack(
+        children: <Widget>[
+          AnimatedAlign(
+            alignment: isDark ? Alignment.centerRight : Alignment.centerLeft,
+            duration: duration,
+            curve: Curves.easeOutCubic,
+            child: FractionallySizedBox(
+              widthFactor: 0.5,
+              heightFactor: 1.0,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: colors.primary,
+                  borderRadius: BorderRadius.circular(HiqeoRadius.pill),
+                ),
               ),
             ),
-          ],
-        ),
-      );
-    }
-
-    final access = plus.access;
-    final planTitle = plus.currentPlan?.title ?? 'Hiqeo Plus';
-    final String renewalText;
-    if (access.lifetime) {
-      renewalText = 'Berlaku selamanya (tanpa perpanjangan berulang)';
-    } else if (access.expiresAtUtc != null) {
-      renewalText = formatDate(access.expiresAtUtc!);
-    } else {
-      renewalText = 'Aktif';
-    }
-    final statusBadge = access.isGrace ? 'Masa tenggang' : 'Aktif';
-
-    return _SettingsAccordionCard(
-      key: const ValueKey<String>('settings-section-subscription'),
-      headerKey: const ValueKey<String>('settings-dropdown-subscription'),
-      chevronKey: const ValueKey<String>('settings-chevron-subscription'),
-      icon: Icons.credit_card_off_outlined,
-      title: 'Batalkan langganan',
-      subtitle: '$planTitle · $statusBadge',
-      expanded: _expandedSection == SettingsDropdownSection.cancelSubscription,
-      onToggle: () =>
-          _toggleSection(SettingsDropdownSection.cancelSubscription),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          _StatusRow(
-            label: 'Status langganan',
-            value: '$statusBadge ($planTitle)',
           ),
-          const SizedBox(height: 6),
-          _StatusRow(label: 'Perpanjangan berikutnya', value: renewalText),
-          const SizedBox(height: 10),
-          Text(
-            'Pembatalan dilakukan melalui $storeName. Menghentikan perpanjangan '
-            'tidak akan menghapus riwayat pendakian atau peta offline di HP ini.',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: colors.textSecondary,
-            ),
-          ),
-          const SizedBox(height: 12),
-          HiqeoButton(
-            key: const ValueKey<String>('settings-manage-store-subscription'),
-            label: 'Kelola & batalkan di $storeName',
-            variant: HiqeoButtonVariant.secondary,
-            onPressed: () => unawaited(_openExternalUrl(storeUrl)),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  selected: !isDark,
+                  label: 'Alpine Frost (Terang)',
+                  child: GestureDetector(
+                    key: const ValueKey<String>('settings-theme-light'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onSelectLight,
+                    child: Center(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            LucideIcons.sun,
+                            size: 16,
+                            color: !isDark
+                                ? colors.onPrimary
+                                : colors.textSecondary,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              'Alpine Frost',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: !isDark
+                                    ? colors.onPrimary
+                                    : colors.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  selected: isDark,
+                  label: 'Obsidian (Gelap)',
+                  child: GestureDetector(
+                    key: const ValueKey<String>('settings-theme-dark'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onSelectDark,
+                    child: Center(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            LucideIcons.moon,
+                            size: 16,
+                            color: isDark
+                                ? colors.onPrimary
+                                : colors.textSecondary,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              'Obsidian',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: isDark
+                                    ? colors.onPrimary
+                                    : colors.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -845,7 +1002,7 @@ class _SettingsAccordionCard extends StatelessWidget {
         : const Duration(milliseconds: 260);
 
     return RepaintBoundary(
-      child: HiqeoGlassCard(
+      child: HiqeoTelemetrySurface(
         borderRadius: 24,
         padding: EdgeInsets.zero,
         child: Column(
@@ -919,8 +1076,8 @@ class _SettingsAccordionCard extends StatelessWidget {
                             duration: duration,
                             curve: Curves.easeInOutCubic,
                             child: Icon(
-                              Icons.keyboard_arrow_down_rounded,
-                              size: 22,
+                              LucideIcons.chevronDown,
+                              size: 20,
                               color: colors.textSecondary,
                             ),
                           ),
@@ -932,14 +1089,9 @@ class _SettingsAccordionCard extends StatelessWidget {
               ),
             ),
             ClipRect(
-              child: AnimatedSize(
-                duration: duration,
-                curve: Curves.easeInOutCubic,
-                alignment: Alignment.topCenter,
-                child: expanded
-                    ? _AccordionReveal(
-                        duration: duration,
-                        child: Padding(
+              child: duration == Duration.zero
+                  ? (expanded
+                      ? Padding(
                           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -950,10 +1102,32 @@ class _SettingsAccordionCard extends StatelessWidget {
                               child,
                             ],
                           ),
-                        ),
-                      )
-                    : const SizedBox.shrink(),
-              ),
+                        )
+                      : const SizedBox.shrink())
+                  : AnimatedSize(
+                      duration: duration,
+                      curve: Curves.easeInOutCubic,
+                      alignment: Alignment.topCenter,
+                      child: expanded
+                          ? _AccordionReveal(
+                              duration: duration,
+                              child: Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    Divider(color: colors.hairline, height: 1),
+                                    const SizedBox(height: 12),
+                                    child,
+                                  ],
+                                ),
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
             ),
           ],
         ),
@@ -1035,7 +1209,7 @@ class _SectionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = HiqeoColors.of(context);
     final theme = Theme.of(context);
-    return HiqeoGlassCard(
+    return HiqeoTelemetrySurface(
       borderRadius: 24,
       padding: const EdgeInsets.all(16),
       child: Column(

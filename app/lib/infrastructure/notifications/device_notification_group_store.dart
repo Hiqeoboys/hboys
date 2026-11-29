@@ -126,7 +126,7 @@ class RoomNotificationQueueState {
       roomId: roomId,
       roomName: map['roomName']?.toString().trim().isNotEmpty == true
           ? map['roomName']!.toString().trim()
-          : (roomType == 'community' ? 'Komunitas Hiqeo' : 'Grup Pendakian'),
+          : (roomType == 'community' ? 'Komunitas Hiqeo' : 'Obrolan Hiqeo'),
       roomAvatarUrl: map['roomAvatarUrl']?.toString(),
       unreadCount: unread,
       recentMessages: recent,
@@ -187,12 +187,11 @@ class DeviceNotificationGroupStore {
       '$_roomPrefix${roomType.trim()}_${roomId.trim()}';
 
   static String _fallbackRoomName(String roomType) =>
-      roomType.trim() == 'community' ? 'Komunitas Hiqeo' : 'Grup Pendakian';
+      roomType.trim() == 'community' ? 'Komunitas Hiqeo' : 'Obrolan Hiqeo';
 
   static bool _isGenericRoomName(String name) {
     final lower = name.trim().toLowerCase();
     return lower.isEmpty ||
-        lower == 'grup pendakian' ||
         lower == 'komunitas hiqeo' ||
         lower == 'obrolan hiqeo';
   }

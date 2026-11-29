@@ -1,12 +1,113 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../../core/brand/app_brand.dart';
+import '../../../../core/ui/prism/prism.dart';
+import '../../../../core/utils/safe_url_launcher.dart';
 import '../../../../design/background/page_background.dart';
 import '../../../../design/glass/glass_surface.dart';
 import '../../../../design/glass/hiqeo_liquid_glass.dart';
 import '../../../../design/tokens.dart';
 import '../../../../design/typography.dart';
+import '../../../../design/widgets/hiqeo_button.dart';
 import '../../../../design/widgets/line_icons.dart';
+
+const String kPlusAndroidPackageId = 'id.nama.nama_app';
+
+String plusStoreSubscriptionsUrl({bool? isIosOverride}) {
+  final isIos = isIosOverride ?? (defaultTargetPlatform == TargetPlatform.iOS);
+  return isIos
+      ? 'https://apps.apple.com/account/subscriptions'
+      : 'https://play.google.com/store/account/subscriptions?package=$kPlusAndroidPackageId';
+}
+
+Future<void> launchPlusStoreSubscriptions(
+  BuildContext context, {
+  Future<bool> Function(String url)? onOpenExternalUrl,
+}) async {
+  final isIos = defaultTargetPlatform == TargetPlatform.iOS;
+  final url = plusStoreSubscriptionsUrl(isIosOverride: isIos);
+  var launched = false;
+  try {
+    launched = onOpenExternalUrl != null
+        ? await onOpenExternalUrl(url)
+        : await launchSafeExternalUrl(Uri.parse(url));
+  } catch (_) {
+    launched = false;
+  }
+  if (launched || !context.mounted) return;
+  try {
+    await Clipboard.setData(ClipboardData(text: url));
+  } catch (_) {}
+  if (!context.mounted) return;
+
+  final colors = HiqeoColors.of(context);
+  final theme = Theme.of(context);
+  final storeName = isIos ? 'App Store' : 'Google Play';
+  await showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    useSafeArea: true,
+    builder: (sheetContext) {
+      final safeBottom = MediaQuery.paddingOf(sheetContext).bottom;
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          HiqeoSpacing.md,
+          0,
+          HiqeoSpacing.md,
+          HiqeoSpacing.md + safeBottom,
+        ),
+        child: GlassSurface(
+          tier: GlassTier.panel,
+          borderRadius: 28,
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: colors.textSecondary.withValues(alpha: 0.4),
+                    borderRadius: BorderRadius.circular(HiqeoRadius.pill),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text('Kelola langganan', style: theme.textTheme.headlineSmall),
+              const SizedBox(height: HiqeoSpacing.sm),
+              Text(
+                'Langganan dikelola melalui $storeName. Tautan halaman '
+                'langganan sudah disalin jika toko aplikasi tidak terbuka '
+                'otomatis.',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: colors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: HiqeoSpacing.md),
+              Text(
+                'Membatalkan langganan tidak menghapus riwayat, data, peta '
+                'unduhan, atau ekspor GPX.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: HiqeoSpacing.lg),
+              HiqeoButton(
+                label: 'Mengerti',
+                variant: HiqeoButtonVariant.secondary,
+                onPressed: () => Navigator.of(sheetContext).pop(),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
 
 /// Tombol bulat 44 px untuk layar Plus. Warnanya mengikuti tema halaman,
 /// berbeda dari [HeaderIconButton] yang dikunci krem untuk layar gelap.
@@ -244,8 +345,7 @@ class PlusCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GlassSurface(
-      tier: GlassTier.card,
+    return HiqeoTelemetrySurface(
       borderRadius: radius,
       padding: padding,
       child: child,

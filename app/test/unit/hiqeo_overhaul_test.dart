@@ -85,45 +85,6 @@ void main() {
       expect(store.missingItems, isEmpty);
       expect(store.allPacked, isTrue);
     });
-
-    test('GroupHikeInviteMessage encodes/decodes plan and gates readiness on other members', () {
-      const plan = GroupHikePlan(
-        inviteId: 'inv-1',
-        groupId: 'grp-1',
-        groupName: 'Tim Merbabu',
-        mountainId: 'merbabu',
-        mountainName: 'Gunung Merbabu',
-        trailId: 'merbabu_selo',
-        trailName: 'Via Selo',
-        organizerUserId: 'u-owner',
-        organizerName: 'Raka',
-        readyUserIds: <String>{'u-owner'},
-        memberCount: 3,
-      );
-
-      expect(plan.hasOtherMemberReady, isFalse);
-
-      final encoded = GroupHikeInviteMessage.encodeInvite(plan);
-      final decoded = GroupHikeInviteMessage.tryDecodeInvite(encoded);
-      expect(decoded, isNotNull);
-      expect(decoded!.mountainName, 'Gunung Merbabu');
-      expect(decoded.trailName, 'Via Selo');
-      expect(decoded.groupName, 'Tim Merbabu');
-
-      final readyMsg = GroupHikeInviteMessage.encodeReady(
-        inviteId: 'inv-1',
-        userId: 'u-friend',
-        userName: 'Dina',
-      );
-      final decodedReady = GroupHikeInviteMessage.tryDecodeReady(readyMsg);
-      expect(decodedReady, isNotNull);
-      expect(decodedReady!.userId, 'u-friend');
-
-      final updated = decoded.copyWith(
-        readyUserIds: <String>{...decoded.readyUserIds, decodedReady.userId},
-      );
-      expect(updated.hasOtherMemberReady, isTrue);
-    });
   });
 
   group('Hiqeo Plus 3-Plan Entitlements', () {

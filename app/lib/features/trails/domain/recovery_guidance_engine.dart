@@ -80,6 +80,7 @@ class RecoveryGuidanceEngine {
     required List<TrackPoint> recordedTrail,
     DateTime? nowUtc,
     bool isExplicitRequest = false,
+    bool allowStaleFix = false,
   }) {
     final route = _route;
     if (route == null || route.points.isEmpty) {
@@ -92,9 +93,9 @@ class RecoveryGuidanceEngine {
 
     final now = nowUtc ?? fix.timestampUtc;
 
-    // Periksa fix basi: bila umur data GPS melebihi batas waktu staleFixSeconds
+    // Periksa fix basi hanya bila penelepon tidak mengizinkan mempertahankan posisi terakhir saat diam.
     final fixAgeSec = now.difference(fix.timestampUtc).inMilliseconds / 1000.0;
-    if (fixAgeSec > config.staleFixSeconds) {
+    if (!allowStaleFix && fixAgeSec > config.staleFixSeconds) {
       return const GuidanceUnavailable(GuidanceUnavailableReason.waitingGps);
     }
 

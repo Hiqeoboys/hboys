@@ -1,191 +1,20 @@
-import 'dart:async';
-import 'dart:convert';
-import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
-import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:nama_app/design/app_theme.dart';
 import 'package:nama_app/design/widgets/nav_bar_visibility.dart';
-import 'package:nama_app/features/chat/domain/group_chat_models.dart';
-import 'package:nama_app/features/chat/domain/group_chat_remote_service.dart';
-import 'package:nama_app/features/groups/domain/group_key_store.dart';
 import 'package:nama_app/features/plus/application/plus_navigation.dart';
 import 'package:nama_app/features/plus/application/plus_scope.dart';
 import 'package:nama_app/features/plus/domain/plus_plan.dart';
 import 'package:nama_app/features/plus/presentation/paywall_page.dart';
 import 'package:nama_app/features/social/data/chat_mute_service.dart';
 import 'package:nama_app/features/social/data/community_service.dart';
-import 'package:nama_app/features/social/data/social_unread_store.dart';
 import 'package:nama_app/features/social/presentation/community_chat_page.dart';
-import 'package:nama_app/infrastructure/crypto/crypto_interfaces.dart';
 import 'package:nama_app/infrastructure/notifications/push_notification_service.dart';
-import 'package:nama_app/infrastructure/offgrid/global_off_grid_outbox_service.dart';
-import 'package:nama_app/infrastructure/offgrid/mesh_packet_codec.dart';
-import 'package:nama_app/infrastructure/offgrid/mesh_router_service.dart';
-import 'package:nama_app/infrastructure/offgrid/off_grid_chat_local_store.dart';
-import 'package:nama_app/infrastructure/offgrid/off_grid_transport_adapter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/plus_fixtures.dart';
-
-class _MemSecretStore implements SecretValueStore {
-  final Map<String, String> _values = <String, String>{};
-
-  @override
-  Future<void> delete(String key) async => _values.remove(key);
-
-  @override
-  Future<String?> read(String key) async => _values[key];
-
-  @override
-  Future<void> write(String key, String value) async => _values[key] = value;
-}
-
-class _MemGroupKeyStore implements GroupKeyStore {
-  _MemGroupKeyStore(this._store);
-  final SecretValueStore _store;
-
-  @override
-  Future<Uint8List?> readGroupKey(String groupId, int keyVersion) async {
-    final v = await _store.read('$groupId:v$keyVersion');
-    return v == null ? null : Uint8List.fromList(base64Decode(v));
-  }
-
-  @override
-  Future<void> writeGroupKey(
-    String groupId,
-    int keyVersion,
-    Uint8List groupKey,
-  ) =>
-      _store.write('$groupId:v$keyVersion', base64Encode(groupKey));
-
-  @override
-  Future<void> deleteGroupKey(String groupId, int keyVersion) =>
-      _store.delete('$groupId:v$keyVersion');
-
-  @override
-  Future<String?> readDistributionSignature(
-    String groupId,
-    int keyVersion,
-  ) async =>
-      null;
-
-  @override
-  Future<void> writeDistributionSignature(
-    String groupId,
-    int keyVersion,
-    String signature,
-  ) async {}
-
-  @override
-  Future<void> deleteDistributionSignature(
-    String groupId,
-    int keyVersion,
-  ) async {}
-}
-
-class _FakeGroupChatRemote implements GroupChatRemoteService {
-  final List<GroupMessageRecord> syncedMessages = <GroupMessageRecord>[];
-  final Set<String> seenIds = <String>{};
-  int batchCalls = 0;
-
-  @override
-  Future<List<GroupMessageRecord>> fetchMessages(
-    String groupId, {
-    int limit = 50,
-    DateTime? beforeCreatedAtUtc,
-  }) async =>
-      syncedMessages.where((m) => m.groupId == groupId).toList();
-
-  @override
-  Stream<List<GroupMessageRecord>> watchMessages(String groupId) =>
-      const Stream<List<GroupMessageRecord>>.empty();
-
-  @override
-  Future<void> upsertMessage(GroupMessageRecord message) async {
-    if (seenIds.add(message.clientMsgId)) {
-      syncedMessages.add(message);
-    }
-  }
-
-  @override
-  Future<int> syncOfflineMessages(List<GroupMessageRecord> messages) async {
-    batchCalls++;
-    var added = 0;
-    for (final m in messages) {
-      if (seenIds.add(m.clientMsgId)) {
-        syncedMessages.add(m);
-        added++;
-      }
-    }
-    return added;
-  }
-
-  @override
-  Future<void> softDeleteMessage({
-    required String groupId,
-    required String clientMsgId,
-  }) async {}
-
-  @override
-  Future<void> cancelHikeInviteMessage({
-    required String groupId,
-    required String clientMsgId,
-  }) async {}
-
-  @override
-  Future<String> uploadVoiceNote({
-    required String groupId,
-    required String clientMsgId,
-    required Uint8List audioBytes,
-    int keyVersion = 1,
-  }) async =>
-      '$groupId/$clientMsgId.enc';
-
-  @override
-  Future<Uint8List?> downloadVoiceNote({
-    required String groupId,
-    required String clientMsgId,
-    required String storagePath,
-    int keyVersion = 1,
-  }) async =>
-      null;
-
-  @override
-  Future<String> resolveVoiceNotePlayUrl(String storagePathOrUrl) async =>
-      storagePathOrUrl;
-
-  @override
-  Future<List<MemberLastLocation>> fetchMemberLocations(
-    String groupId, {
-    required String currentUserId,
-  }) async =>
-      const <MemberLastLocation>[];
-
-  @override
-  Stream<List<MemberLastLocation>> watchMemberLocations(
-    String groupId, {
-    required String currentUserId,
-  }) =>
-      const Stream<List<MemberLastLocation>>.empty();
-
-  @override
-  Future<void> upsertMemberLocation({
-    required String groupId,
-    required MemberLastLocation location,
-    int keyVersion = 1,
-  }) async {}
-
-  @override
-  Future<int> syncOfflineMemberLocations({
-    required String groupId,
-    required List<MemberLastLocation> locations,
-    int keyVersion = 1,
-  }) async =>
-      locations.length;
-}
 
 CommunitySummary _testCommunity({
   bool isJoined = true,
@@ -268,7 +97,7 @@ void main() {
     expect(find.text('Muat pesan sebelumnya'), findsNothing);
 
     // #28: Pesan sendiri di komunitas memakai 1 centang abu, bukan centang ganda biru.
-    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    expect(find.byIcon(LucideIcons.check), findsOneWidget);
     expect(find.byIcon(Icons.done_all_rounded), findsNothing);
   });
 
@@ -307,7 +136,8 @@ void main() {
     expect(find.text('Gabung / Ikuti komunitas'), findsOneWidget);
     expect(find.byKey(const ValueKey<String>('community-input')), findsNothing);
 
-    await tester.tap(find.byKey(const ValueKey<String>('community-join-button')));
+    await tester
+        .tap(find.byKey(const ValueKey<String>('community-join-button')));
     await tester.pumpAndSettle();
 
     expect(joinedFull, isTrue);
@@ -315,7 +145,8 @@ void main() {
       find.byKey(const ValueKey<String>('community-join-button')),
       findsNothing,
     );
-    expect(find.byKey(const ValueKey<String>('community-input')), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey<String>('community-input')), findsOneWidget);
     expect(
       find.byKey(const ValueKey<String>('community-send-button')),
       findsOneWidget,
@@ -390,7 +221,8 @@ void main() {
       findsOneWidget,
     );
 
-    await tester.tap(find.byKey(const ValueKey<String>('community-join-button')));
+    await tester
+        .tap(find.byKey(const ValueKey<String>('community-join-button')));
     await tester.pumpAndSettle();
 
     expect(joinedTrip, isTrue);
@@ -399,8 +231,9 @@ void main() {
       find.byKey(const ValueKey<String>('paywall-custom-notice')),
       findsOneWidget,
     );
-    expect(find.text('Hiqeo Plus Mahasiswa'), findsOneWidget);
-    expect(find.text('Hiqeo Plus Tahunan'), findsOneWidget);
+    expect(find.text('Pelajar'), findsOneWidget);
+    expect(find.text('Tahunan'), findsOneWidget);
+    expect(find.text('Starter'), findsNothing);
     expect(find.text('Tiket 1x Naik'), findsNothing);
 
     // Tekan tombol '<' -> wajib kembali tepat ke CommunityChatPage (bukan root).
@@ -509,165 +342,5 @@ void main() {
     );
     expect(find.text('Keluar komunitas'), findsOneWidget);
     expect(find.text('Hapus komunitas'), findsOneWidget);
-  });
-
-  test('SocialUnreadStore (#25): status baca grup bertahan setelah restart',
-      () async {
-    final t1 = DateTime.utc(2026, 11, 20, 9, 0);
-    final t2 = DateTime.utc(2026, 11, 20, 9, 10);
-    var latestId = 'm-1';
-    var latestAt = t1;
-
-    SocialUnreadStore makeStore() => SocialUnreadStore(
-          fetcher: () async => <Map<String, dynamic>>[
-            <String, dynamic>{
-              'room_kind': 'group',
-              'room_id': 'g-1',
-              'message_id': latestId,
-              'sender_id': 'u-other',
-              'message_type': 'text',
-              'ciphertext': 'cipher-1',
-              'key_version': 1,
-              'created_at': latestAt.toIso8601String(),
-            },
-          ],
-          decryptor: ({
-            required String kind,
-            required String groupId,
-            required String recordId,
-            required int keyVersion,
-            required String ciphertextBase64,
-          }) async =>
-              <String, dynamic>{'sender_name': 'Dimas', 'text': 'Halo tim'},
-          currentUserIdProvider: () => 'u-me',
-        );
-
-    final storeBeforeRestart = makeStore();
-    await storeBeforeRestart.refresh();
-    expect(storeBeforeRestart.groupPreview('g-1')?.hasUnread, isTrue);
-
-    await storeBeforeRestart.markGroupRead(
-      'g-1',
-      at: t1,
-      lastMessageId: 'm-1',
-    );
-    expect(storeBeforeRestart.groupPreview('g-1')?.hasUnread, isFalse);
-
-    // Simulasikan restart aplikasi dengan instance baru yang membaca SharedPreferences.
-    final storeAfterRestart = makeStore();
-    await storeAfterRestart.refresh();
-    expect(storeAfterRestart.groupPreview('g-1')?.hasUnread, isFalse);
-
-    // Pesan baru datang sesudah m-1 -> kembali ditandai belum dibaca.
-    latestId = 'm-2';
-    latestAt = t2;
-    await storeAfterRestart.refresh();
-    expect(storeAfterRestart.groupPreview('g-1')?.hasUnread, isTrue);
-  });
-
-  test(
-      'Mesh offline (#26, #27): notifikasi perangkat untuk pesan peer masuk & auto-sync idempoten saat online',
-      () async {
-    const groupUuid = '11111111-2222-4333-8444-555555555555';
-    final msgId = generateUuidV4();
-
-    final delivered = <({String title, String body, String payload})>[];
-    PushNotificationService.instance.showNotificationForTesting = ({
-      required int id,
-      required String title,
-      required String body,
-      required NotificationDetails details,
-      required String payload,
-    }) async {
-      delivered.add((title: title, body: body, payload: payload));
-    };
-
-    final bus = LoopbackOffGridMeshBus();
-    final keyStore = _MemGroupKeyStore(_MemSecretStore());
-    final txStore = OffGridChatLocalStore();
-    final rxStore = OffGridChatLocalStore();
-    final txRouter = MeshRouterService(
-      adapter: InMemoryOffGridTransportAdapter(nodeId: 'tx', bus: bus),
-      codec: MeshPacketCodec(keyStore: keyStore),
-      localStore: txStore,
-    );
-    final rxRouter = MeshRouterService(
-      adapter: InMemoryOffGridTransportAdapter(nodeId: 'rx', bus: bus),
-      codec: MeshPacketCodec(keyStore: keyStore),
-      localStore: rxStore,
-    );
-    bus.connect('tx', 'rx');
-
-    final receivedViaStream = <GroupMessageRecord>[];
-    final rxSub = rxRouter.onIncomingMessage.listen(receivedViaStream.add);
-    addTearDown(rxSub.cancel);
-
-    await txRouter.start(groupId: groupUuid, highDuty: true);
-    await rxRouter.start(groupId: groupUuid, highDuty: true);
-
-    await txRouter.sendTextMessage(
-      GroupMessageRecord(
-        clientMsgId: msgId,
-        groupId: groupUuid,
-        senderId: 'user-raka',
-        senderName: 'Raka',
-        messageType: GroupMessageType.text,
-        content: 'Kabut turun di Pos 3',
-        originTransport: ChatTransportOrigin.bleMesh,
-        syncStatus: ChatSyncStatus.pending,
-        clientCreatedAtUtc: DateTime.utc(2026, 11, 22, 8, 0),
-      ),
-    );
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-
-    expect(receivedViaStream, hasLength(1));
-    expect(receivedViaStream.single.clientMsgId, msgId);
-
-    // Self-sent diabaikan; pesan peer lain memunculkan notifikasi OS.
-    await PushNotificationService.instance.showOfflineMeshMessageNotification(
-      record: receivedViaStream.single,
-      groupName: 'Tim Prau',
-      currentUserId: 'user-raka',
-    );
-    expect(delivered, isEmpty);
-
-    await PushNotificationService.instance.showOfflineMeshMessageNotification(
-      record: receivedViaStream.single,
-      groupName: 'Tim Prau',
-      currentUserId: 'user-me',
-    );
-    expect(delivered, hasLength(1));
-    expect(delivered.single.title, contains('Tim Prau'));
-    expect(delivered.single.body, 'Raka: Kabut turun di Pos 3');
-
-    // #27: Begitu koneksi kembali online, outbox menyinkronkan pesan pending otomatis & idempoten.
-    final connCtrl = StreamController<bool>.broadcast();
-    final remote = _FakeGroupChatRemote();
-    final outbox = GlobalOffGridOutboxService(
-      localStore: rxStore,
-      remoteFactory: () => remote,
-      connectivityOnlineStream: connCtrl.stream,
-    );
-    outbox.start();
-
-    connCtrl.add(true);
-    await Future<void>.delayed(const Duration(milliseconds: 80));
-
-    expect(remote.syncedMessages, hasLength(1));
-    expect(remote.syncedMessages.single.clientMsgId, msgId);
-    final storedAfterSync = await rxStore.messagesForGroup(groupUuid);
-    expect(storedAfterSync.single.syncStatus, ChatSyncStatus.sent);
-
-    // Emisi ulang event online tidak membuat pesan ganda.
-    connCtrl.add(true);
-    await Future<void>.delayed(const Duration(milliseconds: 60));
-    expect(remote.syncedMessages, hasLength(1));
-
-    await outbox.dispose();
-    await connCtrl.close();
-    await txRouter.dispose();
-    await rxRouter.dispose();
-    await txStore.dispose();
-    await rxStore.dispose();
   });
 }

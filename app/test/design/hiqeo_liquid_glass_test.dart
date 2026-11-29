@@ -8,7 +8,7 @@ import 'package:nama_app/design/widgets/header_icon_button.dart';
 import 'package:nama_app/design/widgets/hiqeo_back_button.dart';
 import 'package:nama_app/design/widgets/hiqeo_nav_bar.dart';
 import 'package:nama_app/design/widgets/line_icons.dart';
-import 'package:nama_app/features/chat/presentation/chat_room_chrome.dart';
+import 'package:nama_app/features/social/presentation/chat_room_chrome.dart';
 import 'package:nama_app/features/plus/presentation/widgets/plus_widgets.dart';
 import 'package:nama_app/features/social/data/community_service.dart';
 import 'package:nama_app/features/social/presentation/community_chat_page.dart';

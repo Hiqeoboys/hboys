@@ -1,7 +1,4 @@
-import 'dart:typed_data';
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nama_app/features/safety/domain/payloads.dart';
 import 'package:nama_app/features/safety/domain/sos_category.dart';
 import 'package:nama_app/features/safety/domain/sos_status_tracker.dart';
 import 'package:nama_app/features/safety/domain/sos_trigger_controller.dart';
@@ -72,41 +69,6 @@ void main() {
         ..mark(SosDeliveryStage.deliveredToEmergencyContact);
       expect(s.mayClaimDeliveredToContact, isTrue);
       expect(s.peerCount, 2);
-    });
-  });
-
-  group('Payload', () {
-    test('SOS round trip 20 byte', () {
-      const sos = SosPayload(
-        sosId: '0102030405060708',
-        lat: -7.1234567,
-        lon: 107.9876543,
-        accuracyM: 12,
-        batteryPercent: 37,
-        category: SosCategory.injury,
-      );
-      final bytes = sos.toBytes();
-      expect(bytes.length, SosPayload.length);
-      final back = SosPayload.fromBytes(bytes);
-      expect(back.sosId, '0102030405060708');
-      expect(back.lat, closeTo(-7.1234567, 1e-7));
-      expect(back.lon, closeTo(107.9876543, 1e-7));
-      expect(back.accuracyM, 12);
-      expect(back.batteryPercent, 37);
-      expect(back.category, SosCategory.injury);
-    });
-
-    test('lokasi round trip 11 byte', () {
-      const loc = LocationPayload(lat: -6.9, lon: 107.6, accuracyM: 8, batteryPercent: 90);
-      final back = LocationPayload.fromBytes(loc.toBytes());
-      expect(loc.toBytes().length, LocationPayload.length);
-      expect(back.lat, closeTo(-6.9, 1e-7));
-      expect(back.batteryPercent, 90);
-    });
-
-    test('menolak panjang salah', () {
-      expect(() => SosPayload.fromBytes(Uint8List(5)), throwsFormatException);
-      expect(() => LocationPayload.fromBytes(Uint8List(5)), throwsFormatException);
     });
 
     test('kategori tak dikenal menjadi other', () {

@@ -1,10 +1,4 @@
-import 'dart:typed_data';
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mesh_protocol/mesh_protocol.dart';
-import 'package:nama_app/features/chat/domain/chat_message.dart';
-import 'package:nama_app/features/chat/domain/media_attachment.dart';
-import 'package:nama_app/features/groups/domain/group.dart';
 import 'package:nama_app/features/safety/domain/emergency_contact.dart';
 import 'package:nama_app/features/safety/domain/sos_category.dart';
 import 'package:nama_app/features/safety/domain/sos_event.dart';
@@ -12,137 +6,17 @@ import 'package:nama_app/features/tracking/domain/track_point.dart';
 import 'package:nama_app/features/tracking/domain/tracking_session.dart';
 import 'package:nama_app/infrastructure/database/app_database.dart';
 import 'package:nama_app/infrastructure/database/database_connection.dart';
-import 'package:nama_app/infrastructure/database/repositories/drift_chat_repository.dart';
-import 'package:nama_app/infrastructure/database/repositories/drift_group_repository.dart';
 import 'package:nama_app/infrastructure/database/repositories/drift_safety_repository.dart';
 import 'package:nama_app/infrastructure/database/repositories/drift_tracking_repository.dart';
 
 final t0 = DateTime.utc(2027, 6, 1, 8);
 const idA = 'aaaaaaaaaaaaaaaa';
-const groupHex = '1111111111111111';
 
 void main() {
   late AppDatabase db;
 
   setUp(() => db = openInMemoryAppDatabase());
   tearDown(() => db.close());
-
-  test('DriftGroupRepository memetakan grup dan anggota', () async {
-    final repo = DriftGroupRepository(db);
-    final group = Group(
-      id: 'g1',
-      name: 'Sukamaju',
-      ownerId: 'owner_01',
-      mountain: 'Gede',
-      keyVersion: 2,
-      createdAtUtc: t0,
-    );
-    await repo.saveGroup(group);
-    await repo.saveMember(
-      GroupMember(
-        groupId: 'g1',
-        userId: 'budi_99',
-        username: 'budi_99',
-        role: GroupRole.owner,
-        joinedAtUtc: t0,
-      ),
-    );
-    await repo.saveMember(
-      GroupMember(
-        groupId: 'g1',
-        userId: 'ani_88',
-        username: 'ani_88',
-        joinedAtUtc: t0.add(const Duration(minutes: 1)),
-      ),
-    );
-
-    final stored = await repo.findGroup('g1');
-    expect(stored!.name, 'Sukamaju');
-    expect(stored.mountain, 'Gede');
-    expect(stored.keyVersion, 2);
-
-    final members = await repo.membersOf('g1');
-    expect(members.map((m) => m.username), ['budi_99', 'ani_88']);
-    expect(members.first.role, GroupRole.owner);
-    expect(members.last.role, GroupRole.member);
-
-    final watched = await repo.watchMembers('g1').first;
-    expect(watched, hasLength(2));
-
-    await repo.removeMember('g1', 'ani_88');
-    expect(await repo.membersOf('g1'), hasLength(1));
-
-    await repo.deleteGroup('g1');
-    expect(await repo.findGroup('g1'), isNull);
-    expect(await repo.membersOf('g1'), isEmpty);
-  });
-
-  test('DriftChatRepository menyimpan pesan dan media', () async {
-    final repo = DriftChatRepository(db);
-    final first = ChatMessage(
-      authorId: idA,
-      seq: 1,
-      groupId: groupHex,
-      type: PacketType.text,
-      sentAtUtc: t0.add(const Duration(minutes: 1)),
-      receivedAtUtc: t0,
-      payload: Uint8List.fromList([1, 2, 3]),
-      isOutgoing: true,
-    );
-    final second = ChatMessage(
-      authorId: idA,
-      seq: 2,
-      groupId: groupHex,
-      type: PacketType.location,
-      sentAtUtc: t0.add(const Duration(minutes: 2)),
-      receivedAtUtc: t0.add(const Duration(minutes: 2)),
-      payload: Uint8List.fromList([4, 5, 6]),
-    );
-    await repo.saveMessage(first);
-    await repo.saveMessage(second);
-
-    final found = await repo.findMessage(first.messageId);
-    expect(found!.type, PacketType.text);
-    expect(found.isOutgoing, isTrue);
-    expect(found.payload, [1, 2, 3]);
-
-    final recent = await repo.recentMessages(groupHex);
-    expect(recent.map((m) => m.messageId), [first.messageId, second.messageId]);
-    expect(
-      (await repo.recentMessages(groupHex, limit: 1)).single.messageId,
-      second.messageId,
-    );
-    expect(
-      (await repo.recentMessages(groupHex, beforeUtc: second.sentAtUtc))
-          .single
-          .messageId,
-      first.messageId,
-    );
-    expect(await repo.watchMessages(groupHex).first, hasLength(2));
-
-    await repo.saveMedia(
-      MediaAttachment(
-        id: 'media_1',
-        messageId: first.messageId,
-        groupId: groupHex,
-        kind: MediaKind.image,
-        relativePath: 'media/foto.jpg',
-        mimeType: 'image/jpeg',
-        byteSize: 2048,
-        createdAtUtc: t0,
-      ),
-    );
-    final media = await repo.mediaForMessage(first.messageId);
-    expect(media.single.kind, MediaKind.image);
-    expect(media.single.byteSize, 2048);
-    expect(await repo.mediaForMessage(second.messageId), isEmpty);
-
-    expect(await repo.nextSeq(groupId: groupHex, authorId: idA), 3);
-    expect(
-      await repo.nextSeq(groupId: groupHex, authorId: 'bbbbbbbbbbbbbbbb'),
-      1,
-    );
-  });
 
   test('DriftTrackingRepository menyimpan sesi dan titik', () async {
     final repo = DriftTrackingRepository(db);

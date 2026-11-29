@@ -1,6 +1,5 @@
 package id.nama.nama_app
 
-import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
@@ -8,7 +7,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -27,16 +25,12 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
-import id.nama.nama_app.offgrid.HiqeoOffGridPlugin
-import id.nama.nama_app.sos.HiqeoSmsHelper
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
-    private var offGridPlugin: HiqeoOffGridPlugin? = null
     private var pendingContactResult: MethodChannel.Result? = null
-    private var pendingSmsPermissionResult: MethodChannel.Result? = null
     private var powerSaveReceiver: BroadcastReceiver? = null
     private var savedMusicVolume: Int? = null
     private var rearFlashCameraId: String? = null
@@ -45,7 +39,6 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val REQ_PICK_CONTACT = 4107
-        private const val REQ_SEND_SMS = 4108
     }
 
     private fun readOsPowerSaveMode(): Boolean {
@@ -120,9 +113,6 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        offGridPlugin = HiqeoOffGridPlugin(applicationContext).also {
-            it.registerWith(flutterEngine)
-        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "id.nama.nama_app/dialer")
             .setMethodCallHandler { call, result ->
                 if (call.method != "dial") {
@@ -184,6 +174,7 @@ class MainActivity : FlutterActivity() {
                         val maxHeight = call.argument<Int>("maxHeight") ?: 720
                         val bitrateBps = call.argument<Int>("bitrateBps") ?: 3000000
                         val maxBytes = call.argument<Int>("maxBytes") ?: (25 * 1024 * 1024)
+                        val mirrorHorizontal = call.argument<Boolean>("mirrorHorizontal") ?: false
                         if (sourcePath.isNullOrEmpty()) {
                             result.success(null)
                             return@setMethodCallHandler
@@ -195,6 +186,7 @@ class MainActivity : FlutterActivity() {
                                 maxHeight = maxHeight,
                                 bitrateBps = bitrateBps,
                                 maxBytes = maxBytes,
+                                mirrorHorizontal = mirrorHorizontal,
                             )
                             mainHandler.post { result.success(compressedPath) }
                         }
@@ -279,59 +271,6 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "id.nama.nama_app/sos_sms")
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "hasSmsPermission" -> {
-                        result.success(HiqeoSmsHelper.hasSendSmsPermission(this))
-                    }
-                    "requestSmsPermission" -> {
-                        if (HiqeoSmsHelper.hasSendSmsPermission(this)) {
-                            result.success(true)
-                            return@setMethodCallHandler
-                        }
-                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-                            result.success(true)
-                            return@setMethodCallHandler
-                        }
-                        if (pendingSmsPermissionResult != null) {
-                            result.success(false)
-                            return@setMethodCallHandler
-                        }
-                        pendingSmsPermissionResult = result
-                        requestPermissions(arrayOf(Manifest.permission.SEND_SMS), REQ_SEND_SMS)
-                    }
-                    "sendSmsBatch" -> {
-                        val phones = call.argument<List<String>>("phones") ?: emptyList()
-                        val message = call.argument<String>("message") ?: ""
-                        mediaExecutor.execute {
-                            val summary = HiqeoSmsHelper.sendSmsBatch(
-                                applicationContext,
-                                phones,
-                                message,
-                            )
-                            mainHandler.post { result.success(summary) }
-                        }
-                    }
-                    else -> result.notImplemented()
-                }
-            }
-    }
-
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray,
-    ) {
-        if (requestCode == REQ_SEND_SMS) {
-            val callback = pendingSmsPermissionResult
-            pendingSmsPermissionResult = null
-            val granted = grantResults.isNotEmpty() &&
-                grantResults[0] == PackageManager.PERMISSION_GRANTED
-            callback?.success(granted)
-            return
-        }
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     @Deprecated("Dipakai untuk kompatibilitas FlutterActivity")
@@ -378,7 +317,6 @@ class MainActivity : FlutterActivity() {
         setTorchEnabled(false)
         restoreMusicVolume()
         unregisterPowerSaveReceiver()
-        offGridPlugin?.dispose()
         mediaExecutor.shutdownNow()
         super.onDestroy()
     }

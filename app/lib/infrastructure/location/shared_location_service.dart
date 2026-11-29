@@ -132,14 +132,14 @@ class GeolocatorForegroundBackend implements ForegroundLocationBackend {
             TargetPlatform.android
         ? AndroidSettings(
             accuracy: LocationAccuracy.high,
-            distanceFilter: 2,
+            distanceFilter: 0,
             intervalDuration: const Duration(seconds: 2),
           )
         : AppleSettings(
             accuracy: LocationAccuracy.high,
-            distanceFilter: 2,
+            distanceFilter: 0,
             activityType: ActivityType.fitness,
-            pauseLocationUpdatesAutomatically: true,
+            pauseLocationUpdatesAutomatically: false,
           );
     return Geolocator.getPositionStream(locationSettings: settings).map(
       (position) => TrackPoint(
@@ -255,6 +255,136 @@ class SharedLocationService extends ChangeNotifier {
     return age > maxFixAge ? null : point;
   }
 
+  /// Titik GPS valid terakhir selama layanan & izin lokasi masih aktif.
+  /// Tetap dipertahankan saat pengguna diam agar Rute Jalur tidak kembali
+  /// ke "Mencari sinyal GPS".
+  TrackPoint? get lastValidPoint {
+    final point = _state.point;
+    if (point == null) return null;
+    switch (_state.status) {
+      case LiveLocationStatus.serviceDisabled:
+      case LiveLocationStatus.permissionDenied:
+      case LiveLocationStatus.permissionDeniedForever:
+        return null;
+      case LiveLocationStatus.idle:
+      case LiveLocationStatus.searching:
+      case LiveLocationStatus.active:
+      case LiveLocationStatus.error:
+        return point;
+    }
+  }
+
+  /// Menyuntikkan posisi GPS awal yang baru dikunci (mis. saat tombol Mulai ditekan)
+  /// ke layanan lokasi bersama sehingga Peta dan Rute Jalur langsung memilikinya.
+  void seedInitialFix(TrackPoint point) {
+    if (_disposed) return;
+    _accessOk = true;
+    _publish(point, LiveLocationSource.ownStream);
+  }
+
+  /// Mengunci koordinat GPS valid awal (dengan timeout [timeout]) sebelum
+  /// memulai perekaman pendakian/turun.
+  Future<TrackPoint?> acquireInitialFix({
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
+    if (_disposed) return null;
+    if (_leases == 0) {
+      final access = await _backend.checkAccess();
+      if (access != TrackingAccess.granted &&
+          access != TrackingAccess.whileInUse) {
+        return null;
+      }
+      _accessOk = true;
+    } else {
+      await refresh();
+    }
+    if (_disposed) return null;
+
+    final existing = freshPoint ?? lastValidPoint;
+    if (existing != null) return existing;
+
+    switch (_state.status) {
+      case LiveLocationStatus.serviceDisabled:
+      case LiveLocationStatus.permissionDenied:
+      case LiveLocationStatus.permissionDeniedForever:
+        return null;
+      case LiveLocationStatus.idle:
+      case LiveLocationStatus.searching:
+      case LiveLocationStatus.active:
+      case LiveLocationStatus.error:
+        break;
+    }
+
+    final completer = Completer<TrackPoint?>();
+    void onUpdate() {
+      final pt = _state.point;
+      if (pt != null && !completer.isCompleted) {
+        completer.complete(pt);
+      }
+    }
+
+    addListener(onUpdate);
+    try {
+      if (_backend is GeolocatorForegroundBackend &&
+          !(kDebugMode && TrackingController.instance.simulationEnabled)) {
+        unawaited(() async {
+          try {
+            final pos = await Geolocator.getCurrentPosition(
+              locationSettings: LocationSettings(
+                accuracy: LocationAccuracy.high,
+                timeLimit: timeout,
+              ),
+            );
+            if (_disposed || completer.isCompleted) return;
+            final fix = TrackPoint(
+              lat: pos.latitude,
+              lon: pos.longitude,
+              timestampUtc: pos.timestamp.toUtc(),
+              accuracyM: pos.accuracy,
+              altitudeM: pos.hasAltitude ? pos.altitude : null,
+              speedMps: pos.hasSpeed && pos.speed >= 0 ? pos.speed : null,
+              heading: pos.heading.isFinite &&
+                      pos.heading >= 0 &&
+                      pos.heading <= 360
+                  ? pos.heading
+                  : null,
+              isMocked: pos.isMocked,
+              receivedAtUtc: DateTime.now().toUtc(),
+            );
+            seedInitialFix(fix);
+            if (!completer.isCompleted) completer.complete(fix);
+          } catch (_) {
+            try {
+              final last = await Geolocator.getLastKnownPosition();
+              if (last != null && !_disposed && !completer.isCompleted) {
+                final fix = TrackPoint(
+                  lat: last.latitude,
+                  lon: last.longitude,
+                  timestampUtc: last.timestamp.toUtc(),
+                  accuracyM: last.accuracy,
+                  altitudeM: last.hasAltitude ? last.altitude : null,
+                  speedMps:
+                      last.hasSpeed && last.speed >= 0 ? last.speed : null,
+                  isMocked: last.isMocked,
+                  receivedAtUtc: DateTime.now().toUtc(),
+                );
+                seedInitialFix(fix);
+                if (!completer.isCompleted) completer.complete(fix);
+              }
+            } catch (_) {}
+          }
+        }());
+      }
+
+      return await completer.future.timeout(
+        timeout,
+        onTimeout: () => freshPoint ?? lastValidPoint,
+      );
+    } finally {
+      removeListener(onUpdate);
+    }
+  }
+
   LocationLease acquire() {
     _leases++;
     _attachFeed();
@@ -347,9 +477,9 @@ class SharedLocationService extends ChangeNotifier {
         _accessOk = true;
         if (_state.status != LiveLocationStatus.active) {
           _setState(_state.copyWith(
-            status: freshPoint == null
-                ? LiveLocationStatus.searching
-                : LiveLocationStatus.active,
+            status: (freshPoint != null || _state.point != null)
+                ? LiveLocationStatus.active
+                : LiveLocationStatus.searching,
             clearError: true,
           ));
         }
@@ -450,6 +580,11 @@ class SharedLocationService extends ChangeNotifier {
       if (_disposed || generation != _generation || _leases == 0) return;
       if (point != null) {
         _publish(point, LiveLocationSource.recordingSession);
+      } else if (_state.point != null) {
+        _setState(_state.copyWith(
+          status: LiveLocationStatus.active,
+          source: LiveLocationSource.recordingSession,
+        ));
       } else if (_state.status != LiveLocationStatus.active) {
         _setState(_state.copyWith(
           status: LiveLocationStatus.searching,

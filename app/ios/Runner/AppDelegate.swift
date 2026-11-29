@@ -126,10 +126,12 @@ import UserNotifications
       }
       let maxHeight = (args["maxHeight"] as? NSNumber)?.intValue ?? 720
       let maxBytes = (args["maxBytes"] as? NSNumber)?.intValue ?? (25 * 1024 * 1024)
+      let mirrorHorizontal = (args["mirrorHorizontal"] as? NSNumber)?.boolValue ?? false
       Self.compressVideoOnIos(
         sourcePath: sourcePath,
         maxHeight: maxHeight,
-        maxBytes: maxBytes
+        maxBytes: maxBytes,
+        mirrorHorizontal: mirrorHorizontal
       ) { outPath in
         DispatchQueue.main.async {
           result(outPath)
@@ -191,6 +193,7 @@ import UserNotifications
     sourcePath: String,
     maxHeight: Int,
     maxBytes: Int,
+    mirrorHorizontal: Bool = false,
     completion: @escaping (String?) -> Void
   ) {
     let srcUrl = URL(fileURLWithPath: sourcePath)
@@ -209,6 +212,47 @@ import UserNotifications
     let outFileName = "hiqeo_vid_\(Int(Date().timeIntervalSince1970 * 1000)).mp4"
     let outUrl = FileManager.default.temporaryDirectory.appendingPathComponent(outFileName)
     try? FileManager.default.removeItem(at: outUrl)
+
+    if mirrorHorizontal, let videoTrack = asset.tracks(withMediaType: .video).first {
+      let naturalSize = videoTrack.naturalSize
+      let preferredTransform = videoTrack.preferredTransform
+      let transformedRect = CGRect(origin: .zero, size: naturalSize).applying(preferredTransform)
+      let displayW = abs(transformedRect.width)
+      let displayH = abs(transformedRect.height)
+      if displayW > 0 && displayH > 0 {
+        let shortSide = min(displayW, displayH)
+        let safeMaxHeight = CGFloat(max(360, min(maxHeight, 2160)))
+        let scale = min(1.0, safeMaxHeight / shortSide)
+        let outW = max(16, (Int((displayW * scale).rounded()) / 2) * 2)
+        let outH = max(16, (Int((displayH * scale).rounded()) / 2) * 2)
+
+        let displayTransform = preferredTransform.concatenating(
+          CGAffineTransform(translationX: -transformedRect.minX, y: -transformedRect.minY)
+        )
+        let finalTransform = displayTransform
+          .concatenating(
+            CGAffineTransform(
+              scaleX: -(CGFloat(outW) / displayW),
+              y: CGFloat(outH) / displayH
+            )
+          )
+          .concatenating(CGAffineTransform(translationX: CGFloat(outW), y: 0))
+
+        let layerInstruction = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTrack)
+        layerInstruction.setTransform(finalTransform, at: .zero)
+
+        let instruction = AVMutableVideoCompositionInstruction()
+        instruction.timeRange = CMTimeRange(start: .zero, duration: asset.duration)
+        instruction.layerInstructions = [layerInstruction]
+
+        let composition = AVMutableVideoComposition()
+        let fps = videoTrack.nominalFrameRate > 0 ? Int32(round(videoTrack.nominalFrameRate)) : 30
+        composition.frameDuration = CMTime(value: 1, timescale: max(24, fps))
+        composition.renderSize = CGSize(width: CGFloat(outW), height: CGFloat(outH))
+        composition.instructions = [instruction]
+        session.videoComposition = composition
+      }
+    }
 
     session.outputURL = outUrl
     session.outputFileType = .mp4

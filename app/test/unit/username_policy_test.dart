@@ -21,8 +21,12 @@ void main() {
   });
 
   group('UsernamePolicy.validate', () {
-    test('menerima format 3–20 huruf kecil, angka, titik, dan garis bawah', () {
+    test('menerima format 3-20 huruf kecil, angka, titik, dan garis bawah termasuk nama huruf semua dan spasi tepi', () {
       for (final ok in <String>[
+        'budi',
+        'reyamadeus',
+        'budi ',
+        ' reyamadeus ',
         'raka',
         'raka_pratama',
         'raka.99',
@@ -34,6 +38,52 @@ void main() {
         expect(res.isValid, isTrue, reason: 'Harus valid: $ok');
         expect(res.errorMessage, isNull);
       }
+      expect(UsernamePolicy.validate('budi ').normalized, 'budi');
+      expect(UsernamePolicy.validate(' reyamadeus ').normalized, 'reyamadeus');
+    });
+
+    test('mengembalikan alasan spesifik berbahasa Indonesia untuk setiap kasus tidak valid', () {
+      expect(UsernamePolicy.validate('').errorMessage, 'Username wajib diisi.');
+      expect(
+        UsernamePolicy.validate('   ').errorMessage,
+        'Username wajib diisi.',
+      );
+      expect(
+        UsernamePolicy.validate('raka spasi').errorMessage,
+        'Username tidak boleh mengandung spasi.',
+      );
+      expect(
+        UsernamePolicy.validate('Budi').errorMessage,
+        'Gunakan huruf kecil saja (a-z).',
+      );
+      expect(
+        UsernamePolicy.validate('raka-jaya').errorMessage,
+        'Hanya boleh huruf kecil, angka, titik (.), atau garis bawah (_).',
+      );
+      expect(
+        UsernamePolicy.validate('.raka').errorMessage,
+        'Tidak boleh diawali/diakhiri titik atau memakai titik beruntun.',
+      );
+      expect(
+        UsernamePolicy.validate('raka.').errorMessage,
+        'Tidak boleh diawali/diakhiri titik atau memakai titik beruntun.',
+      );
+      expect(
+        UsernamePolicy.validate('ra..ka').errorMessage,
+        'Tidak boleh diawali/diakhiri titik atau memakai titik beruntun.',
+      );
+      expect(
+        UsernamePolicy.validate('ab').errorMessage,
+        'Username minimal 3 karakter.',
+      );
+      expect(
+        UsernamePolicy.validate('a' * 21).errorMessage,
+        'Username maksimal 20 karakter.',
+      );
+      expect(
+        UsernamePolicy.validate('admin').errorMessage,
+        'Username ini tidak diperbolehkan. Pilih yang lain.',
+      );
     });
 
     test('menolak panjang <3 atau >20 karakter', () {

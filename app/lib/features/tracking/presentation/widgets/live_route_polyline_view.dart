@@ -42,12 +42,14 @@ class LiveRoutePolylineView extends StatelessWidget {
     required this.routePoints,
     this.isLive = true,
     this.compact = false,
+    this.showEndpoints = true,
     this.lineColor,
   });
 
   final List<Offset> routePoints;
   final bool isLive;
   final bool compact;
+  final bool showEndpoints;
   final Color? lineColor;
 
   @override
@@ -90,19 +92,26 @@ class LiveRoutePolylineView extends StatelessWidget {
       );
     }
 
-    return RepaintBoundary(
-      child: CustomPaint(
-        painter: _LiveRoutePolylinePainter(
-          routePoints: routePoints,
-          lineColor: accent,
-          startColor: colors.successText,
-          haloColor: accent.withValues(alpha: 0.24),
-          guideColor: colors.hairline.withValues(alpha: 0.45),
-          surfaceColor: colors.surface,
-          isLive: isLive,
-          compact: compact,
+    return Semantics(
+      container: true,
+      label: 'Garis rute jogging',
+      child: ExcludeSemantics(
+        child: RepaintBoundary(
+          child: CustomPaint(
+            painter: _LiveRoutePolylinePainter(
+              routePoints: routePoints,
+              lineColor: accent,
+              startColor: colors.successText,
+              haloColor: accent.withValues(alpha: 0.24),
+              guideColor: colors.hairline.withValues(alpha: 0.45),
+              surfaceColor: colors.surface,
+              isLive: isLive,
+              compact: compact,
+              showEndpoints: showEndpoints,
+            ),
+            size: Size.infinite,
+          ),
         ),
-        size: Size.infinite,
       ),
     );
   }
@@ -118,6 +127,7 @@ class _LiveRoutePolylinePainter extends CustomPainter {
     required this.surfaceColor,
     required this.isLive,
     required this.compact,
+    required this.showEndpoints,
   });
 
   final List<Offset> routePoints;
@@ -128,6 +138,7 @@ class _LiveRoutePolylinePainter extends CustomPainter {
   final Color surfaceColor;
   final bool isLive;
   final bool compact;
+  final bool showEndpoints;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -180,6 +191,8 @@ class _LiveRoutePolylinePainter extends CustomPainter {
         ..strokeJoin = StrokeJoin.round,
     );
 
+    if (!showEndpoints) return;
+
     final startRadius = compact ? 3.2 : 4.2;
     canvas.drawCircle(
       fitted.first,
@@ -210,5 +223,6 @@ class _LiveRoutePolylinePainter extends CustomPainter {
       oldDelegate.routePoints != routePoints ||
       oldDelegate.lineColor != lineColor ||
       oldDelegate.isLive != isLive ||
-      oldDelegate.compact != compact;
+      oldDelegate.compact != compact ||
+      oldDelegate.showEndpoints != showEndpoints;
 }

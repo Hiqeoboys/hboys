@@ -2,17 +2,11 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nama_app/features/chat/domain/group_chat_models.dart';
-import 'package:nama_app/features/chat/presentation/chat_mute_sheet.dart';
-import 'package:nama_app/features/chat/presentation/chat_page.dart';
-import 'package:nama_app/features/chat/presentation/group_members_sheet.dart';
-import 'package:nama_app/features/groups/domain/group.dart';
-import 'package:nama_app/features/groups/domain/group_remote_service.dart';
-import 'package:nama_app/features/preparation/application/packing_list_store.dart';
 import 'package:nama_app/features/social/data/chat_mute_service.dart';
 import 'package:nama_app/features/social/data/community_service.dart';
 import 'package:nama_app/features/social/data/friends_service.dart';
 import 'package:nama_app/features/social/data/social_unread_store.dart';
+import 'package:nama_app/features/social/presentation/chat_mute_sheet.dart';
 import 'package:nama_app/features/social/presentation/widgets/community_chat_interactions.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -97,109 +91,6 @@ void main() {
         FriendsService.instance.friends.first.avatarUrl,
         'https://cdn.example.com/avatars/u-sari.webp',
       );
-    });
-  });
-
-  group('Wave 2 presence & group readiness badges', () {
-    test('formatLastActiveLabel menggunakan last_seen_at secara akurat', () {
-      final now = DateTime.utc(2026, 11, 21, 12, 0);
-      expect(
-        formatLastActiveLabel(now.subtract(const Duration(seconds: 40)), now),
-        'Sedang aktif',
-      );
-      expect(
-        formatLastActiveLabel(now.subtract(const Duration(minutes: 2)), now),
-        'Sedang aktif',
-      );
-      expect(
-        formatLastActiveLabel(now.subtract(const Duration(minutes: 12)), now),
-        'Aktif 12 mnt lalu',
-      );
-      expect(
-        formatLastActiveLabel(now.subtract(const Duration(hours: 3)), now),
-        'Aktif 3 jam lalu',
-      );
-      expect(
-        formatLastActiveLabel(now.subtract(const Duration(days: 2)), now),
-        'Aktif 2 hari lalu',
-      );
-    });
-
-    test('formatGroupReadinessBadge menangani tidak ada undangan, 0 siap, sebagian, dan semua siap', () {
-      expect(
-        formatGroupReadinessBadge(
-          hasActiveInvite: false,
-          readyCount: 1,
-          memberCount: 2,
-        ),
-        isNull,
-      );
-      expect(
-        formatGroupReadinessBadge(
-          hasActiveInvite: true,
-          readyCount: 0,
-          memberCount: 4,
-        ),
-        'Belum ada yang siap',
-      );
-      expect(
-        formatGroupReadinessBadge(
-          hasActiveInvite: true,
-          readyCount: 3,
-          memberCount: 5,
-        ),
-        'Siap naik 3/5',
-      );
-      expect(
-        formatGroupReadinessBadge(
-          hasActiveInvite: true,
-          readyCount: 5,
-          memberCount: 5,
-        ),
-        'Semua siap',
-      );
-    });
-
-    test('GroupCardData default memiliki hasActiveHikeInvite=false dan readyCount=0', () {
-      final card = GroupCardData(
-        remote: RemoteGroup(
-          group: Group(
-            id: 'g-1',
-            name: 'Grup Baru',
-            ownerId: 'u-1',
-            createdAtUtc: DateTime.utc(2026, 11, 21),
-          ),
-          role: GroupRole.owner,
-        ),
-        memberCount: 1,
-      );
-      expect(card.hasActiveHikeInvite, isFalse);
-      expect(card.readyCount, 0);
-      final updated = card.copyWith(hasActiveHikeInvite: true, readyCount: 1);
-      expect(updated.hasActiveHikeInvite, isTrue);
-      expect(updated.readyCount, 1);
-    });
-
-    test('GroupHikePlanStore melacak rencana aktif per groupId dan pembatalan', () async {
-      final store = GroupHikePlanStore();
-      const planA = GroupHikePlan(
-        inviteId: 'inv-a',
-        groupId: 'g-a',
-        groupName: 'Tim A',
-        mountainId: 'merbabu',
-        mountainName: 'Gunung Merbabu',
-        organizerUserId: 'u-1',
-        organizerName: 'Raka',
-        readyUserIds: <String>{'u-1', 'u-2'},
-        memberCount: 4,
-      );
-      await store.setPlan(planA);
-      expect(store.activePlanForGroup('g-a')?.readyUserIds.length, 2);
-      expect(store.activePlanForGroup('g-other'), isNull);
-
-      store.markInviteCancelledLocally('inv-a', groupId: 'g-a');
-      expect(store.isInviteCancelled('inv-a'), isTrue);
-      expect(store.activePlanForGroup('g-a'), isNull);
     });
   });
 
@@ -344,11 +235,11 @@ void main() {
       );
       final now = DateTime.utc(2026, 11, 21, 10, 0);
 
-      await service.muteFor('group', 'g-1', const Duration(days: 1), nowUtc: now);
-      expect(service.isMuted('group', 'g-1', nowUtc: now), isTrue);
-      expect(service.isMutedForever('group', 'g-1'), isFalse);
+      await service.muteFor('community', 'c-2', const Duration(days: 1), nowUtc: now);
+      expect(service.isMuted('community', 'c-2', nowUtc: now), isTrue);
+      expect(service.isMutedForever('community', 'c-2'), isFalse);
       expect(
-        chatMuteStatusShortLabel(service, 'group', 'g-1', nowUtc: now),
+        chatMuteStatusShortLabel(service, 'community', 'c-2', nowUtc: now),
         '1 hari lagi',
       );
 
@@ -358,15 +249,15 @@ void main() {
         '7 hari lagi',
       );
 
-      await service.muteForever('group', 'g-1');
-      expect(service.isMutedForever('group', 'g-1'), isTrue);
+      await service.muteForever('community', 'c-2');
+      expect(service.isMutedForever('community', 'c-2'), isTrue);
       expect(
-        chatMuteStatusShortLabel(service, 'group', 'g-1', nowUtc: now),
+        chatMuteStatusShortLabel(service, 'community', 'c-2', nowUtc: now),
         'Selamanya',
       );
 
-      await service.unmute('group', 'g-1');
-      expect(service.isMuted('group', 'g-1', nowUtc: now), isFalse);
+      await service.unmute('community', 'c-2');
+      expect(service.isMuted('community', 'c-2', nowUtc: now), isFalse);
       expect(remoteCalls.length, 4);
       expect(remoteCalls.last.until, isNull);
     });

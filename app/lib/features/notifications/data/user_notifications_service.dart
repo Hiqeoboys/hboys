@@ -96,8 +96,8 @@ class UserNotificationItem {
 }
 
 /// Layanan inbox notifikasi Beranda (`public.user_notifications`) dengan
-/// langganan Realtime untuk permintaan teman, undangan grup, ajakan mendaki,
-/// `@username` mention komunitas, kontak darurat, dan sinyal SOS.
+/// langganan Realtime untuk permintaan teman, `@username` mention komunitas,
+/// kontak darurat, dan sinyal SOS.
 class UserNotificationsService extends ChangeNotifier {
   UserNotificationsService._({
     List<UserNotificationItem> initialItems = const <UserNotificationItem>[],
@@ -124,10 +124,8 @@ class UserNotificationsService extends ChangeNotifier {
         isTesting: true,
       );
 
-  /// Pesan obrolan grup/komunitas biasa tidak masuk ke inbox Beranda.
+  /// Pesan obrolan komunitas biasa tidak masuk ke inbox Beranda.
   static const Set<String> excludedChatTypes = <String>{
-    'group_chat',
-    'group_message',
     'community_chat',
     'community_message',
   };

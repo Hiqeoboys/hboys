@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../features/chat/presentation/chat_room_chrome.dart';
+import '../../features/social/presentation/chat_room_chrome.dart';
 import '../../infrastructure/cache/avatar_disk_cache.dart';
 import '../../infrastructure/storage/media_url_normalizer.dart';
 import '../app_theme.dart';

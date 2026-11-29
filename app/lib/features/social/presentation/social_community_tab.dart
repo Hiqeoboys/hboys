@@ -4,7 +4,9 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../design/layout.dart';
 import '../../../design/tokens.dart';
 import '../../../design/widgets/hiqeo_state_view.dart';
@@ -266,12 +268,12 @@ class _SocialCommunityTabState extends State<SocialCommunityTab> {
               child: FilledButton.icon(
                 key: const ValueKey('create-community-button'),
                 onPressed: _openCreateCommunityDialog,
-                icon: const Icon(Icons.add_rounded, size: 19),
+                icon: const Icon(LucideIcons.plus, size: 18),
                 label: const Text('Buat komunitas'),
                 style: FilledButton.styleFrom(
                   backgroundColor: colors.primary,
                   foregroundColor: colors.onPrimary,
-                  minimumSize: const Size(double.infinity, 46),
+                  minimumSize: const Size(double.infinity, 48),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(22),
                   ),
@@ -279,17 +281,16 @@ class _SocialCommunityTabState extends State<SocialCommunityTab> {
               ),
             )
           else
-            Container(
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: colors.surface,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: colors.hairline),
-              ),
-              child: Text(
-                'Kamu dapat bergabung dan membaca pesan komunitas. Berlangganan Paket Mahasiswa atau Paket Tahunan untuk membuat komunitas dan mengirim pesan.',
-                style: TextStyle(fontSize: 12.5, color: colors.textSecondary),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: HiqeoTelemetrySurface(
+                borderRadius: 18,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                child: Text(
+                  'Kamu dapat bergabung dan membaca pesan komunitas. Berlangganan Paket Mahasiswa atau Paket Tahunan untuk membuat komunitas dan mengirim pesan.',
+                  style: TextStyle(fontSize: 12.5, color: colors.textSecondary),
+                ),
               ),
             ),
 
@@ -300,7 +301,7 @@ class _SocialCommunityTabState extends State<SocialCommunityTab> {
             )
           else if (_service.error != null && communities.isEmpty)
             HiqeoStateView(
-              icon: Icons.wifi_off_rounded,
+              icon: LucideIcons.wifiOff,
               title: 'Komunitas belum bisa dimuat',
               message: _service.error!,
               isError: true,
@@ -309,7 +310,7 @@ class _SocialCommunityTabState extends State<SocialCommunityTab> {
             )
           else if (communities.isEmpty)
             HiqeoStateView(
-              icon: Icons.groups_outlined,
+              icon: LucideIcons.users,
               title: 'Belum ada komunitas',
               message:
                   'Belum ada komunitas pendaki. Jadilah yang pertama membuatnya.',
@@ -329,97 +330,106 @@ class _SocialCommunityTabState extends State<SocialCommunityTab> {
                           : '${c.memberCount} anggota');
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 10),
-                    child: Material(
-                      color: colors.surface,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(20),
-                        side: BorderSide(color: colors.hairline),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: ListTile(
-                      contentPadding: const EdgeInsets.symmetric(
+                    child: HiqeoTelemetrySurface(
+                      borderRadius: 22,
+                      padding: const EdgeInsets.symmetric(
                         horizontal: 14,
-                        vertical: 6,
+                        vertical: 12,
                       ),
                       onTap: () => unawaited(_openOrJoinCommunity(c)),
-                      leading: PersistentAvatarImage(
-                        cacheKey: 'community_${c.id}',
-                        avatarUrl: c.avatarUrl,
-                        size: 48,
-                        resolveFromProfileCache: false,
-                        backgroundColor: colors.hairline,
-                        fallback: Center(
-                          child: Icon(
-                            Icons.groups_rounded,
-                            color: colors.textPrimary,
-                          ),
-                        ),
-                      ),
-                      title: Row(
+                      child: Row(
                         children: <Widget>[
-                          Expanded(
-                            child: Text(
-                              c.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
+                          PersistentAvatarImage(
+                            cacheKey: 'community_${c.id}',
+                            avatarUrl: c.avatarUrl,
+                            size: 48,
+                            resolveFromProfileCache: false,
+                            backgroundColor: colors.hairline,
+                            fallback: Center(
+                              child: Icon(
+                                LucideIcons.users,
+                                size: 22,
                                 color: colors.textPrimary,
                               ),
                             ),
                           ),
-                          if (preview?.hasUnread ?? false) ...<Widget>[
-                            const SizedBox(width: 6),
-                            Container(
-                              key: ValueKey<String>(
-                                'community-unread-dot-${c.id}',
-                              ),
-                              width: 10,
-                              height: 10,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: colors.primary,
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Row(
+                                  children: <Widget>[
+                                    Expanded(
+                                      child: Text(
+                                        c.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w700,
+                                          color: colors.textPrimary,
+                                        ),
+                                      ),
+                                    ),
+                                    if (preview?.hasUnread ?? false) ...<Widget>[
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        key: ValueKey<String>(
+                                          'community-unread-dot-${c.id}',
+                                        ),
+                                        width: 10,
+                                        height: 10,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: colors.primary,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  subtitleText,
+                                  maxLines: preview != null ? 1 : 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: (preview?.hasUnread ?? false)
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                    color: (preview?.hasUnread ?? false)
+                                        ? colors.textPrimary
+                                        : colors.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color:
+                                  c.isJoined ? colors.hairline : colors.primary,
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: Text(
+                              c.isJoined ? 'Buka' : 'Lihat',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: c.isJoined
+                                    ? colors.textPrimary
+                                    : colors.onPrimary,
                               ),
                             ),
-                          ],
+                          ),
                         ],
                       ),
-                      subtitle: Text(
-                        subtitleText,
-                        maxLines: preview != null ? 1 : 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: (preview?.hasUnread ?? false)
-                              ? FontWeight.w600
-                              : FontWeight.w400,
-                          color: (preview?.hasUnread ?? false)
-                              ? colors.textPrimary
-                              : colors.textSecondary,
-                        ),
-                      ),
-                      trailing: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: c.isJoined ? colors.hairline : colors.primary,
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Text(
-                          c.isJoined ? 'Buka' : 'Lihat',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: c.isJoined
-                                ? colors.textPrimary
-                                : colors.onPrimary,
-                          ),
-                        ),
-                      ),
-                    ),
                     ),
                   );
                 },

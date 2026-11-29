@@ -11,7 +11,6 @@ import 'package:nama_app/features/map/domain/mountain_pack_data.dart';
 import 'package:nama_app/features/map/presentation/map_page.dart';
 import 'package:nama_app/features/map/presentation/mountain_detail_page.dart';
 import 'package:nama_app/features/onboarding/permission_service.dart';
-import 'package:nama_app/features/preparation/application/packing_list_store.dart';
 import 'package:nama_app/features/tracking/application/tracking_controller.dart';
 import 'package:nama_app/features/tracking/domain/track_point.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -172,21 +171,6 @@ void main() {
       return true;
     };
 
-    final planStore = GroupHikePlanStore();
-    await planStore.setPlan(
-      const GroupHikePlan(
-        inviteId: 'inv-1',
-        groupId: 'grp-local-1',
-        groupName: 'Tim Puncak',
-        mountainId: 'ciremai',
-        mountainName: 'Gunung Ciremai',
-        organizerUserId: 'u-1',
-        organizerName: 'Raka',
-        readyUserIds: <String>{'u-1'},
-        memberCount: 3,
-      ),
-    );
-
     final package = MountainPackData.createDefaultPacks()
         .firstWhere((p) => p.id == 'ciremai')
         .package;
@@ -204,11 +188,11 @@ void main() {
             body: MapPage(
               initialPackage: package,
               initialTrail: package.trails.first,
-              catalogLoader: () async => MapPackageCatalog(<MountainMapPackage>[package]),
+              catalogLoader: () async =>
+                  MapPackageCatalog(<MountainMapPackage>[package]),
               offlineService: _FakeOfflineService(),
               trackSource: _StaticTrackSource(),
               permissionService: const _FakePermissionService(),
-              groupHikePlanStore: planStore,
             ),
           ),
         ),
@@ -216,26 +200,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Terkunci: catatan menunggu tampil, ikon kunci muncul, tap tidak memulai tracking.
-    expect(find.byKey(const ValueKey('map-tracking-lock-note')), findsOneWidget);
-    expect(
-      find.text('Menunggu anggota grup lain menekan Siap (1/3 siap)'),
-      findsOneWidget,
-    );
-    expect(find.byIcon(Icons.lock_outline_rounded), findsOneWidget);
-
-    await tester.tap(find.byKey(const ValueKey('map-start-tracking-button')));
-    await tester.pumpAndSettle();
-    expect(startedCount, 0);
-    expect(TrackingController.instance.isRecording, isFalse);
-
-    // Semua anggota menekan Siap -> kunci terbuka otomatis.
-    await planStore.markUserReady('inv-1', 'u-2');
-    await planStore.markUserReady('inv-1', 'u-3');
-    await tester.pumpAndSettle();
-
     expect(find.byKey(const ValueKey('map-tracking-lock-note')), findsNothing);
-    expect(find.byIcon(Icons.lock_outline_rounded), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('map-start-tracking-button')));
     await tester.pump();

@@ -1,19 +1,13 @@
 // Supabase Edge Function: send-push-notif
 // Sends Firebase Cloud Messaging (FCM HTTP v1 API) push notifications triggered
-// by Supabase Database Webhooks and records Home Inbox items in `user_notifications`.
+// by Supabase Database Webhooks or direct authenticated SOS invocation, and
+// records Home Inbox items in `user_notifications`.
 //
 // Supported tables:
-//   - group_messages     -> data.type = "group_chat" (checks mutes; never stored in user_notifications)
-//   - community_messages -> data.type = "community_mention" (breaks through temp mute, stored in user_notifications)
-//                        -> data.type = "community_chat" (checks mutes; never stored in user_notifications)
-//   - group_hike_prep    -> data.type = "group_ready" | "group_hike_cancelled" (checks mutes; stored in user_notifications)
-//   - invitations        -> data.type = "group_invitation" (stored in user_notifications)
-//   - friendships        -> data.type = "friend_request" (stored in user_notifications)
-//   - emergency_contacts -> data.type = "emergency_contact_request" (stored in user_notifications)
-//   - sos_events         -> data.type = "sos" (NEVER muted; urgent HIGH/MAX priority; stored in user_notifications)
-//
-// Enriched FCM payload includes `room_type`, `room_id`, `room_name`, `sender_id`,
-// `sender_name`, `sender_avatar_url`, and `message_id` for grouping & unread counts.
+//   - community_messages -> data.type = "community_mention" | "community_chat" | "community_message_deleted"
+//   - friendships        -> data.type = "friend_request"
+//   - emergency_contacts -> data.type = "emergency_contact_request"
+//   - sos_events         -> data.type = "sos" | "sos_nearby" (5 km radius + emergency contacts; NEVER muted)
 
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
@@ -49,7 +43,7 @@ interface InboxInsertRow {
   body: string;
   actor_id?: string | null;
   target_id?: string | null;
-  room_type?: "group" | "community" | null;
+  room_type?: "community" | null;
   room_id?: string | null;
   message_id?: string | null;
   data: Record<string, string>;
@@ -63,6 +57,12 @@ interface FcmDispatch {
   channelId: string;
   urgent: boolean;
   silent?: boolean;
+  category?: "nearby" | "emergency" | "general";
+}
+
+interface RequestAuthResult {
+  mode: "webhook" | "user_jwt";
+  callerUserId: string | null;
 }
 
 const CORS_HEADERS: Record<string, string> = {
@@ -227,15 +227,42 @@ function timingSafeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-function verifyWebhookAuth(req: Request): boolean {
+async function verifyRequestAuth(
+  req: Request,
+  supabaseUrl: string,
+  anonOrServiceKey: string,
+): Promise<RequestAuthResult | null> {
   const expectedSecret = Deno.env.get("WEBHOOK_SECRET")?.trim() ?? "";
-  // Fail closed when WEBHOOK_SECRET is missing so unauthenticated callers cannot trigger push notifications.
-  if (!expectedSecret) return false;
   const headerSecret =
     req.headers.get("x-webhook-secret")?.trim() ??
     req.headers.get("x-hiqeo-webhook-secret")?.trim() ??
     "";
-  return headerSecret.length > 0 && timingSafeEqual(headerSecret, expectedSecret);
+  if (
+    expectedSecret.length > 0 &&
+    headerSecret.length > 0 &&
+    timingSafeEqual(headerSecret, expectedSecret)
+  ) {
+    return { mode: "webhook", callerUserId: null };
+  }
+
+  const authHeader = req.headers.get("authorization") ?? "";
+  const token = authHeader.replace(/^Bearer\s+/i, "").trim();
+  if (!token) {
+    return null;
+  }
+
+  try {
+    const authClient = createClient(supabaseUrl, anonOrServiceKey, {
+      global: { headers: { Authorization: `Bearer ${token}` } },
+    });
+    const { data, error } = await authClient.auth.getUser(token);
+    if (error || !data?.user?.id) {
+      return null;
+    }
+    return { mode: "user_jwt", callerUserId: data.user.id };
+  } catch {
+    return null;
+  }
 }
 
 function parseUuidArray(raw: unknown): string[] {
@@ -283,7 +310,6 @@ async function fetchSenderProfile(
 
 async function fetchRoomMutes(
   admin: ReturnType<typeof createClient>,
-  roomType: "group" | "community",
   roomId: string,
 ): Promise<Map<string, MuteState>> {
   const mutes = new Map<string, MuteState>();
@@ -304,7 +330,10 @@ async function fetchRoomMutes(
       if (!Number.isFinite(untilMs) || untilMs <= nowMs) return;
       const forever = untilDate.getUTCFullYear() >= 9999;
       const existing = mutes.get(uid);
-      mutes.set(uid, { muted: true, forever: forever || Boolean(existing?.forever) });
+      mutes.set(uid, {
+        muted: true,
+        forever: forever || Boolean(existing?.forever),
+      });
       return;
     }
     if (row.is_muted === true) {
@@ -313,20 +342,18 @@ async function fetchRoomMutes(
     }
   };
 
-  // Query by room_type + room_id only (no large `.in("user_id", ...)` URL query)
-  // so communities with hundreds of members never hit URL length errors.
   try {
     const res = await admin
       .from("chat_notification_mutes")
       .select("user_id, is_muted, muted_until")
-      .eq("room_type", roomType)
+      .eq("room_type", "community")
       .eq("room_id", roomId);
 
     if (res.error) {
       const fallback = await admin
         .from("chat_notification_mutes")
         .select("user_id, muted_until")
-        .eq("room_type", roomType)
+        .eq("room_type", "community")
         .eq("room_id", roomId);
       for (const row of fallback.data ?? []) {
         applyMuteRow(row as { user_id?: string; muted_until?: string | null });
@@ -346,14 +373,11 @@ async function fetchRoomMutes(
     // Best-effort mute lookup; membership fallback runs below.
   }
 
-  // Also check membership-level mute flags (`group_members` / `community_members`).
   try {
-    const memberTable = roomType === "group" ? "group_members" : "community_members";
-    const roomCol = roomType === "group" ? "group_id" : "community_id";
     const memberRes = await admin
-      .from(memberTable)
+      .from("community_members")
       .select("user_id, is_muted, muted_until")
-      .eq(roomCol, roomId);
+      .eq("community_id", roomId);
     if (!memberRes.error) {
       for (const row of memberRes.data ?? []) {
         applyMuteRow(
@@ -379,13 +403,22 @@ function isUserMuted(mutes: Map<string, MuteState>, userId: string): boolean {
 async function insertInboxNotifications(
   admin: ReturnType<typeof createClient>,
   rows: InboxInsertRow[],
+  errors: string[],
 ): Promise<number> {
   if (rows.length === 0) return 0;
   try {
     const { error } = await admin.from("user_notifications").insert(rows);
-    if (error) return 0;
+    if (error) {
+      const msg = `user_notifications_insert: ${error.message}`;
+      console.error("[send-push-notif]", msg);
+      errors.push(msg);
+      return 0;
+    }
     return rows.length;
-  } catch {
+  } catch (e) {
+    const msg = `user_notifications_exception: ${String(e)}`;
+    console.error("[send-push-notif]", msg);
+    errors.push(msg);
     return 0;
   }
 }
@@ -394,7 +427,14 @@ async function sendFcmDispatches(
   admin: ReturnType<typeof createClient>,
   sa: ServiceAccount,
   dispatches: FcmDispatch[],
-): Promise<{ sent: number; total: number; cleanedStaleTokens: number }> {
+  errors: string[],
+): Promise<{
+  sent: number;
+  total: number;
+  sentNearbyCount: number;
+  sentEmergencyCount: number;
+  cleanedStaleTokens: number;
+}> {
   const allRecipients = new Set<string>();
   for (const d of dispatches) {
     for (const uid of d.userIds) {
@@ -402,11 +442,17 @@ async function sendFcmDispatches(
     }
   }
   if (allRecipients.size === 0) {
-    return { sent: 0, total: 0, cleanedStaleTokens: 0 };
+    return {
+      sent: 0,
+      total: 0,
+      sentNearbyCount: 0,
+      sentEmergencyCount: 0,
+      cleanedStaleTokens: 0,
+    };
   }
 
   const recipientArray = Array.from(allRecipients);
-  const [{ data: profileRows }, { data: deviceTokenRows }] = await Promise.all([
+  const [profileRes, deviceTokenRes] = await Promise.all([
     admin.from("profiles").select("id, fcm_token").in("id", recipientArray),
     admin
       .from("user_fcm_tokens")
@@ -414,8 +460,19 @@ async function sendFcmDispatches(
       .in("user_id", recipientArray),
   ]);
 
+  if (profileRes.error) {
+    const msg = `profiles_token_query: ${profileRes.error.message}`;
+    console.error("[send-push-notif]", msg);
+    errors.push(msg);
+  }
+  if (deviceTokenRes.error) {
+    const msg = `user_fcm_tokens_query: ${deviceTokenRes.error.message}`;
+    console.error("[send-push-notif]", msg);
+    errors.push(msg);
+  }
+
   const tokensByUser = new Map<string, Map<string, "android" | "ios">>();
-  for (const row of profileRows ?? []) {
+  for (const row of profileRes.data ?? []) {
     const uid = String((row as { id?: string }).id ?? "").trim();
     const token = String(
       (row as { fcm_token?: string | null }).fcm_token ?? "",
@@ -431,7 +488,7 @@ async function sendFcmDispatches(
       }
     }
   }
-  for (const row of deviceTokenRows ?? []) {
+  for (const row of deviceTokenRes.data ?? []) {
     const uid = String((row as { user_id?: string }).user_id ?? "").trim();
     const token = String((row as { token?: string | null }).token ?? "").trim();
     const rawPlatform = String(
@@ -449,16 +506,19 @@ async function sendFcmDispatches(
   }
 
   let totalTokens = 0;
+  const seenPhysicalTokens = new Set<string>();
   const dispatchTokenLists: Array<{
     dispatch: FcmDispatch;
     tokens: Array<{ token: string; platform: "android" | "ios" }>;
   }> = [];
+
   for (const d of dispatches) {
     const tokenMap = new Map<string, "android" | "ios">();
     for (const uid of d.userIds) {
       const userTokens = tokensByUser.get(uid);
       if (userTokens) {
         for (const [t, plat] of userTokens.entries()) {
+          if (seenPhysicalTokens.has(t)) continue;
           if (!tokenMap.has(t) || plat === "ios") {
             tokenMap.set(t, plat);
           }
@@ -466,23 +526,47 @@ async function sendFcmDispatches(
       }
     }
     if (tokenMap.size > 0) {
-      const tokens = Array.from(tokenMap.entries()).map(([token, platform]) => ({
-        token,
-        platform,
-      }));
+      const tokens = Array.from(tokenMap.entries()).map(([token, platform]) => {
+        seenPhysicalTokens.add(token);
+        return { token, platform };
+      });
       totalTokens += tokens.length;
       dispatchTokenLists.push({ dispatch: d, tokens });
     }
   }
 
   if (totalTokens === 0) {
-    return { sent: 0, total: 0, cleanedStaleTokens: 0 };
+    return {
+      sent: 0,
+      total: 0,
+      sentNearbyCount: 0,
+      sentEmergencyCount: 0,
+      cleanedStaleTokens: 0,
+    };
   }
 
-  const accessToken = await fetchGoogleAccessToken(sa);
-  const endpoint = `https://fcm.googleapis.com/v1/projects/${sa.projectId}/messages:send`;
+  let accessToken = "";
+  try {
+    accessToken = await fetchGoogleAccessToken(sa);
+  } catch (e) {
+    const msg = `fcm_oauth_error: ${String(e)}`;
+    console.error("[send-push-notif]", msg);
+    errors.push(msg);
+    return {
+      sent: 0,
+      total: totalTokens,
+      sentNearbyCount: 0,
+      sentEmergencyCount: 0,
+      cleanedStaleTokens: 0,
+    };
+  }
+
+  const endpoint =
+    `https://fcm.googleapis.com/v1/projects/${sa.projectId}/messages:send`;
 
   let sent = 0;
+  let sentNearbyCount = 0;
+  let sentEmergencyCount = 0;
   const staleTokens = new Set<string>();
 
   for (const item of dispatchTokenLists) {
@@ -529,9 +613,18 @@ async function sendFcmDispatches(
                   apns: {
                     headers: {
                       "apns-priority": "10",
+                      ...(dispatch.urgent ? { "apns-push-type": "alert" } : {}),
                     },
                     payload: {
                       aps: {
+                        ...(dispatch.urgent
+                          ? {
+                              alert: {
+                                title: dispatch.title,
+                                body: dispatch.body,
+                              },
+                            }
+                          : {}),
                         sound: "default",
                         ...(threadId ? { "thread-id": threadId } : {}),
                         ...(dispatch.urgent
@@ -542,9 +635,32 @@ async function sendFcmDispatches(
                   },
                 },
               }
+          : dispatch.urgent
+          ? {
+              // High-priority urgent SOS message with explicit notification block + Android channel_id
+              // so Android delivers promptly even under OEM background restrictions or Doze.
+              message: {
+                token,
+                notification: {
+                  title: dispatch.title,
+                  body: dispatch.body,
+                },
+                data: baseData,
+                android: {
+                  priority: "HIGH",
+                  notification: {
+                    channel_id: dispatch.channelId,
+                    sound: "default",
+                    default_vibrate_timings: true,
+                    notification_priority: "PRIORITY_MAX",
+                    visibility: "PUBLIC",
+                    color: "#B3412F",
+                  },
+                },
+              },
+            }
           : {
-              // Android data-only HIGH priority agar hiqeoFirebaseMessagingBackgroundHandler
-              // selalu dipanggil untuk mengelompokkan & menghitung pesan belum dibaca.
+              // Android data-only HIGH priority for community/social grouping notifications.
               message: {
                 token,
                 data: baseData,
@@ -554,22 +670,34 @@ async function sendFcmDispatches(
               },
             };
 
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(fcmMessage),
-      });
+      try {
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(fcmMessage),
+        });
 
-      if (res.ok) {
-        sent++;
-      } else {
-        const errText = await res.text();
-        if (isUnregisteredFcmError(res.status, errText)) {
-          staleTokens.add(token);
+        if (res.ok) {
+          sent++;
+          if (dispatch.category === "nearby") sentNearbyCount++;
+          if (dispatch.category === "emergency") sentEmergencyCount++;
+        } else {
+          const errText = await res.text();
+          const tokenPrefix = token.slice(0, 10);
+          const msg = `FCM HTTP ${res.status} (${platform} ${tokenPrefix}...): ${errText.slice(0, 300)}`;
+          console.error("[send-push-notif]", msg);
+          errors.push(msg);
+          if (isUnregisteredFcmError(res.status, errText)) {
+            staleTokens.add(token);
+          }
         }
+      } catch (e) {
+        const msg = `FCM fetch error: ${String(e)}`;
+        console.error("[send-push-notif]", msg);
+        errors.push(msg);
       }
     }
   }
@@ -585,7 +713,13 @@ async function sendFcmDispatches(
     ]);
   }
 
-  return { sent, total: totalTokens, cleanedStaleTokens: staleList.length };
+  return {
+    sent,
+    total: totalTokens,
+    sentNearbyCount,
+    sentEmergencyCount,
+    cleanedStaleTokens: staleList.length,
+  };
 }
 
 async function dispatchSosWhatsAppHook(
@@ -682,7 +816,16 @@ serve(async (req: Request) => {
   if (req.method !== "POST") {
     return json({ error: "method_not_allowed" }, 405);
   }
-  if (!verifyWebhookAuth(req)) {
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL");
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? serviceRoleKey;
+  if (!supabaseUrl || !serviceRoleKey || !anonKey) {
+    return json({ error: "supabase_not_configured" }, 500);
+  }
+
+  const auth = await verifyRequestAuth(req, supabaseUrl, anonKey);
+  if (!auth) {
     return json({ error: "unauthorized" }, 401);
   }
 
@@ -695,82 +838,67 @@ serve(async (req: Request) => {
 
   const table = String(payload.table ?? "").trim();
   const eventType = String(payload.type ?? "INSERT").toUpperCase();
-  const record = payload.record;
+  const rawRecord = payload.record;
   const oldRecord = payload.old_record ?? null;
-  if (!record) {
+  if (!rawRecord) {
     return json({ error: "missing_record" }, 400);
   }
 
-  const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!supabaseUrl || !serviceRoleKey) {
-    return json({ error: "supabase_not_configured" }, 500);
+  if (auth.mode === "user_jwt" && table !== "sos_events") {
+    return json({ error: "forbidden_table" }, 403);
   }
+
   const admin = createClient(supabaseUrl, serviceRoleKey);
+  const errors: string[] = [];
+
+  let record: Record<string, unknown> = rawRecord;
+  let claimedSosId: string | null = null;
+  let nearbyCandidatesCount = 0;
+  let emergencyContactsCount = 0;
+
+  if (table === "sos_events" && auth.mode === "user_jwt") {
+    const sosId = String(rawRecord.id ?? "").trim();
+    if (!UUID_RE.test(sosId)) {
+      return json({ error: "invalid_sos_id" }, 400);
+    }
+    const { data: dbRow, error: dbErr } = await admin
+      .from("sos_events")
+      .select("*")
+      .eq("id", sosId)
+      .maybeSingle();
+    if (dbErr || !dbRow) {
+      return json(
+        { error: "sos_not_found", details: dbErr?.message ?? "not_found" },
+        404,
+      );
+    }
+    const dbAuthor = String(
+      (dbRow as Record<string, unknown>).author_id ?? "",
+    ).trim();
+    if (!dbAuthor || dbAuthor !== auth.callerUserId) {
+      return json({ error: "forbidden_author_mismatch" }, 403);
+    }
+    const cleanDbRow: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(dbRow as Record<string, unknown>)) {
+      if (v !== null && v !== undefined) {
+        cleanDbRow[k] = v;
+      }
+    }
+    const safeFallbacks: Record<string, unknown> = {
+      mountain_name: rawRecord.mountain_name,
+      area_label: rawRecord.area_label,
+      local_time_hhmm: rawRecord.local_time_hhmm,
+      altitude_m: rawRecord.altitude_m,
+      battery_pct: rawRecord.battery_pct,
+      message: rawRecord.message,
+    };
+    record = { ...safeFallbacks, ...cleanDbRow };
+  }
 
   const dispatches: FcmDispatch[] = [];
   const inboxRows: InboxInsertRow[] = [];
 
-  if (table === "group_messages") {
-    if (eventType !== "INSERT" || record.is_deleted === true) {
-      return json({ skipped: "group_message_not_new_active_insert" });
-    }
-    const groupId = String(record.group_id ?? "").trim();
-    const senderId = String(record.sender_id ?? "").trim();
-    const messageId = String(record.client_id ?? record.id ?? "").trim();
-    if (!groupId) return json({ skipped: "missing_group_id" });
-
-    const [{ data: groupRow }, { data: members }, senderProf] =
-      await Promise.all([
-        admin
-          .from("groups")
-          .select("name, avatar_url")
-          .eq("id", groupId)
-          .maybeSingle(),
-        admin.from("group_members").select("user_id").eq("group_id", groupId),
-        fetchSenderProfile(admin, senderId, "Anggota"),
-      ]);
-
-    const rawRecipients = (members ?? [])
-      .map((m: { user_id?: string }) => String(m.user_id ?? ""))
-      .filter((uid: string) => uid.length > 0 && uid !== senderId);
-
-    const mutes = await fetchRoomMutes(admin, "group", groupId);
-    const pushUserIds = rawRecipients.filter((uid) => !isUserMuted(mutes, uid));
-
-    const groupName = String(groupRow?.name ?? "Grup Pendakian");
-    const groupAvatarUrl = String(groupRow?.avatar_url ?? "").trim();
-    const senderHandle =
-      (senderProf.username || senderProf.name || "anggota").replace(/^@+/, "");
-    const messageText = `Ada pesan baru dari ${senderHandle}`;
-    const body = messageText;
-
-    if (pushUserIds.length > 0) {
-      dispatches.push({
-        userIds: pushUserIds,
-        title: groupName,
-        body,
-        channelId: "hiqeo_group_messages",
-        urgent: false,
-        data: stringifyData({
-          type: "group_chat",
-          target_id: groupId,
-          group_id: groupId,
-          room_type: "group",
-          room_id: groupId,
-          room_name: groupName,
-          room_avatar_url: groupAvatarUrl,
-          sender_id: senderId,
-          sender_name: senderProf.name,
-          sender_username: senderHandle,
-          sender_avatar_url: senderProf.avatarUrl,
-          message_text: messageText,
-          message_id: messageId,
-          sent_at: String(record.created_at ?? ""),
-        }),
-      });
-    }
-  } else if (table === "community_messages") {
+  if (table === "community_messages") {
     const isSoftDelete =
       eventType === "UPDATE" &&
       record.is_deleted === true &&
@@ -807,7 +935,7 @@ serve(async (req: Request) => {
     const commName = String(commRow?.name ?? "Komunitas Hiqeo");
     const commAvatarUrl = String(commRow?.avatar_url ?? "").trim();
 
-    const mutes = await fetchRoomMutes(admin, "community", communityId);
+    const mutes = await fetchRoomMutes(admin, communityId);
 
     if (isSoftDelete) {
       if (messageId) {
@@ -832,6 +960,7 @@ serve(async (req: Request) => {
           channelId: "hiqeo_community_messages",
           urgent: false,
           silent: true,
+          category: "general",
           data: stringifyData({
             type: "community_message_deleted",
             target_id: communityId,
@@ -887,7 +1016,6 @@ serve(async (req: Request) => {
           sent_at: String(record.created_at ?? ""),
         });
 
-        // Record @username mention silently in Home Inbox even when muted.
         for (const uid of mentionRecipients) {
           inboxRows.push({
             user_id: uid,
@@ -903,7 +1031,6 @@ serve(async (req: Request) => {
           });
         }
 
-        // Suppress all push notifications for any member who muted this community.
         const mentionPushIds = mentionRecipients.filter(
           (uid) => !isUserMuted(mutes, uid),
         );
@@ -914,6 +1041,7 @@ serve(async (req: Request) => {
             body: mentionBody,
             channelId: "hiqeo_mentions",
             urgent: false,
+            category: "general",
             data: mentionData,
           });
         }
@@ -929,6 +1057,7 @@ serve(async (req: Request) => {
           body: `${senderProf.name}: ${snippet}`,
           channelId: "hiqeo_community_messages",
           urgent: false,
+          category: "general",
           data: stringifyData({
             type: "community_chat",
             target_id: communityId,
@@ -947,273 +1076,6 @@ serve(async (req: Request) => {
         });
       }
     }
-  } else if (table === "group_hike_prep") {
-    const groupId = String(record.group_id ?? "").trim();
-    const organizerId = String(record.organizer_user_id ?? "").trim();
-    const inviteId = String(record.invite_id ?? "").trim();
-    const mountainId = String(record.mountain_id ?? "").trim();
-    const mountainName = String(record.mountain_name ?? "Gunung");
-    const trailId = String(record.trail_id ?? "").trim();
-    const trailName = String(record.trail_name ?? "").trim();
-    if (!groupId) return json({ skipped: "missing_group_id" });
-
-    const isBecomingActive =
-      record.status === "active" &&
-      !(
-        eventType === "UPDATE" &&
-        oldRecord &&
-        oldRecord.status === "active" &&
-        oldRecord.invite_id === record.invite_id
-      );
-    const isBecomingStarted =
-      eventType === "UPDATE" &&
-      record.status === "started" &&
-      oldRecord?.status !== "started";
-    const isBecomingCancelled =
-      eventType === "UPDATE" &&
-      record.status === "cancelled" &&
-      oldRecord?.status === "active";
-
-    if (!isBecomingActive && !isBecomingStarted && !isBecomingCancelled) {
-      return json({ skipped: "prep_status_update_ignored" });
-    }
-
-    const startedBy = String(record.started_by ?? organizerId).trim() || organizerId;
-    const [{ data: groupRow }, { data: members }, organizerProf, starterProf] =
-      await Promise.all([
-        admin
-          .from("groups")
-          .select("name, avatar_url")
-          .eq("id", groupId)
-          .maybeSingle(),
-        admin.from("group_members").select("user_id").eq("group_id", groupId),
-        fetchSenderProfile(
-          admin,
-          organizerId,
-          String(record.organizer_name ?? "Ketua Rombongan"),
-        ),
-        isBecomingStarted
-          ? fetchSenderProfile(
-              admin,
-              startedBy,
-              String(record.organizer_name ?? "Ketua Rombongan"),
-            )
-          : Promise.resolve({ name: "", username: "", avatarUrl: "" }),
-      ]);
-
-    const actorId = isBecomingStarted ? startedBy : organizerId;
-    const recipients = (members ?? [])
-      .map((m: { user_id?: string }) => String(m.user_id ?? ""))
-      .filter((uid: string) => uid.length > 0 && uid !== actorId);
-    const mutes = await fetchRoomMutes(admin, "group", groupId);
-    const pushUserIds = recipients.filter((uid) => !isUserMuted(mutes, uid));
-
-    const groupName = String(groupRow?.name ?? "Grup Pendakian");
-    const groupAvatarUrl = String(groupRow?.avatar_url ?? "").trim();
-    const msgId = String(record.invite_message_id ?? inviteId);
-
-    if (isBecomingStarted) {
-      const startedAt =
-        String(record.started_at ?? "").trim() || new Date().toISOString();
-      const title = `Pendakian Dimulai · ${groupName}`;
-      const body = `${starterProf.name} memulai pendakian ${mountainName}. Peta jalur & tracking dibuka otomatis.`;
-      const payloadData = stringifyData({
-        type: "hike_started",
-        target_id: groupId,
-        group_id: groupId,
-        room_type: "group",
-        room_id: groupId,
-        room_name: groupName,
-        room_avatar_url: groupAvatarUrl,
-        invite_id: inviteId,
-        mountain_id: mountainId,
-        mountain_name: mountainName,
-        route_id: trailId,
-        trail_id: trailId,
-        trail_name: trailName,
-        started_at: startedAt,
-        started_by: startedBy,
-        sender_id: startedBy,
-        sender_name: starterProf.name,
-        sender_avatar_url: starterProf.avatarUrl,
-        route: "/peta/jalur",
-        message_id: msgId,
-      });
-
-      for (const uid of recipients) {
-        inboxRows.push({
-          user_id: uid,
-          type: "hike_started",
-          title,
-          body,
-          actor_id: UUID_RE.test(startedBy) ? startedBy : null,
-          target_id: groupId,
-          room_type: "group",
-          room_id: groupId,
-          message_id: msgId || null,
-          data: payloadData,
-        });
-      }
-
-      // Bypass soft room mutes so every group member auto-joins tracking cleanly.
-      if (recipients.length > 0) {
-        dispatches.push({
-          userIds: recipients,
-          title,
-          body,
-          channelId: "hiqeo_social_prep",
-          urgent: true,
-          data: payloadData,
-        });
-      }
-    } else if (isBecomingActive) {
-      const title = `Ajakan Mendaki · ${groupName}`;
-      const body = `${organizerProf.name} mengajak mendaki ${mountainName}. Ketuk Siap di chat grup!`;
-      const payloadData = stringifyData({
-        type: "group_ready",
-        target_id: groupId,
-        group_id: groupId,
-        room_type: "group",
-        room_id: groupId,
-        room_name: groupName,
-        room_avatar_url: groupAvatarUrl,
-        invite_id: inviteId,
-        mountain_name: mountainName,
-        sender_id: organizerId,
-        sender_name: organizerProf.name,
-        sender_avatar_url: organizerProf.avatarUrl,
-        message_id: msgId,
-      });
-
-      for (const uid of recipients) {
-        inboxRows.push({
-          user_id: uid,
-          type: "group_ready",
-          title,
-          body,
-          actor_id: UUID_RE.test(organizerId) ? organizerId : null,
-          target_id: groupId,
-          room_type: "group",
-          room_id: groupId,
-          message_id: msgId || null,
-          data: payloadData,
-        });
-      }
-
-      if (pushUserIds.length > 0) {
-        dispatches.push({
-          userIds: pushUserIds,
-          title,
-          body,
-          channelId: "hiqeo_social_prep",
-          urgent: false,
-          data: payloadData,
-        });
-      }
-    } else if (isBecomingCancelled) {
-      const title = `Ajakan Dibatalkan · ${groupName}`;
-      const body = `${organizerProf.name} membatalkan ajakan mendaki ${mountainName}.`;
-      const payloadData = stringifyData({
-        type: "group_hike_cancelled",
-        target_id: groupId,
-        group_id: groupId,
-        room_type: "group",
-        room_id: groupId,
-        room_name: groupName,
-        room_avatar_url: groupAvatarUrl,
-        invite_id: inviteId,
-        mountain_name: mountainName,
-        sender_id: organizerId,
-        sender_name: organizerProf.name,
-        sender_avatar_url: organizerProf.avatarUrl,
-        message_id: msgId,
-      });
-
-      for (const uid of recipients) {
-        inboxRows.push({
-          user_id: uid,
-          type: "group_hike_cancelled",
-          title,
-          body,
-          actor_id: UUID_RE.test(organizerId) ? organizerId : null,
-          target_id: groupId,
-          room_type: "group",
-          room_id: groupId,
-          message_id: msgId || null,
-          data: payloadData,
-        });
-      }
-
-      if (pushUserIds.length > 0) {
-        dispatches.push({
-          userIds: pushUserIds,
-          title,
-          body,
-          channelId: "hiqeo_social_prep",
-          urgent: false,
-          data: payloadData,
-        });
-      }
-    }
-  } else if (table === "invitations") {
-    if (eventType !== "INSERT" || record.status !== "pending") {
-      return json({ skipped: "invitation_not_pending_insert" });
-    }
-    const invitationId = String(record.id ?? "").trim();
-    const groupId = String(record.group_id ?? "").trim();
-    const inviterId = String(record.inviter_id ?? "").trim();
-    const inviteeId = String(record.invitee_id ?? "").trim();
-    if (!inviteeId || !groupId) return json({ skipped: "missing_invitation_party" });
-
-    const [{ data: groupRow }, inviterProf] = await Promise.all([
-      admin
-        .from("groups")
-        .select("name, avatar_url")
-        .eq("id", groupId)
-        .maybeSingle(),
-      fetchSenderProfile(admin, inviterId, "Pendaki"),
-    ]);
-
-    const groupName = String(groupRow?.name ?? "Grup Pendakian");
-    const groupAvatarUrl = String(groupRow?.avatar_url ?? "").trim();
-    const title = "Undangan Grup Pendakian";
-    const body = `${inviterProf.name} mengundangmu bergabung ke grup ${groupName}.`;
-    const payloadData = stringifyData({
-      type: "group_invitation",
-      target_id: invitationId || groupId,
-      invitation_id: invitationId,
-      group_id: groupId,
-      room_type: "group",
-      room_id: groupId,
-      room_name: groupName,
-      room_avatar_url: groupAvatarUrl,
-      sender_id: inviterId,
-      sender_name: inviterProf.name,
-      sender_avatar_url: inviterProf.avatarUrl,
-      message_id: invitationId,
-    });
-
-    inboxRows.push({
-      user_id: inviteeId,
-      type: "group_invitation",
-      title,
-      body,
-      actor_id: UUID_RE.test(inviterId) ? inviterId : null,
-      target_id: invitationId || groupId,
-      room_type: "group",
-      room_id: groupId,
-      message_id: invitationId || null,
-      data: payloadData,
-    });
-
-    dispatches.push({
-      userIds: [inviteeId],
-      title,
-      body,
-      channelId: "hiqeo_social_prep",
-      urgent: false,
-      data: payloadData,
-    });
   } else if (table === "friendships") {
     if (record.status !== "pending") {
       return json({ skipped: "friendship_not_pending" });
@@ -1254,65 +1116,170 @@ serve(async (req: Request) => {
       body,
       channelId: "hiqeo_social_prep",
       urgent: false,
+      category: "general",
       data: payloadData,
     });
   } else if (table === "sos_events") {
     if (record.status && record.status !== "active") {
       return json({ skipped: "sos_not_active" });
     }
-    if (eventType === "UPDATE" && oldRecord?.status === "active") {
+    if (
+      auth.mode === "webhook" &&
+      eventType === "UPDATE" &&
+      oldRecord?.status === "active"
+    ) {
       return json({ skipped: "sos_already_active" });
     }
-    const authorId = String(record.author_id ?? record.user_id ?? "").trim();
-    const groupId = String(record.group_id ?? "").trim();
-    const rawMode = String(record.sos_mode ?? "").trim().toLowerCase();
-    const sosMode =
-      rawMode === "solo_hike" || rawMode === "group_hike" || rawMode === "nearby"
-        ? rawMode
-        : groupId
-        ? "group_hike"
-        : "nearby";
-    const sosId = String(record.id ?? "").trim();
-    const mountainName = String(record.mountain_name ?? "").trim();
-    const areaLabel = String(record.area_label ?? "").trim();
-    const latNum = record.lat != null ? Number(record.lat) : NaN;
-    const lonNum = record.lon != null ? Number(record.lon) : NaN;
-    const lat = Number.isFinite(latNum) ? latNum.toFixed(5) : "";
-    const lon = Number.isFinite(lonNum) ? lonNum.toFixed(5) : "";
-    const alt =
-      record.altitude_m != null
-        ? `${Math.round(Number(record.altitude_m))} mdpl`
-        : "";
-    const batteryPctNum =
-      record.battery_pct != null && Number.isFinite(Number(record.battery_pct))
-        ? Math.round(Number(record.battery_pct))
-        : null;
-    const bat = batteryPctNum != null ? `Baterai ${batteryPctNum}%` : "";
 
-    const rawHhmm = String(record.local_time_hhmm ?? "").trim();
-    let timeHhMm = /^\d{2}:\d{2}$/.test(rawHhmm) ? rawHhmm : "";
-    if (!timeHhMm) {
-      const parsedAt = new Date(
-        String(record.created_at ?? new Date().toISOString()),
-      );
-      const validMs = Number.isFinite(parsedAt.getTime())
-        ? parsedAt.getTime()
-        : Date.now();
-      const wib = new Date(validMs + 7 * 60 * 60 * 1000);
-      timeHhMm =
-        `${String(wib.getUTCHours()).padStart(2, "0")}:${
-          String(wib.getUTCMinutes()).padStart(2, "0")
-        }`;
+    const sosId = String(record.id ?? "").trim();
+    if (UUID_RE.test(sosId)) {
+      const claimRes = await admin
+        .from("sos_events")
+        .update({ push_dispatched_at: new Date().toISOString() })
+        .eq("id", sosId)
+        .is("push_dispatched_at", null)
+        .select("id");
+      if (!claimRes.error) {
+        if (!claimRes.data || claimRes.data.length === 0) {
+          return json({
+            skipped: "sos_already_dispatched",
+            sent: 0,
+            sent_nearby_count: 0,
+            sent_emergency_count: 0,
+            errors: [],
+          });
+        }
+        claimedSosId = sosId;
+      } else {
+        const { data: existingNotifs } = await admin
+          .from("user_notifications")
+          .select("id")
+          .eq("message_id", sosId)
+          .in("type", ["sos", "sos_nearby"])
+          .limit(1);
+        if (existingNotifs && existingNotifs.length > 0) {
+          return json({
+            skipped: "sos_already_dispatched",
+            sent: 0,
+            sent_nearby_count: 0,
+            sent_emergency_count: 0,
+            errors: [],
+          });
+        }
+      }
     }
 
-    const senderProf = await fetchSenderProfile(admin, authorId, "Pendaki");
+    const releaseSosClaim = async () => {
+      if (claimedSosId) {
+        await admin
+          .from("sos_events")
+          .update({ push_dispatched_at: null })
+          .eq("id", claimedSosId);
+      }
+    };
 
-    if (sosMode === "nearby" && Number.isFinite(latNum) && Number.isFinite(lonNum)) {
+    try {
+      const authorId = String(record.author_id ?? record.user_id ?? "").trim();
+      const rawMode = String(record.sos_mode ?? "").trim().toLowerCase();
+      const sosMode = rawMode === "solo_hike" ? "solo_hike" : "nearby";
+      const mountainName = String(record.mountain_name ?? "").trim();
+      const areaLabel = String(record.area_label ?? "").trim();
+      const latNum = record.lat != null ? Number(record.lat) : NaN;
+      const lonNum = record.lon != null ? Number(record.lon) : NaN;
+      const lat = Number.isFinite(latNum) ? latNum.toFixed(5) : "";
+      const lon = Number.isFinite(lonNum) ? lonNum.toFixed(5) : "";
+      const alt =
+        record.altitude_m != null && Number.isFinite(Number(record.altitude_m))
+          ? `${Math.round(Number(record.altitude_m))} mdpl`
+          : "";
+      const batteryPctNum =
+        record.battery_pct != null && Number.isFinite(Number(record.battery_pct))
+          ? Math.round(Number(record.battery_pct))
+          : null;
+      const bat = batteryPctNum != null ? `Baterai ${batteryPctNum}%` : "";
+
+      const rawHhmm = String(record.local_time_hhmm ?? "").trim();
+      let timeHhMm = /^\d{2}:\d{2}$/.test(rawHhmm) ? rawHhmm : "";
+      if (!timeHhMm) {
+        const parsedAt = new Date(
+          String(record.created_at ?? new Date().toISOString()),
+        );
+        const validMs = Number.isFinite(parsedAt.getTime())
+          ? parsedAt.getTime()
+          : Date.now();
+        const wib = new Date(validMs + 7 * 60 * 60 * 1000);
+        timeHhMm =
+          `${String(wib.getUTCHours()).padStart(2, "0")}:${
+            String(wib.getUTCMinutes()).padStart(2, "0")
+          }`;
+      }
+
       const formatDistId = (meters: number): string => {
         if (!Number.isFinite(meters) || meters < 0) return "dekat sini";
         if (meters < 1000) return `${Math.round(meters)} m`;
         return `${(meters / 1000).toFixed(1).replace(".", ",")} km`;
       };
+
+      const nearbyPromise =
+        Number.isFinite(latNum) && Number.isFinite(lonNum)
+          ? admin.rpc("find_nearby_sos_recipients", {
+              p_author_id: UUID_RE.test(authorId) ? authorId : null,
+              p_lat: latNum,
+              p_lon: lonNum,
+              p_radius_m: 5000,
+              p_max_age_hours: 24,
+            })
+          : Promise.resolve({ data: [], error: null });
+
+      const contactsPromise = UUID_RE.test(authorId)
+        ? admin
+            .from("emergency_contacts")
+            .select("contact_user_id")
+            .eq("user_id", authorId)
+            .eq("contact_kind", "hiqeo_account")
+            .eq("consent_status", "granted")
+        : Promise.resolve({ data: [], error: null });
+
+      const [senderProf, nearbyRes, contactsRes] = await Promise.all([
+        fetchSenderProfile(admin, authorId, "Pendaki"),
+        nearbyPromise,
+        contactsPromise,
+      ]);
+
+      const nearbyMap = new Map<string, number>();
+      if (nearbyRes.error) {
+        const msg = `find_nearby_sos_recipients_error: ${nearbyRes.error.message}`;
+        console.error("[send-push-notif]", msg);
+        errors.push(msg);
+      } else if (Array.isArray(nearbyRes.data)) {
+        for (const row of nearbyRes.data as Array<{
+          user_id?: string;
+          distance_m?: number;
+        }>) {
+          const uid = String(row.user_id ?? "").trim();
+          if (!uid || uid === authorId) continue;
+          const distM = Number(row.distance_m ?? 0);
+          if (!nearbyMap.has(uid) || distM < (nearbyMap.get(uid) ?? Infinity)) {
+            nearbyMap.set(uid, distM);
+          }
+        }
+      }
+      nearbyCandidatesCount = nearbyMap.size;
+
+      const emergencySet = new Set<string>();
+      if (contactsRes.error) {
+        const msg = `emergency_contacts_query_error: ${contactsRes.error.message}`;
+        console.error("[send-push-notif]", msg);
+        errors.push(msg);
+      } else {
+        for (const c of contactsRes.data ?? []) {
+          const uid = String(
+            (c as { contact_user_id?: string }).contact_user_id ?? "",
+          ).trim();
+          if (uid && uid !== authorId) emergencySet.add(uid);
+        }
+      }
+      emergencyContactsCount = emergencySet.size;
 
       const coordText = lat && lon ? `${lat}, ${lon}` : "";
       const areaText = areaLabel || mountainName;
@@ -1323,171 +1290,134 @@ serve(async (req: Request) => {
       const batteryLabel =
         batteryPctNum != null ? `${batteryPctNum}%` : "tidak diketahui";
 
-      let nearbyRows: Array<{ user_id?: string; distance_m?: number }> = [];
-      try {
-        const { data: rpcRows } = await admin.rpc(
-          "find_nearby_sos_recipients",
-          {
-            p_author_id: UUID_RE.test(authorId) ? authorId : null,
-            p_lat: latNum,
-            p_lon: lonNum,
-            p_radius_m: 5000,
-            p_max_age_hours: 24,
-          },
+      // (a) Dispatches for registered Hiqeo Emergency Contacts
+      if (emergencySet.size > 0) {
+        const title = "DARURAT SOS HIQEO";
+        const metaParts = [mountainName, coordText, alt, bat].filter(
+          (s) => s.length > 0,
         );
-        if (Array.isArray(rpcRows)) {
-          nearbyRows = rpcRows as Array<{ user_id?: string; distance_m?: number }>;
-        }
-      } catch {
-        nearbyRows = [];
-      }
+        const baseBody =
+          metaParts.length > 0
+            ? `${senderProf.name} mengirim sinyal SOS (${metaParts.join(" · ")})`
+            : `${senderProf.name} membutuhkan bantuan darurat sekarang!`;
 
-      const title = "DARURAT SOS TERDEKAT";
-      for (const row of nearbyRows) {
-        const uid = String(row.user_id ?? "").trim();
-        if (!uid || uid === authorId) continue;
-        const distM = Number(row.distance_m ?? 0);
-        const distanceLabel = formatDistId(distM);
-        const body =
-          `Seseorang dalam jarak ${distanceLabel} mengirimkan SOS pada titik lokasi ${locationPoint} pukul ${timeHhMm} dengan sisa baterai ${batteryLabel}. Ayo kita periksa keadaannya.`;
-        const nearbyData = stringifyData({
-          type: "sos_nearby",
-          sos_mode: "nearby",
-          target_id: sosId,
-          sos_id: sosId,
-          sender_id: authorId,
-          sender_name: senderProf.name,
-          sender_avatar_url: senderProf.avatarUrl,
-          message_id: sosId,
-          mountain_name: mountainName,
-          area_label: areaText,
-          lat,
-          lon,
-          altitude_m: record.altitude_m != null ? String(record.altitude_m) : "",
-          battery_pct: batteryPctNum != null ? String(batteryPctNum) : "",
-          distance_m: Number.isFinite(distM) ? String(Math.round(distM)) : "",
-          distance_label: distanceLabel,
-          sos_time_hhmm: timeHhMm,
-          sent_at: String(record.created_at ?? ""),
-        });
+        for (const uid of emergencySet) {
+          const distM = nearbyMap.get(uid);
+          const hasDist = distM !== undefined && Number.isFinite(distM);
+          const distanceLabel = hasDist ? formatDistId(distM!) : "";
+          const payloadData = stringifyData({
+            type: "sos",
+            sos_mode: sosMode,
+            target_id: sosId,
+            sos_id: sosId,
+            sender_id: authorId,
+            sender_name: senderProf.name,
+            sender_avatar_url: senderProf.avatarUrl,
+            message_id: sosId,
+            mountain_name: mountainName,
+            area_label: areaText,
+            lat,
+            lon,
+            altitude_m:
+              record.altitude_m != null ? String(record.altitude_m) : "",
+            battery_pct: batteryPctNum != null ? String(batteryPctNum) : "",
+            distance_m: hasDist ? String(Math.round(distM!)) : "",
+            distance_label: distanceLabel,
+            sos_time_hhmm: timeHhMm,
+            sent_at: String(record.created_at ?? ""),
+          });
 
-        inboxRows.push({
-          user_id: uid,
-          type: "sos_nearby",
-          title,
-          body,
-          actor_id: UUID_RE.test(authorId) ? authorId : null,
-          target_id: sosId || null,
-          room_type: null,
-          room_id: null,
-          message_id: sosId || null,
-          data: nearbyData,
-        });
-        dispatches.push({
-          userIds: [uid],
-          title,
-          body,
-          channelId: "hiqeo_sos_urgent",
-          urgent: true,
-          data: nearbyData,
-        });
-      }
-    } else {
-      const recipients = new Set<string>();
-      let groupName = "";
-      let groupAvatarUrl = "";
-      if (sosMode === "group_hike" && groupId) {
-        const [{ data: groupRow }, { data: members }] = await Promise.all([
-          admin
-            .from("groups")
-            .select("name, avatar_url")
-            .eq("id", groupId)
-            .maybeSingle(),
-          admin.from("group_members").select("user_id").eq("group_id", groupId),
-        ]);
-        groupName = String(groupRow?.name ?? "").trim();
-        groupAvatarUrl = String(groupRow?.avatar_url ?? "").trim();
-        for (const m of members ?? []) {
-          const uid = String((m as { user_id?: string }).user_id ?? "");
-          if (uid && uid !== authorId) recipients.add(uid);
-        }
-      }
-      if (authorId) {
-        const { data: contacts } = await admin
-          .from("emergency_contacts")
-          .select("contact_user_id")
-          .eq("user_id", authorId)
-          .eq("contact_kind", "hiqeo_account")
-          .eq("consent_status", "granted");
-        for (const c of contacts ?? []) {
-          const uid = String(
-            (c as { contact_user_id?: string }).contact_user_id ?? "",
-          );
-          if (uid && uid !== authorId) recipients.add(uid);
+          inboxRows.push({
+            user_id: uid,
+            type: "sos",
+            title,
+            body: baseBody,
+            actor_id: UUID_RE.test(authorId) ? authorId : null,
+            target_id: sosId || null,
+            room_type: null,
+            room_id: null,
+            message_id: sosId || null,
+            data: payloadData,
+          });
+
+          dispatches.push({
+            userIds: [uid],
+            title,
+            body: baseBody,
+            channelId: "hiqeo_sos_urgent",
+            urgent: true,
+            category: "emergency",
+            data: payloadData,
+          });
         }
       }
 
-      const targetUserIds = Array.from(recipients);
-      const effectiveGroupId = sosMode === "group_hike" ? groupId : "";
-      const title = "DARURAT SOS HIQEO";
-      const metaParts = [
-        mountainName,
-        lat && lon ? `${lat}, ${lon}` : "",
-        alt,
-        bat,
-      ].filter((s) => s.length > 0);
-      const body =
-        metaParts.length > 0
-          ? `${senderProf.name} mengirim sinyal SOS (${metaParts.join(" · ")})`
-          : `${senderProf.name} membutuhkan bantuan darurat sekarang!`;
-      const payloadData = stringifyData({
-        type: "sos",
-        sos_mode: sosMode,
-        target_id: sosId || effectiveGroupId,
-        sos_id: sosId,
-        group_id: effectiveGroupId,
-        room_type: effectiveGroupId ? "group" : "",
-        room_id: effectiveGroupId,
-        room_name: groupName,
-        room_avatar_url: groupAvatarUrl,
-        sender_id: authorId,
-        sender_name: senderProf.name,
-        sender_avatar_url: senderProf.avatarUrl,
-        message_id: sosId,
-        mountain_name: mountainName,
-        lat,
-        lon,
-        altitude_m: record.altitude_m != null ? String(record.altitude_m) : "",
-        battery_pct: batteryPctNum != null ? String(batteryPctNum) : "",
-        sos_time_hhmm: timeHhMm,
-        sent_at: String(record.created_at ?? ""),
-      });
+      // (b) Dispatches for nearby users within 5 km (excluding users already handled as Emergency Contacts)
+      const nearbyOnlyEntries = Array.from(nearbyMap.entries()).filter(
+        ([uid]) => !emergencySet.has(uid),
+      );
+      if (nearbyOnlyEntries.length > 0) {
+        const title = "DARURAT SOS TERDEKAT";
+        for (const [uid, distM] of nearbyOnlyEntries) {
+          const distanceLabel = formatDistId(distM);
+          const body =
+            `Seseorang dalam jarak ${distanceLabel} mengirimkan SOS pada titik lokasi ${locationPoint} pukul ${timeHhMm} dengan sisa baterai ${batteryLabel}. Ayo kita periksa keadaannya.`;
+          const nearbyData = stringifyData({
+            type: "sos_nearby",
+            sos_mode: sosMode,
+            target_id: sosId,
+            sos_id: sosId,
+            sender_id: authorId,
+            sender_name: senderProf.name,
+            sender_avatar_url: senderProf.avatarUrl,
+            message_id: sosId,
+            mountain_name: mountainName,
+            area_label: areaText,
+            lat,
+            lon,
+            altitude_m:
+              record.altitude_m != null ? String(record.altitude_m) : "",
+            battery_pct: batteryPctNum != null ? String(batteryPctNum) : "",
+            distance_m: Number.isFinite(distM) ? String(Math.round(distM)) : "",
+            distance_label: distanceLabel,
+            sos_time_hhmm: timeHhMm,
+            sent_at: String(record.created_at ?? ""),
+          });
 
-      for (const uid of targetUserIds) {
-        inboxRows.push({
-          user_id: uid,
-          type: "sos",
-          title,
-          body,
-          actor_id: UUID_RE.test(authorId) ? authorId : null,
-          target_id: sosId || effectiveGroupId || null,
-          room_type: effectiveGroupId ? "group" : null,
-          room_id: UUID_RE.test(effectiveGroupId) ? effectiveGroupId : null,
-          message_id: sosId || null,
-          data: payloadData,
-        });
+          inboxRows.push({
+            user_id: uid,
+            type: "sos_nearby",
+            title,
+            body,
+            actor_id: UUID_RE.test(authorId) ? authorId : null,
+            target_id: sosId || null,
+            room_type: null,
+            room_id: null,
+            message_id: sosId || null,
+            data: nearbyData,
+          });
+          dispatches.push({
+            userIds: [uid],
+            title,
+            body,
+            channelId: "hiqeo_sos_urgent",
+            urgent: true,
+            category: "nearby",
+            data: nearbyData,
+          });
+        }
       }
-
-      if (targetUserIds.length > 0) {
-        dispatches.push({
-          userIds: targetUserIds,
-          title,
-          body,
-          channelId: "hiqeo_sos_urgent",
-          urgent: true,
-          data: payloadData,
-        });
-      }
+    } catch (e) {
+      await releaseSosClaim();
+      const msg = `sos_prepare_error: ${String(e)}`;
+      console.error("[send-push-notif]", msg);
+      return json({
+        error: msg,
+        sent: 0,
+        sent_nearby_count: 0,
+        sent_emergency_count: 0,
+        errors: [msg],
+      }, 500);
     }
   } else if (table === "emergency_contacts") {
     if (
@@ -1532,28 +1462,52 @@ serve(async (req: Request) => {
       body,
       channelId: "hiqeo_social_prep",
       urgent: false,
+      category: "general",
       data: payloadData,
     });
   } else {
     return json({ skipped: `unhandled_table_${table}` });
   }
 
-  const inboxRecorded = await insertInboxNotifications(admin, inboxRows);
+  const inboxRecorded = await insertInboxNotifications(admin, inboxRows, errors);
 
   if (dispatches.length === 0) {
-    return json({ sent: 0, inboxRecorded, reason: "no_push_recipients" });
+    return json({
+      sent: 0,
+      total: 0,
+      sent_nearby_count: 0,
+      sent_emergency_count: 0,
+      nearby_candidates_count: nearbyCandidatesCount,
+      emergency_contacts_count: emergencyContactsCount,
+      inboxRecorded,
+      reason: "no_push_recipients",
+      errors,
+    });
   }
 
   const sa = loadServiceAccount();
   if (!sa) {
+    if (claimedSosId) {
+      await admin
+        .from("sos_events")
+        .update({ push_dispatched_at: null })
+        .eq("id", claimedSosId);
+    }
+    errors.push("fcm_service_account_missing");
     return json({
       skipped: "fcm_not_configured",
+      sent: 0,
+      sent_nearby_count: 0,
+      sent_emergency_count: 0,
+      nearby_candidates_count: nearbyCandidatesCount,
+      emergency_contacts_count: emergencyContactsCount,
       inboxRecorded,
       dispatches: dispatches.length,
+      errors,
     });
   }
 
-  const fcmPromise = sendFcmDispatches(admin, sa, dispatches);
+  const fcmPromise = sendFcmDispatches(admin, sa, dispatches, errors);
   const waPromise =
     table === "sos_events" &&
     (!record.status || record.status === "active") &&
@@ -1567,8 +1521,15 @@ serve(async (req: Request) => {
 
   const [fcmResult, whatsappResult] = await Promise.all([fcmPromise, waPromise]);
   return json({
-    ...fcmResult,
+    sent: fcmResult.sent,
+    total: fcmResult.total,
+    sent_nearby_count: fcmResult.sentNearbyCount,
+    sent_emergency_count: fcmResult.sentEmergencyCount,
+    nearby_candidates_count: nearbyCandidatesCount,
+    emergency_contacts_count: emergencyContactsCount,
+    cleanedStaleTokens: fcmResult.cleanedStaleTokens,
     inboxRecorded,
     whatsapp: whatsappResult,
+    errors,
   });
 });

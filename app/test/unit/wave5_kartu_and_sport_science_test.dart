@@ -154,9 +154,9 @@ Future<Uint8List> _createSolidPngBytes() async {
 }
 
 void main() {
-  group('#17 KartuCard photo scrim & TERTINGGI full label', () {
+  group('#17 KartuCard photo scrim & jogging route visual', () {
     testWidgets(
-      'KartuCard menampilkan scrim hanya saat foto dipasang dan TERTINGGI tidak terpotong di lebar sempit',
+      'KartuCard menampilkan scrim hanya saat foto dipasang dan rute jogging rapi di lebar sempit',
       (tester) async {
         final pngBytes = await tester.runAsync(_createSolidPngBytes);
         final kartuJogging = KartuData(
@@ -175,7 +175,7 @@ void main() {
           route: const <Offset>[Offset(0, 1), Offset(0.5, 0.2), Offset(1, 0.6)],
         );
 
-        // Tanpa foto -> tidak ada kartu-photo-scrim, TERTINGGI tampil penuh
+        // Tanpa foto -> garis rute jogging tampil tanpa TERTINGGI dan tanpa tanggal
         await tester.pumpWidget(
           MaterialApp(
             theme: hiqeoDarkTheme,
@@ -185,18 +185,20 @@ void main() {
                 height: 350,
                 child: KartuCard(
                   data: kartuJogging,
-                  style: KartuStyle.profil,
-                  hideEndpoints: false,
+                  preset: KartuPreset.map2d,
                 ),
               ),
             ),
           ),
         );
         await tester.pump();
-        expect(find.byKey(const ValueKey<String>('kartu-photo-scrim')), findsNothing);
-        expect(find.text('TERTINGGI'), findsOneWidget);
+        expect(find.byKey(const ValueKey<String>('kartu-photo')), findsNothing);
+        expect(find.byKey(const ValueKey<String>('kartu-route')), findsOneWidget);
+        expect(find.text('TERTINGGI'), findsNothing);
+        expect(find.text(kartuJogging.dateText), findsNothing);
+        expect(find.text(kartuJogging.dateLabel), findsNothing);
 
-        // Dengan foto -> kartu-photo & kartu-photo-scrim tampil
+        // Dengan foto -> kartu-photo & kartu-route tampil
         await tester.pumpWidget(
           MaterialApp(
             theme: hiqeoDarkTheme,
@@ -206,8 +208,7 @@ void main() {
                 height: 350,
                 child: KartuCard(
                   data: kartuJogging,
-                  style: KartuStyle.profil,
-                  hideEndpoints: false,
+                  preset: KartuPreset.alpenglowDot,
                   photoBytes: pngBytes,
                 ),
               ),
@@ -216,8 +217,8 @@ void main() {
         );
         await tester.pump();
         expect(find.byKey(const ValueKey<String>('kartu-photo')), findsOneWidget);
-        expect(find.byKey(const ValueKey<String>('kartu-photo-scrim')), findsOneWidget);
-        expect(find.text('TERTINGGI'), findsOneWidget);
+        expect(find.byKey(const ValueKey<String>('kartu-route')), findsOneWidget);
+        expect(find.text('TERTINGGI'), findsNothing);
       },
     );
   });

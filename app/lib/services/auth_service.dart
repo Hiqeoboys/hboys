@@ -7,6 +7,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide AuthUser;
 
 import '../core/config/supabase_config.dart';
+import '../core/monitoring/sentry_service.dart';
 import '../features/auth/domain/auth_service.dart';
 
 /// Layanan autentikasi native untuk aplikasi Hiqeo.
@@ -86,14 +87,33 @@ class AuthService {
       );
     } on AccountException {
       rethrow;
-    } on PlatformException catch (error) {
-      throw mapGooglePlatformException(error);
+    } on PlatformException catch (error, stackTrace) {
+      final mapped = mapGooglePlatformException(error);
+      if (mapped.code != 'AUTH_CANCELLED') {
+        unawaited(
+          HiqeoMonitoring.captureException(
+            error,
+            stackTrace,
+            context: 'supabase_auth.google_signin',
+            extras: <String, Object?>{'error_code': mapped.code},
+          ),
+        );
+      }
+      throw mapped;
     } on SocketException {
       throw const AccountException(
         'NETWORK_ERROR',
         'Tidak ada koneksi internet. Periksa jaringan Anda lalu coba lagi',
       );
-    } on AuthException catch (error) {
+    } on AuthException catch (error, stackTrace) {
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'supabase_auth.google_signin',
+          extras: <String, Object?>{'code': error.code},
+        ),
+      );
       final msg = error.message.toLowerCase();
       if (msg.contains('nonce')) {
         throw const AccountException(
@@ -111,8 +131,17 @@ class AuthService {
         'AUTH_FAILED',
         'Login Supabase gagal: ${error.message}',
       );
-    } catch (error) {
+    } catch (error, stackTrace) {
       final text = error.toString().toLowerCase();
+      if (!text.contains('12501') && !text.contains('apiexception: 12501')) {
+        unawaited(
+          HiqeoMonitoring.captureException(
+            error,
+            stackTrace,
+            context: 'supabase_auth.google_signin',
+          ),
+        );
+      }
       if (text.contains('10:') || text.contains('apiexception: 10')) {
         throw const AccountException(
           'GOOGLE_DEVELOPER_ERROR',
@@ -169,7 +198,15 @@ class AuthService {
       } catch (_) {
         // Abaikan bila sesi GoogleSignIn lokal tidak ada
       }
-    } on AuthException catch (error) {
+    } on AuthException catch (error, stackTrace) {
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'supabase_auth.sign_out',
+          extras: <String, Object?>{'code': error.code},
+        ),
+      );
       throw AccountException(
         'SIGN_OUT_FAILED',
         'Keluar gagal: ${error.message}',

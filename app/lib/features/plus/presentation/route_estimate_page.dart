@@ -4,8 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geo_utils/geo_utils.dart' show LatLng;
 import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../../design/glass/glass_surface.dart';
+import '../../../core/ui/prism/prism.dart';
 import '../../../design/gooey/gooey_selector.dart';
 import '../../../design/tokens.dart';
 import '../../../design/widgets/hiqeo_button.dart';
@@ -317,7 +318,7 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
         SnackBar(
           content: Text(
             ok
-                ? 'Ringkasan siap dibagikan ke grup.'
+                ? 'Ringkasan itinerary siap dibagikan.'
                 : 'Lembar berbagi tidak tersedia di perangkat ini.',
           ),
         ),
@@ -338,7 +339,7 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
           onBack: () => Navigator.of(context).maybePop(),
         ),
         bottomBar: HiqeoButton(
-          label: 'Bagikan ke grup',
+          label: 'Bagikan itinerary',
           leading: HiqeoIcon(
             HiqeoIcons.share,
             size: 18,
@@ -360,7 +361,7 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
       bottomBar: _estimate == null
           ? null
           : HiqeoButton(
-              label: 'Bagikan ke grup',
+              label: 'Bagikan itinerary',
               leading: HiqeoIcon(
                 HiqeoIcons.share,
                 size: 18,
@@ -506,9 +507,9 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
                 final width =
                     (constraints.maxWidth - outer * 2 - gap * (count - 1)) /
                         count;
-                return GlassSurface(
-                  tier: GlassTier.card,
+                return HiqeoTelemetrySurface(
                   borderRadius: HiqeoRadius.pill,
+                  padding: EdgeInsets.zero,
                   child: GooeySelector<HikingPace>(
                     axis: Axis.horizontal,
                     padding: const EdgeInsets.all(outer),
@@ -623,7 +624,7 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
                             mainAxisSize: MainAxisSize.min,
                             children: <Widget>[
                               Icon(
-                                Icons.schedule_rounded,
+                                LucideIcons.clock,
                                 size: 15,
                                 color: colors.primary,
                               ),
@@ -649,7 +650,11 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
       ),
       const SizedBox(height: HiqeoSpacing.md),
 
-      // 2. Durasi Naik, Turun, Total PP, & Kebutuhan Logistik
+      // 2. Hero Total Pulang-Pergi (Gradient Card + Dot-Matrix Animasi)
+      _buildEstimateHeroCard(context, theme, plan),
+      const SizedBox(height: HiqeoSpacing.md),
+
+      // 3. Durasi Naik, Turun, Total PP, & Kebutuhan Logistik
       PlusCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -685,7 +690,7 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
                     key: const ValueKey<String>('estimate-total-value'),
                     label: 'Total pulang-pergi',
                     value: formatDuration(plan.totalRoundTrip.inSeconds),
-                    detail: 'Tiba BC ${formatClock(plan.returnBasecampLocal)}',
+                    detail: 'Kembali ${formatClock(plan.returnBasecampLocal)}',
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -826,7 +831,7 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
                   child: PlusStatTile(
                     stat: PlusStat(
                       value: estimate.turnAroundLocal == null
-                          ? '—'
+                          ? '-'
                           : formatClock(estimate.turnAroundLocal!),
                       label: 'Batas putar balik',
                     ),
@@ -836,7 +841,7 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
                   child: PlusStatTile(
                     stat: PlusStat(
                       value: estimate.sunsetLocal == null
-                          ? '—'
+                          ? '-'
                           : formatClock(estimate.sunsetLocal!),
                       label: 'Matahari terbenam',
                     ),
@@ -932,6 +937,127 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
             'waktu.',
       ),
     ];
+  }
+
+  Widget _buildEstimateHeroCard(
+    BuildContext context,
+    ThemeData theme,
+    HikingPlanEstimate plan,
+  ) {
+    final totalMinutes = plan.totalRoundTrip.inMinutes;
+    final hours = totalMinutes ~/ 60;
+    final mins = totalMinutes % 60;
+    final durationDigits = '$hours:${mins.toString().padLeft(2, '0')}';
+    final animDuration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 220);
+
+    return HiqeoGradientCard(
+      key: const ValueKey<String>('estimate-hero-card'),
+      preset: HiqeoGradientPreset.alpenglowDawn,
+      borderRadius: 26,
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            'Total pulang-pergi',
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: HiqeoGradientCard.foregroundColor.withValues(alpha: 0.84),
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 10),
+          AnimatedSwitcher(
+            duration: animDuration,
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, anim) =>
+                FadeTransition(opacity: anim, child: child),
+            child: Row(
+              key: ValueKey<String>('estimate-hero-dot-$durationDigits'),
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: <Widget>[
+                DotMatrixText(
+                  durationDigits,
+                  dotSize: 3.3,
+                  dotGap: 1.1,
+                  letterSpacing: 2.8,
+                  color: HiqeoGradientCard.foregroundColor,
+                  inactiveDotColor: HiqeoGradientCard.foregroundColor
+                      .withValues(alpha: 0.16),
+                  semanticLabel:
+                      formatDuration(plan.totalRoundTrip.inSeconds),
+                ),
+                const SizedBox(width: 6),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: Text(
+                    'jam',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: HiqeoGradientCard.foregroundColor
+                          .withValues(alpha: 0.9),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      'Tiba puncak ${formatClock(plan.summitArrivalLocal)}',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: HiqeoGradientCard.foregroundColor,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Kembali ${formatClock(plan.returnBasecampLocal)}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: HiqeoGradientCard.foregroundColor
+                            .withValues(alpha: 0.86),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (plan.sunsetLocal != null)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      LucideIcons.sunset,
+                      size: 15,
+                      color: HiqeoGradientCard.foregroundColor
+                          .withValues(alpha: 0.86),
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      'Terbenam ${formatClock(plan.sunsetLocal!)}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: HiqeoGradientCard.foregroundColor
+                            .withValues(alpha: 0.9),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 }
 

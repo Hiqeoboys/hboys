@@ -40,6 +40,8 @@ class NamaApp extends StatelessWidget {
           theme: hiqeoLightTheme,
           darkTheme: hiqeoDarkTheme,
           themeMode: controller.mode,
+          themeAnimationDuration: const Duration(milliseconds: 320),
+          themeAnimationCurve: Curves.easeOutCubic,
           routerConfig: hiqeoRouter,
           // Ikon status dan navigasi mengikuti tema aktif di semua rute,
           // termasuk Peta yang peta terangnya diredam di mode malam.

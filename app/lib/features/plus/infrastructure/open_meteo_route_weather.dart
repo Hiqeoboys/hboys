@@ -385,6 +385,7 @@ class OpenMeteoRouteWeatherRepository implements RouteWeatherRepository {
             rainPercent:
                 (rainPct + (pIdx == posts.length - 1 ? 5 : 0)).clamp(0, 100),
             condition: condition,
+            weatherCode: code,
           ),
       ];
 

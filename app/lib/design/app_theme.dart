@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/ui/prism/hiqeo_prism_theme.dart';
 import 'tokens.dart';
 import 'typography.dart';
 
@@ -34,7 +35,12 @@ ThemeData buildHiqeoTheme(HiqeoColors colors) {
       bodyColor: colors.textPrimary,
       displayColor: colors.textPrimary,
     ),
-    extensions: <ThemeExtension<dynamic>>[colors],
+    extensions: <ThemeExtension<dynamic>>[
+      colors,
+      colors.brightness == Brightness.dark
+          ? HiqeoPrismTheme.obsidian
+          : HiqeoPrismTheme.alpineFrost,
+    ],
     splashFactory: NoSplash.splashFactory,
     highlightColor: colors.primary.withValues(alpha: 0.08),
     dividerTheme: DividerThemeData(

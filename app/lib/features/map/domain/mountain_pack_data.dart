@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -6,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:geo_utils/geo_utils.dart';
 
 import '../../trails/data/gpx_loader.dart';
+import '../../trails/domain/track_route.dart';
 import 'indonesia_region_resolver.dart';
 import 'map_package.dart';
 import 'mountain_pack.dart';
@@ -58,7 +60,7 @@ class _MutableMountainGroup {
   int sizeMb;
   final bool isDownloaded;
   final GeoBounds? fallbackBounds;
-  final Map<String, MapTrail> trailsById = <String, MapTrail>{};
+  final Map<String, MapTrail> trailsByCanonicalKey = <String, MapTrail>{};
 }
 
 /// Katalog gunung resmi Hiqeo yang 100% bersumber dari berkas GPX lokal
@@ -69,6 +71,57 @@ class MountainPackData {
   const MountainPackData._();
 
   static final DateTime _catalogDate = DateTime.utc(2026, 10, 1);
+  static List<MountainPack>? _cachedBasePacks;
+  static Future<List<MountainPack>>? _inFlightBaseLoad;
+
+  @visibleForTesting
+  static void clearCacheForTesting() {
+    _cachedBasePacks = null;
+    _inFlightBaseLoad = null;
+  }
+
+  /// Normalisasi kunci kanonis nama gunung (abaikan kapitalisasi, spasi ganda,
+  /// tanda baca, serta awalan "Gunung ", "Gn. ", atau "Mt. ") untuk anti-duplikasi.
+  static String canonicalMountainKey(String raw) {
+    var s = Uri.decodeFull(raw)
+        .toLowerCase()
+        .replaceAll(RegExp(r'[-_—–.,/]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    final prefix = RegExp(r'^(?:gunung|gn|mt)\s+');
+    while (prefix.hasMatch(s)) {
+      s = s.replaceFirst(prefix, '').trim();
+    }
+    return _slugify(s, fallback: 'gunung');
+  }
+
+  /// Normalisasi kunci kanonis nama jalur (abaikan awalan "Via "/"Jalur ",
+  /// nama gunung yang mendahului, spasi ganda, dan kapitalisasi).
+  static String canonicalTrailKey(String raw, {String? mountainKey}) {
+    var s = Uri.decodeFull(raw)
+        .toLowerCase()
+        .replaceAll(RegExp(r'[-_—–.,/]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    final mPrefix = RegExp(r'^(?:gunung|gn|mt)\s+');
+    while (mPrefix.hasMatch(s)) {
+      s = s.replaceFirst(mPrefix, '').trim();
+    }
+    if (mountainKey != null && mountainKey.isNotEmpty) {
+      final mWords = mountainKey.replaceAll('_', ' ').trim();
+      if (mWords.isNotEmpty) {
+        final mountainLead = RegExp('^${RegExp.escape(mWords)}\\s+');
+        if (mountainLead.hasMatch(s)) {
+          s = s.replaceFirst(mountainLead, '').trim();
+        }
+      }
+    }
+    final tPrefix = RegExp(r'^(?:via|jalur)\s+');
+    while (tPrefix.hasMatch(s)) {
+      s = s.replaceFirst(tPrefix, '').trim();
+    }
+    return _slugify(s);
+  }
 
   /// Daftar seluruh paket gunung lokal (sinkron dengan titik awal/puncak nyata
   /// dan batas area bounding box gunung agar Mapbox Offline hanya mengunduh
@@ -367,14 +420,16 @@ class MountainPackData {
     ];
   }
 
-  /// Mem-parsing nama berkas GPX berformat `"NAMA GUNUNG VIA RUTE.gpx"`.
+  /// Mem-parsing nama berkas GPX berformat `"NAMA GUNUNG VIA RUTE.gpx"` atau `.gpx.gz`.
   /// Pemisahan kata `VIA` bersifat case-insensitive.
   static ParsedGpxFileName parseGpxFilename(String assetPath) {
     final decoded = Uri.decodeFull(assetPath);
     final slash = math.max(decoded.lastIndexOf('/'), decoded.lastIndexOf('\\'));
     final fileName = slash >= 0 ? decoded.substring(slash + 1) : decoded;
     final stem = fileName
-        .replaceFirst(RegExp(r'\.gpx$', caseSensitive: false), '')
+        .replaceFirst(RegExp(r'\.gpx(?:\.gz)?$', caseSensitive: false), '')
+        .replaceAll(RegExp(r'[-_—–]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
 
     final viaMatch =
@@ -396,7 +451,7 @@ class MountainPackData {
         )
         .trim();
     final safeMountain = bareMountain.isEmpty ? stem : bareMountain;
-    final mountainId = _slugify(safeMountain);
+    final mountainId = _slugify(safeMountain, fallback: 'gunung');
     final mountainName = 'Gunung ${_toTitleCase(safeMountain)}';
 
     final String trailName;
@@ -406,7 +461,7 @@ class MountainPackData {
       trailSlugPart = 'utama';
     } else {
       final bareTrail = rawTrail
-          .replaceFirst(RegExp(r'^via\s+', caseSensitive: false), '')
+          .replaceFirst(RegExp(r'^(?:via|jalur)\s+', caseSensitive: false), '')
           .trim();
       final safeTrail = bareTrail.isEmpty ? rawTrail : bareTrail;
       trailName = 'Via ${_toTitleCase(safeTrail)}';
@@ -421,8 +476,8 @@ class MountainPackData {
     );
   }
 
-  /// Memindai seluruh aset `.gpx` pada `assets/gpx/` dan `assets/routes/`
-  /// dari `AssetManifest` Flutter secara otomatis.
+  /// Memindai seluruh aset `.gpx` dan `.gpx.gz` pada `assets/gpx/` dan
+  /// `assets/routes/` dari `AssetManifest` Flutter secara otomatis.
   static Future<List<String>> discoverGpxAssetPaths({
     AssetBundle? bundle,
   }) async {
@@ -445,12 +500,14 @@ class MountainPackData {
     }
 
     final gpxPaths = <String>[];
+    final seenNormalized = <String>{};
     for (final rawPath in candidates) {
       final decoded = Uri.decodeFull(rawPath).replaceAll('\\', '/');
       final lower = decoded.toLowerCase();
       final inRoutesFolder =
           lower.startsWith('assets/gpx/') || lower.startsWith('assets/routes/');
-      if (inRoutesFolder && lower.endsWith('.gpx')) {
+      final isGpx = lower.endsWith('.gpx') || lower.endsWith('.gpx.gz');
+      if (inRoutesFolder && isGpx && seenNormalized.add(lower)) {
         gpxPaths.add(decoded);
       }
     }
@@ -465,11 +522,56 @@ class MountainPackData {
     return List<String>.unmodifiable(gpxPaths);
   }
 
+  static List<MountainPack> _applyDownloadedIds(
+    List<MountainPack> packs,
+    Set<String> downloadedIds,
+  ) {
+    return List<MountainPack>.unmodifiable(
+      packs.map((p) {
+        final nextStatus = downloadedIds.contains(p.id)
+            ? MountainDownloadStatus.downloaded
+            : MountainDownloadStatus.notDownloaded;
+        return p.status == nextStatus ? p : p.copyWith(status: nextStatus);
+      }),
+    );
+  }
+
   /// Memindai dan menghidrasi seluruh jalur dari berkas GPX lokal
-  /// (`assets/gpx/` dan `assets/routes/`) agar setiap file GPX baru langsung
-  /// muncul otomatis di Peta dan Siapkan Pendakian.
+  /// (`assets/gpx/` dan `assets/routes/`) agar setiap file GPX langsung
+  /// muncul otomatis di Peta dan Siapkan Pendakian tanpa duplikasi dan instan dari cache.
   static Future<List<MountainPack>> loadHydratedPacks({
     Set<String> downloadedIds = const <String>{},
+    AssetBundle? bundle,
+    bool forceRefresh = false,
+  }) async {
+    if (bundle == null && !forceRefresh) {
+      final cached = _cachedBasePacks;
+      if (cached != null) {
+        return _applyDownloadedIds(cached, downloadedIds);
+      }
+      final inFlight = _inFlightBaseLoad;
+      if (inFlight != null) {
+        final loaded = await inFlight;
+        return _applyDownloadedIds(loaded, downloadedIds);
+      }
+      final future = _hydrateUncachedPacks();
+      _inFlightBaseLoad = future;
+      try {
+        final loaded = await future;
+        _cachedBasePacks = loaded;
+        return _applyDownloadedIds(loaded, downloadedIds);
+      } finally {
+        if (identical(_inFlightBaseLoad, future)) {
+          _inFlightBaseLoad = null;
+        }
+      }
+    }
+
+    final base = await _hydrateUncachedPacks(bundle: bundle);
+    return _applyDownloadedIds(base, downloadedIds);
+  }
+
+  static Future<List<MountainPack>> _hydrateUncachedPacks({
     AssetBundle? bundle,
   }) async {
     final discoveredPaths = await discoverGpxAssetPaths(bundle: bundle);
@@ -477,50 +579,126 @@ class MountainPackData {
     final groups = <String, _MutableMountainGroup>{};
 
     if (!useOnlyDiscovered) {
-      for (final pack in createDefaultPacks(downloadedIds: downloadedIds)) {
-        final group = _MutableMountainGroup(
-          id: pack.id,
-          name: pack.name,
-          province: pack.province,
-          elevationM: pack.elevationM,
-          sizeMb: pack.sizeMb,
-          isDownloaded: downloadedIds.contains(pack.id),
-          fallbackBounds: pack.package.offline.bounds,
+      for (final pack in createDefaultPacks()) {
+        final mKey = canonicalMountainKey(pack.name);
+        final group = groups.putIfAbsent(
+          mKey,
+          () => _MutableMountainGroup(
+            id: pack.id,
+            name: pack.name,
+            province: pack.province,
+            elevationM: pack.elevationM,
+            sizeMb: pack.sizeMb,
+            isDownloaded: false,
+            fallbackBounds: pack.package.offline.bounds,
+          ),
         );
         for (final trail in pack.package.trails) {
-          group.trailsById[trail.id] = trail;
+          final tKey = canonicalTrailKey(trail.name, mountainKey: mKey);
+          group.trailsByCanonicalKey[tKey] = trail;
         }
-        groups[pack.id] = group;
       }
     }
 
-    final existingAssetPaths = <String, _DiscoveredTrail>{};
+    final uniqueDiscovered = <({
+      String assetPath,
+      ParsedGpxFileName parsed,
+      String mKey,
+      String tKey,
+    })>[];
+    final seenCanonicalPairs = <String>{};
     for (final assetPath in discoveredPaths) {
       final parsed = parseGpxFilename(assetPath);
-      if (existingAssetPaths.containsKey(parsed.trailId)) continue;
-
-      final discovered = await _loadTrailFromGpxAsset(
+      final mKey = canonicalMountainKey(parsed.mountainName);
+      final tKey = canonicalTrailKey(parsed.trailName, mountainKey: mKey);
+      if (!seenCanonicalPairs.add('$mKey::$tKey')) continue;
+      uniqueDiscovered.add((
         assetPath: assetPath,
         parsed: parsed,
-        bundle: bundle,
+        mKey: mKey,
+        tKey: tKey,
+      ));
+    }
+
+    final preloadRequests = <GpxPreloadRequest>[];
+    final requestedPaths = <String>{};
+    for (final entry in uniqueDiscovered) {
+      if (requestedPaths.add(entry.assetPath)) {
+        preloadRequests.add((
+          assetPath: entry.assetPath,
+          id: entry.parsed.trailId,
+          defaultName: entry.parsed.trailName,
+          simplifyToleranceM: 6.0,
+          elevationThresholdM: 2.5,
+        ));
+      }
+    }
+    if (!useOnlyDiscovered) {
+      for (final groupEntry in groups.entries) {
+        final mKey = groupEntry.key;
+        for (final trailEntry
+            in groupEntry.value.trailsByCanonicalKey.entries) {
+          final tKey = trailEntry.key;
+          if (seenCanonicalPairs.contains('$mKey::$tKey')) continue;
+          final path = trailEntry.value.gpxAssetPath;
+          if (path != null && path.isNotEmpty && requestedPaths.add(path)) {
+            preloadRequests.add((
+              assetPath: path,
+              id: trailEntry.value.id,
+              defaultName: trailEntry.value.name,
+              simplifyToleranceM: 6.0,
+              elevationThresholdM: 2.5,
+            ));
+          }
+        }
+      }
+    }
+
+    final loadedRoutes = await GpxLoader.preloadAssetsBatch(
+      preloadRequests,
+      bundle: bundle,
+    );
+
+    for (final entry in uniqueDiscovered) {
+      final route = loadedRoutes[entry.assetPath];
+      if (route == null) continue;
+      final discovered = _buildDiscoveredTrail(
+        route: route,
+        assetPath: entry.assetPath,
+        parsed: entry.parsed,
       );
       if (discovered == null) continue;
-      existingAssetPaths[parsed.trailId] = discovered;
 
-      final group = groups[parsed.mountainId];
+      final group = groups[entry.mKey];
       if (group == null) {
         final region = discovered.region ?? 'Indonesia';
         final elev = (discovered.trail.maxElevationM ?? 0).round();
-        groups[parsed.mountainId] = _MutableMountainGroup(
-          id: parsed.mountainId,
-          name: parsed.mountainName,
+        groups[entry.mKey] = _MutableMountainGroup(
+          id: entry.parsed.mountainId,
+          name: entry.parsed.mountainName,
           province: region,
           elevationM: elev,
           sizeMb: 36,
-          isDownloaded: downloadedIds.contains(parsed.mountainId),
-        )..trailsById[discovered.trail.id] = discovered.trail;
+          isDownloaded: false,
+        )..trailsByCanonicalKey[entry.tKey] = discovered.trail;
       } else {
-        group.trailsById[discovered.trail.id] = discovered.trail;
+        final existing = group.trailsByCanonicalKey[entry.tKey];
+        if (existing != null) {
+          group.trailsByCanonicalKey[entry.tKey] = existing.copyWith(
+            points: discovered.trail.points,
+            distanceM: (discovered.trail.distanceM ?? 0) > 0
+                ? discovered.trail.distanceM
+                : existing.distanceM,
+            elevationGainM: (discovered.trail.elevationGainM ?? 0) > 0
+                ? discovered.trail.elevationGainM
+                : existing.elevationGainM,
+            maxElevationM:
+                discovered.trail.maxElevationM ?? existing.maxElevationM,
+            gpxAssetPath: discovered.trail.gpxAssetPath,
+          );
+        } else {
+          group.trailsByCanonicalKey[entry.tKey] = discovered.trail;
+        }
         final elev = (discovered.trail.maxElevationM ?? 0).round();
         if (elev > group.elevationM) {
           group.elevationM = elev;
@@ -532,16 +710,21 @@ class MountainPackData {
       }
     }
 
-    // Jika mode standar tanpa bundle test, pastikan jalur bawaan tanpa entry
-    // discoveredPaths yang berhasil juga tetap terhidrasi bila tersedia.
+    // Pastikan jalur bawaan tanpa entry discoveredPaths tetap terhidrasi bila tersedia.
     if (!useOnlyDiscovered) {
-      for (final group in groups.values) {
-        for (final entry in group.trailsById.entries.toList()) {
+      for (final groupEntry in groups.entries) {
+        final mKey = groupEntry.key;
+        final group = groupEntry.value;
+        for (final entry in group.trailsByCanonicalKey.entries.toList()) {
+          final tKey = entry.key;
+          if (seenCanonicalPairs.contains('$mKey::$tKey')) continue;
           final trail = entry.value;
           final path = trail.gpxAssetPath;
           if (path == null || path.isEmpty) continue;
-          if (existingAssetPaths.containsKey(trail.id)) continue;
-          final reloaded = await _loadTrailFromGpxAsset(
+          final route = loadedRoutes[path];
+          if (route == null) continue;
+          final reloaded = _buildDiscoveredTrail(
+            route: route,
             assetPath: path,
             parsed: ParsedGpxFileName(
               mountainId: group.id,
@@ -549,10 +732,9 @@ class MountainPackData {
               trailId: trail.id,
               trailName: trail.name,
             ),
-            bundle: bundle,
           );
           if (reloaded != null) {
-            group.trailsById[trail.id] = trail.copyWith(
+            group.trailsByCanonicalKey[tKey] = trail.copyWith(
               points: reloaded.trail.points,
               distanceM: (reloaded.trail.distanceM ?? 0) > 0
                   ? reloaded.trail.distanceM
@@ -570,7 +752,7 @@ class MountainPackData {
 
     final hydrated = <MountainPack>[];
     for (final group in groups.values) {
-      final hydratedTrails = group.trailsById.values.toList()
+      final hydratedTrails = group.trailsByCanonicalKey.values.toList()
         ..sort((a, b) => a.name.compareTo(b.name));
       if (hydratedTrails.isEmpty) continue;
 
@@ -632,57 +814,46 @@ class MountainPackData {
     return hydrated;
   }
 
-  static Future<_DiscoveredTrail?> _loadTrailFromGpxAsset({
+  static _DiscoveredTrail? _buildDiscoveredTrail({
+    required TrackRoute route,
     required String assetPath,
     required ParsedGpxFileName parsed,
-    AssetBundle? bundle,
-  }) async {
-    try {
-      final route = await GpxLoader.loadAsset(
-        assetPath,
-        bundle: bundle,
-        id: parsed.trailId,
-        defaultName: parsed.trailName,
-        simplifyToleranceM: 6.0,
-      );
-      final pts = route.simplifiedPositions.length >= 2
-          ? route.simplifiedPositions
-          : route.positions;
-      if (pts.length < 2) return null;
+  }) {
+    final pts = route.simplifiedPositions.length >= 2
+        ? route.simplifiedPositions
+        : route.positions;
+    if (pts.length < 2) return null;
 
-      final start = pts.first;
-      final region = IndonesiaRegionResolver.resolve(
-        lat: start.lat,
-        lon: start.lon,
-        regionHint: route.regionHint,
-        description: route.description,
-      );
-      final trail = _trail(
-        id: parsed.trailId,
-        name: parsed.trailName,
-        gpxAssetPath: assetPath,
-        distanceM: route.totalDistanceM,
-        elevationGainM: route.totalElevationGainM,
-        maxElevationM: route.maxElevationM ?? 0,
-        points: pts,
-      );
-      return _DiscoveredTrail(
-        trail: trail,
-        startLat: start.lat,
-        startLon: start.lon,
-        region: region,
-      );
-    } catch (_) {
-      return null;
-    }
+    final start = pts.first;
+    final region = IndonesiaRegionResolver.resolve(
+      lat: start.lat,
+      lon: start.lon,
+      regionHint: route.regionHint,
+      description: route.description,
+    );
+    final trail = _trail(
+      id: parsed.trailId,
+      name: parsed.trailName,
+      gpxAssetPath: assetPath,
+      distanceM: route.totalDistanceM,
+      elevationGainM: route.totalElevationGainM,
+      maxElevationM: route.maxElevationM ?? 0,
+      points: pts,
+    );
+    return _DiscoveredTrail(
+      trail: trail,
+      startLat: start.lat,
+      startLon: start.lon,
+      region: region,
+    );
   }
 
-  static String _slugify(String value) {
+  static String _slugify(String value, {String fallback = 'jalur'}) {
     final normalized = value
         .toLowerCase()
         .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
         .replaceAll(RegExp(r'^_+|_+$'), '');
-    return normalized.isEmpty ? 'jalur' : normalized;
+    return normalized.isEmpty ? fallback : normalized;
   }
 
   static String _toTitleCase(String value) {

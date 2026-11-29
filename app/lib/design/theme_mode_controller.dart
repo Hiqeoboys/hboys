@@ -4,7 +4,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 ThemeMode themeModeFromName(String? name) => switch (name) {
       'light' => ThemeMode.light,
       'dark' => ThemeMode.dark,
-      _ => ThemeMode.system,
+      'system' => ThemeMode.system,
+      _ => ThemeMode.light,
     };
 
 /// Penyimpanan pilihan tampilan. Diabstraksi supaya bisa diuji tanpa plugin.
@@ -32,7 +33,7 @@ class SharedPreferencesThemeModeStore implements ThemeModeStore {
 }
 
 class InMemoryThemeModeStore implements ThemeModeStore {
-  InMemoryThemeModeStore([this.mode = ThemeMode.system]);
+  InMemoryThemeModeStore([this.mode = ThemeMode.light]);
 
   ThemeMode mode;
   int writes = 0;
@@ -47,23 +48,24 @@ class InMemoryThemeModeStore implements ThemeModeStore {
   }
 }
 
-/// Pilihan Terang / Gelap / Ikuti sistem.
+/// Pilihan Terang (Alpine Frost) / Gelap (Obsidian) / Ikuti sistem.
 ///
 /// Disimpan lokal dan diterapkan seketika tanpa memulai ulang aplikasi:
 /// [mode] dibaca `MaterialApp` lewat [ListenableBuilder].
 class ThemeModeController extends ChangeNotifier {
-  ThemeModeController({ThemeModeStore store = const SharedPreferencesThemeModeStore()})
-    : _store = store;
+  ThemeModeController(
+      {ThemeModeStore store = const SharedPreferencesThemeModeStore()})
+      : _store = store;
 
   static final ThemeModeController instance = ThemeModeController();
 
   final ThemeModeStore _store;
-  ThemeMode _mode = ThemeMode.system;
+  ThemeMode _mode = ThemeMode.light;
   bool _loaded = false;
 
   ThemeMode get mode => _mode;
 
-  /// Bawaan rancangan adalah Ikuti sistem sampai pengguna memilih sendiri.
+  /// Bawaan aplikasi adalah Terang (Alpine Frost) sampai pengguna memilih sendiri.
   Future<void> load() async {
     if (_loaded) return;
     final stored = await _store.readMode();

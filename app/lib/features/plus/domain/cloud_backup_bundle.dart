@@ -156,6 +156,12 @@ EncodedSessionBundle encodeSessionBundle(
     'mn': session.mountainName,
     'tn': session.trailName,
     'at': resolvedActivity,
+    if (session.localUuid != null && session.localUuid!.trim().isNotEmpty)
+      'lid': session.localUuid!.trim(),
+    if (session.mountainId != null && session.mountainId!.trim().isNotEmpty)
+      'mid': session.mountainId!.trim(),
+    if (session.maxElevationM != null && session.maxElevationM!.isFinite)
+      'mel': _round1(session.maxElevationM!),
     'pts': packedPoints,
   };
 
@@ -199,6 +205,10 @@ DecodedSessionBundle? decodeSessionBundle(String gzipBase64) {
       mountainName: decoded['mn']?.toString(),
       trailName: decoded['tn']?.toString(),
       activityType: activity,
+      localUuid: decoded['lid']?.toString() ?? id,
+      mountainId: decoded['mid']?.toString(),
+      maxElevationM: (decoded['mel'] as num?)?.toDouble(),
+      syncStatus: TrackingSession.syncStatusSynced,
     );
 
     final points = <TrackPoint>[];
@@ -230,5 +240,44 @@ DecodedSessionBundle? decodeSessionBundle(String gzipBase64) {
     );
   } catch (_) {
     return null;
+  }
+}
+
+/// Membongkar polyline terkompresi (`[[lat, lon, ele], ...]`) dari kolom
+/// `hike_sessions.route_polyline_b64` menjadi daftar [TrackPoint] lokal.
+List<TrackPoint> decodeSimplifiedRoutePolyline(
+  String gzipBase64, {
+  DateTime? startedAtUtc,
+}) {
+  if (gzipBase64.trim().isEmpty) return const <TrackPoint>[];
+  try {
+    final gzBytes = base64Decode(gzipBase64.trim());
+    final raw = utf8.decode(gzip.decode(gzBytes));
+    final decoded = jsonDecode(raw);
+    if (decoded is! List) return const <TrackPoint>[];
+    final baseTime = (startedAtUtc ?? DateTime.now().toUtc()).toUtc();
+    final out = <TrackPoint>[];
+    for (var i = 0; i < decoded.length; i++) {
+      final item = decoded[i];
+      if (item is! List || item.length < 2) continue;
+      final lat = (item[0] as num?)?.toDouble();
+      final lon = (item[1] as num?)?.toDouble();
+      final alt = item.length > 2 ? (item[2] as num?)?.toDouble() : null;
+      if (lat == null || lon == null || !lat.isFinite || !lon.isFinite) {
+        continue;
+      }
+      out.add(
+        TrackPoint(
+          lat: lat,
+          lon: lon,
+          altitudeM: alt,
+          accuracyM: 10.0,
+          timestampUtc: baseTime.add(Duration(seconds: i * 10)),
+        ),
+      );
+    }
+    return out;
+  } catch (_) {
+    return const <TrackPoint>[];
   }
 }

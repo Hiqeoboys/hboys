@@ -48,6 +48,7 @@ object HiqeoVideoCompressor {
         maxHeight: Int,
         bitrateBps: Int,
         maxBytes: Int,
+        mirrorHorizontal: Boolean = false,
     ): String? {
         val srcFile = File(sourcePath)
         if (!srcFile.exists() || srcFile.length() <= 0L) return null
@@ -115,7 +116,7 @@ object HiqeoVideoCompressor {
         val withinBitrate = meta.bitrate <= 0 || meta.bitrate <= (bitrateBps * 1.15).roundToInt()
 
         // Fast-path passthrough jika sudah MP4 H.264 yang ringkas dan tidak melebihi batas ukuran/resolusi.
-        if (isMp4File && isAvc && scale >= 0.999 && srcLength <= maxBytes.toLong() && withinBitrate) {
+        if (!mirrorHorizontal && isMp4File && isAvc && scale >= 0.999 && srcLength <= maxBytes.toLong() && withinBitrate) {
             return sourcePath
         }
 
@@ -158,6 +159,7 @@ object HiqeoVideoCompressor {
             targetBitrateBps = effectiveVideoBitrate,
             frameRate = frameRate,
             rotationDegrees = rotation,
+            mirrorHorizontal = mirrorHorizontal,
         )
 
         if (!success || !outFile.exists() || outFile.length() <= 0L || outFile.length() > maxBytes.toLong()) {
@@ -183,6 +185,7 @@ object HiqeoVideoCompressor {
         targetBitrateBps: Int,
         frameRate: Int,
         rotationDegrees: Int,
+        mirrorHorizontal: Boolean = false,
     ): Boolean {
         var videoExtractor: MediaExtractor? = null
         var audioExtractor: MediaExtractor? = null
@@ -219,7 +222,10 @@ object HiqeoVideoCompressor {
             eglState.makeCurrent()
             encoder.start()
 
-            frameRenderer = TextureFrameRenderer()
+            frameRenderer = TextureFrameRenderer(
+                mirrorHorizontal = mirrorHorizontal,
+                rotationDegrees = rotationDegrees,
+            )
             frameThread = HandlerThread("HiqeoVideoFrameSync").apply { start() }
             val frameSync = FrameSync()
             surfaceTexture = SurfaceTexture(frameRenderer.textureId).apply {
@@ -667,7 +673,10 @@ object HiqeoVideoCompressor {
         }
     }
 
-    private class TextureFrameRenderer {
+    private class TextureFrameRenderer(
+        mirrorHorizontal: Boolean = false,
+        rotationDegrees: Int = 0,
+    ) {
         private val triangleVerticesData = floatArrayOf(
             -1.0f, -1.0f, 0.0f, 0.0f, 0.0f,
              1.0f, -1.0f, 0.0f, 1.0f, 0.0f,
@@ -683,7 +692,18 @@ object HiqeoVideoCompressor {
                 position(0)
             }
 
-        private val mvpMatrix = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
+        private val mvpMatrix = FloatArray(16).apply {
+            Matrix.setIdentityM(this, 0)
+            if (mirrorHorizontal) {
+                val normalizedRot = ((rotationDegrees % 360) + 360) % 360
+                if (normalizedRot == 90 || normalizedRot == 270) {
+                    // Setelah rotasi 90/270 di player, sumbu vertikal frame mentah menjadi sumbu horizontal layar.
+                    Matrix.scaleM(this, 0, 1f, -1f, 1f)
+                } else {
+                    Matrix.scaleM(this, 0, -1f, 1f, 1f)
+                }
+            }
+        }
         private var program = 0
         private var mvpMatrixHandle = 0
         private var stMatrixHandle = 0
