@@ -221,32 +221,37 @@ void main() {
     );
 
     testWidgets(
-      'OtherUserProfilePage renders on Obsidian dark glass with DotMatrixText stats',
+      'OtherUserProfilePage follows Alpine Frost / Obsidian theme with DotMatrixText stats',
       (tester) async {
         await loadPlusJakartaSans(tester);
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: hiqeoLightTheme,
-            home: const OtherUserProfilePage(
-              userId: 'other-1',
-              initialName: 'Sinta',
-              initialUsername: 'sinta_mdpl',
+        for (final entry in <(ThemeData, Color)>[
+          (hiqeoLightTheme, HiqeoPrismTheme.alpineFrost.canvasColor),
+          (hiqeoDarkTheme, HiqeoPrismTheme.obsidian.canvasColor),
+        ]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: entry.$1,
+              home: const OtherUserProfilePage(
+                userId: 'other-1',
+                initialName: 'Sinta',
+                initialUsername: 'sinta_mdpl',
+              ),
             ),
-          ),
-        );
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 250));
+          );
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 250));
 
-        final scaffold = tester.widget<Scaffold>(find.byType(Scaffold).last);
-        expect(scaffold.backgroundColor, HiqeoPrismTheme.obsidian.canvasColor);
-        expect(find.byType(DotMatrixText), findsNWidgets(3));
-        expect(
-          find.descendant(
-            of: find.byType(Scrollable),
-            matching: find.byType(BackdropFilter),
-          ),
-          findsNothing,
-        );
+          final scaffold = tester.widget<Scaffold>(find.byType(Scaffold).last);
+          expect(scaffold.backgroundColor, entry.$2);
+          expect(find.byType(DotMatrixText), findsNWidgets(3));
+          expect(
+            find.descendant(
+              of: find.byType(Scrollable),
+              matching: find.byType(BackdropFilter),
+            ),
+            findsNothing,
+          );
+        }
       },
     );
   });

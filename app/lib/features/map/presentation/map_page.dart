@@ -15,6 +15,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart';
 
 import '../../../core/config/supabase_config.dart';
+import '../../../core/monitoring/sentry_service.dart';
 import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../core/ui/prism/mountain_terrain_3d_view.dart';
 import '../../../design/background/app_background.dart';
@@ -121,6 +122,86 @@ DirectionsBlock? directionsBlockFor({
   return DirectionsBlock.searchingGps;
 }
 
+/// Potret kamera peta 2D/3D yang tervalidasi batas koordinatnya.
+@immutable
+class MapCameraSnapshot {
+  const MapCameraSnapshot({
+    required this.lat,
+    required this.lon,
+    required this.zoom,
+    this.bearing = 0.0,
+  });
+
+  final double lat;
+  final double lon;
+  final double zoom;
+  final double bearing;
+}
+
+/// Menentukan posisi kamera aman saat kembali dari mode 3D ke peta 2D Mapbox.
+///
+/// Menolak koordinat tidak valid / null-island `(0, 0)` / lokasi di luar
+/// radius gunung aktif (mis. kamera bawaan style di Dubai) dan jatuh ke kamera
+/// 2D terakhir sebelum 3D atau titik tengah jalur/paket gunung yang dipilih.
+@visibleForTesting
+MapCameraSnapshot resolveReturn2dCamera({
+  MapCameraSnapshot? threeDCamera,
+  MapCameraSnapshot? saved2dCamera,
+  GeoBounds? routeBounds,
+  GeoBounds? packageBounds,
+  double maxDistanceFromAnchorKm = 150.0,
+}) {
+  final GeoBounds? activeBounds = (routeBounds != null && routeBounds.isValid)
+      ? routeBounds
+      : ((packageBounds != null && packageBounds.isValid)
+          ? packageBounds
+          : null);
+  final LatLng? anchor = activeBounds?.center;
+
+  bool isValidSnapshot(MapCameraSnapshot? snap) {
+    if (snap == null) return false;
+    if (!snap.lat.isFinite || !snap.lon.isFinite || !snap.zoom.isFinite) {
+      return false;
+    }
+    if (snap.lat.abs() > 90.0 || snap.lon.abs() > 180.0) return false;
+    if (snap.lat == 0.0 && snap.lon == 0.0) return false;
+    if (anchor != null) {
+      final distM = distanceMeters(LatLng(snap.lat, snap.lon), anchor);
+      if (!distM.isFinite || distM > maxDistanceFromAnchorKm * 1000.0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  MapCameraSnapshot normalize(MapCameraSnapshot snap) {
+    final rawBearing = snap.bearing.isFinite ? (snap.bearing % 360.0) : 0.0;
+    return MapCameraSnapshot(
+      lat: snap.lat,
+      lon: snap.lon,
+      zoom: snap.zoom.clamp(4.0, 18.0).toDouble(),
+      bearing: rawBearing < 0 ? rawBearing + 360.0 : rawBearing,
+    );
+  }
+
+  if (isValidSnapshot(threeDCamera)) return normalize(threeDCamera!);
+  if (isValidSnapshot(saved2dCamera)) return normalize(saved2dCamera!);
+  if (anchor != null) {
+    return MapCameraSnapshot(
+      lat: anchor.lat,
+      lon: anchor.lon,
+      zoom: 13.5,
+      bearing: 0.0,
+    );
+  }
+  return const MapCameraSnapshot(
+    lat: -7.5,
+    lon: 110.3695,
+    zoom: 4.5,
+    bearing: 0.0,
+  );
+}
+
 /// Opasitas lapisan peredup peta pada mode gelap.
 ///
 /// Gaya peta tetap `OUTDOORS` agar style pack offline yang sudah diunduh tetap
@@ -154,6 +235,37 @@ double mapSheetBottomOffset(double systemInset) =>
 @visibleForTesting
 double mapBottomPanelOffset(double systemInset) => 88.0 + systemInset;
 
+/// Pengendali opsional khusus widget test untuk memicu tap waypoint dan
+/// state overlay 2D/3D tanpa mengekspos kelas State privat.
+@visibleForTesting
+class MapPageTestController {
+  void Function(LatLng tapPoint)? _onTapPoint;
+  void Function(Map2dWaypointItem? item)? _onSelectWaypoint;
+  void Function({
+    bool? directionsOpen,
+    bool? userPanned,
+    bool? is3dMode,
+    bool? trail3dOffline,
+  })? _onSetOverlayState;
+
+  void tapMapAt(LatLng point) => _onTapPoint?.call(point);
+
+  void selectWaypoint(Map2dWaypointItem? item) => _onSelectWaypoint?.call(item);
+
+  void setOverlayState({
+    bool? directionsOpen,
+    bool? userPanned,
+    bool? is3dMode,
+    bool? trail3dOffline,
+  }) =>
+      _onSetOverlayState?.call(
+        directionsOpen: directionsOpen,
+        userPanned: userPanned,
+        is3dMode: is3dMode,
+        trail3dOffline: trail3dOffline,
+      );
+}
+
 /// Layar Peta Offline: peta penuh, kartu status jalur, tombol kompas dan
 /// pemusatan posisi, serta sheet panduan jalur/pengelolaan unduhan.
 class MapPage extends StatefulWidget {
@@ -179,6 +291,7 @@ class MapPage extends StatefulWidget {
     this.restoredActiveHike,
     this.initialDescentMode = false,
     @visibleForTesting this.initialMapBearingDeg,
+    @visibleForTesting this.testController,
     this.onCompassReset,
     this.onRecenterPressed,
   })  : catalogLoader = catalogLoader ?? _loadAssetCatalog,
@@ -205,6 +318,9 @@ class MapPage extends StatefulWidget {
 
   @visibleForTesting
   final double? initialMapBearingDeg;
+
+  @visibleForTesting
+  final MapPageTestController? testController;
 
   /// Menentukan apakah tombol "Mulai pendakian" / "Mulai tracking" ditampilkan.
   /// Saat dibuka langsung lewat tab Peta, bernilai `false` (hanya "Mulai turun").
@@ -257,12 +373,17 @@ class _MapPageState extends State<MapPage>
   static const _gpxRouteSourceId = 'nama-gpx-route-source';
   static const _gpxStartSourceId = 'nama-gpx-start-source';
   static const _gpxEndSourceId = 'nama-gpx-end-source';
+  static const _gpxWaypointsSourceId = 'nama-gpx-waypoints-source';
   static const _trackSourceId = 'nama-track-source';
   static const _positionSourceId = 'nama-position-source';
   static const _gpxRouteCasingLayerId = 'nama-gpx-route-casing';
   static const _gpxRouteLayerId = 'nama-gpx-route-line';
   static const _gpxStartMarkerLayerId = 'nama-gpx-start-marker';
   static const _gpxEndMarkerLayerId = 'nama-gpx-end-marker';
+  static const _gpxWaypointsMarkerLayerId = 'nama-gpx-waypoints-marker';
+  static const _gpxWaypointsLabelLayerId = 'nama-gpx-waypoints-label';
+  static const _gpxStartLabelLayerId = 'nama-gpx-start-label';
+  static const _gpxEndLabelLayerId = 'nama-gpx-end-label';
   static const _trackCasingLayerId = 'nama-track-casing';
   static const _trackLayerId = 'nama-track-line';
   static const _positionHaloLayerId = 'nama-position-halo';
@@ -277,6 +398,7 @@ class _MapPageState extends State<MapPage>
 
   static const Color _gpxStartMarkerColor = Color(0xFF22C55E);
   static const Color _gpxEndMarkerColor = Color(0xFFEF4444);
+  static const Color _gpxWaypointMarkerColor = Color(0xFFF59E0B);
 
   late final OfflineDownloadController _offlineController;
 
@@ -306,12 +428,32 @@ class _MapPageState extends State<MapPage>
   GeoJsonSource? _gpxRouteSource;
   GeoJsonSource? _gpxStartSource;
   GeoJsonSource? _gpxEndSource;
+  GeoJsonSource? _gpxWaypointsSource;
   GeoJsonSource? _trackSource;
   GeoJsonSource? _positionSource;
   GeoJsonSource? _guidanceTrailSource;
   GeoJsonSource? _guidanceStraightSource;
   GeoJsonSource? _guidanceTargetSource;
-  bool _userPannedMap = false;
+  List<Map2dWaypointItem> _routeWaypointItems = const [];
+  String? _lastPushedRouteSignature;
+  String? _lastPushedTrackSignature;
+  String? _lastPushedPositionSignature;
+  DateTime? _lastPushedPositionAt;
+  bool _lastKnownTrackingActive = false;
+  bool _lastKnownHasGuidance = false;
+  late final ValueNotifier<bool> _userPannedMapNotifier;
+  late final ValueNotifier<bool> _trail3dOfflineNotifier;
+  late final ValueNotifier<TrackPoint?> _userPointNotifier;
+  late final ValueNotifier<NextPostProgress?> _nextPostProgressNotifier;
+  late final ValueNotifier<Map2dWaypointItem?> _selectedWaypointNotifier;
+
+  bool get _userPannedMap => _userPannedMapNotifier.value;
+  set _userPannedMap(bool value) {
+    if (_userPannedMapNotifier.value != value) {
+      _userPannedMapNotifier.value = value;
+    }
+  }
+
   bool _layersInstalled = false;
   bool _styleReady = false;
   bool _overviewApplied = false;
@@ -344,7 +486,9 @@ class _MapPageState extends State<MapPage>
   double? _last2dCenterLat;
   double? _last2dCenterLon;
   double? _last2dZoom;
-  bool _trail3dOffline = false;
+  double? _last2dBearing;
+  MapCameraSnapshot? _pendingRestore2dCamera;
+  CameraViewportState? _map2dInitialViewport;
   bool _acquiringInitialGps = false;
   bool _showDebugSimulation = false;
   bool _isDescentMode = false;
@@ -387,7 +531,10 @@ class _MapPageState extends State<MapPage>
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS);
 
-  bool get _mapAvailable => _token.isNotEmpty && _platformSupportsMap;
+  bool _mapboxPlatformInitFailed = false;
+
+  bool get _mapAvailable =>
+      !_mapboxPlatformInitFailed && _token.isNotEmpty && _platformSupportsMap;
 
   /// Posisi pengguna untuk titik di peta: fix segar atau fix valid terakhir
   /// dari layanan lokasi bersama, jatuh ke titik rekaman terakhir bila belum ada.
@@ -421,14 +568,26 @@ class _MapPageState extends State<MapPage>
     _mapBearingDeg = ValueNotifier<double>(
       _normalizeMapBearing(widget.initialMapBearingDeg ?? 0.0),
     );
+    _userPannedMapNotifier = ValueNotifier<bool>(false);
+    _trail3dOfflineNotifier = ValueNotifier<bool>(false);
+    _userPointNotifier = ValueNotifier<TrackPoint?>(null);
+    _nextPostProgressNotifier = ValueNotifier<NextPostProgress?>(null);
+    _selectedWaypointNotifier = ValueNotifier<Map2dWaypointItem?>(null);
     _isDescentMode = widget.initialDescentMode ||
         widget.restoredActiveHike?.mode == ActiveHikeMode.descent;
+    _lastKnownTrackingActive = _isTrackingActive;
+    _lastKnownHasGuidance = _showDirectionsButton;
 
     final defaultPkg = widget.initialPackage ??
         MountainPackData.createDefaultPacks().first.package;
     _selectedPackage = defaultPkg;
     _selectedTrail = widget.initialTrail ??
         (defaultPkg.trails.isNotEmpty ? defaultPkg.trails.first : null);
+    final initialSnap = resolveReturn2dCamera(
+      routeBounds: _effectiveRoute?.bounds,
+      packageBounds: defaultPkg.offline.bounds,
+    );
+    _map2dInitialViewport = _viewportFromSnapshot(initialSnap);
 
     _entranceController = AnimationController(
       vsync: this,
@@ -465,8 +624,24 @@ class _MapPageState extends State<MapPage>
         );
     _offlineController =
         OfflineDownloadController(service: widget.offlineService);
+    _syncRouteDerivedState();
+    _attachTestController(widget.testController);
     if (_mapAvailable) {
-      MapboxOptions.setAccessToken(_token);
+      try {
+        MapboxOptions.setAccessToken(_token);
+      } catch (error, stackTrace) {
+        _mapboxPlatformInitFailed = true;
+        if (kDebugMode) {
+          debugPrint('MapboxOptions.setAccessToken failed: $error');
+        }
+        unawaited(
+          HiqeoMonitoring.captureException(
+            error,
+            stackTrace,
+            context: 'map.set_access_token',
+          ),
+        );
+      }
     }
     unawaited(_loadCatalog());
     unawaited(_loadGpxRoute());
@@ -500,10 +675,47 @@ class _MapPageState extends State<MapPage>
   @override
   void didUpdateWidget(MapPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.testController != widget.testController) {
+      _detachTestController(oldWidget.testController);
+      _attachTestController(widget.testController);
+    }
     if (widget.autoStartTracking && !oldWidget.autoStartTracking) {
       _autoStartAttempted = false;
       unawaited(_attemptAutoStartTracking());
     }
+  }
+
+  void _attachTestController(MapPageTestController? controller) {
+    if (controller == null) return;
+    controller._onTapPoint = _handleTapAtLatLng;
+    controller._onSelectWaypoint = (item) {
+      if (mounted) _selectedWaypointNotifier.value = item;
+    };
+    controller._onSetOverlayState = ({
+      bool? directionsOpen,
+      bool? userPanned,
+      bool? is3dMode,
+      bool? trail3dOffline,
+    }) {
+      if (!mounted) return;
+      final needsRebuild =
+          (directionsOpen != null && directionsOpen != _directionsOpen) ||
+              (is3dMode != null && is3dMode != _is3dMode);
+      if (directionsOpen != null) _directionsOpen = directionsOpen;
+      if (is3dMode != null) _is3dMode = is3dMode;
+      if (userPanned != null) _userPannedMap = userPanned;
+      if (trail3dOffline != null) {
+        _trail3dOfflineNotifier.value = trail3dOffline;
+      }
+      if (needsRebuild) setState(() {});
+    };
+  }
+
+  void _detachTestController(MapPageTestController? controller) {
+    if (controller == null) return;
+    controller._onTapPoint = null;
+    controller._onSelectWaypoint = null;
+    controller._onSetOverlayState = null;
   }
 
   @override
@@ -580,6 +792,32 @@ class _MapPageState extends State<MapPage>
     _syncMapTrackingNavVisibility(deferred: true);
   }
 
+  void _syncLocationDerivedNotifiers() {
+    final pt = _userPoint;
+    if (_userPointNotifier.value != pt) {
+      _userPointNotifier.value = pt;
+    }
+    final active = _isTrackingActive || _isDescentMode;
+    _nextPostProgressNotifier.value = active
+        ? computeNextPostProgress(
+            route: _effectiveRoute,
+            userPosition: pt?.position,
+            isDescentMode: _isDescentMode,
+            ascentWaypoints: _ascentGpxRoute?.waypoints,
+          )
+        : null;
+  }
+
+  void _syncRouteDerivedState() {
+    _routeWaypointItems = buildRouteWaypointItems(_effectiveRoute);
+    final selected = _selectedWaypointNotifier.value;
+    if (selected != null &&
+        !_routeWaypointItems.any((w) => w.name == selected.name)) {
+      _selectedWaypointNotifier.value = null;
+    }
+    _syncLocationDerivedNotifiers();
+  }
+
   void _onLocationChanged() {
     if (!mounted) return;
     // Melepas lease dari didChangeDependencies terjadi saat fase build; setState
@@ -591,7 +829,7 @@ class _MapPageState extends State<MapPage>
       });
       return;
     }
-    setState(() {});
+    _syncLocationDerivedNotifiers();
     unawaited(_pushPositionData());
     _checkSummitArrival();
     if (_blockingPermissionReport != null) {
@@ -606,6 +844,7 @@ class _MapPageState extends State<MapPage>
 
   @override
   void dispose() {
+    _detachTestController(widget.testController);
     NavBarVisibilityController.instance.setRouteScreenOpen(false);
     NavBarVisibilityController.instance.setMapTrackingActive(false);
     _permissionPollTimer?.cancel();
@@ -623,6 +862,11 @@ class _MapPageState extends State<MapPage>
       _guidanceService.dispose();
     }
     _mapBearingDeg.dispose();
+    _userPannedMapNotifier.dispose();
+    _trail3dOfflineNotifier.dispose();
+    _userPointNotifier.dispose();
+    _nextPostProgressNotifier.dispose();
+    _selectedWaypointNotifier.dispose();
     unawaited(_trail3dController.destroyMap());
     _offlineController.dispose();
     _entranceController.dispose();
@@ -654,8 +898,15 @@ class _MapPageState extends State<MapPage>
       }
       _straightLineAcknowledged = false;
     }
+    final changed = isRecording != _lastKnownTrackingActive ||
+        hasGuidanceAccess != _lastKnownHasGuidance;
+    _lastKnownTrackingActive = isRecording;
+    _lastKnownHasGuidance = hasGuidanceAccess;
+    _syncLocationDerivedNotifiers();
     unawaited(_refreshTrack());
-    setState(() {});
+    if (changed) {
+      setState(() {});
+    }
   }
 
   Future<void> _loadGpxRoute() async {
@@ -697,10 +948,12 @@ class _MapPageState extends State<MapPage>
         route ??= await widget.gpxRouteLoader();
       }
       if (!mounted || route == null || route.isEmpty) return;
-      setState(() {
-        _ascentGpxRoute = route;
-        _gpxRoute = _isDescentMode ? route!.reversed() : route;
-      });
+      _ascentGpxRoute = route;
+      _gpxRoute = _isDescentMode ? route.reversed() : route;
+      _syncRouteDerivedState();
+      if (mounted) {
+        setState(() {});
+      }
       await _pushGpxRouteData();
       unawaited(_maybeApplyInitialCamera());
     } catch (_) {
@@ -709,10 +962,12 @@ class _MapPageState extends State<MapPage>
   }
 
   Future<void> _loadCatalog() async {
-    setState(() {
-      _catalogLoading = true;
-      _catalogError = null;
-    });
+    if (!_catalogLoading || _catalogError != null) {
+      setState(() {
+        _catalogLoading = true;
+        _catalogError = null;
+      });
+    }
     try {
       final catalog = await widget.catalogLoader();
       if (!mounted) return;
@@ -749,11 +1004,10 @@ class _MapPageState extends State<MapPage>
       // Polling tiap beberapa detik sering tidak menemukan data baru; lewati
       // rebuild dan dorongan GeoJSON agar layar tidak di-render percuma.
       if (!latestChanged && !listChanged && !hadError) return;
-      setState(() {
-        _trackPoints = snapshot.points;
-        _latestPoint = snapshot.latestPoint;
-        _trackError = null;
-      });
+      _trackPoints = snapshot.points;
+      _latestPoint = snapshot.latestPoint;
+      _trackError = null;
+      _syncLocationDerivedNotifiers();
       if (latestChanged || listChanged) {
         await _pushTrackData();
         await _pushPositionData();
@@ -765,9 +1019,7 @@ class _MapPageState extends State<MapPage>
         debugPrint('MapPage._refreshTrack failed: $error');
       }
       if (!mounted) return;
-      setState(() {
-        _trackError = 'Jejak perjalanan di perangkat belum dapat dibaca.';
-      });
+      _trackError = 'Jejak perjalanan di perangkat belum dapat dibaca.';
       _trackTimer?.cancel();
       _trackTimer = null;
     } finally {
@@ -776,10 +1028,13 @@ class _MapPageState extends State<MapPage>
   }
 
   void _selectPackage(MountainMapPackage package) {
+    final snap = resolveReturn2dCamera(packageBounds: package.offline.bounds);
     setState(() {
       _selectedPackage = package;
       _selectedTrail = package.trails.isEmpty ? null : package.trails.first;
       _cameraInitialized = false;
+      _pendingRestore2dCamera = null;
+      _map2dInitialViewport = _viewportFromSnapshot(snap);
     });
     _offlineController.select(package);
     unawaited(_pushSelectedTrailData());
@@ -789,49 +1044,107 @@ class _MapPageState extends State<MapPage>
     }
   }
 
+  String? _markerNameForKind(Map2dWaypointKind kind) {
+    for (final item in _routeWaypointItems) {
+      if (item.kind == kind) return item.name;
+    }
+    return null;
+  }
+
   Future<void> _pushGpxRouteData() async {
+    _syncRouteDerivedState();
     if (_is3dMode) {
       unawaited(_trail3dController.updateTrail(_gpxRoute, fitBounds: false));
     }
     final routeSource = _gpxRouteSource;
     final startSource = _gpxStartSource;
     final endSource = _gpxEndSource;
+    final waypointsSource = _gpxWaypointsSource;
     if (routeSource == null || startSource == null || endSource == null) return;
+    final sig =
+        '${_gpxRoute?.id ?? ''}:${_gpxRoute?.points.length ?? 0}:${_gpxRoute?.waypoints.length ?? 0}:${_isDescentMode ? 'd' : 'a'}';
+    if (_lastPushedRouteSignature == sig) return;
+    _lastPushedRouteSignature = sig;
     try {
       await routeSource.updateGeoJSON(trackRouteLineToGeoJson(_gpxRoute));
       await startSource.updateGeoJSON(
-        trackRouteMarkerToGeoJson(_gpxRoute?.startPoint, role: 'start'),
+        trackRouteMarkerToGeoJson(
+          _gpxRoute?.startPoint,
+          role: 'start',
+          name: _markerNameForKind(Map2dWaypointKind.basecamp),
+        ),
       );
       await endSource.updateGeoJSON(
-        trackRouteMarkerToGeoJson(_gpxRoute?.endPoint, role: 'end'),
+        trackRouteMarkerToGeoJson(
+          _gpxRoute?.endPoint,
+          role: 'end',
+          name: _markerNameForKind(Map2dWaypointKind.summit),
+        ),
       );
     } catch (error) {
+      _lastPushedRouteSignature = null;
       _reportMapIssue('Gagal memperbarui layer jalur GPX: $error');
+    }
+    if (waypointsSource != null) {
+      try {
+        await waypointsSource.updateGeoJSON(
+          trackRouteWaypointsToGeoJson(_routeWaypointItems),
+        );
+      } catch (error, stackTrace) {
+        if (kDebugMode) {
+          debugPrint('Gagal memperbarui waypoint 2D: $error');
+        }
+        unawaited(
+          HiqeoMonitoring.captureException(
+            error,
+            stackTrace,
+            context: 'map.waypoints_2d_update',
+          ),
+        );
+      }
     }
   }
 
   Future<void> _pushTrackData() async {
+    final trackSig =
+        '${_trackPoints.length}:${_latestPoint?.timestampUtc.microsecondsSinceEpoch ?? 0}';
     if (_is3dMode) {
       unawaited(_trail3dController.updateRecordedTrack(_trackPoints));
     }
     final source = _trackSource;
-    if (source == null) return;
+    if (source == null || _lastPushedTrackSignature == trackSig) return;
+    _lastPushedTrackSignature = trackSig;
     try {
       await source.updateGeoJSON(trackPointsToGeoJson(_trackPoints));
     } catch (error) {
+      _lastPushedTrackSignature = null;
       _reportMapIssue('Gagal memperbarui layer jejak: $error');
     }
   }
 
   Future<void> _pushPositionData() async {
+    final pt = _userPoint;
+    final sig = pt == null
+        ? 'none'
+        : '${pt.lat.toStringAsFixed(6)},${pt.lon.toStringAsFixed(6)}';
+    if (_lastPushedPositionSignature == sig) return;
+    final now = DateTime.now();
+    if (_lastPushedPositionAt != null &&
+        now.difference(_lastPushedPositionAt!) <
+            const Duration(milliseconds: 180)) {
+      return;
+    }
+    _lastPushedPositionSignature = sig;
+    _lastPushedPositionAt = now;
     if (_is3dMode) {
-      unawaited(_trail3dController.updateUserLocation(_userPoint));
+      unawaited(_trail3dController.updateUserLocation(pt));
     }
     final source = _positionSource;
     if (source == null) return;
     try {
-      await source.updateGeoJSON(trackPointToGeoJson(_userPoint));
+      await source.updateGeoJSON(trackPointToGeoJson(pt));
     } catch (error) {
+      _lastPushedPositionSignature = null;
       _reportMapIssue('Gagal memperbarui titik posisi: $error');
     }
   }
@@ -843,8 +1156,37 @@ class _MapPageState extends State<MapPage>
     }
   }
 
+  CameraViewportState _viewportFromSnapshot(MapCameraSnapshot snap) =>
+      CameraViewportState(
+        center: Point(coordinates: Position(snap.lon, snap.lat)),
+        zoom: snap.zoom,
+        bearing: snap.bearing,
+        pitch: 0.0,
+      );
+
   void _onMapCreated(MapboxMap map) {
     _map = map;
+    try {
+      map.addInteraction(
+        TapInteraction.onMap(_onMapTap),
+        interactionID: 'hiqeo-waypoint-tap',
+      );
+    } catch (error, stackTrace) {
+      if (kDebugMode) {
+        debugPrint('Gagal memasang TapInteraction waypoint: $error');
+      }
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'map.waypoint_tap_interaction',
+        ),
+      );
+    }
+    final restore = _pendingRestore2dCamera;
+    if (restore != null) {
+      unawaited(_applyCameraSnapshotNow(map, restore));
+    }
     // Matikan skala & kompas bawaan Mapbox (diganti tombol indikator utara Hiqeo).
     unawaited(
       map.scaleBar
@@ -857,13 +1199,86 @@ class _MapPageState extends State<MapPage>
           .catchError((Object _) {}),
     );
     _updateMapOrnaments(force: true);
+    unawaited(_checkAlreadyLoadedStyle(map));
+  }
+
+  Future<void> _checkAlreadyLoadedStyle(MapboxMap map) async {
+    try {
+      final loaded = await map.isStyleLoaded();
+      if (loaded && mounted && _map == map && !_layersInstalled) {
+        await _onStyleLoaded();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _applyCameraSnapshotNow(
+    MapboxMap map,
+    MapCameraSnapshot snap,
+  ) async {
+    try {
+      await map.setCamera(
+        CameraOptions(
+          center: Point(coordinates: Position(snap.lon, snap.lat)),
+          zoom: snap.zoom,
+          bearing: snap.bearing,
+          pitch: 0.0,
+        ),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _applyPending2dRestore(
+    MapboxMap map,
+    MapCameraSnapshot restore,
+  ) async {
+    _cameraInitialized = true;
+    _overviewApplied = true;
+    _last2dCenterLat = restore.lat;
+    _last2dCenterLon = restore.lon;
+    _last2dZoom = restore.zoom;
+    _last2dBearing = restore.bearing;
+    _mapBearingDeg.value = _normalizeMapBearing(restore.bearing);
+    _pendingRestore2dCamera = null;
+    await _applyCameraSnapshotNow(map, restore);
+
+    // Pastikan kamera 2D tidak tertimpa kamera bawaan style setelah layout native selesai.
+    Future<void>.delayed(const Duration(milliseconds: 180), () async {
+      if (!mounted || _is3dMode || _userPannedMap || _map != map) return;
+      try {
+        final current = await map.getCameraState();
+        final lat = current.center.coordinates.lat.toDouble();
+        final lon = current.center.coordinates.lng.toDouble();
+        final drifted = !lat.isFinite ||
+            !lon.isFinite ||
+            (lat == 0.0 && lon == 0.0) ||
+            distanceMeters(
+                  LatLng(lat, lon),
+                  LatLng(restore.lat, restore.lon),
+                ) >
+                50000.0;
+        if (drifted && mounted && !_is3dMode && !_userPannedMap) {
+          await _applyCameraSnapshotNow(map, restore);
+        }
+      } catch (_) {}
+    });
   }
 
   void _onCameraChanged(CameraChangedEventData event) {
+    if (_is3dMode || !_cameraInitialized) return;
     final cam = event.cameraState;
-    _last2dCenterLat = cam.center.coordinates.lat.toDouble();
-    _last2dCenterLon = cam.center.coordinates.lng.toDouble();
+    final lat = cam.center.coordinates.lat.toDouble();
+    final lon = cam.center.coordinates.lng.toDouble();
+    if (!lat.isFinite ||
+        !lon.isFinite ||
+        lat.abs() > 90.0 ||
+        lon.abs() > 180.0) {
+      return;
+    }
+    if (lat == 0.0 && lon == 0.0) return;
+    _last2dCenterLat = lat;
+    _last2dCenterLon = lon;
     _last2dZoom = cam.zoom;
+    _last2dBearing = cam.bearing;
     final next = _normalizeMapBearing(cam.bearing);
     if ((next - _mapBearingDeg.value).abs() < 0.25) return;
     _mapBearingDeg.value = next;
@@ -906,11 +1321,32 @@ class _MapPageState extends State<MapPage>
     }
   }
 
+  void _onMapTap(MapContentGestureContext gesture) {
+    final lat = gesture.point.coordinates.lat.toDouble();
+    final lng = gesture.point.coordinates.lng.toDouble();
+    _handleTapAtLatLng(LatLng(lat, lng));
+  }
+
+  void _handleTapAtLatLng(LatLng tapPoint) {
+    if (!mounted || _is3dMode || _routeWaypointItems.isEmpty) return;
+    final hit = findTappedWaypoint(
+      tapPoint: tapPoint,
+      waypoints: _routeWaypointItems,
+      zoom: _last2dZoom ?? 13.5,
+    );
+    if (hit != null) {
+      unawaited(HapticFeedback.selectionClick());
+    }
+    if (_selectedWaypointNotifier.value != hit) {
+      _selectedWaypointNotifier.value = hit;
+    }
+  }
+
   Future<void> _onStyleLoaded() async {
-    if (_layersInstalled || !mounted) return;
-    _layersInstalled = true;
     final map = _map;
-    if (map == null) return;
+    if (_layersInstalled || !mounted || map == null) return;
+    _layersInstalled = true;
+    _syncRouteDerivedState();
 
     final colors = HiqeoColors.of(context);
     try {
@@ -920,11 +1356,19 @@ class _MapPageState extends State<MapPage>
       );
       final gpxStartSource = GeoJsonSource(
         id: _gpxStartSourceId,
-        data: trackRouteMarkerToGeoJson(_gpxRoute?.startPoint, role: 'start'),
+        data: trackRouteMarkerToGeoJson(
+          _gpxRoute?.startPoint,
+          role: 'start',
+          name: _markerNameForKind(Map2dWaypointKind.basecamp),
+        ),
       );
       final gpxEndSource = GeoJsonSource(
         id: _gpxEndSourceId,
-        data: trackRouteMarkerToGeoJson(_gpxRoute?.endPoint, role: 'end'),
+        data: trackRouteMarkerToGeoJson(
+          _gpxRoute?.endPoint,
+          role: 'end',
+          name: _markerNameForKind(Map2dWaypointKind.summit),
+        ),
       );
       final trackSource = GeoJsonSource(
         id: _trackSourceId,
@@ -955,7 +1399,7 @@ class _MapPageState extends State<MapPage>
       await map.addSource(guidanceTrailSource);
       await map.addSource(guidanceStraightSource);
       await map.addSource(guidanceTargetSource);
-      for (final layer in _mapLayers(colors)) {
+      for (final layer in _coreMapLayers(colors)) {
         await map.addLayer(layer);
       }
 
@@ -967,18 +1411,81 @@ class _MapPageState extends State<MapPage>
       _guidanceTrailSource = guidanceTrailSource;
       _guidanceStraightSource = guidanceStraightSource;
       _guidanceTargetSource = guidanceTargetSource;
+      _lastPushedRouteSignature =
+          '${_gpxRoute?.id ?? ''}:${_gpxRoute?.points.length ?? 0}:${_gpxRoute?.waypoints.length ?? 0}:${_isDescentMode ? 'd' : 'a'}';
+      _lastPushedTrackSignature =
+          '${_trackPoints.length}:${_latestPoint?.timestampUtc.microsecondsSinceEpoch ?? 0}';
+      _lastPushedPositionSignature = null;
+      _lastPushedPositionAt = null;
       if (!mounted) return;
       setState(() {
         _styleReady = true;
       });
-      await _maybeApplyInitialCamera();
-    } catch (error) {
+      await _installWaypointLayers(map);
+      if (_directionsOpen) {
+        unawaited(_updateGuidanceMapLayers(_guidanceService.currentState));
+      }
+      final pendingRestore = _pendingRestore2dCamera;
+      if (pendingRestore != null) {
+        await _applyPending2dRestore(map, pendingRestore);
+      } else {
+        await _maybeApplyInitialCamera();
+      }
+    } catch (error, stackTrace) {
       if (!mounted) return;
       _reportMapIssue('Gagal menyiapkan layer peta: $error');
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'map.core_layers_init',
+        ),
+      );
     }
   }
 
-  List<Layer> _mapLayers(HiqeoColors colors) => <Layer>[
+  Future<void> _installWaypointLayers(MapboxMap map) async {
+    try {
+      final gpxWaypointsSource = GeoJsonSource(
+        id: _gpxWaypointsSourceId,
+        data: trackRouteWaypointsToGeoJson(_routeWaypointItems),
+      );
+      await map.addSource(gpxWaypointsSource);
+      _gpxWaypointsSource = gpxWaypointsSource;
+      await map.addLayer(_waypointMarkerLayer());
+    } catch (error, stackTrace) {
+      if (kDebugMode) {
+        debugPrint('Gagal memasang source/marker waypoint 2D: $error');
+      }
+      unawaited(
+        HiqeoMonitoring.captureException(
+          error,
+          stackTrace,
+          context: 'map.waypoints_2d_source',
+        ),
+      );
+    }
+
+    for (final layer in _waypointLabelLayers()) {
+      try {
+        await map.addLayer(layer);
+      } catch (error, stackTrace) {
+        if (kDebugMode) {
+          debugPrint('Gagal memasang SymbolLayer ${layer.id}: $error');
+        }
+        unawaited(
+          HiqeoMonitoring.captureException(
+            error,
+            stackTrace,
+            context: 'map.waypoints_2d_symbol_layer',
+            extras: <String, Object?>{'layer_id': layer.id},
+          ),
+        );
+      }
+    }
+  }
+
+  List<Layer> _coreMapLayers(HiqeoColors colors) => <Layer>[
         LineLayer(
           id: _gpxRouteCasingLayerId,
           sourceId: _gpxRouteSourceId,
@@ -1084,6 +1591,66 @@ class _MapPageState extends State<MapPage>
         ),
       ];
 
+  CircleLayer _waypointMarkerLayer() => CircleLayer(
+        id: _gpxWaypointsMarkerLayerId,
+        sourceId: _gpxWaypointsSourceId,
+        circleColor: _gpxWaypointMarkerColor.toARGB32(),
+        circleRadius: 6.0,
+        circleStrokeColor: Colors.white.toARGB32(),
+        circleStrokeWidth: 2.0,
+      );
+
+  List<SymbolLayer> _waypointLabelLayers() => <SymbolLayer>[
+        SymbolLayer(
+          id: _gpxWaypointsLabelLayerId,
+          sourceId: _gpxWaypointsSourceId,
+          textFieldExpression: const <Object>['get', 'name'],
+          textSize: 11.5,
+          textColor: Colors.white.toARGB32(),
+          textHaloColor: const Color(0xFF080B12).toARGB32(),
+          textHaloWidth: 1.8,
+          textHaloBlur: 0.4,
+          textOffset: const <double>[0.0, 1.15],
+          textAnchor: TextAnchor.TOP,
+          textAllowOverlap: false,
+          textIgnorePlacement: false,
+          textPadding: 5.0,
+          textMaxWidth: 9.0,
+        ),
+        SymbolLayer(
+          id: _gpxStartLabelLayerId,
+          sourceId: _gpxStartSourceId,
+          textFieldExpression: const <Object>['get', 'name'],
+          textSize: 11.5,
+          textColor: Colors.white.toARGB32(),
+          textHaloColor: const Color(0xFF080B12).toARGB32(),
+          textHaloWidth: 1.8,
+          textHaloBlur: 0.4,
+          textOffset: const <double>[0.0, 1.25],
+          textAnchor: TextAnchor.TOP,
+          textAllowOverlap: false,
+          textIgnorePlacement: false,
+          textPadding: 5.0,
+          textMaxWidth: 9.0,
+        ),
+        SymbolLayer(
+          id: _gpxEndLabelLayerId,
+          sourceId: _gpxEndSourceId,
+          textFieldExpression: const <Object>['get', 'name'],
+          textSize: 11.5,
+          textColor: Colors.white.toARGB32(),
+          textHaloColor: const Color(0xFF080B12).toARGB32(),
+          textHaloWidth: 1.8,
+          textHaloBlur: 0.4,
+          textOffset: const <double>[0.0, 1.25],
+          textAnchor: TextAnchor.TOP,
+          textAllowOverlap: false,
+          textIgnorePlacement: false,
+          textPadding: 5.0,
+          textMaxWidth: 9.0,
+        ),
+      ];
+
   /// Gaya dasar peta sengaja tidak diganti saat tema berubah; hanya layer
   /// jalur, jejak, dan posisi yang diwarnai ulang agar tetap kontras.
   Future<void> _syncLayerPalette() async {
@@ -1091,7 +1658,7 @@ class _MapPageState extends State<MapPage>
     if (map == null || !_styleReady) return;
     final colors = HiqeoColors.of(context);
     try {
-      for (final layer in _mapLayers(colors)) {
+      for (final layer in _coreMapLayers(colors)) {
         await map.updateLayer(layer);
       }
     } catch (error) {
@@ -1100,7 +1667,9 @@ class _MapPageState extends State<MapPage>
   }
 
   Future<void> _maybeApplyInitialCamera() async {
-    if (!_styleReady || _cameraInitialized) return;
+    if (!_styleReady || _cameraInitialized || _pendingRestore2dCamera != null) {
+      return;
+    }
     if (_selectedPackage != null) {
       _cameraInitialized = true;
       await _fitSelectedPackage();
@@ -1139,6 +1708,25 @@ class _MapPageState extends State<MapPage>
     }
   }
 
+  bool _isValidBoundsCamera(CameraOptions camera, GeoBounds bounds) {
+    final coords = camera.center?.coordinates;
+    if (coords == null) return false;
+    final lat = coords.lat.toDouble();
+    final lon = coords.lng.toDouble();
+    if (!lat.isFinite ||
+        !lon.isFinite ||
+        lat.abs() > 90.0 ||
+        lon.abs() > 180.0) {
+      return false;
+    }
+    if (lat == 0.0 && lon == 0.0) return false;
+    if (bounds.isValid &&
+        distanceMeters(LatLng(lat, lon), bounds.center) > 150000.0) {
+      return false;
+    }
+    return true;
+  }
+
   Future<void> _fitSelectedPackage() async {
     final package = _selectedPackage;
     final map = _map;
@@ -1158,7 +1746,20 @@ class _MapPageState extends State<MapPage>
         null,
       );
       if (!mounted || _selectedPackage?.id != package.id) return;
-      await map.setCamera(camera);
+      if (_isValidBoundsCamera(camera, bounds)) {
+        await map.setCamera(camera);
+      } else {
+        await map.setCamera(
+          CameraOptions(
+            center: Point(
+              coordinates: Position(bounds.center.lon, bounds.center.lat),
+            ),
+            zoom: 13.5,
+            bearing: 0.0,
+            pitch: 0.0,
+          ),
+        );
+      }
       _overviewApplied = true;
     } catch (error) {
       _reportMapIssue('Gagal mengarahkan kamera ke paket: $error');
@@ -1185,7 +1786,20 @@ class _MapPageState extends State<MapPage>
         null,
       );
       if (!mounted) return;
-      await map.setCamera(camera);
+      if (_isValidBoundsCamera(camera, bounds)) {
+        await map.setCamera(camera);
+      } else {
+        await map.setCamera(
+          CameraOptions(
+            center: Point(
+              coordinates: Position(bounds.center.lon, bounds.center.lat),
+            ),
+            zoom: 13.5,
+            bearing: 0.0,
+            pitch: 0.0,
+          ),
+        );
+      }
       _overviewApplied = true;
     } catch (error) {
       _reportMapIssue('Gagal mengarahkan kamera ke jalur GPX: $error');
@@ -1579,11 +2193,27 @@ class _MapPageState extends State<MapPage>
     }
     final map = _map;
     if (map == null) return;
+    if (_last2dCenterLat != null && _last2dCenterLon != null) {
+      _pendingRestore2dCamera = resolveReturn2dCamera(
+        saved2dCamera: MapCameraSnapshot(
+          lat: _last2dCenterLat!,
+          lon: _last2dCenterLon!,
+          zoom: _last2dZoom ?? 13.5,
+          bearing: _last2dBearing ?? _mapBearingDeg.value,
+        ),
+        routeBounds: _effectiveRoute?.bounds,
+        packageBounds: _selectedPackage?.offline.bounds,
+      );
+    }
     _layersInstalled = false;
     _styleReady = false;
-    final styleUri = nextSatellite
-        ? MapboxStyles.SATELLITE_STREETS
-        : MapboxStyles.OUTDOORS;
+    _cameraInitialized = false;
+    _lastPushedRouteSignature = null;
+    _lastPushedTrackSignature = null;
+    _lastPushedPositionSignature = null;
+    _selectedWaypointNotifier.value = null;
+    final styleUri =
+        nextSatellite ? MapboxStyles.SATELLITE_STREETS : MapboxStyles.OUTDOORS;
     try {
       await map.loadStyleURI(styleUri);
     } catch (error) {
@@ -1600,16 +2230,27 @@ class _MapPageState extends State<MapPage>
       if (map != null) {
         try {
           final cam = await map.getCameraState();
-          _last2dCenterLat = cam.center.coordinates.lat.toDouble();
-          _last2dCenterLon = cam.center.coordinates.lng.toDouble();
-          _last2dZoom = cam.zoom;
-          _mapBearingDeg.value = _normalizeMapBearing(cam.bearing);
+          final lat = cam.center.coordinates.lat.toDouble();
+          final lon = cam.center.coordinates.lng.toDouble();
+          if (lat.isFinite &&
+              lon.isFinite &&
+              lat.abs() <= 90.0 &&
+              lon.abs() <= 180.0 &&
+              !(lat == 0.0 && lon == 0.0)) {
+            _last2dCenterLat = lat;
+            _last2dCenterLon = lon;
+            _last2dZoom = cam.zoom;
+            _last2dBearing = cam.bearing;
+            _mapBearingDeg.value = _normalizeMapBearing(cam.bearing);
+          }
         } catch (_) {}
       }
+      _pendingRestore2dCamera = null;
       _map = null;
       _gpxRouteSource = null;
       _gpxStartSource = null;
       _gpxEndSource = null;
+      _gpxWaypointsSource = null;
       _trackSource = null;
       _positionSource = null;
       _guidanceTrailSource = null;
@@ -1617,20 +2258,61 @@ class _MapPageState extends State<MapPage>
       _guidanceTargetSource = null;
       _layersInstalled = false;
       _styleReady = false;
+      _lastPushedRouteSignature = null;
+      _lastPushedTrackSignature = null;
+      _lastPushedPositionSignature = null;
+      _selectedWaypointNotifier.value = null;
+      _trail3dOfflineNotifier.value = false;
       if (!mounted) return;
       setState(() {
         _is3dMode = true;
-        _trail3dOffline = false;
       });
       return;
     }
 
+    final cam3d = await _trail3dController.readCameraState();
+    final threeDCamera = cam3d != null
+        ? MapCameraSnapshot(
+            lat: cam3d.lat,
+            lon: cam3d.lng,
+            zoom: cam3d.zoom,
+            bearing: cam3d.bearing,
+          )
+        : null;
+    final saved2dCamera = (_last2dCenterLat != null && _last2dCenterLon != null)
+        ? MapCameraSnapshot(
+            lat: _last2dCenterLat!,
+            lon: _last2dCenterLon!,
+            zoom: _last2dZoom ?? 13.5,
+            bearing: _last2dBearing ?? _mapBearingDeg.value,
+          )
+        : null;
+    final restore = resolveReturn2dCamera(
+      threeDCamera: threeDCamera,
+      saved2dCamera: saved2dCamera,
+      routeBounds: _effectiveRoute?.bounds,
+      packageBounds: _selectedPackage?.offline.bounds,
+    );
+
+    _pendingRestore2dCamera = restore;
+    _last2dCenterLat = restore.lat;
+    _last2dCenterLon = restore.lon;
+    _last2dZoom = restore.zoom;
+    _last2dBearing = restore.bearing;
+    _mapBearingDeg.value = _normalizeMapBearing(restore.bearing);
+    _map2dInitialViewport = _viewportFromSnapshot(restore);
+
     await _trail3dController.destroyMap();
     if (!mounted) return;
+    _lastPushedRouteSignature = null;
+    _lastPushedTrackSignature = null;
+    _lastPushedPositionSignature = null;
+    _trail3dOfflineNotifier.value = false;
     setState(() {
       _is3dMode = false;
-      _trail3dOffline = false;
       _cameraInitialized = false;
+      _layersInstalled = false;
+      _styleReady = false;
     });
   }
 
@@ -2017,6 +2699,7 @@ class _MapPageState extends State<MapPage>
       if (!mounted) return fix;
       if (fix != null) {
         _latestPoint = fix;
+        _syncLocationDerivedNotifiers();
         _guidanceService.seedInitialFix(fix);
         unawaited(_pushPositionData());
         unawaited(_maybeApplyInitialCamera());
@@ -2045,9 +2728,8 @@ class _MapPageState extends State<MapPage>
         trailName: trail?.name,
         gpxAssetPath: trail?.gpxAssetPath ?? pkg.gpxAssetPath,
         mode: mode,
-        startedAtUtc:
-            TrackingController.instance.status?.startedAtUtc ??
-                DateTime.now().toUtc(),
+        startedAtUtc: TrackingController.instance.status?.startedAtUtc ??
+            DateTime.now().toUtc(),
         isRecording: isRecording,
         allowStartAscent: widget.allowStartAscent,
         ownerUserId: ActiveAccountScope.currentUserId(),
@@ -2069,11 +2751,11 @@ class _MapPageState extends State<MapPage>
       return;
     }
     final reversed = baseRoute.reversed();
-    setState(() {
-      _ascentGpxRoute ??= baseRoute;
-      _isDescentMode = true;
-      _gpxRoute = reversed;
-    });
+    _ascentGpxRoute ??= baseRoute;
+    _isDescentMode = true;
+    _gpxRoute = reversed;
+    _syncRouteDerivedState();
+    setState(() {});
     unawaited(
       _persistActiveHikeSession(
         mode: ActiveHikeMode.descent,
@@ -2094,12 +2776,12 @@ class _MapPageState extends State<MapPage>
 
   Future<void> _stopDescentMode() async {
     final original = _ascentGpxRoute;
-    setState(() {
-      _isDescentMode = false;
-      if (original != null) {
-        _gpxRoute = original;
-      }
-    });
+    _isDescentMode = false;
+    if (original != null) {
+      _gpxRoute = original;
+    }
+    _syncRouteDerivedState();
+    setState(() {});
     await ActiveHikeSessionStore.instance.clear();
     if (_directionsOpen) {
       _closeDirections();
@@ -2150,6 +2832,7 @@ class _MapPageState extends State<MapPage>
       if (route != null) {
         _ascentGpxRoute = route;
         _gpxRoute = _isDescentMode ? route.reversed() : route;
+        _syncRouteDerivedState();
         await _pushGpxRouteData();
         if (_is3dMode) {
           unawaited(_trail3dController.updateTrail(_gpxRoute, fitBounds: true));
@@ -2200,7 +2883,7 @@ class _MapPageState extends State<MapPage>
     if (_is3dMode) {
       await _trail3dController.flyToUser(userPt);
       if (mounted) {
-        setState(() => _userPannedMap = false);
+        _userPannedMap = false;
       }
       return;
     }
@@ -2214,7 +2897,7 @@ class _MapPageState extends State<MapPage>
           ),
           MapAnimationOptions(duration: 500),
         );
-        setState(() => _userPannedMap = false);
+        _userPannedMap = false;
         return;
       } catch (_) {}
     }
@@ -2223,7 +2906,7 @@ class _MapPageState extends State<MapPage>
     } else if (_gpxRoute != null) {
       await _fitGpxRoute();
     }
-    setState(() => _userPannedMap = false);
+    _userPannedMap = false;
   }
 
   Future<bool> _confirmPackingBeforeTracking() async {
@@ -2583,12 +3266,6 @@ class _MapPageState extends State<MapPage>
             : (_ascentGpxRoute ?? _effectiveRoute)?.summitPoint?.position)
         : null;
     final targetLabel = _isDescentMode ? 'Basecamp' : 'Puncak';
-    final nextProgress = computeNextPostProgress(
-      route: _effectiveRoute,
-      userPosition: _userPoint?.position,
-      isDescentMode: _isDescentMode,
-      ascentWaypoints: _ascentGpxRoute?.waypoints,
-    );
 
     return PopScope(
       canPop: !_isTrackingActive && !_isDescentMode,
@@ -2617,40 +3294,51 @@ class _MapPageState extends State<MapPage>
                   ),
                 ),
 
-              if (_is3dMode && _trail3dOffline && !_acquiringInitialGps)
-                Positioned(
-                  left: 72,
-                  right: 72,
-                  top: safeTop + 14,
-                  child: const Center(
-                    child: MapLiquidGlass(
-                      borderRadius: 999,
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Icon(
-                            LucideIcons.wifiOff,
-                            size: 13.5,
-                            color: Colors.white,
-                          ),
-                          SizedBox(width: 6),
-                          Text(
-                            'Offline · Memuat jalur lokal',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
+              Positioned(
+                left: 72,
+                right: 72,
+                top: safeTop + 14,
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: _trail3dOfflineNotifier,
+                  builder: (context, offline3d, _) {
+                    if (!_is3dMode || !offline3d || _acquiringInitialGps) {
+                      return const IgnorePointer(child: SizedBox.shrink());
+                    }
+                    return const Center(
+                      child: MapLiquidGlass(
+                        borderRadius: 999,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Icon(
+                              LucideIcons.wifiOff,
+                              size: 13.5,
                               color: Colors.white,
                             ),
-                          ),
-                        ],
+                            SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                'Offline · Memuat jalur lokal',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ),
+                    );
+                  },
                 ),
+              ),
 
               // 2. Kiri Atas: Tombol Kembali Liquid Glass
               Positioned(
@@ -2700,7 +3388,8 @@ class _MapPageState extends State<MapPage>
                         active: _controlsExpanded,
                         onTap: () {
                           unawaited(HapticFeedback.selectionClick());
-                          setState(() => _controlsExpanded = !_controlsExpanded);
+                          setState(
+                              () => _controlsExpanded = !_controlsExpanded);
                         },
                       ),
                       Builder(
@@ -2802,52 +3491,81 @@ class _MapPageState extends State<MapPage>
                   ),
                 ),
 
-              if (_directionsOpen && _userPannedMap)
-                Positioned(
-                  right: mapControlRightMargin,
-                  bottom: bottomPanelOffset +
-                      (_bottomPanelHeight > 0
-                          ? _bottomPanelHeight + 12.0
-                          : (_directionsMinimized ? 84.0 : 170.0)),
-                  child: Semantics(
-                    button: true,
-                    label: 'Pusatkan peta',
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () async {
-                        unawaited(HapticFeedback.selectionClick());
-                        setState(() => _userPannedMap = false);
-                        await _frameGuidanceTarget(force: true);
-                      },
-                      child: const MapLiquidGlass(
-                        borderRadius: 999,
-                        padding: EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Icon(
-                              LucideIcons.crosshair,
-                              size: 16,
-                              color: Colors.white,
-                            ),
-                            SizedBox(width: 6),
-                            Text(
-                              'Pusatkan',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
+              Positioned(
+                right: mapControlRightMargin,
+                bottom: bottomPanelOffset +
+                    (_bottomPanelHeight > 0
+                        ? _bottomPanelHeight + 12.0
+                        : (_directionsMinimized ? 84.0 : 170.0)),
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: _userPannedMapNotifier,
+                  builder: (context, panned, _) {
+                    if (!_directionsOpen || !panned) {
+                      return const IgnorePointer(child: SizedBox.shrink());
+                    }
+                    return Semantics(
+                      button: true,
+                      label: 'Pusatkan peta',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () async {
+                          unawaited(HapticFeedback.selectionClick());
+                          _userPannedMap = false;
+                          await _frameGuidanceTarget(force: true);
+                        },
+                        child: const MapLiquidGlass(
+                          borderRadius: 999,
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Icon(
+                                LucideIcons.crosshair,
+                                size: 16,
                                 color: Colors.white,
                               ),
-                            ),
-                          ],
+                              SizedBox(width: 6),
+                              Text(
+                                'Pusatkan',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                  ),
+                    );
+                  },
                 ),
+              ),
+
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: bottomPanelOffset +
+                    (_bottomPanelHeight > 0
+                        ? _bottomPanelHeight + 12.0
+                        : 120.0),
+                child: ValueListenableBuilder<Map2dWaypointItem?>(
+                  valueListenable: _selectedWaypointNotifier,
+                  builder: (context, waypoint, _) {
+                    if (waypoint == null || _is3dMode || _sheetVisible) {
+                      return const IgnorePointer(child: SizedBox.shrink());
+                    }
+                    return _WaypointInfoCard(
+                      key: const ValueKey<String>('map-waypoint-info-card'),
+                      item: waypoint,
+                      onClose: () => _selectedWaypointNotifier.value = null,
+                    );
+                  },
+                ),
+              ),
 
               // 4. Panel Bawah Liquid Glass
               if (!_sheetVisible)
@@ -2865,8 +3583,7 @@ class _MapPageState extends State<MapPage>
                         ? DirectionsPanel(
                             key: const ValueKey('map-directions-panel'),
                             guidanceService: _guidanceService,
-                            straightLineAcknowledged:
-                                _straightLineAcknowledged,
+                            straightLineAcknowledged: _straightLineAcknowledged,
                             initialMinimized: _directionsMinimized,
                             onMinimizedChanged: (min) {
                               if (mounted) {
@@ -2893,24 +3610,39 @@ class _MapPageState extends State<MapPage>
                             },
                           )
                         : _compassOpen
-                            ? MapCompassCard(
-                                key: const ValueKey('map-compass-card'),
-                                compassEvents: widget.compassEvents,
-                                onClose: () =>
-                                    setState(() => _compassOpen = false),
-                                userPoint: _userPoint,
-                                destinationPoint: targetDestination,
-                                destinationLabel: targetLabel,
+                            ? ValueListenableBuilder<TrackPoint?>(
+                                valueListenable: _userPointNotifier,
+                                builder: (context, livePoint, _) =>
+                                    MapCompassCard(
+                                  key: const ValueKey('map-compass-card'),
+                                  compassEvents: widget.compassEvents,
+                                  onClose: () =>
+                                      setState(() => _compassOpen = false),
+                                  userPoint: livePoint,
+                                  destinationPoint: targetDestination,
+                                  destinationLabel: targetLabel,
+                                ),
                               )
                             : (_isTrackingActive || _isDescentMode)
-                                ? ActiveTrailHudCard(
-                                    key: const ValueKey<String>(
-                                      'map-active-hud-card',
+                                ? ValueListenableBuilder<NextPostProgress?>(
+                                    valueListenable: _nextPostProgressNotifier,
+                                    builder: (context, progress, _) =>
+                                        ActiveTrailHudCard(
+                                      key: const ValueKey<String>(
+                                        'map-active-hud-card',
+                                      ),
+                                      mountainName: _selectedPackage?.name ??
+                                          'Pendakian Aktif',
+                                      progress: progress ??
+                                          computeNextPostProgress(
+                                            route: _effectiveRoute,
+                                            userPosition: _userPoint?.position,
+                                            isDescentMode: _isDescentMode,
+                                            ascentWaypoints:
+                                                _ascentGpxRoute?.waypoints,
+                                          ),
+                                      onOpenTracking: _openTrackingFromHud,
                                     ),
-                                    mountainName:
-                                        _selectedPackage?.name ?? 'Pendakian Aktif',
-                                    progress: nextProgress,
-                                    onOpenTracking: _openTrackingFromHud,
                                   )
                                 : AnimatedBuilder(
                                     animation: _panelTrackingAnimation,
@@ -3006,13 +3738,13 @@ class _MapPageState extends State<MapPage>
             }
           },
           onUserPan: () {
-            if (!_userPannedMap && mounted) {
-              setState(() => _userPannedMap = true);
+            if (mounted) {
+              _userPannedMap = true;
             }
           },
           onOfflineChanged: (offline) {
-            if (mounted && _trail3dOffline != offline) {
-              setState(() => _trail3dOffline = offline);
+            if (mounted && _trail3dOfflineNotifier.value != offline) {
+              _trail3dOfflineNotifier.value = offline;
             }
           },
         ),
@@ -3024,11 +3756,12 @@ class _MapPageState extends State<MapPage>
         _bottomPanelKey.currentState?.closeSelection();
       },
       onPointerMove: (_) {
-        if (!_userPannedMap && mounted) {
-          setState(() => _userPannedMap = true);
+        if (mounted) {
+          _userPannedMap = true;
         }
       },
       child: MapWidget(
+        viewport: _map2dInitialViewport,
         styleUri: _isSatelliteStyle
             ? MapboxStyles.SATELLITE_STREETS
             : MapboxStyles.OUTDOORS,
@@ -3093,9 +3826,11 @@ class _MapPageState extends State<MapPage>
       );
     }
     final tokenMissing = _token.isEmpty;
+    final title =
+        tokenMissing ? 'Token peta tidak tersedia' : 'Peta belum tersedia';
     final body = tokenMissing
-        ? 'Layanan peta belum siap dipakai sekarang. Periksa pengaturan atau '
-            'coba buka ulang halaman Peta nanti.'
+        ? 'Konfigurasi MAPBOX_ACCESS_TOKEN kosong pada build ini. Pastikan '
+            'token peta terpasang lalu buka ulang halaman Peta.'
         : 'Peta interaktif hanya tersedia di perangkat Android dan iOS. Jalur, '
             'jejak, dan peta offline belum bisa ditampilkan di perangkat ini.';
     return Center(
@@ -3107,6 +3842,7 @@ class _MapPageState extends State<MapPage>
           230 + bottomClearance,
         ),
         child: GlassSurface(
+          key: const ValueKey<String>('map-unavailable-card'),
           tier: GlassTier.overMap,
           borderRadius: 24,
           padding: const EdgeInsets.all(20),
@@ -3122,7 +3858,7 @@ class _MapPageState extends State<MapPage>
                   const SizedBox(width: HiqeoSpacing.md),
                   Expanded(
                     child: Text(
-                      'Peta belum tersedia',
+                      title,
                       style: theme.textTheme.titleLarge,
                     ),
                   ),
@@ -3131,6 +3867,9 @@ class _MapPageState extends State<MapPage>
               const SizedBox(height: HiqeoSpacing.sm),
               Text(
                 body,
+                key: tokenMissing
+                    ? const ValueKey<String>('map-token-missing-notice')
+                    : null,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: colors.textSecondary,
                 ),
@@ -3186,9 +3925,8 @@ class _DirectionsReasonSheet extends StatelessWidget {
     final bottom =
         HiqeoMetrics.floatingBottomInset(HiqeoSystemInset.bottomOf(context)) +
             HiqeoSpacing.sm;
-    final fillColor = prism.isDark
-        ? const Color(0xDE131926)
-        : const Color(0xEBFFFFFF);
+    final fillColor =
+        prism.isDark ? const Color(0xDE131926) : const Color(0xEBFFFFFF);
     final iconBgColor = prism.isDark
         ? Colors.white.withValues(alpha: 0.08)
         : Colors.black.withValues(alpha: 0.05);
@@ -3550,12 +4288,16 @@ class _GpsReadingLoadingBadge extends StatelessWidget {
             ),
           ),
           SizedBox(width: 8),
-          Text(
-            'Membaca sinyal GPS...',
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-              color: Colors.white,
+          Flexible(
+            child: Text(
+              'Membaca sinyal GPS...',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
+              ),
             ),
           ),
         ],
@@ -3711,5 +4453,141 @@ class _RenderMeasureSize extends RenderProxyBox {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       onChange(newSize);
     });
+  }
+}
+
+class _WaypointInfoCard extends StatelessWidget {
+  const _WaypointInfoCard({
+    super.key,
+    required this.item,
+    required this.onClose,
+  });
+
+  final Map2dWaypointItem item;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final (accentColor, kindLabel) = switch (item.kind) {
+      Map2dWaypointKind.basecamp => (const Color(0xFF22C55E), 'Basecamp'),
+      Map2dWaypointKind.pos => (const Color(0xFFF59E0B), 'Pos Jalur'),
+      Map2dWaypointKind.summit => (const Color(0xFFEF4444), 'Puncak'),
+    };
+    final metrics = <String>[
+      if (item.elevationM != null && item.elevationM!.isFinite)
+        '${item.elevationM!.round()} mdpl',
+      if (item.distanceFromStartM.isFinite && item.distanceFromStartM > 0)
+        item.distanceFromStartM >= 1000.0
+            ? '${(item.distanceFromStartM / 1000.0).toStringAsFixed(2)} km dari awal'
+            : '${item.distanceFromStartM.round()} m dari awal',
+    ];
+    final desc = item.description?.trim();
+    final secondaryText = Colors.white.withValues(alpha: 0.78);
+
+    return MapLiquidGlass(
+      borderRadius: 18,
+      padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.only(top: 5),
+            child: Container(
+              width: 11,
+              height: 11,
+              decoration: BoxDecoration(
+                color: accentColor,
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 2.0),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: accentColor.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: accentColor.withValues(alpha: 0.40),
+                    ),
+                  ),
+                  child: Text(
+                    kindLabel,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: accentColor,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  item.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+                if (metrics.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 4),
+                  Text(
+                    metrics.join(' · '),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
+                      color: secondaryText,
+                    ),
+                  ),
+                ],
+                if (desc != null && desc.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 4),
+                  Text(
+                    desc,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: secondaryText,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          Semantics(
+            button: true,
+            label: 'Tutup info titik jalur',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onClose,
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Icon(
+                  LucideIcons.x,
+                  size: 16,
+                  color: Colors.white.withValues(alpha: 0.85),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

@@ -35,8 +35,8 @@ import '../../tracking/application/active_hike_session_store.dart';
 import '../../tracking/application/hike_sync_outbox_worker.dart';
 import '../../tracking/application/tracking_controller.dart';
 
-/// Lapisan 3 startup lokal-first: latar `#313851` dan posisi logo identik dengan
-/// Native Android Dark Splash agar serah-terima Android -> Flutter menyatu mulus.
+/// Lapisan 3 startup lokal-first: latar Obsidian `#080B12` dan posisi logo identik
+/// dengan Native Android/iOS Splash agar serah-terima OS -> Flutter menyatu tanpa kilatan.
 ///
 /// Seluruh inisialisasi inti dan preload cache lokal dijalankan paralel dalam
 /// satu `Future.wait` (tanpa panggilan jaringan online), lalu sinkronisasi server
@@ -73,37 +73,15 @@ class StartupGateScreen extends StatefulWidget {
   State<StartupGateScreen> createState() => _StartupGateScreenState();
 }
 
-class _StartupGateScreenState extends State<StartupGateScreen>
-    with SingleTickerProviderStateMixin {
+class _StartupGateScreenState extends State<StartupGateScreen> {
   final Completer<void> _minimumDone = Completer<void>();
   Timer? _minimumTimer;
   final Set<Timer> _safeRunTimers = <Timer>{};
-  late final AnimationController _logoMotion;
-  late final Animation<double> _logoScale;
+  bool _logoPrecached = false;
 
   @override
   void initState() {
     super.initState();
-    _logoMotion = AnimationController(
-      vsync: this,
-      duration: widget.minimumDuration > Duration.zero
-          ? widget.minimumDuration
-          : const Duration(milliseconds: 1),
-    );
-    // Mulai tepat di skala 1.0 agar frame pertama identik dengan Android splash.
-    _logoScale = TweenSequence<double>(<TweenSequenceItem<double>>[
-      TweenSequenceItem<double>(
-        tween: Tween<double>(begin: 1.0, end: 1.035)
-            .chain(CurveTween(curve: Curves.easeInOutSine)),
-        weight: 50,
-      ),
-      TweenSequenceItem<double>(
-        tween: Tween<double>(begin: 1.035, end: 1.0)
-            .chain(CurveTween(curve: Curves.easeInOutSine)),
-        weight: 50,
-      ),
-    ]).animate(_logoMotion);
-
     if (widget.minimumDuration <= Duration.zero) {
       _minimumDone.complete();
     } else {
@@ -117,11 +95,14 @@ class _StartupGateScreenState extends State<StartupGateScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (widget.minimumDuration > Duration.zero &&
-        !MediaQuery.disableAnimationsOf(context) &&
-        !_logoMotion.isAnimating &&
-        _logoMotion.value == 0) {
-      unawaited(_logoMotion.forward());
+    if (!_logoPrecached) {
+      _logoPrecached = true;
+      unawaited(
+        precacheImage(
+          const AssetImage(StartupGateScreen.logoAssetPath),
+          context,
+        ),
+      );
     }
   }
 
@@ -322,7 +303,6 @@ class _StartupGateScreenState extends State<StartupGateScreen>
     _safeRunTimers.clear();
     _minimumTimer?.cancel();
     if (!_minimumDone.isCompleted) _minimumDone.complete();
-    _logoMotion.dispose();
     super.dispose();
   }
 
@@ -339,17 +319,12 @@ class _StartupGateScreenState extends State<StartupGateScreen>
             child: Semantics(
               label: AppBrand.name,
               image: true,
-              child: RepaintBoundary(
-                child: ScaleTransition(
-                  scale: _logoScale,
-                  child: Image.asset(
-                    StartupGateScreen.logoAssetPath,
-                    width: StartupGateScreen.logoExtent,
-                    height: StartupGateScreen.logoExtent,
-                    filterQuality: FilterQuality.medium,
-                    gaplessPlayback: true,
-                  ),
-                ),
+              child: Image.asset(
+                StartupGateScreen.logoAssetPath,
+                width: StartupGateScreen.logoExtent,
+                height: StartupGateScreen.logoExtent,
+                filterQuality: FilterQuality.medium,
+                gaplessPlayback: true,
               ),
             ),
           ),

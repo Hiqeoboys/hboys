@@ -10,6 +10,8 @@ import '../../../infrastructure/cache/avatar_disk_cache.dart';
 import '../../../infrastructure/cache/public_profile_cache_service.dart';
 import '../../../infrastructure/storage/media_url_normalizer.dart';
 import '../../../infrastructure/supabase/supabase_services.dart';
+import '../../kartu/domain/kartu_data.dart';
+import '../../plus/domain/cloud_backup_bundle.dart';
 import '../../plus/domain/plus_entitlement.dart';
 
 @immutable
@@ -106,10 +108,15 @@ class ClimberActivityItem {
     required this.activityType,
     this.mountainName,
     this.trailName,
+    this.titleOverride,
     required this.distanceM,
     required this.movingSeconds,
     required this.elevationGainM,
     this.maxElevationM,
+    this.calories,
+    this.steps,
+    this.avgPaceSecPerKmOverride,
+    this.routePoints = const <KartuGeoPoint>[],
     required this.startedAt,
     this.endedAt,
   });
@@ -118,23 +125,96 @@ class ClimberActivityItem {
   final String activityType; // hiking | jogging
   final String? mountainName;
   final String? trailName;
+  final String? titleOverride;
   final double distanceM;
   final int movingSeconds;
   final double elevationGainM;
   final double? maxElevationM;
+  final double? calories;
+  final int? steps;
+  final double? avgPaceSecPerKmOverride;
+  final List<KartuGeoPoint> routePoints;
   final DateTime startedAt;
   final DateTime? endedAt;
 
   bool get isJogging => activityType == 'jogging';
 
   String get title {
+    if (isJogging) return 'Catatan Jogging';
     final mountain = mountainName?.trim();
+    final overrideTitle = titleOverride?.trim();
+    bool isGeneric(String? v) {
+      if (v == null || v.isEmpty) return true;
+      final lower = v.toLowerCase();
+      return lower == 'pendakian' || lower == 'pendakian gunung';
+    }
+
+    if (!isGeneric(mountain)) return mountain!;
+    if (!isGeneric(overrideTitle)) return overrideTitle!;
     if (mountain != null && mountain.isNotEmpty) return mountain;
-    return isJogging ? 'Catatan Jogging' : 'Pendakian Gunung';
+    if (overrideTitle != null && overrideTitle.isNotEmpty) return overrideTitle;
+    return 'Pendakian Gunung';
   }
 
-  double? get avgPaceSecPerKm =>
-      distanceM >= 50 && movingSeconds > 0 ? movingSeconds / (distanceM / 1000.0) : null;
+  double? get avgPaceSecPerKm {
+    final override = avgPaceSecPerKmOverride;
+    if (override != null && override.isFinite && override > 0) {
+      return override;
+    }
+    return distanceM >= 50 && movingSeconds > 0
+        ? movingSeconds / (distanceM / 1000.0)
+        : null;
+  }
+
+  static List<KartuGeoPoint> _parseRoutePoints(Object? raw) {
+    Object? decoded = raw;
+    if (decoded is String) {
+      final trimmed = decoded.trim();
+      if (trimmed.isEmpty) return const <KartuGeoPoint>[];
+      try {
+        decoded = jsonDecode(trimmed);
+      } catch (_) {
+        return const <KartuGeoPoint>[];
+      }
+    }
+    if (decoded is! List) return const <KartuGeoPoint>[];
+    final parsed = <KartuGeoPoint>[];
+    for (final entry in decoded) {
+      double? lat;
+      double? lon;
+      double? alt;
+      if (entry is List && entry.length >= 2) {
+        lat = (entry[0] as num?)?.toDouble();
+        lon = (entry[1] as num?)?.toDouble();
+        if (entry.length >= 3) {
+          alt = (entry[2] as num?)?.toDouble();
+        }
+      } else if (entry is Map) {
+        lat = (entry['lat'] as num?)?.toDouble();
+        lon = ((entry['lng'] ?? entry['lon']) as num?)?.toDouble();
+        alt = (entry['alt'] as num?)?.toDouble();
+      }
+      if (lat == null ||
+          lon == null ||
+          !lat.isFinite ||
+          !lon.isFinite ||
+          lat < -90 ||
+          lat > 90 ||
+          lon < -180 ||
+          lon > 180 ||
+          (lat.abs() < 1e-6 && lon.abs() < 1e-6)) {
+        continue;
+      }
+      parsed.add(
+        KartuGeoPoint(
+          lat: lat,
+          lon: lon,
+          altitudeM: (alt != null && alt.isFinite) ? alt : null,
+        ),
+      );
+    }
+    return parsed;
+  }
 
   static ClimberActivityItem? fromJson(Object? raw) {
     if (raw is! Map) return null;
@@ -146,15 +226,57 @@ class ClimberActivityItem {
         DateTime.tryParse(raw['started_at']?.toString() ?? '')?.toUtc() ??
             DateTime.now().toUtc();
     final endedAt = DateTime.tryParse(raw['ended_at']?.toString() ?? '')?.toUtc();
+
+    final distRaw = (raw['distance_m'] as num?)?.toDouble();
+    final distKmRaw = (raw['distance_km'] as num?)?.toDouble();
+    final distanceM = distRaw ?? (distKmRaw != null ? distKmRaw * 1000.0 : 0.0);
+
+    final movingRaw =
+        ((raw['moving_seconds'] ?? raw['duration_seconds']) as num?)?.toInt();
+    final caloriesRaw =
+        ((raw['calories'] ?? raw['calories_kcal']) as num?)?.toDouble();
+    final stepsRaw = (raw['steps'] as num?)?.toInt();
+    final paceRaw =
+        ((raw['avg_pace_sec_per_km'] ?? raw['avg_pace']) as num?)?.toDouble();
+
+    var points = _parseRoutePoints(raw['route_points']);
+    if (points.length < 2) {
+      final polyB64 = raw['route_polyline_b64']?.toString();
+      if (polyB64 != null && polyB64.trim().isNotEmpty) {
+        final decoded = decodeSimplifiedRoutePolyline(
+          polyB64,
+          startedAtUtc: startedAt,
+        );
+        if (decoded.length >= 2) {
+          points = <KartuGeoPoint>[
+            for (final pt in decoded)
+              KartuGeoPoint(
+                lat: pt.lat,
+                lon: pt.lon,
+                altitudeM: pt.altitudeM,
+              ),
+          ];
+        }
+      }
+    }
+
     return ClimberActivityItem(
       id: id,
       activityType: activityType,
       mountainName: raw['mountain_name']?.toString(),
       trailName: raw['trail_name']?.toString(),
-      distanceM: (raw['distance_m'] as num?)?.toDouble() ?? 0,
-      movingSeconds: (raw['moving_seconds'] as num?)?.toInt() ?? 0,
+      titleOverride: raw['title']?.toString(),
+      distanceM: distanceM,
+      movingSeconds: movingRaw ?? 0,
       elevationGainM: (raw['elevation_gain_m'] as num?)?.toDouble() ?? 0,
       maxElevationM: (raw['max_elevation_m'] as num?)?.toDouble(),
+      calories: (caloriesRaw != null && caloriesRaw.isFinite && caloriesRaw >= 0)
+          ? caloriesRaw
+          : null,
+      steps: (stepsRaw != null && stepsRaw >= 0) ? stepsRaw : null,
+      avgPaceSecPerKmOverride:
+          (paceRaw != null && paceRaw.isFinite && paceRaw > 0) ? paceRaw : null,
+      routePoints: points,
       startedAt: startedAt,
       endedAt: endedAt,
     );
@@ -819,29 +941,46 @@ class FriendsService extends ChangeNotifier {
         )
         .eq('id', userId)
         .maybeSingle();
-    final sessions = await client
-        .from('hike_sessions')
-        .select(
-          'id, activity_type, mountain_name, trail_name, distance_m, moving_seconds, elevation_gain_m, max_elevation_m, started_at, ended_at',
-        )
-        .eq('user_id', userId)
-        .order('started_at', ascending: false)
-        .limit(20);
+    dynamic sessions;
+    try {
+      sessions = await client
+          .from('hike_sessions')
+          .select(
+            'id, activity_type, mountain_name, trail_name, distance_m, moving_seconds, elevation_gain_m, max_elevation_m, calories, steps, avg_pace_sec_per_km, route_points, route_polyline_b64, started_at, ended_at',
+          )
+          .eq('user_id', userId)
+          .order('started_at', ascending: false)
+          .limit(20);
+    } on PostgrestException catch (e) {
+      if (e.code != 'PGRST204' && e.code != '42703') rethrow;
+      sessions = await client
+          .from('hike_sessions')
+          .select(
+            'id, activity_type, mountain_name, trail_name, distance_m, moving_seconds, elevation_gain_m, max_elevation_m, route_polyline_b64, started_at, ended_at',
+          )
+          .eq('user_id', userId)
+          .order('started_at', ascending: false)
+          .limit(20);
+    }
     final mountains = <String>{};
     var dist = 0.0;
     var secs = 0;
     var maxEle = 0.0;
     final history = <ClimberActivityItem>[];
-    for (final s in sessions) {
-      final parsed = ClimberActivityItem.fromJson(s);
-      if (parsed != null) history.add(parsed);
-      dist += (s['distance_m'] as num?)?.toDouble() ?? 0;
-      secs += (s['moving_seconds'] as num?)?.toInt() ?? 0;
-      final ele = (s['max_elevation_m'] as num?)?.toDouble() ?? 0;
-      if (ele > maxEle) maxEle = ele;
-      if (s['activity_type']?.toString() == 'jogging') continue;
-      final m = s['mountain_name']?.toString().trim();
-      if (m != null && m.isNotEmpty) mountains.add(m.toLowerCase());
+    if (sessions is List) {
+      for (final raw in sessions) {
+        if (raw is! Map) continue;
+        final s = Map<String, dynamic>.from(raw);
+        final parsed = ClimberActivityItem.fromJson(s);
+        if (parsed != null) history.add(parsed);
+        dist += (s['distance_m'] as num?)?.toDouble() ?? 0;
+        secs += (s['moving_seconds'] as num?)?.toInt() ?? 0;
+        final ele = (s['max_elevation_m'] as num?)?.toDouble() ?? 0;
+        if (ele > maxEle) maxEle = ele;
+        if (s['activity_type']?.toString() == 'jogging') continue;
+        final m = s['mountain_name']?.toString().trim();
+        if (m != null && m.isNotEmpty) mountains.add(m.toLowerCase());
+      }
     }
 
     final tierInfo = prof != null

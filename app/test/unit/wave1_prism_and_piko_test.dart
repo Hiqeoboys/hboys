@@ -48,23 +48,25 @@ void main() {
     });
 
     testWidgets(
-        'HiqeoTelemetrySurface & all 8 HiqeoGradientCard presets render without BackdropFilter',
+        'HiqeoTelemetrySurface & all HiqeoGradientCard presets render without BackdropFilter',
         (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           theme: hiqeoLightTheme,
           home: Scaffold(
-            body: ListView(
-              children: <Widget>[
-                const HiqeoTelemetrySurface(
-                  child: Text('Telemetry'),
-                ),
-                for (final preset in HiqeoGradientPreset.values)
-                  HiqeoGradientCard(
-                    preset: preset,
-                    child: Text(preset.name),
+            body: SingleChildScrollView(
+              child: Column(
+                children: <Widget>[
+                  const HiqeoTelemetrySurface(
+                    child: Text('Telemetry'),
                   ),
-              ],
+                  for (final preset in HiqeoGradientPreset.values)
+                    HiqeoGradientCard(
+                      preset: preset,
+                      child: Text(preset.name),
+                    ),
+                ],
+              ),
             ),
           ),
         ),

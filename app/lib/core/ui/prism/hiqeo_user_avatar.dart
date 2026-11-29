@@ -54,6 +54,7 @@ class HiqeoUserAvatar extends StatefulWidget {
     this.onTap,
     this.semanticLabel,
     this.heroTag,
+    this.enableAnimation = true,
   });
 
   final String? userId;
@@ -77,6 +78,7 @@ class HiqeoUserAvatar extends StatefulWidget {
   final VoidCallback? onTap;
   final String? semanticLabel;
   final String? heroTag;
+  final bool enableAnimation;
 
   static const double rimStrokeWidth = 2.0;
 
@@ -88,10 +90,63 @@ class HiqeoUserAvatar extends StatefulWidget {
   State<HiqeoUserAvatar> createState() => _HiqeoUserAvatarState();
 }
 
+typedef _AvatarProfileSnapshot = (
+  bool,
+  HiqeoAvatarBorderTier?,
+  String?,
+  String?,
+);
+
 class _HiqeoUserAvatarState extends State<HiqeoUserAvatar> {
+  _AvatarProfileSnapshot? _lastSnapshot;
+  bool _listeningToCache = false;
+
+  bool get _shouldListenToCache {
+    final uid = widget.userId?.trim() ?? '';
+    return uid.isNotEmpty && !widget.resolveFromCurrentUser;
+  }
+
+  _AvatarProfileSnapshot _captureSnapshot(String? userId) {
+    final uid = userId?.trim() ?? '';
+    if (uid.isEmpty || widget.resolveFromCurrentUser) {
+      return (false, null, null, null);
+    }
+    final cached = PublicProfileCacheService.instance.getCached(uid);
+    return (
+      cached != null,
+      cached?.resolvedBorderTier,
+      cached?.avatarUrl,
+      cached?.displayName,
+    );
+  }
+
+  void _syncCacheSubscription() {
+    final want = _shouldListenToCache;
+    if (want && !_listeningToCache) {
+      _lastSnapshot = _captureSnapshot(widget.userId);
+      PublicProfileCacheService.instance.addListener(_onProfileCacheChanged);
+      _listeningToCache = true;
+    } else if (!want && _listeningToCache) {
+      PublicProfileCacheService.instance.removeListener(_onProfileCacheChanged);
+      _listeningToCache = false;
+      _lastSnapshot = null;
+    } else if (want) {
+      _lastSnapshot = _captureSnapshot(widget.userId);
+    }
+  }
+
+  void _onProfileCacheChanged() {
+    if (!mounted) return;
+    final next = _captureSnapshot(widget.userId);
+    if (next == _lastSnapshot) return;
+    _lastSnapshot = next;
+    setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
+    _syncCacheSubscription();
     _triggerEnsureLoaded();
   }
 
@@ -99,11 +154,24 @@ class _HiqeoUserAvatarState extends State<HiqeoUserAvatar> {
   void didUpdateWidget(covariant HiqeoUserAvatar oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.userId != widget.userId ||
+        oldWidget.resolveFromCurrentUser != widget.resolveFromCurrentUser) {
+      _syncCacheSubscription();
+    }
+    if (oldWidget.userId != widget.userId ||
         oldWidget.hasPlusRimOverride != widget.hasPlusRimOverride ||
         oldWidget.borderTierOverride != widget.borderTierOverride ||
         oldWidget.plusPlanIdOverride != widget.plusPlanIdOverride) {
       _triggerEnsureLoaded();
     }
+  }
+
+  @override
+  void dispose() {
+    if (_listeningToCache) {
+      PublicProfileCacheService.instance.removeListener(_onProfileCacheChanged);
+      _listeningToCache = false;
+    }
+    super.dispose();
   }
 
   void _triggerEnsureLoaded() {
@@ -358,26 +426,23 @@ class _HiqeoUserAvatarState extends State<HiqeoUserAvatar> {
   @override
   Widget build(BuildContext context) {
     final uid = widget.userId?.trim() ?? '';
-    return ListenableBuilder(
-      listenable: PublicProfileCacheService.instance,
-      builder: (context, _) {
-        final colors = HiqeoColors.of(context);
-        final prism = HiqeoPrismTheme.of(context);
-        final tier = _resolveBorderTier(context);
-        final hasCustomBorder = tierHasCustomBorder(tier);
+    final colors = HiqeoColors.of(context);
+    final prism = HiqeoPrismTheme.of(context);
+    final tier = _resolveBorderTier(context);
+    final hasCustomBorder = tierHasCustomBorder(tier);
 
-        final resolvedUrl = uid.isNotEmpty
-            ? PublicProfileCacheService.instance.resolveAvatarUrl(
+    final resolvedUrl = uid.isNotEmpty
+        ? PublicProfileCacheService.instance.resolveAvatarUrl(
+            uid,
+            fallback: widget.avatarUrl,
+          )
+        : MediaUrlNormalizer.normalize(widget.avatarUrl);
+
+    final resolvedName = widget.displayName?.trim().isNotEmpty == true
+        ? widget.displayName!.trim()
+        : (uid.isNotEmpty
+            ? PublicProfileCacheService.instance.resolveDisplayName(
                 uid,
-                fallback: widget.avatarUrl,
-              )
-            : MediaUrlNormalizer.normalize(widget.avatarUrl);
-
-        final resolvedName = widget.displayName?.trim().isNotEmpty == true
-            ? widget.displayName!.trim()
-            : (uid.isNotEmpty
-                ? PublicProfileCacheService.instance.resolveDisplayName(
-                    uid,
                     fallback: '',
                   )
                 : '');
@@ -440,9 +505,12 @@ class _HiqeoUserAvatarState extends State<HiqeoUserAvatar> {
         if (hasCustomBorder) {
           final gap = widget.gapColor ?? Theme.of(context).scaffoldBackgroundColor;
           final disableAnimations = MediaQuery.disableAnimationsOf(context);
-          final clock = (tierIsAnimated(tier) && !disableAnimations)
-              ? HiqeoBorderClock.instance
-              : null;
+          final canAnimate = widget.enableAnimation &&
+              widget.size > 40.0 &&
+              tierIsAnimated(tier) &&
+              TickerMode.valuesOf(context).enabled &&
+              !disableAnimations;
+          final clock = canAnimate ? HiqeoBorderClock.instance : null;
 
           avatarBody = SizedBox(
             width: boxDim,
@@ -522,8 +590,6 @@ class _HiqeoUserAvatarState extends State<HiqeoUserAvatar> {
         }
 
         return avatarBody;
-      },
-    );
   }
 
   Widget _networkOrFallback({

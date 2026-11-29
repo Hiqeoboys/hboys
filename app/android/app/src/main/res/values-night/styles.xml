@@ -12,5 +12,10 @@
     <!-- Window theme applied after Activity creation while Flutter renders its first frame -->
     <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">
         <item name="android:windowBackground">@color/hiqeo_splash_background</item>
+        <item name="android:windowDrawsSystemBarBackgrounds" tools:targetApi="21">true</item>
+        <item name="android:statusBarColor" tools:targetApi="21">@color/hiqeo_splash_background</item>
+        <item name="android:navigationBarColor" tools:targetApi="21">@color/hiqeo_splash_background</item>
+        <item name="android:windowLightStatusBar" tools:targetApi="23">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
     </style>
 </resources>

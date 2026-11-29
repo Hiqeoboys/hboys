@@ -15,6 +15,22 @@ import '../../../tracking/domain/track_point.dart';
 import '../../../trails/domain/guidance_state.dart';
 import '../../../trails/domain/track_route.dart';
 
+/// Snapshot kamera 3D MapLibre yang valid sebelum menutup mode 3D.
+@immutable
+class Trail3DCameraState {
+  const Trail3DCameraState({
+    required this.lat,
+    required this.lng,
+    required this.zoom,
+    this.bearing = 0.0,
+  });
+
+  final double lat;
+  final double lng;
+  final double zoom;
+  final double bearing;
+}
+
 /// Controller for synchronizing MapPage HUD buttons and live tracking data
 /// into the active MapLibre GL JS + AWS Terrarium 3D terrain instance.
 class TrailMapLibre3DController {
@@ -41,6 +57,9 @@ class TrailMapLibre3DController {
   Future<void> fitTrail() => _state?._fitTrail() ?? Future<void>.value();
 
   Future<void> resetNorth() => _state?._resetNorth() ?? Future<void>.value();
+
+  Future<Trail3DCameraState?> readCameraState() =>
+      _state?._readCameraState() ?? Future<Trail3DCameraState?>.value(null);
 
   Future<void> destroyMap() => _state?._destroyMap() ?? Future<void>.value();
 }
@@ -93,6 +112,7 @@ class _TrailMapLibre3DViewState extends State<TrailMapLibre3DView> {
   bool _mapInitialized = false;
   bool _lastIsDark = true;
   bool _destroyed = false;
+  Trail3DCameraState? _lastCamera;
 
   bool get _canRunWebView =>
       !kIsWeb &&
@@ -169,6 +189,28 @@ class _TrailMapLibre3DViewState extends State<TrailMapLibre3DView> {
     unawaited(ctrl.loadFlutterAsset('assets/maplibre/trail_3d_map.html'));
   }
 
+  static Trail3DCameraState? _parseCameraMap(Object? decoded) {
+    if (decoded is! Map) return null;
+    final lat = (decoded['lat'] as num?)?.toDouble();
+    final lng = (decoded['lng'] as num?)?.toDouble();
+    final zoom = (decoded['zoom'] as num?)?.toDouble();
+    final bearing = (decoded['bearing'] as num?)?.toDouble() ?? 0.0;
+    if (lat == null || lng == null || !lat.isFinite || !lng.isFinite) {
+      return null;
+    }
+    if (lat.abs() > 90.0 || lng.abs() > 180.0) return null;
+    if (lat == 0.0 && lng == 0.0) return null;
+    final safeZoom =
+        (zoom != null && zoom.isFinite) ? zoom.clamp(4.0, 18.0).toDouble() : 13.4;
+    final safeBearing = bearing.isFinite ? bearing : 0.0;
+    return Trail3DCameraState(
+      lat: lat,
+      lng: lng,
+      zoom: safeZoom,
+      bearing: safeBearing,
+    );
+  }
+
   void _handleBridgeMessage(JavaScriptMessage msg) {
     if (!mounted || _destroyed) return;
     try {
@@ -179,6 +221,11 @@ class _TrailMapLibre3DViewState extends State<TrailMapLibre3DView> {
           final raw = decoded['value'];
           if (raw is num && raw.isFinite) {
             widget.onBearingChanged?.call(raw.toDouble());
+          }
+        case 'camera':
+          final parsed = _parseCameraMap(decoded);
+          if (parsed != null) {
+            _lastCamera = parsed;
           }
         case 'offline':
           widget.onOfflineChanged?.call(decoded['value'] == true);
@@ -397,6 +444,38 @@ class _TrailMapLibre3DViewState extends State<TrailMapLibre3DView> {
     await _safeRunJs('window.resetNorth && window.resetNorth();');
   }
 
+  Future<Trail3DCameraState?> _readCameraState() async {
+    final ctrl = _webController;
+    if (ctrl != null && !_destroyed && _mapInitialized) {
+      try {
+        final rawResult = await ctrl
+            .runJavaScriptReturningResult(
+              'JSON.stringify(window.getTrailCameraState ? window.getTrailCameraState() : null)',
+            )
+            .timeout(const Duration(milliseconds: 500));
+        Object? decoded = rawResult;
+        if (decoded is String) {
+          final trimmed = decoded.trim();
+          if (trimmed.isNotEmpty && trimmed != 'null') {
+            decoded = jsonDecode(trimmed);
+            if (decoded is String) {
+              final inner = decoded.trim();
+              decoded = (inner.isEmpty || inner == 'null') ? null : jsonDecode(inner);
+            }
+          } else {
+            decoded = null;
+          }
+        }
+        final parsed = _parseCameraMap(decoded);
+        if (parsed != null) {
+          _lastCamera = parsed;
+          return parsed;
+        }
+      } catch (_) {}
+    }
+    return _lastCamera;
+  }
+
   Future<void> _destroyMap() async {
     if (_destroyed) return;
     _destroyed = true;
@@ -410,7 +489,7 @@ class _TrailMapLibre3DViewState extends State<TrailMapLibre3DView> {
     } catch (_) {}
     try {
       await ctrl.loadHtmlString(
-        '<!DOCTYPE html><html><body style="margin:0;background:#0E1624"></body></html>',
+        '<!DOCTYPE html><html><body style="margin:0;background:#080B12"></body></html>',
       );
     } catch (_) {}
   }

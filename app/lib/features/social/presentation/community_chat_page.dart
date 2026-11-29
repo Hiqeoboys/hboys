@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -90,7 +91,6 @@ class CommunityChatPage extends StatefulWidget {
 }
 
 class _CommunityChatPageState extends State<CommunityChatPage> {
-  final TextEditingController _textController = TextEditingController();
   final ScrollController _scrollController =
       ScrollController(keepScrollOffset: false);
   final FocusNode _composerFocusNode = FocusNode();
@@ -99,29 +99,32 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
   late final ChatMuteService _muteService =
       widget.muteService ?? ChatMuteService.instance;
   List<CommunityMessage> _messages = const <CommunityMessage>[];
+  Map<String, CommunityMessage> _messagesById =
+      const <String, CommunityMessage>{};
   List<CommunityMemberEntry> _communityMembers = const <CommunityMemberEntry>[];
   bool _loading = true;
-  bool _sending = false;
   bool _joining = false;
-  bool _menuOpen = false;
   bool _hasMoreOlderMessages = false;
   bool _loadingOlderMessages = false;
   DateTime? _firstEnteredAtUtc;
   String? _error;
   RealtimeChannel? _channel;
 
-  String? _topToastText;
-  bool _topToastIsError = false;
   Timer? _topToastTimer;
-
-  CommunityMessage? _replyingTo;
-  MentionQueryMatch? _activeMentionMatch;
-  final ValueNotifier<List<CommunityMemberEntry>> _mentionSuggestionsNotifier =
-      ValueNotifier<List<CommunityMemberEntry>>(
-    const <CommunityMemberEntry>[],
-  );
-  String? _highlightedMessageId;
   Timer? _highlightTimer;
+  Timer? _hydrateBatchTimer;
+  Timer? _realtimeReloadTimer;
+  final Set<String> _pendingHydrateSenderIds = <String>{};
+
+  final ValueNotifier<bool> _sendingNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _menuOpenNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<({String text, bool isError})?> _topToastNotifier =
+      ValueNotifier<({String text, bool isError})?>(null);
+  final ValueNotifier<CommunityMessage?> _replyingToNotifier =
+      ValueNotifier<CommunityMessage?>(null);
+  final ValueNotifier<String?> _highlightedMessageIdNotifier =
+      ValueNotifier<String?>(null);
+
   final Map<String, GlobalKey> _messageItemKeys = <String, GlobalKey>{};
   final GlobalKey _unreadDividerKey = GlobalKey();
   RoomReadCursor? _initialReadCursor;
@@ -143,33 +146,36 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
 
   bool get _isOwner => _community.isOwner(_currentUserId);
 
-  void _onTextChanged() {
-    final match = extractActiveMentionQuery(_textController.value);
-    final nextSuggestions = match == null
-        ? const <CommunityMemberEntry>[]
-        : filterCommunityMentions(
-            _communityMembers,
-            match.query,
-            excludeUserId: _currentUserId,
-          );
-    final current = _mentionSuggestionsNotifier.value;
-    final prevIds = current.map((e) => e.userId).toList(growable: false);
-    final nextIds =
-        nextSuggestions.map((e) => e.userId).toList(growable: false);
-    final suggestionsChanged = !listEquals(prevIds, nextIds) ||
-        _activeMentionMatch?.startOffset != match?.startOffset ||
-        _activeMentionMatch?.endOffset != match?.endOffset ||
-        _activeMentionMatch?.query != match?.query;
-    if (suggestionsChanged && mounted) {
-      _activeMentionMatch = match;
-      _mentionSuggestionsNotifier.value = nextSuggestions;
+  void _assignMessages(List<CommunityMessage> next) {
+    _messages = next;
+    _messagesById = <String, CommunityMessage>{
+      for (final m in next) m.id: m,
+    };
+  }
+
+  bool _messagesEquivalent(
+    List<CommunityMessage> a,
+    List<CommunityMessage> b,
+  ) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      final x = a[i];
+      final y = b[i];
+      if (x.id != y.id ||
+          x.isDeleted != y.isDeleted ||
+          x.content != y.content ||
+          x.mediaUrl != y.mediaUrl ||
+          x.replyToIsDeleted != y.replyToIsDeleted) {
+        return false;
+      }
     }
+    return true;
   }
 
   @override
   void initState() {
     super.initState();
-    _textController.addListener(_onTextChanged);
     _scrollController.addListener(_onScrollChanged);
     _community = widget.community;
     _firstEnteredAtUtc = widget.firstEnteredAtOverride?.toUtc();
@@ -191,7 +197,7 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
           : widget.initialMessages!
               .where((m) => !m.createdAt.isBefore(since))
               .toList(growable: false);
-      _messages = List<CommunityMessage>.of(initial);
+      _assignMessages(List<CommunityMessage>.of(initial));
       _hasMoreOlderMessages = false;
       _loading = false;
       unawaited(_resolveInitialCursorAndScroll());
@@ -200,7 +206,7 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
       _channel = CommunityService.instance.subscribeMessages(
         communityId: _community.id,
         onSenderActivity: _hydrateRealtimeSenderProfile,
-        onChange: () => unawaited(_loadMessages(silent: true)),
+        onChange: _scheduleRealtimeReload,
       );
     }
   }
@@ -209,6 +215,8 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
   void dispose() {
     _topToastTimer?.cancel();
     _highlightTimer?.cancel();
+    _hydrateBatchTimer?.cancel();
+    _realtimeReloadTimer?.cancel();
     NavBarVisibilityController.instance.setRoomChatOpen(false);
     FcmNotificationService.instance.clearActiveRoom(
       type: 'community',
@@ -239,10 +247,11 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
     if (channel != null) {
       unawaited(SupabaseServices.clientOrNull?.removeChannel(channel));
     }
-    _textController
-      ..removeListener(_onTextChanged)
-      ..dispose();
-    _mentionSuggestionsNotifier.dispose();
+    _sendingNotifier.dispose();
+    _menuOpenNotifier.dispose();
+    _topToastNotifier.dispose();
+    _replyingToNotifier.dispose();
+    _highlightedMessageIdNotifier.dispose();
     _composerFocusNode.dispose();
     _scrollController
       ..removeListener(_onScrollChanged)
@@ -301,13 +310,35 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
     if (clean.isEmpty) return;
     final cached = PublicProfileCacheService.instance.getCached(clean);
     if (cached == null || cached.isTierStale(DateTime.now().toUtc())) {
-      unawaited(
-        PublicProfileCacheService.instance.fetchProfiles(
-          <String>[clean],
-          forceRefresh: true,
-        ),
+      _pendingHydrateSenderIds.add(clean);
+      _hydrateBatchTimer ??= Timer(
+        const Duration(milliseconds: 150),
+        _flushPendingSenderHydrations,
       );
     }
+  }
+
+  void _flushPendingSenderHydrations() {
+    _hydrateBatchTimer = null;
+    if (!mounted || _pendingHydrateSenderIds.isEmpty) return;
+    final ids = _pendingHydrateSenderIds.toList(growable: false);
+    _pendingHydrateSenderIds.clear();
+    unawaited(
+      PublicProfileCacheService.instance.fetchProfiles(
+        ids,
+        forceRefresh: true,
+      ),
+    );
+  }
+
+  void _scheduleRealtimeReload() {
+    _realtimeReloadTimer?.cancel();
+    _realtimeReloadTimer = Timer(
+      const Duration(milliseconds: 250),
+      () {
+        if (mounted) unawaited(_loadMessages(silent: true));
+      },
+    );
   }
 
   void _refreshActiveSenderProfiles(
@@ -402,7 +433,7 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
     if (!mounted) return;
     if (cached.isNotEmpty) {
       setState(() {
-        _messages = cached;
+        _assignMessages(cached);
         _hasMoreOlderMessages = cached.length >= 40;
         _loading = false;
       });
@@ -554,9 +585,9 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
       return;
     }
     _highlightTimer?.cancel();
-    setState(() => _highlightedMessageId = messageId);
+    _highlightedMessageIdNotifier.value = messageId;
     _highlightTimer = Timer(const Duration(milliseconds: 1600), () {
-      if (mounted) setState(() => _highlightedMessageId = null);
+      if (mounted) _highlightedMessageIdNotifier.value = null;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -595,12 +626,9 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
   void _showTopToast(String message, {bool isError = false}) {
     if (!mounted) return;
     _topToastTimer?.cancel();
-    setState(() {
-      _topToastText = message;
-      _topToastIsError = isError;
-    });
+    _topToastNotifier.value = (text: message, isError: isError);
     _topToastTimer = Timer(const Duration(seconds: 4), () {
-      if (mounted) setState(() => _topToastText = null);
+      if (mounted) _topToastNotifier.value = null;
     });
   }
 
@@ -666,11 +694,18 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
       final bound = _firstEnteredAtUtc;
       final reachedBound = nextList.isEmpty ||
           (bound != null && !nextList.first.createdAt.isAfter(bound));
-      setState(() {
-        _messages = nextList;
-        _hasMoreOlderMessages = hasMore && !reachedBound;
-        _loading = false;
-      });
+      final nextHasMore = hasMore && !reachedBound;
+      final unchanged = silent &&
+          !_loading &&
+          _hasMoreOlderMessages == nextHasMore &&
+          _messagesEquivalent(_messages, nextList);
+      if (!unchanged) {
+        setState(() {
+          _assignMessages(nextList);
+          _hasMoreOlderMessages = nextHasMore;
+          _loading = false;
+        });
+      }
       if (nextList.isNotEmpty) {
         final latest = nextList.last;
         final snippet = latest.isDeleted
@@ -751,7 +786,7 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
       final reachedBound = combined.isEmpty ||
           (bound != null && !combined.first.createdAt.isAfter(bound));
       setState(() {
-        _messages = combined;
+        _assignMessages(combined);
         _hasMoreOlderMessages = page.hasMore && !reachedBound;
         _loadingOlderMessages = false;
       });
@@ -868,35 +903,12 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
     });
   }
 
-  void _selectMention(CommunityMemberEntry member) {
-    final match = _activeMentionMatch;
-    final text = _textController.text;
-    final username = member.username.trim().replaceFirst(RegExp(r'^@+'), '');
-    if (username.isEmpty) return;
-    final insertion = '@$username ';
-    final start = (match != null && match.startOffset <= text.length)
-        ? match.startOffset
-        : text.length;
-    final end = (match != null && match.endOffset <= text.length)
-        ? match.endOffset
-        : text.length;
-    final nextText = text.replaceRange(start, end, insertion);
-    final nextCursor = start + insertion.length;
-    _textController.value = TextEditingValue(
-      text: nextText,
-      selection: TextSelection.collapsed(offset: nextCursor),
-    );
-    _activeMentionMatch = null;
-    _mentionSuggestionsNotifier.value = const <CommunityMemberEntry>[];
-    _composerFocusNode.requestFocus();
-  }
-
-  Future<void> _sendText() async {
-    final text = _textController.text.trim();
-    if (text.isEmpty || _sending) return;
-    final replyId = _replyingTo?.id;
+  Future<bool> _sendText(String rawText) async {
+    final text = rawText.trim();
+    if (text.isEmpty || _sendingNotifier.value) return false;
+    final replyId = _replyingToNotifier.value?.id;
     final mentionedIds = resolveMentionedUserIds(text, _communityMembers);
-    setState(() => _sending = true);
+    _sendingNotifier.value = true;
     try {
       if (widget.onSendTextWithMeta != null) {
         await widget.onSendTextWithMeta!(
@@ -914,17 +926,12 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
           mentionedUserIds: mentionedIds,
         );
       }
-      _textController.clear();
       if (mounted) {
         _userInteractedWithScroll = false;
         _hasViewedLatestMessage = true;
-        _activeMentionMatch = null;
-        _mentionSuggestionsNotifier.value = const <CommunityMemberEntry>[];
-        if (_replyingTo != null ||
-            _firstUnreadIndex != null ||
-            _unreadDividerCount != 0) {
+        _replyingToNotifier.value = null;
+        if (_firstUnreadIndex != null || _unreadDividerCount != 0) {
           setState(() {
-            _replyingTo = null;
             _firstUnreadIndex = null;
             _unreadDividerCount = 0;
           });
@@ -936,6 +943,7 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
         _syncReadStateToLatest(clearUnreadDivider: true, force: true);
         _scrollToBottom(immediate: false);
       }
+      return true;
     } catch (e) {
       if (kDebugMode) {
         debugPrint('CommunityChatPage._sendText failed: $e');
@@ -944,13 +952,14 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
         'Pesan belum terkirim. Periksa sinyal lalu coba lagi.',
         isError: true,
       );
+      return false;
     } finally {
-      if (mounted) setState(() => _sending = false);
+      if (mounted) _sendingNotifier.value = false;
     }
   }
 
   Future<void> _openFullScreenCamera() async {
-    if (_sending) return;
+    if (_sendingNotifier.value) return;
     final captured = await Navigator.of(context).push<CapturedMediaResult>(
       MaterialPageRoute<CapturedMediaResult>(
         builder: (_) => const CommunityCameraPage(),
@@ -975,8 +984,8 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
     final mentionedIds = effectiveCaption == null
         ? const <String>[]
         : resolveMentionedUserIds(effectiveCaption, _communityMembers);
-    final replyId = _replyingTo?.id;
-    setState(() => _sending = true);
+    final replyId = _replyingToNotifier.value?.id;
+    _sendingNotifier.value = true;
     try {
       if (submission.isVideo) {
         await CommunityService.instance.sendVideoMessage(
@@ -999,11 +1008,9 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
       if (mounted) {
         _userInteractedWithScroll = false;
         _hasViewedLatestMessage = true;
-        if (_replyingTo != null ||
-            _firstUnreadIndex != null ||
-            _unreadDividerCount != 0) {
+        _replyingToNotifier.value = null;
+        if (_firstUnreadIndex != null || _unreadDividerCount != 0) {
           setState(() {
-            _replyingTo = null;
             _firstUnreadIndex = null;
             _unreadDividerCount = 0;
           });
@@ -1021,7 +1028,7 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
         isError: true,
       );
     } finally {
-      if (mounted) setState(() => _sending = false);
+      if (mounted) _sendingNotifier.value = false;
     }
   }
 
@@ -1166,11 +1173,11 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
   }
 
   void _toggleHamburgerMenu() {
-    setState(() => _menuOpen = !_menuOpen);
+    _menuOpenNotifier.value = !_menuOpenNotifier.value;
   }
 
   void _runMenuAction(Future<void> Function() action) {
-    setState(() => _menuOpen = false);
+    _menuOpenNotifier.value = false;
     unawaited(action());
   }
 
@@ -1829,16 +1836,19 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
     final nowUtc = DateTime.now().toUtc();
 
     const composerHeight = 52.0;
-    final extraBottom = canCompose && _replyingTo != null ? 64.0 : 0.0;
 
     return ChatRoomCanvas(
-      child: PopScope(
-        canPop: !_menuOpen,
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop && _menuOpen) {
-            setState(() => _menuOpen = false);
-          }
-        },
+      child: ValueListenableBuilder<bool>(
+        valueListenable: _menuOpenNotifier,
+        builder: (context, menuOpen, child) => PopScope(
+          canPop: !menuOpen,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && _menuOpenNotifier.value) {
+              _menuOpenNotifier.value = false;
+            }
+          },
+          child: child!,
+        ),
         child: Scaffold(
           resizeToAvoidBottomInset: false,
           extendBody: true,
@@ -1935,10 +1945,6 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                             (_firstEnteredAtUtc == null ||
                                 _messages.first.createdAt
                                     .isAfter(_firstEnteredAtUtc!));
-                        final Map<String, CommunityMessage> messagesById =
-                            <String, CommunityMessage>{
-                          for (final m in _messages) m.id: m,
-                        };
 
                         return NotificationListener<ScrollNotification>(
                           onNotification: (notification) {
@@ -1953,154 +1959,184 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                             return false;
                           },
                           child: RepaintBoundary(
-                            child: ListView.builder(
-                              controller: _scrollController,
-                              padding: EdgeInsets.fromLTRB(
-                                14,
-                                ChatRoomHeaderBar.listTopPadding(topPad),
-                                14,
-                                composerBottom + composerHeight + 12 + extraBottom,
-                              ),
-                              itemCount:
-                                  _messages.length + (showLoadOlder ? 1 : 0),
-                              itemBuilder: (context, rawIndex) {
-                                if (showLoadOlder && rawIndex == 0) {
-                                  return Padding(
-                                    padding: const EdgeInsets.only(bottom: 8),
-                                    child: Center(
-                                      child: _loadingOlderMessages
-                                          ? SizedBox(
-                                              width: 18,
-                                              height: 18,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 2,
-                                                color: chatTheme.textPrimary,
-                                              ),
-                                            )
-                                          : TextButton(
-                                              key: const ValueKey<String>(
-                                                'community-load-older-btn',
-                                              ),
-                                              onPressed: () => unawaited(
-                                                _loadOlderMessages(),
-                                              ),
-                                              child: const Text(
-                                                'Muat pesan sebelumnya',
+                            child: ValueListenableBuilder<CommunityMessage?>(
+                              valueListenable: _replyingToNotifier,
+                              builder: (context, replyingTo, _) {
+                                final extraBottom =
+                                    canCompose && replyingTo != null
+                                        ? 64.0
+                                        : 0.0;
+                                return ListView.builder(
+                                  controller: _scrollController,
+                                  addAutomaticKeepAlives: false,
+                                  scrollCacheExtent:
+                                      const ScrollCacheExtent.pixels(600.0),
+                                  padding: EdgeInsets.fromLTRB(
+                                    14,
+                                    ChatRoomHeaderBar.listTopPadding(topPad),
+                                    14,
+                                    composerBottom +
+                                        composerHeight +
+                                        12 +
+                                        extraBottom,
+                                  ),
+                                  itemCount: _messages.length +
+                                      (showLoadOlder ? 1 : 0),
+                                  itemBuilder: (context, rawIndex) {
+                                    if (showLoadOlder && rawIndex == 0) {
+                                      return Padding(
+                                        padding:
+                                            const EdgeInsets.only(bottom: 8),
+                                        child: Center(
+                                          child: _loadingOlderMessages
+                                              ? SizedBox(
+                                                  width: 18,
+                                                  height: 18,
+                                                  child:
+                                                      CircularProgressIndicator(
+                                                    strokeWidth: 2,
+                                                    color:
+                                                        chatTheme.textPrimary,
+                                                  ),
+                                                )
+                                              : TextButton(
+                                                  key: const ValueKey<String>(
+                                                    'community-load-older-btn',
+                                                  ),
+                                                  onPressed: () => unawaited(
+                                                    _loadOlderMessages(),
+                                                  ),
+                                                  child: const Text(
+                                                    'Muat pesan sebelumnya',
+                                                  ),
+                                                ),
+                                        ),
+                                      );
+                                    }
+                                    final index = showLoadOlder
+                                        ? rawIndex - 1
+                                        : rawIndex;
+                                    final msg = _messages[index];
+                                    final isMe = msg.senderId == _currentUserId;
+                                    final dayLabel = formatChatDayDividerLabel(
+                                        msg.createdAt, nowUtc);
+                                    final showDayHeader = index == 0 ||
+                                        formatChatDayDividerLabel(
+                                              _messages[index - 1].createdAt,
+                                              nowUtc,
+                                            ) !=
+                                            dayLabel;
+                                    final showUnreadDivider =
+                                        _firstUnreadIndex != null &&
+                                            _unreadDividerCount > 0 &&
+                                            index == _firstUnreadIndex;
+                                    final nextHasUnreadDivider =
+                                        _firstUnreadIndex != null &&
+                                            _unreadDividerCount > 0 &&
+                                            (index + 1) == _firstUnreadIndex;
+                                    final sameSenderAsPrev = !showDayHeader &&
+                                        !showUnreadDivider &&
+                                        index > 0 &&
+                                        _messages[index - 1].senderId ==
+                                            msg.senderId;
+                                    final sameSenderAsNext =
+                                        !nextHasUnreadDivider &&
+                                            index + 1 < _messages.length &&
+                                            formatChatDayDividerLabel(
+                                                  _messages[index + 1]
+                                                      .createdAt,
+                                                  nowUtc,
+                                                ) ==
+                                                dayLabel &&
+                                            _messages[index + 1].senderId ==
+                                                msg.senderId;
+                                    final cluster = ChatBubbleCluster.compute(
+                                      sameSenderAsPrev: sameSenderAsPrev,
+                                      sameSenderAsNext: sameSenderAsNext,
+                                    );
+                                    final replyTarget =
+                                        _replyTargetFor(msg, _messagesById);
+                                    final itemKey = _messageItemKeys.putIfAbsent(
+                                      msg.id,
+                                      GlobalKey.new,
+                                    );
+
+                                    return Column(
+                                      key: itemKey,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: <Widget>[
+                                        if (showDayHeader)
+                                          Padding(
+                                            padding: EdgeInsets.only(
+                                              top: index == 0 ? 0 : 8,
+                                              bottom: 10,
+                                            ),
+                                            child: Center(
+                                              child: ChatDateDividerPill(
+                                                label: dayLabel,
                                               ),
                                             ),
-                                    ),
-                                  );
-                                }
-                              final index =
-                                  showLoadOlder ? rawIndex - 1 : rawIndex;
-                              final msg = _messages[index];
-                              final isMe = msg.senderId == _currentUserId;
-                              final dayLabel = formatChatDayDividerLabel(
-                                  msg.createdAt, nowUtc);
-                              final showDayHeader = index == 0 ||
-                                  formatChatDayDividerLabel(
-                                        _messages[index - 1].createdAt,
-                                        nowUtc,
-                                      ) !=
-                                      dayLabel;
-                              final showUnreadDivider =
-                                  _firstUnreadIndex != null &&
-                                      _unreadDividerCount > 0 &&
-                                      index == _firstUnreadIndex;
-                              final nextHasUnreadDivider =
-                                  _firstUnreadIndex != null &&
-                                      _unreadDividerCount > 0 &&
-                                      (index + 1) == _firstUnreadIndex;
-                              final sameSenderAsPrev = !showDayHeader &&
-                                  !showUnreadDivider &&
-                                  index > 0 &&
-                                  _messages[index - 1].senderId == msg.senderId;
-                              final sameSenderAsNext = !nextHasUnreadDivider &&
-                                  index + 1 < _messages.length &&
-                                  formatChatDayDividerLabel(
-                                        _messages[index + 1].createdAt,
-                                        nowUtc,
-                                      ) ==
-                                      dayLabel &&
-                                  _messages[index + 1].senderId == msg.senderId;
-                              final cluster = ChatBubbleCluster.compute(
-                                sameSenderAsPrev: sameSenderAsPrev,
-                                sameSenderAsNext: sameSenderAsNext,
-                              );
-                              final replyTarget =
-                                  _replyTargetFor(msg, messagesById);
-                              final itemKey = _messageItemKeys.putIfAbsent(
-                                msg.id,
-                                GlobalKey.new,
-                              );
-
-                              return Column(
-                                key: itemKey,
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: <Widget>[
-                                  if (showDayHeader)
-                                    Padding(
-                                      padding: EdgeInsets.only(
-                                        top: index == 0 ? 0 : 8,
-                                        bottom: 10,
-                                      ),
-                                      child: Center(
-                                        child: ChatDateDividerPill(
-                                          label: dayLabel,
+                                          ),
+                                        if (showUnreadDivider)
+                                          Padding(
+                                            key: _unreadDividerKey,
+                                            padding: const EdgeInsets.only(
+                                              top: 4,
+                                              bottom: 10,
+                                            ),
+                                            child: Center(
+                                              child: ChatUnreadDividerPill(
+                                                count: _unreadDividerCount,
+                                              ),
+                                            ),
+                                          ),
+                                        _CommunityBubble(
+                                          message: msg,
+                                          isMe: isMe,
+                                          cluster: cluster,
+                                          replyTarget: replyTarget,
+                                          highlightedMessageIdListenable:
+                                              _highlightedMessageIdNotifier,
+                                          thumbnailCache: widget.thumbnailCache,
+                                          onReply:
+                                              (!hasFullSocial || msg.isDeleted)
+                                                  ? null
+                                                  : () {
+                                                      _replyingToNotifier
+                                                          .value = msg;
+                                                      _composerFocusNode
+                                                          .requestFocus();
+                                                    },
+                                          onTapReplyQuote:
+                                              msg.replyToMessageId != null
+                                                  ? () =>
+                                                      _jumpToAndHighlightMessage(
+                                                        msg.replyToMessageId!,
+                                                      )
+                                                  : null,
+                                          onLongPress: (isMe && !msg.isDeleted)
+                                              ? () => unawaited(
+                                                    _showOwnMessageDeleteSheet(
+                                                        msg),
+                                                  )
+                                              : null,
+                                          onTapSender: () => _onTapSender(
+                                            msg,
+                                            hasFullSocialAccess: hasFullSocial,
+                                          ),
+                                          onTapMedia: (thumbBytes) => unawaited(
+                                            _openMediaViewer(
+                                              msg,
+                                              initialThumbnailBytes: thumbBytes,
+                                            ),
+                                          ),
                                         ),
-                                      ),
-                                    ),
-                                  if (showUnreadDivider)
-                                    Padding(
-                                      key: _unreadDividerKey,
-                                      padding: const EdgeInsets.only(
-                                        top: 4,
-                                        bottom: 10,
-                                      ),
-                                      child: Center(
-                                        child: ChatUnreadDividerPill(
-                                          count: _unreadDividerCount,
-                                        ),
-                                      ),
-                                    ),
-                                  _CommunityBubble(
-                                    message: msg,
-                                    isMe: isMe,
-                                    cluster: cluster,
-                                    replyTarget: replyTarget,
-                                    isHighlighted:
-                                        _highlightedMessageId == msg.id,
-                                    thumbnailCache: widget.thumbnailCache,
-                                    onReply: (!hasFullSocial || msg.isDeleted)
-                                        ? null
-                                        : () {
-                                            setState(() => _replyingTo = msg);
-                                            _composerFocusNode.requestFocus();
-                                          },
-                                    onTapReplyQuote: msg.replyToMessageId != null
-                                        ? () => _jumpToAndHighlightMessage(
-                                              msg.replyToMessageId!,
-                                            )
-                                        : null,
-                                    onLongPress: (isMe && !msg.isDeleted)
-                                        ? () => unawaited(
-                                              _showOwnMessageDeleteSheet(msg),
-                                            )
-                                        : null,
-                                    onTapSender: () => _onTapSender(
-                                      msg,
-                                      hasFullSocialAccess: hasFullSocial,
-                                    ),
-                                    onTapMedia: (thumbBytes) => unawaited(
-                                      _openMediaViewer(
-                                        msg,
-                                        initialThumbnailBytes: thumbBytes,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              );
-                            },
+                                      ],
+                                    );
+                                  },
+                                );
+                              },
                             ),
                           ),
                         );
@@ -2137,54 +2173,61 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                   ),
 
                   // 3. Toast galat/info melayang di bagian atas (tidak terhalang keyboard)
-                  if (_topToastText != null)
-                    Positioned(
-                      top: ChatRoomHeaderBar.dropdownTop(topPad),
-                      left: 16,
-                      right: 16,
-                      child: GestureDetector(
-                        key: const ValueKey<String>('community-top-toast'),
-                        onTap: () => setState(() => _topToastText = null),
-                        child: HiqeoLiquidGlassSurface(
-                          borderRadius: 18,
-                          fillColor: chatTheme.surfaceOverlayFill,
-                          borderColor: chatTheme.surfaceOverlayBorder,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 10,
-                          ),
-                          child: Row(
-                            children: <Widget>[
-                              Icon(
-                                _topToastIsError
-                                    ? Icons.error_outline_rounded
-                                    : Icons.check_circle_outline_rounded,
-                                size: 18,
-                                color: _topToastIsError
-                                    ? chatTheme.destructiveRed
-                                    : chatTheme.statusOnline,
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  _topToastText!,
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: chatTheme.textPrimary,
+                  Positioned(
+                    top: ChatRoomHeaderBar.dropdownTop(topPad),
+                    left: 16,
+                    right: 16,
+                    child: ValueListenableBuilder<({String text, bool isError})?>(
+                      valueListenable: _topToastNotifier,
+                      builder: (context, toast, _) {
+                        if (toast == null) {
+                          return const IgnorePointer(child: SizedBox.shrink());
+                        }
+                        return GestureDetector(
+                          key: const ValueKey<String>('community-top-toast'),
+                          onTap: () => _topToastNotifier.value = null,
+                          child: HiqeoLiquidGlassSurface(
+                            borderRadius: 18,
+                            fillColor: chatTheme.surfaceOverlayFill,
+                            borderColor: chatTheme.surfaceOverlayBorder,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 10,
+                            ),
+                            child: Row(
+                              children: <Widget>[
+                                Icon(
+                                  toast.isError
+                                      ? Icons.error_outline_rounded
+                                      : Icons.check_circle_outline_rounded,
+                                  size: 18,
+                                  color: toast.isError
+                                      ? chatTheme.destructiveRed
+                                      : chatTheme.statusOnline,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    toast.text,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: chatTheme.textPrimary,
+                                    ),
                                   ),
                                 ),
-                              ),
-                              Icon(
-                                Icons.close_rounded,
-                                size: 16,
-                                color: chatTheme.textSecondary,
-                              ),
-                            ],
+                                Icon(
+                                  Icons.close_rounded,
+                                  size: 16,
+                                  color: chatTheme.textSecondary,
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     ),
+                  ),
 
                   // 4. Bilah Input Bawah Liquid Glass melayang (tanpa wadah solid di belakang)
                   Positioned(
@@ -2239,156 +2282,17 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                             ),
                           )
                         : hasFullSocial
-                            ? Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: <Widget>[
-                                  ValueListenableBuilder<
-                                      List<CommunityMemberEntry>>(
-                                    valueListenable:
-                                        _mentionSuggestionsNotifier,
-                                    builder: (context, suggestions, _) {
-                                      if (suggestions.isEmpty) {
-                                        return const SizedBox.shrink();
-                                      }
-                                      return Padding(
-                                        padding:
-                                            const EdgeInsets.only(bottom: 8),
-                                        child:
-                                            CommunityMentionSuggestionsOverlay(
-                                          suggestions: suggestions,
-                                          onSelect: _selectMention,
-                                        ),
-                                      );
-                                    },
-                                  ),
-                                  if (_replyingTo != null)
-                                    Padding(
-                                      padding:
-                                          const EdgeInsets.only(bottom: 8),
-                                      child: CommunityReplyPreviewBar(
-                                        replyingTo: _replyingTo!,
-                                        resolvedSenderName:
-                                            PublicProfileCacheService.instance
-                                                .resolveDisplayName(
-                                          _replyingTo!.senderId,
-                                          fallback: _replyingTo!.senderName,
-                                        ),
-                                        onCancel: () =>
-                                            setState(() => _replyingTo = null),
-                                      ),
-                                    ),
-                                  Row(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: <Widget>[
-                                      Expanded(
-                                        child: ChatSolidComposerPill(
-                                          key: const ValueKey(
-                                            'community-glass-composer',
-                                          ),
-                                          borderRadius: 26,
-                                          padding: const EdgeInsets.only(
-                                            left: 16,
-                                            right: 6,
-                                          ),
-                                          child: ConstrainedBox(
-                                            constraints: const BoxConstraints(
-                                              minHeight: 50,
-                                            ),
-                                            child: Row(
-                                              children: <Widget>[
-                                                Expanded(
-                                                  child: TextField(
-                                                    key: const ValueKey(
-                                                      'community-input',
-                                                    ),
-                                                    controller: _textController,
-                                                    focusNode:
-                                                        _composerFocusNode,
-                                                    minLines: 1,
-                                                    maxLines: 4,
-                                                    maxLength: 2000,
-                                                    cursorColor:
-                                                        chatTheme.composerText,
-                                                    style: TextStyle(
-                                                      fontSize: 14.5,
-                                                      color: chatTheme
-                                                          .composerText,
-                                                    ),
-                                                    decoration: InputDecoration(
-                                                      hintText:
-                                                          'Tulis pesan komunitas…',
-                                                      hintStyle: TextStyle(
-                                                        color: chatTheme
-                                                            .composerHint,
-                                                        fontSize: 14,
-                                                      ),
-                                                      counterText: '',
-                                                      border: InputBorder.none,
-                                                      isDense: true,
-                                                      contentPadding:
-                                                          const EdgeInsets
-                                                              .symmetric(
-                                                        vertical: 12,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                                Semantics(
-                                                  button: true,
-                                                  label:
-                                                      'Buka kamera komunitas',
-                                                  child: GestureDetector(
-                                                    key: const ValueKey(
-                                                      'community-camera-button',
-                                                    ),
-                                                    behavior:
-                                                        HitTestBehavior.opaque,
-                                                    onTap: _sending
-                                                        ? null
-                                                        : _openFullScreenCamera,
-                                                    child: SizedBox(
-                                                      width: 44,
-                                                      height: 44,
-                                                      child: Center(
-                                                        child: Icon(
-                                                          Icons
-                                                              .camera_alt_outlined,
-                                                          size: 22,
-                                                          color: chatTheme
-                                                              .composerIcon,
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      ValueListenableBuilder<TextEditingValue>(
-                                        valueListenable: _textController,
-                                        builder: (context, value, _) {
-                                          final hasText =
-                                              value.text.trim().isNotEmpty;
-                                          return ChatSolidSendButton(
-                                            key: const ValueKey(
-                                              'community-send-button',
-                                            ),
-                                            semanticsLabel:
-                                                'Kirim pesan komunitas',
-                                            size: 50,
-                                            enabled: hasText,
-                                            sending: _sending,
-                                            onTap: _sending ? null : _sendText,
-                                          );
-                                        },
-                                      ),
-                                    ],
-                                  ),
-                                ],
+                            ? _CommunityChatComposer(
+                                chatTheme: chatTheme,
+                                focusNode: _composerFocusNode,
+                                members: _communityMembers,
+                                currentUserId: _currentUserId,
+                                replyingToListenable: _replyingToNotifier,
+                                sendingListenable: _sendingNotifier,
+                                onCancelReply: () =>
+                                    _replyingToNotifier.value = null,
+                                onOpenCamera: _openFullScreenCamera,
+                                onSendText: _sendText,
                               )
                             : HiqeoLiquidGlassSurface(
                                 key: const ValueKey('community-glass-composer'),
@@ -2437,108 +2341,141 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                   // 4b. Tombol "Ke Chat Terbaru" mengambang saat menggulir ke atas
                   Positioned(
                     right: 16,
-                    bottom: composerBottom + composerHeight + extraBottom + 12,
-                    child: RepaintBoundary(
-                      child: ValueListenableBuilder<bool>(
-                        valueListenable: _showJumpToBottom,
-                        builder: (context, visible, _) => AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 180),
-                          switchInCurve: Curves.easeOutBack,
-                          switchOutCurve: Curves.easeIn,
-                          transitionBuilder: (child, anim) => ScaleTransition(
-                            scale: anim,
-                            child: child,
-                          ),
-                          child: !visible
-                              ? const SizedBox.shrink()
-                              : ValueListenableBuilder<int>(
-                                  valueListenable: _pendingNewMessages,
-                                  builder: (context, newCount, _) =>
-                                      _CommunityJumpToBottomButton(
-                                    unreadCount: newCount,
-                                    chatTheme: chatTheme,
-                                    prism: prism,
-                                    onTap: _onTapJumpToBottom,
+                    bottom: composerBottom + composerHeight + 12,
+                    child: ValueListenableBuilder<CommunityMessage?>(
+                      valueListenable: _replyingToNotifier,
+                      builder: (context, replyingTo, child) {
+                        final replyOffset =
+                            canCompose && replyingTo != null ? 64.0 : 0.0;
+                        return Padding(
+                          padding: EdgeInsets.only(bottom: replyOffset),
+                          child: child!,
+                        );
+                      },
+                      child: RepaintBoundary(
+                        child: ValueListenableBuilder<bool>(
+                          valueListenable: _showJumpToBottom,
+                          builder: (context, visible, _) => AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 180),
+                            switchInCurve: Curves.easeOutBack,
+                            switchOutCurve: Curves.easeIn,
+                            transitionBuilder: (child, anim) => ScaleTransition(
+                              scale: anim,
+                              child: child,
+                            ),
+                            child: !visible
+                                ? const SizedBox.shrink()
+                                : ValueListenableBuilder<int>(
+                                    valueListenable: _pendingNewMessages,
+                                    builder: (context, newCount, _) =>
+                                        _CommunityJumpToBottomButton(
+                                      unreadCount: newCount,
+                                      chatTheme: chatTheme,
+                                      prism: prism,
+                                      onTap: _onTapJumpToBottom,
+                                    ),
                                   ),
-                                ),
+                          ),
                         ),
                       ),
                     ),
                   ),
 
                   // 5. Overlay Menu Dropdown Melayang (Kanan Atas, tepat 12 px di bawah header)
-                  if (_menuOpen) ...<Widget>[
-                    Positioned.fill(
-                      child: GestureDetector(
-                        key: const ValueKey<String>('community-dropdown-scrim'),
-                        behavior: HitTestBehavior.translucent,
-                        onTap: () => setState(() => _menuOpen = false),
-                      ),
-                    ),
-                    Positioned(
-                      top: ChatRoomHeaderBar.dropdownTop(topPad),
-                      right: 14,
-                      child: ChatRoomDropdownMenu(
-                        menuKey: const ValueKey<String>(
-                          'community-dropdown-menu',
-                        ),
-                        entries: <ChatRoomMenuEntry>[
-                          if (_isOwner)
-                            ChatRoomMenuEntry.item(
-                              key: const ValueKey('community-menu-edit'),
-                              icon: Icons.edit_outlined,
-                              label: 'Edit komunitas',
-                              onTap: () =>
-                                  _runMenuAction(_showEditCommunityDialog),
-                            ),
-                          ChatRoomMenuEntry.item(
-                            key: const ValueKey('community-menu-mute'),
-                            icon: isMuted
-                                ? Icons.notifications_off_outlined
-                                : Icons.notifications_outlined,
-                            label: 'Bisukan notifikasi',
-                            subtitle: muteSub.isNotEmpty ? muteSub : null,
-                            onTap: () => _runMenuAction(
-                              () => showChatMuteSheet(
-                                context,
-                                roomType: 'community',
-                                roomId: _community.id,
-                                roomName: _community.name,
-                                muteService: _muteService,
+                  Positioned.fill(
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: _menuOpenNotifier,
+                      builder: (context, menuOpen, _) {
+                        if (!menuOpen) {
+                          return const IgnorePointer(child: SizedBox.shrink());
+                        }
+                        return Stack(
+                          children: <Widget>[
+                            Positioned.fill(
+                              child: GestureDetector(
+                                key: const ValueKey<String>(
+                                  'community-dropdown-scrim',
+                                ),
+                                behavior: HitTestBehavior.translucent,
+                                onTap: () => _menuOpenNotifier.value = false,
                               ),
                             ),
-                          ),
-                          ChatRoomMenuEntry.item(
-                            key: const ValueKey('community-menu-report'),
-                            icon: Icons.flag_outlined,
-                            label: 'Laporkan komunitas',
-                            onTap: () =>
-                                _runMenuAction(_showReportCommunityDialog),
-                          ),
-                          if (_community.isJoined || _isOwner)
-                            const ChatRoomMenuEntry.divider(),
-                          if (_community.isJoined)
-                            ChatRoomMenuEntry.item(
-                              key: const ValueKey('community-menu-leave'),
-                              icon: Icons.logout_rounded,
-                              label: 'Keluar komunitas',
-                              destructive: true,
-                              onTap: () =>
-                                  _runMenuAction(_confirmLeaveCommunity),
+                            Positioned(
+                              top: ChatRoomHeaderBar.dropdownTop(topPad),
+                              right: 14,
+                              child: ChatRoomDropdownMenu(
+                                menuKey: const ValueKey<String>(
+                                  'community-dropdown-menu',
+                                ),
+                                entries: <ChatRoomMenuEntry>[
+                                  if (_isOwner)
+                                    ChatRoomMenuEntry.item(
+                                      key: const ValueKey('community-menu-edit'),
+                                      icon: Icons.edit_outlined,
+                                      label: 'Edit komunitas',
+                                      onTap: () => _runMenuAction(
+                                        _showEditCommunityDialog,
+                                      ),
+                                    ),
+                                  ChatRoomMenuEntry.item(
+                                    key: const ValueKey('community-menu-mute'),
+                                    icon: isMuted
+                                        ? Icons.notifications_off_outlined
+                                        : Icons.notifications_outlined,
+                                    label: 'Bisukan notifikasi',
+                                    subtitle:
+                                        muteSub.isNotEmpty ? muteSub : null,
+                                    onTap: () => _runMenuAction(
+                                      () => showChatMuteSheet(
+                                        context,
+                                        roomType: 'community',
+                                        roomId: _community.id,
+                                        roomName: _community.name,
+                                        muteService: _muteService,
+                                      ),
+                                    ),
+                                  ),
+                                  ChatRoomMenuEntry.item(
+                                    key:
+                                        const ValueKey('community-menu-report'),
+                                    icon: Icons.flag_outlined,
+                                    label: 'Laporkan komunitas',
+                                    onTap: () => _runMenuAction(
+                                      _showReportCommunityDialog,
+                                    ),
+                                  ),
+                                  if (_community.isJoined || _isOwner)
+                                    const ChatRoomMenuEntry.divider(),
+                                  if (_community.isJoined)
+                                    ChatRoomMenuEntry.item(
+                                      key:
+                                          const ValueKey('community-menu-leave'),
+                                      icon: Icons.logout_rounded,
+                                      label: 'Keluar komunitas',
+                                      destructive: true,
+                                      onTap: () =>
+                                          _runMenuAction(_confirmLeaveCommunity),
+                                    ),
+                                  if (_isOwner)
+                                    ChatRoomMenuEntry.item(
+                                      key: const ValueKey(
+                                        'community-menu-delete',
+                                      ),
+                                      icon: Icons.delete_outline_rounded,
+                                      label: 'Hapus komunitas',
+                                      destructive: true,
+                                      onTap: () => _runMenuAction(
+                                        _confirmDeleteCommunity,
+                                      ),
+                                    ),
+                                ],
+                              ),
                             ),
-                          if (_isOwner)
-                            ChatRoomMenuEntry.item(
-                              key: const ValueKey('community-menu-delete'),
-                              icon: Icons.delete_outline_rounded,
-                              label: 'Hapus komunitas',
-                              destructive: true,
-                              onTap: () =>
-                                  _runMenuAction(_confirmDeleteCommunity),
-                            ),
-                        ],
-                      ),
+                          ],
+                        );
+                      },
                     ),
-                  ],
+                  ),
                 ],
               );
             },
@@ -2680,10 +2617,10 @@ class _CommunityBubble extends StatelessWidget {
     required this.message,
     required this.isMe,
     required this.cluster,
+    required this.highlightedMessageIdListenable,
     required this.onTapSender,
     required this.onTapMedia,
     this.replyTarget,
-    this.isHighlighted = false,
     this.onReply,
     this.onTapReplyQuote,
     this.onLongPress,
@@ -2693,10 +2630,10 @@ class _CommunityBubble extends StatelessWidget {
   final CommunityMessage message;
   final bool isMe;
   final ChatBubbleCluster cluster;
+  final ValueListenable<String?> highlightedMessageIdListenable;
   final VoidCallback onTapSender;
   final void Function(Uint8List? thumbnailBytes) onTapMedia;
   final CommunityMessage? replyTarget;
-  final bool isHighlighted;
   final VoidCallback? onReply;
   final VoidCallback? onTapReplyQuote;
   final VoidCallback? onLongPress;
@@ -2750,10 +2687,10 @@ class _CommunityBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final chatTheme = ChatRoomTheme.of(context);
-    return ListenableBuilder(
-      listenable: PublicProfileCacheService.instance,
-      builder: (context, _) {
-        final cache = PublicProfileCacheService.instance;
+    return _BubbleProfileScope(
+      senderId: message.senderId,
+      replySenderId: replyTarget?.senderId,
+      builder: (context, cache) {
         final senderName = cache.resolveDisplayName(
           message.senderId,
           fallback: message.senderName,
@@ -3220,26 +3157,31 @@ class _CommunityBubble extends StatelessWidget {
             child: SwipeToReplyWrapper(
               enabled: !isDeleted && onReply != null,
               onReply: onReply ?? () {},
-              child: isHighlighted
-                  ? AnimatedContainer(
-                      duration: const Duration(milliseconds: 220),
-                      padding: const EdgeInsets.symmetric(vertical: 3),
-                      decoration: BoxDecoration(
+              child: ValueListenableBuilder<String?>(
+                valueListenable: highlightedMessageIdListenable,
+                child: rowContent,
+                builder: (context, highlightedId, child) {
+                  if (highlightedId != message.id) return child!;
+                  return AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    decoration: BoxDecoration(
+                      color: (chatTheme.isDark
+                              ? const Color(0xFF38BDF8)
+                              : const Color(0xFF0F766E))
+                          .withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
                         color: (chatTheme.isDark
                                 ? const Color(0xFF38BDF8)
                                 : const Color(0xFF0F766E))
-                            .withValues(alpha: 0.16),
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(
-                          color: (chatTheme.isDark
-                                  ? const Color(0xFF38BDF8)
-                                  : const Color(0xFF0F766E))
-                              .withValues(alpha: 0.45),
-                        ),
+                            .withValues(alpha: 0.45),
                       ),
-                      child: rowContent,
-                    )
-                  : rowContent,
+                    ),
+                    child: child,
+                  );
+                },
+              ),
             ),
           ),
         );
@@ -3477,6 +3419,9 @@ class _AdaptiveCommunityPhotoState extends State<_AdaptiveCommunityPhoto> {
         final h = info.image.height.toDouble();
         if (w > 0 && h > 0) {
           final ratio = w / h;
+          if (_aspectCache.length >= 256) {
+            _aspectCache.remove(_aspectCache.keys.first);
+          }
           _aspectCache[cacheKey] = ratio;
           if (mounted) setState(() => _aspectRatio = ratio);
         }
@@ -3994,6 +3939,335 @@ class _InlineVideoCardState extends State<_InlineVideoCard> {
           ),
         ),
       ),
+    );
+  }
+}
+
+typedef _BubbleProfileSnapshot = (
+  bool,
+  String?,
+  String?,
+  bool,
+  bool,
+  String?,
+);
+
+class _BubbleProfileScope extends StatefulWidget {
+  const _BubbleProfileScope({
+    required this.senderId,
+    this.replySenderId,
+    required this.builder,
+  });
+
+  final String senderId;
+  final String? replySenderId;
+  final Widget Function(
+    BuildContext context,
+    PublicProfileCacheService cache,
+  ) builder;
+
+  @override
+  State<_BubbleProfileScope> createState() => _BubbleProfileScopeState();
+}
+
+class _BubbleProfileScopeState extends State<_BubbleProfileScope> {
+  late _BubbleProfileSnapshot _lastSnapshot;
+
+  _BubbleProfileSnapshot _capture() {
+    final cache = PublicProfileCacheService.instance;
+    final sender = cache.getCached(widget.senderId.trim());
+    final replyId = widget.replySenderId?.trim() ?? '';
+    final reply = replyId.isNotEmpty ? cache.getCached(replyId) : null;
+    return (
+      sender != null,
+      sender?.displayName,
+      sender?.avatarUrl,
+      sender?.isOfficial ?? false,
+      reply != null,
+      reply?.displayName,
+    );
+  }
+
+  void _onCacheChanged() {
+    if (!mounted) return;
+    final next = _capture();
+    if (next == _lastSnapshot) return;
+    _lastSnapshot = next;
+    setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _lastSnapshot = _capture();
+    PublicProfileCacheService.instance.addListener(_onCacheChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _BubbleProfileScope oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.senderId != widget.senderId ||
+        oldWidget.replySenderId != widget.replySenderId) {
+      _lastSnapshot = _capture();
+    }
+  }
+
+  @override
+  void dispose() {
+    PublicProfileCacheService.instance.removeListener(_onCacheChanged);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return widget.builder(context, PublicProfileCacheService.instance);
+  }
+}
+
+class _CommunityChatComposer extends StatefulWidget {
+  const _CommunityChatComposer({
+    required this.chatTheme,
+    required this.focusNode,
+    required this.members,
+    required this.currentUserId,
+    required this.replyingToListenable,
+    required this.sendingListenable,
+    required this.onCancelReply,
+    required this.onOpenCamera,
+    required this.onSendText,
+  });
+
+  final ChatRoomTheme chatTheme;
+  final FocusNode focusNode;
+  final List<CommunityMemberEntry> members;
+  final String? currentUserId;
+  final ValueListenable<CommunityMessage?> replyingToListenable;
+  final ValueListenable<bool> sendingListenable;
+  final VoidCallback onCancelReply;
+  final VoidCallback onOpenCamera;
+  final Future<bool> Function(String text) onSendText;
+
+  @override
+  State<_CommunityChatComposer> createState() => _CommunityChatComposerState();
+}
+
+class _CommunityChatComposerState extends State<_CommunityChatComposer> {
+  final TextEditingController _textController = TextEditingController();
+  MentionQueryMatch? _activeMentionMatch;
+  final ValueNotifier<List<CommunityMemberEntry>> _mentionSuggestionsNotifier =
+      ValueNotifier<List<CommunityMemberEntry>>(
+    const <CommunityMemberEntry>[],
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _textController.addListener(_onTextChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _CommunityChatComposer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.members != widget.members ||
+        oldWidget.currentUserId != widget.currentUserId) {
+      _onTextChanged();
+    }
+  }
+
+  @override
+  void dispose() {
+    _textController
+      ..removeListener(_onTextChanged)
+      ..dispose();
+    _mentionSuggestionsNotifier.dispose();
+    super.dispose();
+  }
+
+  void _onTextChanged() {
+    final match = extractActiveMentionQuery(_textController.value);
+    final nextSuggestions = match == null
+        ? const <CommunityMemberEntry>[]
+        : filterCommunityMentions(
+            widget.members,
+            match.query,
+            excludeUserId: widget.currentUserId,
+          );
+    final current = _mentionSuggestionsNotifier.value;
+    final prevIds = current.map((e) => e.userId).toList(growable: false);
+    final nextIds =
+        nextSuggestions.map((e) => e.userId).toList(growable: false);
+    final suggestionsChanged = !listEquals(prevIds, nextIds) ||
+        _activeMentionMatch?.startOffset != match?.startOffset ||
+        _activeMentionMatch?.endOffset != match?.endOffset ||
+        _activeMentionMatch?.query != match?.query;
+    if (suggestionsChanged && mounted) {
+      _activeMentionMatch = match;
+      _mentionSuggestionsNotifier.value = nextSuggestions;
+    }
+  }
+
+  void _selectMention(CommunityMemberEntry member) {
+    final match = _activeMentionMatch;
+    final text = _textController.text;
+    final username = member.username.trim().replaceFirst(RegExp(r'^@+'), '');
+    if (username.isEmpty) return;
+    final insertion = '@$username ';
+    final start = (match != null && match.startOffset <= text.length)
+        ? match.startOffset
+        : text.length;
+    final end = (match != null && match.endOffset <= text.length)
+        ? match.endOffset
+        : text.length;
+    final nextText = text.replaceRange(start, end, insertion);
+    final nextCursor = start + insertion.length;
+    _textController.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextCursor),
+    );
+    _activeMentionMatch = null;
+    _mentionSuggestionsNotifier.value = const <CommunityMemberEntry>[];
+    widget.focusNode.requestFocus();
+  }
+
+  Future<void> _handleSend() async {
+    final raw = _textController.text;
+    if (raw.trim().isEmpty || widget.sendingListenable.value) return;
+    final sent = await widget.onSendText(raw);
+    if (sent && mounted) {
+      _textController.clear();
+      _activeMentionMatch = null;
+      _mentionSuggestionsNotifier.value = const <CommunityMemberEntry>[];
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final chatTheme = widget.chatTheme;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        ValueListenableBuilder<List<CommunityMemberEntry>>(
+          valueListenable: _mentionSuggestionsNotifier,
+          builder: (context, suggestions, _) {
+            if (suggestions.isEmpty) {
+              return const SizedBox.shrink();
+            }
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: CommunityMentionSuggestionsOverlay(
+                suggestions: suggestions,
+                onSelect: _selectMention,
+              ),
+            );
+          },
+        ),
+        ValueListenableBuilder<CommunityMessage?>(
+          valueListenable: widget.replyingToListenable,
+          builder: (context, replyingTo, _) {
+            if (replyingTo == null) {
+              return const SizedBox.shrink();
+            }
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: CommunityReplyPreviewBar(
+                replyingTo: replyingTo,
+                resolvedSenderName: PublicProfileCacheService.instance
+                    .resolveDisplayName(
+                  replyingTo.senderId,
+                  fallback: replyingTo.senderName,
+                ),
+                onCancel: widget.onCancelReply,
+              ),
+            );
+          },
+        ),
+        ValueListenableBuilder<bool>(
+          valueListenable: widget.sendingListenable,
+          builder: (context, sending, _) => Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: <Widget>[
+              Expanded(
+                child: ChatSolidComposerPill(
+                  key: const ValueKey('community-glass-composer'),
+                  borderRadius: 26,
+                  padding: const EdgeInsets.only(left: 16, right: 6),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 50),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: TextField(
+                            key: const ValueKey('community-input'),
+                            controller: _textController,
+                            focusNode: widget.focusNode,
+                            minLines: 1,
+                            maxLines: 4,
+                            maxLength: 2000,
+                            cursorColor: chatTheme.composerText,
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              color: chatTheme.composerText,
+                            ),
+                            decoration: InputDecoration(
+                              hintText: 'Tulis pesan komunitas…',
+                              hintStyle: TextStyle(
+                                color: chatTheme.composerHint,
+                                fontSize: 14,
+                              ),
+                              counterText: '',
+                              border: InputBorder.none,
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                vertical: 12,
+                              ),
+                            ),
+                          ),
+                        ),
+                        Semantics(
+                          button: true,
+                          label: 'Buka kamera komunitas',
+                          child: GestureDetector(
+                            key: const ValueKey('community-camera-button'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: sending ? null : widget.onOpenCamera,
+                            child: SizedBox(
+                              width: 44,
+                              height: 44,
+                              child: Center(
+                                child: Icon(
+                                  Icons.camera_alt_outlined,
+                                  size: 22,
+                                  color: chatTheme.composerIcon,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _textController,
+                builder: (context, value, _) {
+                  final hasText = value.text.trim().isNotEmpty;
+                  return ChatSolidSendButton(
+                    key: const ValueKey('community-send-button'),
+                    semanticsLabel: 'Kirim pesan komunitas',
+                    size: 50,
+                    enabled: hasText,
+                    sending: sending,
+                    onTap: sending ? null : () => unawaited(_handleSend()),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

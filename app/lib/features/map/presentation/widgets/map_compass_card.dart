@@ -83,6 +83,7 @@ class MapCompassCard extends StatefulWidget {
 class _MapCompassCardState extends State<MapCompassCard> {
   static const HiqeoColors _dark = HiqeoColors.dark;
   static const double _smoothingAlpha = 0.25;
+  static const Duration _hardwareThrottle = Duration(milliseconds: 120);
 
   StreamSubscription<CompassEvent>? _sub;
   double? _headingDeg;
@@ -90,6 +91,8 @@ class _MapCompassCardState extends State<MapCompassCard> {
   double? _accuracyDeg;
   bool _hasReading = false;
   bool _sensorUnavailable = false;
+  DateTime? _lastEmitAt;
+  double? _lastEmittedHeading;
 
   @override
   void initState() {
@@ -140,10 +143,33 @@ class _MapCompassCardState extends State<MapCompassCard> {
           _unwrappedHeadingDeg += delta * _smoothingAlpha;
         }
 
+        final nextHeading = normalizeCompassHeading(_unwrappedHeadingDeg);
+        final now = DateTime.now();
+        final throttleHardware = widget.compassEvents == null;
+        if (throttleHardware && _hasReading && _lastEmitAt != null) {
+          final elapsed = now.difference(_lastEmitAt!);
+          final deltaFromEmitted = _lastEmittedHeading == null
+              ? 360.0
+              : shortestHeadingDelta(_lastEmittedHeading!, nextHeading).abs();
+          final accChanged = _accuracyDeg != event.accuracy;
+          if (!accChanged &&
+              elapsed < _hardwareThrottle &&
+              deltaFromEmitted < 2.0) {
+            return;
+          }
+          if (!accChanged &&
+              deltaFromEmitted < 2.0 &&
+              elapsed < const Duration(milliseconds: 500)) {
+            return;
+          }
+        }
+        _lastEmitAt = now;
+        _lastEmittedHeading = nextHeading;
+
         setState(() {
           _hasReading = true;
           _sensorUnavailable = false;
-          _headingDeg = normalizeCompassHeading(_unwrappedHeadingDeg);
+          _headingDeg = nextHeading;
           _accuracyDeg = event.accuracy;
         });
       },

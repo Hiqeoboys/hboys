@@ -429,6 +429,35 @@
         } catch (_) {}
       };
 
+      window.getTrailCameraState = function () {
+        if (!map || destroyed) return null;
+        try {
+          var center = map.getCenter();
+          if (!center) return null;
+          var lat = Number(center.lat);
+          var lng = Number(center.lng);
+          var zoom = Number(map.getZoom());
+          var bearing = Number(map.getBearing());
+          if (
+            !Number.isFinite(lat) ||
+            !Number.isFinite(lng) ||
+            Math.abs(lat) > 90 ||
+            Math.abs(lng) > 180 ||
+            (lat === 0 && lng === 0)
+          ) {
+            return null;
+          }
+          return {
+            lat: lat,
+            lng: lng,
+            zoom: Number.isFinite(zoom) ? zoom : 13.4,
+            bearing: Number.isFinite(bearing) ? bearing : 0
+          };
+        } catch (_) {
+          return null;
+        }
+      };
+
       window.resizeTrailMap = function () {
         if (map && !destroyed) {
           try {
@@ -621,6 +650,16 @@
 
         map.on('moveend', function () {
           postToFlutter({ type: 'bearing', value: map.getBearing() });
+          var cam = window.getTrailCameraState ? window.getTrailCameraState() : null;
+          if (cam) {
+            postToFlutter({
+              type: 'camera',
+              lat: cam.lat,
+              lng: cam.lng,
+              zoom: cam.zoom,
+              bearing: cam.bearing
+            });
+          }
         });
 
         map.on('error', function (err) {

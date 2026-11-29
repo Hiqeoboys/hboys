@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -10,9 +11,13 @@ import '../../../core/utils/connectivity_utils.dart';
 import '../../../infrastructure/database/app_database.dart';
 import '../../../infrastructure/database/database_connection.dart';
 import '../../../infrastructure/database/repositories/drift_tracking_repository.dart';
+import '../../../infrastructure/location/pedometer_step_counter.dart';
 import '../../../infrastructure/supabase/supabase_services.dart';
+import '../../map/domain/mountain_pack_data.dart';
 import '../../plus/domain/cloud_backup_bundle.dart';
 import '../../plus/infrastructure/supabase_cloud_backup_service.dart';
+import '../domain/calorie_estimator.dart';
+import '../domain/motion_estimators.dart';
 import '../domain/track_point.dart';
 import '../domain/tracking_session.dart';
 
@@ -88,7 +93,8 @@ class HikeSyncOutboxWorker {
   void startConnectivityAutoSync() {
     if (_connectivitySub != null) return;
     try {
-      final stream = _connectivityStream ?? Connectivity().onConnectivityChanged;
+      final stream =
+          _connectivityStream ?? Connectivity().onConnectivityChanged;
       _connectivitySub = stream.listen(
         (results) {
           if (hasInternetTransport(results)) {
@@ -267,8 +273,8 @@ class HikeSyncOutboxWorker {
     if (_pulling) return 0;
     if (!await _isOnline()) return 0;
 
-    final userId = userIdOverride ??
-        SupabaseServices.clientOrNull?.auth.currentUser?.id;
+    final userId =
+        userIdOverride ?? SupabaseServices.clientOrNull?.auth.currentUser?.id;
     if (userId == null || userId.trim().isEmpty) return 0;
     if (_remoteFetch == null && SupabaseServices.clientOrNull == null) {
       return 0;
@@ -312,14 +318,21 @@ class HikeSyncOutboxWorker {
         if (existing == null) {
           await repo.saveSession(session);
           final encodedPoly = raw['route_polyline_b64']?.toString();
+          var hydratedPoints = const <TrackPoint>[];
           if (encodedPoly != null && encodedPoly.trim().isNotEmpty) {
-            final points = decodeSimplifiedRoutePolyline(
+            hydratedPoints = decodeSimplifiedRoutePolyline(
               encodedPoly,
               startedAtUtc: session.startedAtUtc,
             );
-            for (final pt in points) {
-              await repo.addPoint(session.id, pt);
-            }
+          }
+          if (hydratedPoints.length < 2) {
+            hydratedPoints = _parseRoutePoints(
+              raw['route_points'],
+              session.startedAtUtc,
+            );
+          }
+          for (final pt in hydratedPoints) {
+            await repo.addPoint(session.id, pt);
           }
           importedOrUpdated++;
           continue;
@@ -329,9 +342,10 @@ class HikeSyncOutboxWorker {
         final mergedReached = existing.isJogging
             ? false
             : (existing.reachedSummit || session.reachedSummit);
-        final mergedMountainName = existing.mountainName?.trim().isNotEmpty == true
-            ? existing.mountainName
-            : session.mountainName;
+        final mergedMountainName =
+            existing.mountainName?.trim().isNotEmpty == true
+                ? existing.mountainName
+                : session.mountainName;
         final mergedMountainId = existing.mountainId?.trim().isNotEmpty == true
             ? existing.mountainId
             : session.mountainId;
@@ -342,11 +356,15 @@ class HikeSyncOutboxWorker {
           existing.maxElevationM,
           session.maxElevationM,
         );
+        final mergedCalories = existing.caloriesKcal ?? session.caloriesKcal;
+        final mergedSteps = existing.steps ?? session.steps;
         final needsUpdate = mergedReached != existing.reachedSummit ||
             mergedMountainName != existing.mountainName ||
             mergedMountainId != existing.mountainId ||
             mergedTrailName != existing.trailName ||
             mergedMaxEle != existing.maxElevationM ||
+            mergedCalories != existing.caloriesKcal ||
+            mergedSteps != existing.steps ||
             existing.syncStatus != TrackingSession.syncStatusSynced;
         if (needsUpdate) {
           await repo.saveSession(
@@ -356,6 +374,8 @@ class HikeSyncOutboxWorker {
               mountainName: mergedMountainName,
               trailName: mergedTrailName,
               maxElevationM: mergedMaxEle,
+              caloriesKcal: mergedCalories,
+              steps: mergedSteps,
               ownerUserId: userId,
               localUuid: existing.effectiveLocalUuid,
               syncStatus: TrackingSession.syncStatusSynced,
@@ -416,6 +436,107 @@ class HikeSyncOutboxWorker {
     return math.max(validA, validB);
   }
 
+  static String? _resolveMountainName(TrackingSession session) {
+    if (session.isJogging) return null;
+    final clean = session.mountainName?.trim();
+    final isGeneric = clean == null ||
+        clean.isEmpty ||
+        clean.toLowerCase() == 'pendakian' ||
+        clean.toLowerCase() == 'pendakian gunung';
+    if (!isGeneric) return clean;
+    final catalogName = MountainPackData.resolveMountainDisplayName(
+      mountainId: session.mountainId,
+      trailId: session.trailId,
+    )?.trim();
+    if (catalogName != null && catalogName.isNotEmpty) return catalogName;
+    if (clean != null && clean.isNotEmpty) return clean;
+    return 'Pendakian Gunung';
+  }
+
+  static List<List<double>>? _buildCompactRoutePoints(List<TrackPoint> points) {
+    final valid = <TrackPoint>[
+      for (final pt in points)
+        if (pt.lat.isFinite &&
+            pt.lon.isFinite &&
+            pt.lat >= -90 &&
+            pt.lat <= 90 &&
+            pt.lon >= -180 &&
+            pt.lon <= 180 &&
+            !(pt.lat.abs() < 1e-6 && pt.lon.abs() < 1e-6))
+          pt,
+    ];
+    if (valid.length < 2) return null;
+    final simplified = simplifyTrackPoints(
+      valid,
+      epsilonMeters: 12.0,
+      maxPoints: 80,
+    );
+    if (simplified.length < 2) return null;
+    return <List<double>>[
+      for (final pt in simplified)
+        <double>[
+          double.parse(pt.lat.toStringAsFixed(5)),
+          double.parse(pt.lon.toStringAsFixed(5)),
+        ],
+    ];
+  }
+
+  static List<TrackPoint> _parseRoutePoints(
+    Object? raw,
+    DateTime startedAtUtc,
+  ) {
+    Object? decoded = raw;
+    if (decoded is String) {
+      final trimmed = decoded.trim();
+      if (trimmed.isEmpty) return const <TrackPoint>[];
+      try {
+        decoded = jsonDecode(trimmed);
+      } catch (_) {
+        return const <TrackPoint>[];
+      }
+    }
+    if (decoded is! List) return const <TrackPoint>[];
+    final parsed = <TrackPoint>[];
+    for (var i = 0; i < decoded.length; i++) {
+      final entry = decoded[i];
+      double? lat;
+      double? lon;
+      double? alt;
+      if (entry is List && entry.length >= 2) {
+        lat = (entry[0] as num?)?.toDouble();
+        lon = (entry[1] as num?)?.toDouble();
+        if (entry.length >= 3) {
+          alt = (entry[2] as num?)?.toDouble();
+        }
+      } else if (entry is Map) {
+        lat = (entry['lat'] as num?)?.toDouble();
+        lon = ((entry['lng'] ?? entry['lon']) as num?)?.toDouble();
+        alt = (entry['alt'] as num?)?.toDouble();
+      }
+      if (lat == null ||
+          lon == null ||
+          !lat.isFinite ||
+          !lon.isFinite ||
+          lat < -90 ||
+          lat > 90 ||
+          lon < -180 ||
+          lon > 180 ||
+          (lat.abs() < 1e-6 && lon.abs() < 1e-6)) {
+        continue;
+      }
+      parsed.add(
+        TrackPoint(
+          lat: lat,
+          lon: lon,
+          accuracyM: 8.0,
+          altitudeM: (alt != null && alt.isFinite) ? alt : null,
+          timestampUtc: startedAtUtc.add(Duration(seconds: i * 10)),
+        ),
+      );
+    }
+    return parsed;
+  }
+
   static TrackingSession? _sessionFromRemoteRow(
     Map<String, dynamic> raw, {
     required String ownerUserId,
@@ -435,6 +556,27 @@ class HikeSyncOutboxWorker {
     );
     final isJogging = activity == TrackingSession.activityJogging;
     final rawMaxEle = (raw['max_elevation_m'] as num?)?.toDouble();
+    final rawCalories =
+        ((raw['calories'] ?? raw['calories_kcal']) as num?)?.toDouble();
+    final rawSteps = (raw['steps'] as num?)?.toInt();
+    final rawMountainId = isJogging ? null : raw['mountain_id']?.toString();
+    final rawTrailId = isJogging ? null : raw['trail_id']?.toString();
+    var resolvedMountainName =
+        isJogging ? null : raw['mountain_name']?.toString();
+    if (!isJogging) {
+      final clean = resolvedMountainName?.trim();
+      final isGeneric = clean == null ||
+          clean.isEmpty ||
+          clean.toLowerCase() == 'pendakian' ||
+          clean.toLowerCase() == 'pendakian gunung';
+      if (isGeneric) {
+        resolvedMountainName = MountainPackData.resolveMountainDisplayName(
+              mountainId: rawMountainId,
+              trailId: rawTrailId,
+            ) ??
+            resolvedMountainName;
+      }
+    }
 
     return TrackingSession(
       id: effectiveId,
@@ -447,19 +589,25 @@ class HikeSyncOutboxWorker {
       elevationLossM: (raw['elevation_loss_m'] as num?)?.toDouble() ?? 0,
       status: TrackingSessionStatus.completed,
       reachedSummit: !isJogging && raw['reached_summit'] == true,
-      mountainId: isJogging ? null : raw['mountain_id']?.toString(),
-      mountainName: isJogging ? null : raw['mountain_name']?.toString(),
+      mountainId: rawMountainId,
+      mountainName: resolvedMountainName,
       trailName: isJogging ? null : raw['trail_name']?.toString(),
       activityType: activity,
       ownerUserId: ownerUserId,
-      localUuid: (localUuid != null && localUuid.isNotEmpty)
-          ? localUuid
-          : effectiveId,
+      localUuid:
+          (localUuid != null && localUuid.isNotEmpty) ? localUuid : effectiveId,
       syncStatus: TrackingSession.syncStatusSynced,
-      maxElevationM:
-          (!isJogging && rawMaxEle != null && rawMaxEle.isFinite && rawMaxEle > 0)
-              ? rawMaxEle
+      maxElevationM: (!isJogging &&
+              rawMaxEle != null &&
+              rawMaxEle.isFinite &&
+              rawMaxEle > 0)
+          ? rawMaxEle
+          : null,
+      caloriesKcal:
+          (rawCalories != null && rawCalories.isFinite && rawCalories >= 0)
+              ? rawCalories
               : null,
+      steps: (rawSteps != null && rawSteps >= 0) ? rawSteps : null,
     );
   }
 
@@ -473,14 +621,16 @@ class HikeSyncOutboxWorker {
     }
   }
 
-  Future<List<Map<String, dynamic>>> _defaultSupabaseFetch(String userId) async {
+  Future<List<Map<String, dynamic>>> _defaultSupabaseFetch(
+      String userId) async {
     final client = SupabaseServices.clientOrNull;
     if (client == null) return const <Map<String, dynamic>>[];
     const fullColumns =
         'id, local_uuid, user_id, activity_type, mountain_id, mountain_name, '
         'trail_id, trail_name, started_at, ended_at, distance_m, '
         'elevation_gain_m, elevation_loss_m, max_elevation_m, moving_seconds, '
-        'reached_summit, route_polyline_b64';
+        'calories, steps, avg_pace_sec_per_km, '
+        'reached_summit, route_points, route_polyline_b64';
     dynamic rows;
     try {
       rows = await client
@@ -517,6 +667,41 @@ class HikeSyncOutboxWorker {
     }
 
     final routePolylineB64 = encodeSimplifiedRoutePolyline(points)?.gzipBase64;
+    final compactRoutePoints = _buildCompactRoutePoints(points);
+    final avgPaceSecPerKm = PaceEstimator.computeAveragePaceSecPerKm(
+      distanceM: session.distanceM,
+      movingSeconds: session.movingSeconds,
+    );
+
+    double? resolvedCalories;
+    if (session.caloriesKcal != null &&
+        session.caloriesKcal!.isFinite &&
+        session.caloriesKcal! > 0) {
+      resolvedCalories = double.parse(session.caloriesKcal!.toStringAsFixed(1));
+    } else if (session.movingSeconds > 0) {
+      final avgGrade = session.distanceM > 0
+          ? (session.elevationGainM / session.distanceM * 100)
+              .clamp(0.0, 25.0)
+              .toDouble()
+          : 0.0;
+      final estimated = estimateKcal(
+        weightKg: kDefaultWeightKg,
+        movingTime: Duration(seconds: session.movingSeconds),
+        avgGradePercent: avgGrade,
+      );
+      if (estimated.isFinite && estimated > 0) {
+        resolvedCalories = double.parse(estimated.toStringAsFixed(1));
+      }
+    }
+
+    int? resolvedSteps;
+    if (session.steps != null && session.steps! > 0) {
+      resolvedSteps = session.steps;
+    } else if (session.distanceM > 0) {
+      final estimated = estimateStepsFromDistance(distanceM: session.distanceM);
+      if (estimated > 0) resolvedSteps = estimated;
+    }
+
     final localId = session.effectiveLocalUuid;
     var maxEle = session.maxElevationM;
     for (final pt in points) {
@@ -528,9 +713,7 @@ class HikeSyncOutboxWorker {
     final corePayload = <String, dynamic>{
       'id': localId,
       'user_id': user.id,
-      'mountain_name': session.isJogging
-          ? null
-          : (session.mountainName ?? session.trailId ?? 'Pendakian'),
+      'mountain_name': _resolveMountainName(session),
       'trail_name': session.isJogging ? null : session.trailName,
       'started_at': session.startedAtUtc.toUtc().toIso8601String(),
       'ended_at': (session.endedAtUtc ?? session.startedAtUtc)
@@ -553,6 +736,13 @@ class HikeSyncOutboxWorker {
         'trail_id': session.trailId!.trim(),
       if (!session.isJogging && maxEle != null && maxEle > 0)
         'max_elevation_m': maxEle,
+      if (avgPaceSecPerKm != null &&
+          avgPaceSecPerKm.isFinite &&
+          avgPaceSecPerKm > 0)
+        'avg_pace_sec_per_km': double.parse(avgPaceSecPerKm.toStringAsFixed(2)),
+      if (resolvedCalories != null) 'calories': resolvedCalories,
+      if (resolvedSteps != null) 'steps': resolvedSteps,
+      if (compactRoutePoints != null) 'route_points': compactRoutePoints,
       if (routePolylineB64 != null) 'route_polyline_b64': routePolylineB64,
     };
 

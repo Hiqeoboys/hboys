@@ -201,7 +201,10 @@ class _TrackingPageState extends State<TrackingPage>
       ),
     );
     if (confirmed != true || !mounted) return;
-    await _controller.stop(reachedSummit: false);
+    await _controller.stop(
+      reachedSummit: false,
+      steps: _steps.sensorSteps,
+    );
   }
 
   @override

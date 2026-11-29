@@ -1,11 +1,8 @@
-import 'dart:ui' as ui;
-
 import 'package:flutter/material.dart';
 
-import '../../../../design/motion/visual_effect_policy.dart';
-
-/// Wadah Liquid Glass khusus elemen mengambang statis di atas peta jalur
-/// (`BackdropFilter` blur + tint gelap transparan + tepi spekular putih 1px).
+/// Wadah permukaan semi-transparan Obsidian/Prism ringan khusus elemen
+/// mengambang di atas peta jalur (tanpa `BackdropFilter` per-frame di atas GPU
+/// Mapbox agar tetap 60fps di perangkat spesifikasi rendah).
 class MapLiquidGlass extends StatelessWidget {
   const MapLiquidGlass({
     super.key,
@@ -22,31 +19,32 @@ class MapLiquidGlass extends StatelessWidget {
   final BoxShape shape;
   final bool highlighted;
 
-  static const Color tintBlur = Color(0x88141C1A);
-  static const Color tintFallback = Color(0xC8141C1A);
-  static const Color rimColor = Color(0x5CFFFFFF);
-  static const Color rimHighlightColor = Color(0xC8FFFFFF);
+  static const Color tintBlur = Color(0xDE101622);
+  static const Color tintFallback = Color(0xE8101622);
+  static const Color tintHighlighted = Color(0xEB182233);
+  static const Color rimColor = Color(0x47FFFFFF);
+  static const Color rimHighlightColor = Color(0xB8FFFFFF);
 
   @override
   Widget build(BuildContext context) {
-    final policyBlur = VisualEffectPolicyScope.of(context).glassBlur;
     final isCircle = shape == BoxShape.circle;
     final radius = isCircle ? null : BorderRadius.circular(borderRadius);
-    final fill = policyBlur ? tintBlur : tintFallback;
+    final fill = highlighted ? tintHighlighted : tintBlur;
     final border = highlighted ? rimHighlightColor : rimColor;
+
+    final topFill = Color.alphaBlend(
+      Colors.white.withValues(alpha: highlighted ? 0.16 : 0.09),
+      fill,
+    );
 
     final Widget body = DecoratedBox(
       decoration: BoxDecoration(
         shape: shape,
         borderRadius: radius,
-        color: fill,
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: <Color>[
-            Colors.white.withValues(alpha: highlighted ? 0.22 : 0.14),
-            Colors.white.withValues(alpha: 0.02),
-          ],
+          colors: <Color>[topFill, fill],
         ),
         border: Border.all(color: border, width: highlighted ? 1.3 : 1.0),
       ),
@@ -62,32 +60,27 @@ class MapLiquidGlass extends StatelessWidget {
       ),
     );
 
-    final Widget filtered = policyBlur
-        ? BackdropFilter(
-            filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-            child: body,
-          )
-        : body;
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        shape: shape,
-        borderRadius: radius,
-        boxShadow: const <BoxShadow>[
-          BoxShadow(
-            color: Color(0x47000000),
-            blurRadius: 18,
-            offset: Offset(0, 8),
-          ),
-        ],
-      ),
-      child: isCircle
-          ? ClipOval(clipBehavior: Clip.antiAlias, child: filtered)
-          : ClipRRect(
-              borderRadius: BorderRadius.circular(borderRadius),
-              clipBehavior: Clip.antiAlias,
-              child: filtered,
+    return RepaintBoundary(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          shape: shape,
+          borderRadius: radius,
+          boxShadow: const <BoxShadow>[
+            BoxShadow(
+              color: Color(0x42000000),
+              blurRadius: 14,
+              offset: Offset(0, 6),
             ),
+          ],
+        ),
+        child: isCircle
+            ? ClipOval(clipBehavior: Clip.antiAlias, child: body)
+            : ClipRRect(
+                borderRadius: BorderRadius.circular(borderRadius),
+                clipBehavior: Clip.antiAlias,
+                child: body,
+              ),
+      ),
     );
   }
 }

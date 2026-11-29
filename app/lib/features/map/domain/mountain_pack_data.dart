@@ -80,6 +80,50 @@ class MountainPackData {
     _inFlightBaseLoad = null;
   }
 
+  /// Mengembalikan nama tampilan gunung dari [mountainId] atau [trailId] menggunakan
+  /// katalog terhidrasi (atau katalog default lokal).
+  static String? resolveMountainDisplayName({
+    String? mountainId,
+    String? trailId,
+  }) {
+    final cleanMountainId = mountainId?.trim().toLowerCase();
+    final cleanTrailId = trailId?.trim().toLowerCase();
+    if ((cleanMountainId == null || cleanMountainId.isEmpty) &&
+        (cleanTrailId == null || cleanTrailId.isEmpty)) {
+      return null;
+    }
+    final packs = _cachedBasePacks ?? createDefaultPacks();
+    for (final pack in packs) {
+      if (cleanMountainId != null &&
+          cleanMountainId.isNotEmpty &&
+          pack.id.toLowerCase() == cleanMountainId) {
+        return pack.name;
+      }
+      if (cleanTrailId != null && cleanTrailId.isNotEmpty) {
+        for (final trail in pack.package.trails) {
+          if (trail.id.toLowerCase() == cleanTrailId) {
+            return pack.name;
+          }
+        }
+      }
+    }
+    if (cleanTrailId != null && cleanTrailId.isNotEmpty) {
+      final parsed = parseGpxFilename(cleanTrailId);
+      if (parsed.mountainName.trim().isNotEmpty) {
+        return parsed.mountainName;
+      }
+    }
+    if (cleanMountainId != null && cleanMountainId.isNotEmpty) {
+      final bare = cleanMountainId.replaceAll('_', ' ').trim();
+      if (bare.isNotEmpty) {
+        return bare.startsWith('gunung ')
+            ? _toTitleCase(bare)
+            : 'Gunung ${_toTitleCase(bare)}';
+      }
+    }
+    return null;
+  }
+
   /// Normalisasi kunci kanonis nama gunung (abaikan kapitalisasi, spasi ganda,
   /// tanda baca, serta awalan "Gunung ", "Gn. ", atau "Mt. ") untuk anti-duplikasi.
   static String canonicalMountainKey(String raw) {

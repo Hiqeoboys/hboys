@@ -345,7 +345,7 @@ class _PrismSpecularBorderPainter extends CustomPainter {
       oldDelegate.bottomColor != bottomColor;
 }
 
-/// 8 preset kartu gradien Prism (5 alpin + 3 cuaca dinamis).
+/// 14 preset kartu gradien Prism (5 alpin + 3 cuaca + 6 statistik profil dinamis).
 enum HiqeoGradientPreset {
   alpenglowDawn,
   glacialPine,
@@ -355,6 +355,12 @@ enum HiqeoGradientPreset {
   rain,
   fog,
   sunny,
+  icefjordBright,
+  sunlitApricotSand,
+  celadonMistBright,
+  abyssalFjordDark,
+  roastedBronzeObsidian,
+  midnightSpruceDark,
 }
 
 @immutable
@@ -400,6 +406,8 @@ class HiqeoGradientSpec {
     this.end = const Alignment(0.35, 1.0),
     this.secondaryGlowColor,
     this.meshBlooms = const <HiqeoMeshBloom>[],
+    this.foregroundColor = HiqeoGradientCard.foregroundColor,
+    this.isBrightSurface = false,
   });
 
   final List<Color> colors;
@@ -410,6 +418,8 @@ class HiqeoGradientSpec {
   final Alignment end;
   final Color? secondaryGlowColor;
   final List<HiqeoMeshBloom> meshBlooms;
+  final Color foregroundColor;
+  final bool isBrightSurface;
 
   static HiqeoGradientSpec of(HiqeoGradientPreset preset) => switch (preset) {
         HiqeoGradientPreset.alpenglowDawn => const HiqeoGradientSpec(
@@ -627,6 +637,165 @@ class HiqeoGradientSpec {
             secondaryGlowColor: Color(0xFFF5B971),
             scrimOpacity: 0.14,
           ),
+        HiqeoGradientPreset.icefjordBright => const HiqeoGradientSpec(
+            begin: Alignment(-0.85, -1.0),
+            end: Alignment(0.85, 1.0),
+            colors: <Color>[
+              Color(0xFFE8F6FF),
+              Color(0xFF93D5FA),
+              Color(0xFFB4B8F8),
+            ],
+            stops: <double>[0.0, 0.52, 1.0],
+            meshBlooms: <HiqeoMeshBloom>[
+              HiqeoMeshBloom(
+                center: Alignment(-0.72, -0.82),
+                radius: 0.95,
+                color: Color(0x88FFF4E0),
+              ),
+              HiqeoMeshBloom(
+                center: Alignment(0.75, 0.78),
+                radius: 0.90,
+                color: Color(0x70A5B4FC),
+              ),
+            ],
+            glowColor: Color(0xFF7CC4FA),
+            secondaryGlowColor: Color(0xFFB4B8F8),
+            scrimOpacity: 0.0,
+            foregroundColor: Color(0xFF0B1324),
+            isBrightSurface: true,
+          ),
+        HiqeoGradientPreset.sunlitApricotSand => const HiqeoGradientSpec(
+            begin: Alignment(-0.85, -1.0),
+            end: Alignment(0.85, 1.0),
+            colors: <Color>[
+              Color(0xFFFFF2D6),
+              Color(0xFFF6B885),
+              Color(0xFFE89EB0),
+            ],
+            stops: <double>[0.0, 0.52, 1.0],
+            meshBlooms: <HiqeoMeshBloom>[
+              HiqeoMeshBloom(
+                center: Alignment(-0.68, -0.85),
+                radius: 0.95,
+                color: Color(0x94FFFDF2),
+              ),
+              HiqeoMeshBloom(
+                center: Alignment(0.78, 0.76),
+                radius: 0.90,
+                color: Color(0x6CE88FA8),
+              ),
+            ],
+            glowColor: Color(0xFFF5A978),
+            secondaryGlowColor: Color(0xFFE89EB0),
+            scrimOpacity: 0.0,
+            foregroundColor: Color(0xFF1F120C),
+            isBrightSurface: true,
+          ),
+        HiqeoGradientPreset.celadonMistBright => const HiqeoGradientSpec(
+            begin: Alignment(-0.85, -1.0),
+            end: Alignment(0.85, 1.0),
+            colors: <Color>[
+              Color(0xFFE2FDF5),
+              Color(0xFF6EE7C8),
+              Color(0xFF7CC4F8),
+            ],
+            stops: <double>[0.0, 0.52, 1.0],
+            meshBlooms: <HiqeoMeshBloom>[
+              HiqeoMeshBloom(
+                center: Alignment(-0.70, -0.84),
+                radius: 0.94,
+                color: Color(0x8CF0FFF9),
+              ),
+              HiqeoMeshBloom(
+                center: Alignment(0.76, 0.76),
+                radius: 0.90,
+                color: Color(0x6E60BDF8),
+              ),
+            ],
+            glowColor: Color(0xFF4CDDBB),
+            secondaryGlowColor: Color(0xFF7CC4F8),
+            scrimOpacity: 0.0,
+            foregroundColor: Color(0xFF071F1B),
+            isBrightSurface: true,
+          ),
+        HiqeoGradientPreset.abyssalFjordDark => const HiqeoGradientSpec(
+            begin: Alignment(-0.80, -1.0),
+            end: Alignment(0.85, 1.0),
+            colors: <Color>[
+              Color(0xFF3B6E8C),
+              Color(0xFF162944),
+              Color(0xFF1F1836),
+            ],
+            stops: <double>[0.0, 0.54, 1.0],
+            meshBlooms: <HiqeoMeshBloom>[
+              HiqeoMeshBloom(
+                center: Alignment(-0.68, -0.82),
+                radius: 0.95,
+                color: Color(0x786EC6E6),
+              ),
+              HiqeoMeshBloom(
+                center: Alignment(0.76, 0.78),
+                radius: 0.90,
+                color: Color(0x664C3A8A),
+              ),
+            ],
+            glowColor: Color(0xFF2E5E7E),
+            secondaryGlowColor: Color(0xFF51418C),
+            scrimOpacity: 0.08,
+            foregroundColor: Color(0xFFF8FAFC),
+          ),
+        HiqeoGradientPreset.roastedBronzeObsidian => const HiqeoGradientSpec(
+            begin: Alignment(-0.80, -1.0),
+            end: Alignment(0.85, 1.0),
+            colors: <Color>[
+              Color(0xFF9A5B47),
+              Color(0xFF38222B),
+              Color(0xFF141522),
+            ],
+            stops: <double>[0.0, 0.52, 1.0],
+            meshBlooms: <HiqeoMeshBloom>[
+              HiqeoMeshBloom(
+                center: Alignment(-0.68, -0.82),
+                radius: 0.94,
+                color: Color(0x78E59A6F),
+              ),
+              HiqeoMeshBloom(
+                center: Alignment(0.74, 0.76),
+                radius: 0.88,
+                color: Color(0x5E5B2D48),
+              ),
+            ],
+            glowColor: Color(0xFF8C4E3C),
+            secondaryGlowColor: Color(0xFF562C42),
+            scrimOpacity: 0.08,
+            foregroundColor: Color(0xFFF8FAFC),
+          ),
+        HiqeoGradientPreset.midnightSpruceDark => const HiqeoGradientSpec(
+            begin: Alignment(-0.80, -1.0),
+            end: Alignment(0.85, 1.0),
+            colors: <Color>[
+              Color(0xFF2D7D74),
+              Color(0xFF113A3B),
+              Color(0xFF0D1B2A),
+            ],
+            stops: <double>[0.0, 0.52, 1.0],
+            meshBlooms: <HiqeoMeshBloom>[
+              HiqeoMeshBloom(
+                center: Alignment(-0.68, -0.82),
+                radius: 0.94,
+                color: Color(0x755CD4B5),
+              ),
+              HiqeoMeshBloom(
+                center: Alignment(0.76, 0.78),
+                radius: 0.88,
+                color: Color(0x611D4E6E),
+              ),
+            ],
+            glowColor: Color(0xFF24756B),
+            secondaryGlowColor: Color(0xFF1C4E6B),
+            scrimOpacity: 0.08,
+            foregroundColor: Color(0xFFF8FAFC),
+          ),
       };
 }
 
@@ -674,6 +843,7 @@ class _PrismMeshGradientPainter extends CustomPainter {
     this.stops,
     required this.meshBlooms,
     required this.scrimOpacity,
+    this.isBrightSurface = false,
   });
 
   final double borderRadius;
@@ -683,6 +853,7 @@ class _PrismMeshGradientPainter extends CustomPainter {
   final List<double>? stops;
   final List<HiqeoMeshBloom> meshBlooms;
   final double scrimOpacity;
+  final bool isBrightSurface;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -735,6 +906,18 @@ class _PrismMeshGradientPainter extends CustomPainter {
       canvas.drawRect(rect, scrimPaint);
     }
 
+    final sheenPaint = Paint()
+      ..shader = LinearGradient(
+        begin: const Alignment(-0.95, -0.95),
+        end: const Alignment(0.35, 0.35),
+        stops: const <double>[0.0, 0.55],
+        colors: <Color>[
+          Colors.white.withValues(alpha: isBrightSurface ? 0.22 : 0.12),
+          Colors.white.withValues(alpha: 0.0),
+        ],
+      ).createShader(rect);
+    canvas.drawRect(rect, sheenPaint);
+
     canvas.restore();
 
     final borderRRect = RRect.fromRectAndRadius(
@@ -744,14 +927,20 @@ class _PrismMeshGradientPainter extends CustomPainter {
     final borderPaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.0
-      ..shader = const LinearGradient(
+      ..shader = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: <Color>[
-          Color(0x66FFFFFF),
-          Color(0x18FFFFFF),
-          Color(0x33FFFFFF),
-        ],
+        colors: isBrightSurface
+            ? const <Color>[
+                Color(0xCCFFFFFF),
+                Color(0x40FFFFFF),
+                Color(0x88FFFFFF),
+              ]
+            : const <Color>[
+                Color(0x66FFFFFF),
+                Color(0x18FFFFFF),
+                Color(0x33FFFFFF),
+              ],
       ).createShader(rect);
     canvas.drawRRect(borderRRect, borderPaint);
   }
@@ -771,6 +960,7 @@ class _PrismMeshGradientPainter extends CustomPainter {
       oldDelegate.begin != begin ||
       oldDelegate.end != end ||
       oldDelegate.scrimOpacity != scrimOpacity ||
+      oldDelegate.isBrightSurface != isBrightSurface ||
       !_listsEqual(oldDelegate.colors, colors) ||
       !_listsEqual(oldDelegate.stops, stops) ||
       !_listsEqual(oldDelegate.meshBlooms, meshBlooms);
@@ -830,11 +1020,12 @@ class HiqeoGradientCard extends StatelessWidget {
           stops: spec.stops,
           meshBlooms: spec.meshBlooms,
           scrimOpacity: spec.scrimOpacity,
+          isBrightSurface: spec.isBrightSurface,
         ),
         child: DefaultTextStyle.merge(
-          style: const TextStyle(color: foregroundColor),
+          style: TextStyle(color: spec.foregroundColor),
           child: IconTheme.merge(
-            data: const IconThemeData(color: foregroundColor),
+            data: IconThemeData(color: spec.foregroundColor),
             child: onTap != null
                 ? ClipRRect(
                     borderRadius: radius,
@@ -947,30 +1138,24 @@ class _HiqeoAnimatedGradientCardState extends State<HiqeoAnimatedGradientCard>
     final intensity = widget.glowIntensity.clamp(0.0, 1.4);
     final radius = BorderRadius.circular(widget.borderRadius);
 
-    final innerChild = DefaultTextStyle.merge(
-      style: const TextStyle(color: HiqeoGradientCard.foregroundColor),
-      child: IconTheme.merge(
-        data: const IconThemeData(color: HiqeoGradientCard.foregroundColor),
-        child: widget.onTap != null
-            ? ClipRRect(
+    final innerContent = widget.onTap != null
+        ? ClipRRect(
+            borderRadius: radius,
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
                 borderRadius: radius,
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: InkWell(
-                    borderRadius: radius,
-                    onTap: widget.onTap,
-                    child: Padding(padding: widget.padding, child: widget.child),
-                  ),
-                ),
-              )
-            : Padding(padding: widget.padding, child: widget.child),
-      ),
-    );
+                onTap: widget.onTap,
+                child: Padding(padding: widget.padding, child: widget.child),
+              ),
+            ),
+          )
+        : Padding(padding: widget.padding, child: widget.child);
 
     Widget card = RepaintBoundary(
       child: AnimatedBuilder(
         animation: _controller,
-        child: innerChild,
+        child: innerContent,
         builder: (context, child) {
           final t = Curves.easeInOutCubic.transform(_controller.value);
           final spec = _NormalizedGradientSpec.lerp(_fromSpec, _toSpec, t);
@@ -995,8 +1180,15 @@ class _HiqeoAnimatedGradientCardState extends State<HiqeoAnimatedGradientCard>
                 stops: spec.stops,
                 meshBlooms: spec.meshBlooms,
                 scrimOpacity: spec.scrimOpacity,
+                isBrightSurface: spec.isBrightSurface,
               ),
-              child: child,
+              child: DefaultTextStyle.merge(
+                style: TextStyle(color: spec.foregroundColor),
+                child: IconTheme.merge(
+                  data: IconThemeData(color: spec.foregroundColor),
+                  child: child!,
+                ),
+              ),
             ),
           );
         },
@@ -1029,6 +1221,8 @@ class _NormalizedGradientSpec {
     required this.glowColor,
     required this.secondaryGlowColor,
     required this.scrimOpacity,
+    required this.foregroundColor,
+    required this.isBrightSurface,
   });
 
   final Alignment begin;
@@ -1039,6 +1233,8 @@ class _NormalizedGradientSpec {
   final Color glowColor;
   final Color secondaryGlowColor;
   final double scrimOpacity;
+  final Color foregroundColor;
+  final bool isBrightSurface;
 
   static const HiqeoMeshBloom _emptyBloom = HiqeoMeshBloom(
     center: Alignment.center,
@@ -1102,6 +1298,8 @@ class _NormalizedGradientSpec {
       glowColor: spec.glowColor,
       secondaryGlowColor: spec.secondaryGlowColor ?? spec.glowColor,
       scrimOpacity: spec.scrimOpacity,
+      foregroundColor: spec.foregroundColor,
+      isBrightSurface: spec.isBrightSurface,
     );
   }
 
@@ -1127,6 +1325,8 @@ class _NormalizedGradientSpec {
       secondaryGlowColor:
           Color.lerp(a.secondaryGlowColor, b.secondaryGlowColor, t)!,
       scrimOpacity: ui.lerpDouble(a.scrimOpacity, b.scrimOpacity, t)!,
+      foregroundColor: Color.lerp(a.foregroundColor, b.foregroundColor, t)!,
+      isBrightSurface: t < 0.5 ? a.isBrightSurface : b.isBrightSurface,
     );
   }
 }

@@ -281,7 +281,9 @@ class AppDatabase extends _$AppDatabase {
               sync_status TEXT NOT NULL DEFAULT 'pending',
               synced_at_utc INTEGER,
               mountain_id TEXT,
-              max_elevation_m REAL
+              max_elevation_m REAL,
+              calories_kcal REAL,
+              steps INTEGER
             )
           ''');
           final metaCols =
@@ -333,6 +335,20 @@ class AppDatabase extends _$AppDatabase {
             try {
               await customStatement(
                 'ALTER TABLE session_metadata ADD COLUMN max_elevation_m REAL',
+              );
+            } catch (_) {}
+          }
+          if (!metaColNames.contains('calories_kcal')) {
+            try {
+              await customStatement(
+                'ALTER TABLE session_metadata ADD COLUMN calories_kcal REAL',
+              );
+            } catch (_) {}
+          }
+          if (!metaColNames.contains('steps')) {
+            try {
+              await customStatement(
+                'ALTER TABLE session_metadata ADD COLUMN steps INTEGER',
               );
             } catch (_) {}
           }

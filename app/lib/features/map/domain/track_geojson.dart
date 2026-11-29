@@ -1,10 +1,209 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show immutable;
 import 'package:geo_utils/geo_utils.dart';
 
+import '../../plus/domain/cloud_backup_bundle.dart';
 import '../../tracking/domain/track_point.dart';
 import '../../trails/domain/track_route.dart';
 import 'map_package.dart';
+
+/// Kategori titik pos pada peta jalur 2D Mapbox.
+enum Map2dWaypointKind { basecamp, pos, summit }
+
+/// Item pos / basecamp / puncak siap-render untuk layer GeoJSON 2D & kartu info.
+@immutable
+class Map2dWaypointItem {
+  const Map2dWaypointItem({
+    required this.name,
+    required this.lat,
+    required this.lon,
+    required this.kind,
+    this.elevationM,
+    this.distanceFromStartM = 0.0,
+    this.symbol,
+    this.description,
+  });
+
+  final String name;
+  final double lat;
+  final double lon;
+  final Map2dWaypointKind kind;
+  final double? elevationM;
+  final double distanceFromStartM;
+  final String? symbol;
+  final String? description;
+
+  LatLng get position => LatLng(lat, lon);
+
+  String get categoryLabel {
+    if (kind == Map2dWaypointKind.basecamp) return 'Basecamp';
+    if (kind == Map2dWaypointKind.summit) return 'Puncak';
+    final raw = '${name.toLowerCase()} ${(symbol ?? '').toLowerCase()}';
+    if (raw.contains('air') || raw.contains('water') || raw.contains('mata air')) {
+      return 'Sumber Air';
+    }
+    if (raw.contains('shelter') || raw.contains('camp') || raw.contains('pondok')) {
+      return 'Pos & Shelter';
+    }
+    if (raw.contains('pos')) return 'Pos Pendakian';
+    return 'Titik Jalur';
+  }
+}
+
+/// Menyusun daftar Basecamp, pos perantara, dan Puncak dari [route] dengan
+/// penggabungan metadata GPX terdekat dan tanpa duplikasi titik awal/akhir.
+List<Map2dWaypointItem> buildRouteWaypointItems(TrackRoute? route) {
+  if (route == null || route.points.isEmpty) {
+    return const <Map2dWaypointItem>[];
+  }
+
+  final items = <Map2dWaypointItem>[];
+  final startPt = route.startPoint;
+  final endPt = route.summitPoint ?? route.endPoint;
+
+  TrackWaypoint? nearestWptTo(LatLng anchor, double maxMeters) {
+    TrackWaypoint? best;
+    var bestDist = double.infinity;
+    for (final w in route.waypoints) {
+      if (!w.lat.isFinite || !w.lon.isFinite || w.name.trim().isEmpty) {
+        continue;
+      }
+      final d = distanceMeters(w.position, anchor);
+      if (d <= maxMeters && d < bestDist) {
+        bestDist = d;
+        best = w;
+      }
+    }
+    return best;
+  }
+
+  TrackWaypoint? matchedStart;
+  if (startPt != null && startPt.lat.isFinite && startPt.lon.isFinite) {
+    matchedStart = nearestWptTo(startPt.position, 45.0);
+    items.add(
+      Map2dWaypointItem(
+        name: matchedStart?.name.trim().isNotEmpty == true
+            ? matchedStart!.name.trim()
+            : 'Basecamp',
+        lat: startPt.lat,
+        lon: startPt.lon,
+        kind: Map2dWaypointKind.basecamp,
+        elevationM: matchedStart?.elevationM ?? startPt.ele,
+        distanceFromStartM: 0.0,
+        symbol: matchedStart?.symbol,
+        description: matchedStart?.description,
+      ),
+    );
+  }
+
+  TrackWaypoint? matchedEnd;
+  if (endPt != null && endPt.lat.isFinite && endPt.lon.isFinite) {
+    matchedEnd = nearestWptTo(endPt.position, 45.0);
+  }
+
+  for (final w in route.waypoints) {
+    if (!w.lat.isFinite || !w.lon.isFinite || w.name.trim().isEmpty) {
+      continue;
+    }
+    if (identical(w, matchedStart) || identical(w, matchedEnd)) continue;
+    if (startPt != null && distanceMeters(w.position, startPt.position) < 45.0) {
+      continue;
+    }
+    if (endPt != null && distanceMeters(w.position, endPt.position) < 45.0) {
+      continue;
+    }
+    items.add(
+      Map2dWaypointItem(
+        name: w.name.trim(),
+        lat: w.lat,
+        lon: w.lon,
+        kind: Map2dWaypointKind.pos,
+        elevationM: w.elevationM,
+        distanceFromStartM: w.distanceFromStartM,
+        symbol: w.symbol,
+        description: w.description,
+      ),
+    );
+  }
+
+  if (endPt != null && endPt.lat.isFinite && endPt.lon.isFinite) {
+    items.add(
+      Map2dWaypointItem(
+        name: matchedEnd?.name.trim().isNotEmpty == true
+            ? matchedEnd!.name.trim()
+            : 'Puncak',
+        lat: endPt.lat,
+        lon: endPt.lon,
+        kind: Map2dWaypointKind.summit,
+        elevationM: matchedEnd?.elevationM ?? endPt.ele,
+        distanceFromStartM: route.totalDistanceM,
+        symbol: matchedEnd?.symbol,
+        description: matchedEnd?.description,
+      ),
+    );
+  }
+
+  return List<Map2dWaypointItem>.unmodifiable(items);
+}
+
+/// Menentukan waypoint terdekat yang diketuk pengguna sesuai level zoom peta.
+Map2dWaypointItem? findTappedWaypoint({
+  required LatLng tapPoint,
+  required List<Map2dWaypointItem> waypoints,
+  required double zoom,
+}) {
+  if (waypoints.isEmpty || !tapPoint.lat.isFinite || !tapPoint.lon.isFinite) {
+    return null;
+  }
+  final clampedZoom = zoom.isFinite ? zoom.clamp(2.0, 20.0) : 13.5;
+  final cosLat = math.cos(tapPoint.lat * math.pi / 180.0).abs().clamp(0.1, 1.0);
+  final metersPerPixel =
+      156543.03392 * cosLat / math.pow(2.0, clampedZoom).toDouble();
+  final hitRadiusM = (38.0 * metersPerPixel).clamp(30.0, 2400.0);
+
+  Map2dWaypointItem? best;
+  var bestDist = double.infinity;
+  for (final item in waypoints) {
+    final distM = distanceMeters(tapPoint, item.position);
+    if (distM.isFinite && distM <= hitRadiusM && distM < bestDist) {
+      bestDist = distM;
+      best = item;
+    }
+  }
+  return best;
+}
+
+String trackRouteWaypointsToGeoJson(List<Map2dWaypointItem> waypoints) {
+  final intermediate = waypoints
+      .where((w) => w.kind == Map2dWaypointKind.pos)
+      .toList(growable: false);
+  if (intermediate.isEmpty) {
+    return jsonEncode({
+      'type': 'FeatureCollection',
+      'features': <Object?>[],
+    });
+  }
+  return jsonEncode({
+    'type': 'FeatureCollection',
+    'features': [
+      for (final w in intermediate)
+        {
+          'type': 'Feature',
+          'properties': <String, Object?>{
+            'name': w.name,
+            'kind': w.kind.name,
+            if (w.elevationM != null) 'ele': w.elevationM,
+          },
+          'geometry': {
+            'type': 'Point',
+            'coordinates': [w.lon, w.lat],
+          },
+        },
+    ],
+  });
+}
 
 String trailsToGeoJson(List<MapTrail> trails) {
   return jsonEncode({
@@ -41,6 +240,7 @@ String trackPointToGeoJson(TrackPoint? point) {
 
 /// Jejak rekaman sebagai satu LineString. Kurang dari dua titik menghasilkan
 /// koleksi kosong agar Mapbox tidak menerima geometri tidak valid.
+/// Disimplifikasi adaptif bila titik melebihi 300 agar GPU peta 2D tetap ringan.
 String trackPointsToGeoJson(List<TrackPoint> points) {
   if (points.length < 2) {
     return jsonEncode({
@@ -48,16 +248,19 @@ String trackPointsToGeoJson(List<TrackPoint> points) {
       'features': <Object?>[],
     });
   }
+  final drawPoints = points.length > 300
+      ? simplifyTrackPoints(points, epsilonMeters: 6.0, maxPoints: 500)
+      : points;
   return jsonEncode({
     'type': 'FeatureCollection',
     'features': [
       {
         'type': 'Feature',
-        'properties': {'point_count': points.length},
+        'properties': {'point_count': drawPoints.length},
         'geometry': {
           'type': 'LineString',
           'coordinates': [
-            for (final point in points) [point.lon, point.lat],
+            for (final point in drawPoints) [point.lon, point.lat],
           ],
         },
       },
@@ -68,7 +271,7 @@ String trackPointsToGeoJson(List<TrackPoint> points) {
 /// Rute GPX yang sudah disederhanakan dengan Douglas-Peucker sebagai GeoJSON
 /// `LineString` untuk digambar pada layer peta.
 String trackRouteLineToGeoJson(TrackRoute? route) {
-  final drawPoints = route == null
+  var drawPoints = route == null
       ? const <TrackRoutePoint>[]
       : (route.simplifiedPoints.length >= 2
           ? route.simplifiedPoints
@@ -78,6 +281,17 @@ String trackRouteLineToGeoJson(TrackRoute? route) {
       'type': 'FeatureCollection',
       'features': <Object?>[],
     });
+  }
+  if (drawPoints.length > 900) {
+    drawPoints = simplifyDouglasPeucker(drawPoints, toleranceM: 12.0);
+    if (drawPoints.length > 900) {
+      final step = (drawPoints.length - 1) / 899;
+      final decimated = <TrackRoutePoint>[
+        for (var i = 0; i < 899; i++) drawPoints[(i * step).round()],
+        drawPoints.last,
+      ];
+      drawPoints = decimated;
+    }
   }
   return jsonEncode({
     'type': 'FeatureCollection',
@@ -104,6 +318,7 @@ String trackRouteLineToGeoJson(TrackRoute? route) {
 String trackRouteMarkerToGeoJson(
   TrackRoutePoint? point, {
   required String role,
+  String? name,
 }) {
   if (point == null) {
     return jsonEncode({
@@ -111,6 +326,9 @@ String trackRouteMarkerToGeoJson(
       'features': <Object?>[],
     });
   }
+  final resolvedName = (name != null && name.trim().isNotEmpty)
+      ? name.trim()
+      : (role == 'start' ? 'Basecamp' : 'Puncak');
   return jsonEncode({
     'type': 'FeatureCollection',
     'features': [
@@ -118,6 +336,7 @@ String trackRouteMarkerToGeoJson(
         'type': 'Feature',
         'properties': {
           'role': role,
+          'name': resolvedName,
           if (point.ele != null) 'ele': point.ele,
         },
         'geometry': {

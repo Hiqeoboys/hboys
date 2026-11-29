@@ -29,6 +29,8 @@ class TrackingSession {
     this.syncStatus = syncStatusPending,
     this.mountainId,
     this.maxElevationM,
+    this.caloriesKcal,
+    this.steps,
   });
 
   final String id;
@@ -50,6 +52,8 @@ class TrackingSession {
   final String syncStatus;
   final String? mountainId;
   final double? maxElevationM;
+  final double? caloriesKcal;
+  final int? steps;
 
   bool get isJogging => activityType == activityJogging;
 
@@ -75,6 +79,8 @@ class TrackingSession {
     String? syncStatus,
     String? mountainId,
     double? maxElevationM,
+    double? caloriesKcal,
+    int? steps,
   }) =>
       TrackingSession(
         id: id,
@@ -96,5 +102,7 @@ class TrackingSession {
         syncStatus: syncStatus ?? this.syncStatus,
         mountainId: mountainId ?? this.mountainId,
         maxElevationM: maxElevationM ?? this.maxElevationM,
+        caloriesKcal: caloriesKcal ?? this.caloriesKcal,
+        steps: steps ?? this.steps,
       );
 }

@@ -115,14 +115,22 @@ class DriftTrackingRepository implements TrackingRepository {
             rawMaxEle > 0
         ? rawMaxEle
         : null;
+    final rawCalories = session.caloriesKcal;
+    final caloriesKcal =
+        rawCalories != null && rawCalories.isFinite && rawCalories >= 0
+            ? rawCalories
+            : null;
+    final rawSteps = session.steps;
+    final steps = rawSteps != null && rawSteps >= 0 ? rawSteps : null;
     try {
       await _db.customStatement(
         '''
         INSERT INTO session_metadata (
           session_id, reached_summit, mountain_name, trail_name, activity_type,
-          owner_user_id, local_uuid, sync_status, mountain_id, max_elevation_m
+          owner_user_id, local_uuid, sync_status, mountain_id, max_elevation_m,
+          calories_kcal, steps
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(session_id) DO UPDATE SET
           reached_summit = CASE WHEN excluded.activity_type = 'jogging' THEN 0 WHEN excluded.reached_summit = 1 THEN 1 ELSE session_metadata.reached_summit END,
           mountain_name = CASE WHEN excluded.activity_type = 'jogging' THEN NULL ELSE COALESCE(excluded.mountain_name, session_metadata.mountain_name) END,
@@ -142,7 +150,9 @@ class DriftTrackingRepository implements TrackingRepository {
               excluded.max_elevation_m > session_metadata.max_elevation_m
             ) THEN excluded.max_elevation_m
             ELSE session_metadata.max_elevation_m
-          END
+          END,
+          calories_kcal = COALESCE(excluded.calories_kcal, session_metadata.calories_kcal),
+          steps = COALESCE(excluded.steps, session_metadata.steps)
         ''',
         <Object?>[
           session.id,
@@ -155,6 +165,8 @@ class DriftTrackingRepository implements TrackingRepository {
           syncStatus,
           mountainId,
           maxElevationM,
+          caloriesKcal,
+          steps,
         ],
       );
     } catch (_) {
@@ -168,7 +180,7 @@ class DriftTrackingRepository implements TrackingRepository {
           .customSelect(
             'SELECT session_id, reached_summit, mountain_name, trail_name, '
             'activity_type, owner_user_id, local_uuid, sync_status, '
-            'mountain_id, max_elevation_m '
+            'mountain_id, max_elevation_m, calories_kcal, steps '
             'FROM session_metadata',
           )
           .get();
@@ -187,6 +199,8 @@ class DriftTrackingRepository implements TrackingRepository {
                 TrackingSession.syncStatusPending,
             mountainId: row.readNullable<String>('mountain_id'),
             maxElevationM: row.readNullable<double>('max_elevation_m'),
+            caloriesKcal: row.readNullable<double>('calories_kcal'),
+            steps: row.readNullable<int>('steps'),
           ),
       };
     } catch (_) {
@@ -199,7 +213,8 @@ class DriftTrackingRepository implements TrackingRepository {
       final row = await _db
           .customSelect(
             'SELECT reached_summit, mountain_name, trail_name, activity_type, '
-            'owner_user_id, local_uuid, sync_status, mountain_id, max_elevation_m '
+            'owner_user_id, local_uuid, sync_status, mountain_id, '
+            'max_elevation_m, calories_kcal, steps '
             'FROM session_metadata WHERE session_id = ?',
             variables: <Variable<Object>>[Variable.withString(sessionId)],
           )
@@ -218,6 +233,8 @@ class DriftTrackingRepository implements TrackingRepository {
             TrackingSession.syncStatusPending,
         mountainId: row.readNullable<String>('mountain_id'),
         maxElevationM: row.readNullable<double>('max_elevation_m'),
+        caloriesKcal: row.readNullable<double>('calories_kcal'),
+        steps: row.readNullable<int>('steps'),
       );
     } catch (_) {
       return null;
@@ -382,6 +399,8 @@ class DriftTrackingRepository implements TrackingRepository {
         syncStatus: meta?.syncStatus ?? TrackingSession.syncStatusPending,
         mountainId: meta?.mountainId,
         maxElevationM: meta?.maxElevationM,
+        caloriesKcal: meta?.caloriesKcal,
+        steps: meta?.steps,
       );
 
   TrackPoint _toPoint(TrackPointRow row) => TrackPoint(
@@ -411,6 +430,8 @@ class _SessionMeta {
     this.syncStatus = TrackingSession.syncStatusPending,
     this.mountainId,
     this.maxElevationM,
+    this.caloriesKcal,
+    this.steps,
   });
 
   final bool reachedSummit;
@@ -422,4 +443,6 @@ class _SessionMeta {
   final String syncStatus;
   final String? mountainId;
   final double? maxElevationM;
+  final double? caloriesKcal;
+  final int? steps;
 }

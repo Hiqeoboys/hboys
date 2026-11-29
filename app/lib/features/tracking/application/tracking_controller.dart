@@ -12,12 +12,16 @@ import '../../../infrastructure/database/app_database.dart';
 import '../../../infrastructure/database/database_connection.dart';
 import '../../../infrastructure/database/repositories/drift_tracking_repository.dart';
 import '../../../infrastructure/location/location_source.dart';
+import '../../../infrastructure/location/pedometer_step_counter.dart';
 import '../../../infrastructure/supabase/app_presence_service.dart';
+import '../../map/domain/mountain_pack_data.dart';
 import '../../preparation/application/packing_list_store.dart';
+import '../../profile/application/body_metrics_store.dart';
 import '../../../infrastructure/tracking/android_foreground_tracking_backend.dart';
 import '../../../infrastructure/tracking/ios_local_tracking_backend.dart';
 import '../../trails/data/gpx_loader.dart';
 import '../../trails/domain/track_route.dart';
+import '../domain/calorie_estimator.dart';
 import '../domain/track_point.dart';
 import '../domain/tracking_repository.dart';
 import '../domain/tracking_session.dart';
@@ -225,6 +229,25 @@ class TrackingController extends ChangeNotifier {
 
       final active = await repository.findActiveSession();
       lap('active_session');
+      if (_activeMountainName == null && _activeMountainId == null) {
+        try {
+          final activeHike = await ActiveHikeSessionStore.instance.load();
+          if (activeHike != null && activeHike.isActiveHike) {
+            if (activeHike.mountainId.trim().isNotEmpty) {
+              _activeMountainId = activeHike.mountainId.trim();
+            }
+            if (activeHike.mountainName.trim().isNotEmpty) {
+              _activeMountainName = activeHike.mountainName.trim();
+            }
+            if (activeHike.trailName?.trim().isNotEmpty == true) {
+              _activeTrailName = activeHike.trailName!.trim();
+            }
+            if (activeHike.routeId?.trim().isNotEmpty == true) {
+              _activeTrailId = activeHike.routeId!.trim();
+            }
+          }
+        } catch (_) {}
+      }
       var running = false;
       try {
         running = await backend.isRunning();
@@ -604,11 +627,166 @@ class TrackingController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<({String? mountainId, String? mountainName, String? trailId, String? trailName})>
+      _resolveMountainContext({
+    required bool isJogging,
+    String? mountainId,
+    String? mountainName,
+    String? trailId,
+    String? trailName,
+    TrackingSession? activeSession,
+    ActiveHikeSession? activeHikeOverride,
+  }) async {
+    if (isJogging) {
+      return (
+        mountainId: null,
+        mountainName: null,
+        trailId: null,
+        trailName: null,
+      );
+    }
+
+    String? clean(String? value) {
+      final trimmed = value?.trim();
+      return (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
+    }
+
+    ActiveHikeSession? activeHike = activeHikeOverride;
+    if (activeHike == null) {
+      try {
+        activeHike = await ActiveHikeSessionStore.instance.load();
+      } catch (_) {}
+    }
+
+    SoloHikePlan? soloPlan = GroupHikePlanStore.instance.soloPlan;
+    if (soloPlan == null) {
+      try {
+        await GroupHikePlanStore.instance.load();
+        soloPlan = GroupHikePlanStore.instance.soloPlan;
+      } catch (_) {}
+    }
+
+    final resolvedId = clean(mountainId) ??
+        clean(_activeMountainId) ??
+        clean(activeSession?.mountainId) ??
+        clean(activeHike?.mountainId) ??
+        clean(soloPlan?.mountainId);
+    final resolvedTrailId = clean(trailId) ??
+        clean(_activeTrailId) ??
+        clean(activeSession?.trailId) ??
+        clean(activeHike?.routeId) ??
+        clean(soloPlan?.trailId);
+    final resolvedTrailName = clean(trailName) ??
+        clean(_activeTrailName) ??
+        clean(activeSession?.trailName) ??
+        clean(activeHike?.trailName) ??
+        clean(soloPlan?.trailName);
+
+    var resolvedName = clean(mountainName) ??
+        clean(_activeMountainName) ??
+        clean(activeSession?.mountainName) ??
+        clean(activeHike?.mountainName) ??
+        clean(soloPlan?.mountainName);
+
+    final lowerName = resolvedName?.toLowerCase();
+    final isGenericName = resolvedName == null ||
+        lowerName == 'pendakian' ||
+        lowerName == 'pendakian gunung';
+    if (isGenericName) {
+      final catalogName = clean(
+        MountainPackData.resolveMountainDisplayName(
+          mountainId: resolvedId,
+          trailId: resolvedTrailId,
+        ),
+      );
+      if (catalogName != null) {
+        resolvedName = catalogName;
+      }
+    }
+
+    return (
+      mountainId: resolvedId,
+      mountainName: resolvedName,
+      trailId: resolvedTrailId,
+      trailName: resolvedTrailName,
+    );
+  }
+
+  Future<({double? caloriesKcal, int? steps})> _resolveFinalTelemetry({
+    double? caloriesKcal,
+    int? steps,
+    TrackingSession? activeSession,
+    required int movingSeconds,
+  }) async {
+    try {
+      await BodyMetricsStore.instance.load();
+    } catch (_) {}
+    final weightKg = BodyMetricsStore.instance.effectiveWeightKg;
+    final heightCm = BodyMetricsStore.instance.effectiveHeightCm;
+
+    final distanceM = math.max(
+      _status?.distanceM ?? 0.0,
+      activeSession?.distanceM ?? 0.0,
+    );
+    final elevationGainM = math.max(
+      _status?.elevationGainM ?? 0.0,
+      activeSession?.elevationGainM ?? 0.0,
+    );
+    final effectiveMovingSeconds = math.max(
+      movingSeconds,
+      activeSession?.movingSeconds ?? 0,
+    );
+
+    double? resolvedCalories;
+    if (caloriesKcal != null && caloriesKcal.isFinite && caloriesKcal > 0) {
+      resolvedCalories = double.parse(caloriesKcal.toStringAsFixed(1));
+    } else if ((_status?.kcalPerKg ?? 0) > 0 && _status!.kcalPerKg.isFinite) {
+      resolvedCalories =
+          double.parse((_status!.kcalPerKg * weightKg).toStringAsFixed(1));
+    } else if (activeSession?.caloriesKcal != null &&
+        activeSession!.caloriesKcal!.isFinite &&
+        activeSession.caloriesKcal! > 0) {
+      resolvedCalories =
+          double.parse(activeSession.caloriesKcal!.toStringAsFixed(1));
+    } else if (effectiveMovingSeconds > 0) {
+      final avgGradePercent = distanceM > 0
+          ? (elevationGainM / distanceM * 100).clamp(0.0, 25.0).toDouble()
+          : 0.0;
+      final estimated = estimateKcal(
+        weightKg: weightKg,
+        movingTime: Duration(seconds: effectiveMovingSeconds),
+        avgGradePercent: avgGradePercent,
+      );
+      if (estimated.isFinite && estimated > 0) {
+        resolvedCalories = double.parse(estimated.toStringAsFixed(1));
+      }
+    }
+
+    int? resolvedSteps;
+    if (steps != null && steps > 0) {
+      resolvedSteps = steps;
+    } else if ((_status?.stepCount ?? 0) > 0) {
+      resolvedSteps = _status!.stepCount;
+    } else if (activeSession?.steps != null && activeSession!.steps! > 0) {
+      resolvedSteps = activeSession.steps;
+    } else if (distanceM > 0) {
+      final estimated = estimateStepsFromDistance(
+        distanceM: distanceM,
+        heightCm: heightCm,
+      );
+      if (estimated > 0) resolvedSteps = estimated;
+    }
+
+    return (caloriesKcal: resolvedCalories, steps: resolvedSteps);
+  }
+
   Future<void> stop({
     bool reachedSummit = false,
     String? mountainId,
     String? mountainName,
     String? trailName,
+    double? caloriesKcal,
+    int? steps,
   }) async {
     final backend = _backend;
     if (backend == null) return;
@@ -627,43 +805,60 @@ class TrackingController extends ChangeNotifier {
     final resolvedActivity = activeActivityType;
     final isJogging = resolvedActivity == TrackingSession.activityJogging;
     final resolvedReachedSummit = isJogging ? false : reachedSummit;
-    final resolvedMountainId =
-        isJogging ? null : (mountainId ?? _activeMountainId);
-    final resolvedMountain =
-        isJogging ? null : (mountainName ?? _activeMountainName);
-    final resolvedTrail = isJogging ? null : (trailName ?? _activeTrailName);
+    final mountainContext = await _resolveMountainContext(
+      isJogging: isJogging,
+      mountainId: mountainId,
+      mountainName: mountainName,
+      trailName: trailName,
+      activeSession: activeBeforeStop,
+    );
+    final telemetry = await _resolveFinalTelemetry(
+      caloriesKcal: caloriesKcal,
+      steps: steps,
+      activeSession: activeBeforeStop,
+      movingSeconds: finalMovingSeconds,
+    );
 
     try {
       final result = await backend.stop();
       final closedOrphan = await _closeActiveSessionIfAny(
         reachedSummit: resolvedReachedSummit,
-        mountainId: resolvedMountainId,
-        mountainName: resolvedMountain,
-        trailName: resolvedTrail,
+        mountainId: mountainContext.mountainId,
+        mountainName: mountainContext.mountainName,
+        trailName: mountainContext.trailName,
+        trailId: mountainContext.trailId,
         activityType: resolvedActivity,
         movingSecondsOverride: finalMovingSeconds,
+        caloriesKcal: telemetry.caloriesKcal,
+        steps: telemetry.steps,
       );
       var savedByMetadata = false;
       if (sessionIdBeforeStop != null) {
         savedByMetadata = await _persistCompletionMetadata(
           sessionId: sessionIdBeforeStop,
           reachedSummit: resolvedReachedSummit,
-          mountainId: resolvedMountainId,
-          mountainName: resolvedMountain,
-          trailName: resolvedTrail,
+          mountainId: mountainContext.mountainId,
+          mountainName: mountainContext.mountainName,
+          trailName: mountainContext.trailName,
+          trailId: mountainContext.trailId,
           activityType: resolvedActivity,
           movingSecondsOverride: finalMovingSeconds,
+          caloriesKcal: telemetry.caloriesKcal,
+          steps: telemetry.steps,
         );
       }
       if (!closedOrphan && !savedByMetadata && repo != null) {
         await _saveFallbackCompletedSession(
           repo: repo,
           reachedSummit: resolvedReachedSummit,
-          mountainId: resolvedMountainId,
-          mountainName: resolvedMountain,
-          trailName: resolvedTrail,
+          mountainId: mountainContext.mountainId,
+          mountainName: mountainContext.mountainName,
+          trailName: mountainContext.trailName,
+          trailId: mountainContext.trailId,
           activityType: resolvedActivity,
           movingSeconds: finalMovingSeconds,
+          caloriesKcal: telemetry.caloriesKcal,
+          steps: telemetry.steps,
         );
       }
 
@@ -750,8 +945,11 @@ class TrackingController extends ChangeNotifier {
     String? mountainId,
     String? mountainName,
     String? trailName,
+    String? trailId,
     String? activityType,
     int? movingSecondsOverride,
+    double? caloriesKcal,
+    int? steps,
   }) async {
     final repository = _repository;
     if (repository == null) return false;
@@ -781,12 +979,14 @@ class TrackingController extends ChangeNotifier {
       mountainId: isJogging ? null : (mountainId ?? active.mountainId),
       mountainName: isJogging ? null : (mountainName ?? active.mountainName),
       trailName: isJogging ? null : (trailName ?? active.trailName),
-      trailId: isJogging ? null : (_activeTrailId ?? active.trailId),
+      trailId: isJogging ? null : (trailId ?? _activeTrailId ?? active.trailId),
       activityType: resolvedType,
       ownerUserId: active.ownerUserId ?? ActiveAccountScope.currentUserId(),
       localUuid: resolvedUuid,
       syncStatus: TrackingSession.syncStatusPending,
       maxElevationM: maxElevationM,
+      caloriesKcal: caloriesKcal ?? active.caloriesKcal,
+      steps: steps ?? active.steps,
     );
     await repository.saveSession(completed);
     return true;
@@ -801,6 +1001,8 @@ class TrackingController extends ChangeNotifier {
     String? trailId,
     String? activityType,
     int? movingSecondsOverride,
+    double? caloriesKcal,
+    int? steps,
   }) async {
     final repository = _repository;
     if (repository == null) return false;
@@ -832,7 +1034,7 @@ class TrackingController extends ChangeNotifier {
       mountainName: isJogging ? null : (mountainName ?? existing.mountainName),
       trailName: isJogging ? null : (trailName ?? existing.trailName),
       trailId:
-          isJogging ? null : (_activeTrailId ?? existing.trailId ?? trailId),
+          isJogging ? null : (trailId ?? _activeTrailId ?? existing.trailId),
       activityType: resolvedType,
       ownerUserId: existing.ownerUserId ?? ActiveAccountScope.currentUserId(),
       localUuid: resolvedUuid,
@@ -840,6 +1042,8 @@ class TrackingController extends ChangeNotifier {
           ? TrackingSession.syncStatusSynced
           : TrackingSession.syncStatusPending,
       maxElevationM: maxElevationM,
+      caloriesKcal: caloriesKcal ?? existing.caloriesKcal,
+      steps: steps ?? existing.steps,
     );
     await repository.saveSession(updated);
     return true;
@@ -851,8 +1055,11 @@ class TrackingController extends ChangeNotifier {
     String? mountainId,
     String? mountainName,
     String? trailName,
+    String? trailId,
     required String activityType,
     required int movingSeconds,
+    double? caloriesKcal,
+    int? steps,
   }) async {
     final now = _clock.nowUtc();
     final status = _status;
@@ -864,7 +1071,7 @@ class TrackingController extends ChangeNotifier {
       id: sessionId,
       startedAtUtc: status?.startedAtUtc ?? now,
       endedAtUtc: now,
-      trailId: _activeTrailId,
+      trailId: isJogging ? null : (trailId ?? _activeTrailId),
       distanceM: status?.distanceM ?? 0,
       movingSeconds: movingSeconds,
       elevationGainM: status?.elevationGainM ?? 0,
@@ -879,6 +1086,8 @@ class TrackingController extends ChangeNotifier {
       localUuid: generateLocalUuid(),
       syncStatus: TrackingSession.syncStatusPending,
       maxElevationM: maxElevationM,
+      caloriesKcal: caloriesKcal,
+      steps: steps,
     );
     await repo.saveSession(session);
   }
@@ -1086,20 +1295,34 @@ class TrackingController extends ChangeNotifier {
     final resolvedActivity = activeActivityType;
     final isJogging = resolvedActivity == TrackingSession.activityJogging;
     final sessionId = status?.sessionId ?? activeHike?.sessionId;
+    final existing = (repo != null && sessionId != null)
+        ? await repo.findSession(sessionId)
+        : null;
+    final mountainContext = await _resolveMountainContext(
+      isJogging: isJogging,
+      activeSession: existing,
+      activeHikeOverride: activeHike,
+    );
+    final movingSeconds = math.max(
+      status?.movingSeconds ?? 0,
+      liveMovingSecondsNotifier.value,
+    );
+    final telemetry = await _resolveFinalTelemetry(
+      activeSession: existing,
+      movingSeconds: movingSeconds,
+    );
     if (repo != null && sessionId != null) {
       await _persistCompletionMetadata(
         sessionId: sessionId,
         reachedSummit: false,
-        mountainId:
-            isJogging ? null : (_activeMountainId ?? activeHike?.mountainId),
-        mountainName: isJogging
-            ? null
-            : (_activeMountainName ?? activeHike?.mountainName),
-        trailName:
-            isJogging ? null : (_activeTrailName ?? activeHike?.trailName),
-        trailId: isJogging ? null : (_activeTrailId ?? activeHike?.routeId),
+        mountainId: mountainContext.mountainId,
+        mountainName: mountainContext.mountainName,
+        trailName: mountainContext.trailName,
+        trailId: mountainContext.trailId,
         activityType: resolvedActivity,
-        movingSecondsOverride: status?.movingSeconds,
+        movingSecondsOverride: movingSeconds > 0 ? movingSeconds : status?.movingSeconds,
+        caloriesKcal: telemetry.caloriesKcal,
+        steps: telemetry.steps,
       );
     }
     if (!isJogging) {

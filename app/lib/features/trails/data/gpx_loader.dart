@@ -463,6 +463,12 @@ class GpxLoader {
         ele ??= points[bestIdx].ele;
       }
 
+      final descTrimmed = wpt.desc?.trim();
+      final cmtTrimmed = wpt.cmt?.trim();
+      final resolvedDesc = (descTrimmed != null && descTrimmed.isNotEmpty)
+          ? descTrimmed
+          : ((cmtTrimmed != null && cmtTrimmed.isNotEmpty) ? cmtTrimmed : null);
+
       result.add(
         TrackWaypoint(
           name: name,
@@ -471,6 +477,7 @@ class GpxLoader {
           elevationM: ele,
           distanceFromStartM: distFromStart,
           symbol: wpt.sym?.trim(),
+          description: resolvedDesc,
         ),
       );
     }

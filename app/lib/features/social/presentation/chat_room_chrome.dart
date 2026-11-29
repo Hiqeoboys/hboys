@@ -391,14 +391,15 @@ class ChatRoomHeaderBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final chatTheme = ChatRoomTheme.of(context);
-    final pill = HiqeoLiquidGlassSurface(
-      key: headerPillKey,
-      borderRadius: 28,
-      blurSigma: 8.0,
-      fillColor: chatTheme.headerPillFill,
-      borderColor: chatTheme.headerPillBorder,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-      child: Row(
+    final pill = RepaintBoundary(
+      child: HiqeoLiquidGlassSurface(
+        key: headerPillKey,
+        borderRadius: 28,
+        blurSigma: 8.0,
+        fillColor: chatTheme.headerPillFill,
+        borderColor: chatTheme.headerPillBorder,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        child: Row(
         children: <Widget>[
           PersistentAvatarImage(
             cacheKey: avatarCacheKey ?? 'room_${title.hashCode}',
@@ -521,6 +522,7 @@ class ChatRoomHeaderBar extends StatelessWidget {
             ),
           ),
         ],
+      ),
       ),
     );
 
@@ -833,45 +835,43 @@ class ChatSenderAvatarSlot extends StatelessWidget {
       );
     }
     final chatTheme = ChatRoomTheme.of(context);
-    return ListenableBuilder(
-      listenable: PublicProfileCacheService.instance,
-      builder: (context, _) {
-        final cache = PublicProfileCacheService.instance;
-        final resolvedName = cache.resolveDisplayName(
-          senderId,
-          fallback: senderName,
-        );
-        final resolvedAvatar = cache.resolveAvatarUrl(
-          senderId,
-          fallback: avatarUrl,
-        );
-        final accent = chatTheme.senderNameColor(senderId);
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            SizedBox(
-              width: kAvatarColumnWidth,
-              height: kAvatarColumnWidth,
-              child: Center(
-                child: HiqeoUserAvatar(
-                  key: avatarKey ??
-                      ValueKey<String>('chat-slot-avatar-$senderId'),
-                  userId: senderId,
-                  avatarUrl: resolvedAvatar,
-                  displayName: resolvedName,
-                  size: kChatAvatarPhotoSize,
-                  outerBoxSize: kAvatarColumnWidth,
-                  gapColor: chatTheme.canvas,
-                  backgroundColor: accent.withValues(alpha: 0.16),
-                  textColor: accent,
-                  onTap: onTap,
-                ),
+    final cache = PublicProfileCacheService.instance;
+    final resolvedName = cache.resolveDisplayName(
+      senderId,
+      fallback: senderName,
+    );
+    final resolvedAvatar = cache.resolveAvatarUrl(
+      senderId,
+      fallback: avatarUrl,
+    );
+    final accent = chatTheme.senderNameColor(senderId);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        RepaintBoundary(
+          child: SizedBox(
+            width: kAvatarColumnWidth,
+            height: kAvatarColumnWidth,
+            child: Center(
+              child: HiqeoUserAvatar(
+                key: avatarKey ??
+                    ValueKey<String>('chat-slot-avatar-$senderId'),
+                userId: senderId,
+                avatarUrl: resolvedAvatar,
+                displayName: resolvedName,
+                size: kChatAvatarPhotoSize,
+                outerBoxSize: kAvatarColumnWidth,
+                enableAnimation: false,
+                gapColor: chatTheme.canvas,
+                backgroundColor: accent.withValues(alpha: 0.16),
+                textColor: accent,
+                onTap: onTap,
               ),
             ),
-            const SizedBox(width: kAvatarBubbleGap),
-          ],
-        );
-      },
+          ),
+        ),
+        const SizedBox(width: kAvatarBubbleGap),
+      ],
     );
   }
 }

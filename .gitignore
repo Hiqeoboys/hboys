@@ -85,3 +85,7 @@ desktop.ini
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+
+# Web
+app/web
+*.hprof

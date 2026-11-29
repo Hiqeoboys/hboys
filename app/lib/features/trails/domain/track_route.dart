@@ -14,6 +14,7 @@ class TrackWaypoint {
     this.elevationM,
     this.distanceFromStartM = 0.0,
     this.symbol,
+    this.description,
   });
 
   final String name;
@@ -22,6 +23,7 @@ class TrackWaypoint {
   final double? elevationM;
   final double distanceFromStartM;
   final String? symbol;
+  final String? description;
 
   LatLng get position => LatLng(lat, lon);
 }
@@ -185,10 +187,26 @@ class TrackRoute {
   /// Membalik urutan koordinat rute dari puncak kembali ke titik awal (mode turun).
   TrackRoute reversed({String? suffix}) {
     final reversedPts = points.reversed.toList(growable: false);
+    final reversedWpts = waypoints
+        .map(
+          (w) => TrackWaypoint(
+            name: w.name,
+            lat: w.lat,
+            lon: w.lon,
+            elevationM: w.elevationM,
+            distanceFromStartM:
+                (totalDistanceM - w.distanceFromStartM).clamp(0.0, totalDistanceM),
+            symbol: w.symbol,
+            description: w.description,
+          ),
+        )
+        .toList()
+      ..sort((a, b) => a.distanceFromStartM.compareTo(b.distanceFromStartM));
     return TrackRoute.fromPoints(
       id: '${id}_turun',
       name: suffix == null ? name : '$name $suffix',
       points: reversedPts,
+      waypoints: reversedWpts,
     );
   }
 

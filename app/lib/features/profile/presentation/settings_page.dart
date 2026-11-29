@@ -50,6 +50,7 @@ class CacheUsageSummary {
 
 /// Bagian Pengaturan berbentuk dropdown akordeon tunggal (maksimal 1 terbuka).
 enum SettingsDropdownSection {
+  privacyVisibility,
   theme,
   privacyPolicy,
   clearCache,
@@ -76,6 +77,7 @@ class SettingsPage extends StatefulWidget {
     this.onClearCache,
     this.onClearAllLocalData,
     this.onOpenExternalUrl,
+    this.onSaveStatsVisibility,
   });
 
   final AccountController? accountController;
@@ -87,6 +89,8 @@ class SettingsPage extends StatefulWidget {
   final Future<void> Function()? onClearCache;
   final Future<void> Function()? onClearAllLocalData;
   final Future<bool> Function(String url)? onOpenExternalUrl;
+  final Future<void> Function(ProfileStatsVisibility next)?
+      onSaveStatsVisibility;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -142,15 +146,23 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _onSelectStatsVisibility(ProfileStatsVisibility next) async {
-    if (_savingPrivacy || _statsVisibility == next) return;
-    HapticFeedback.selectionClick();
+    if (_savingPrivacy) return;
+    unawaited(HapticFeedback.selectionClick());
+    if (_expandedSection == SettingsDropdownSection.privacyVisibility) {
+      setState(() => _expandedSection = null);
+    }
+    if (_statsVisibility == next) return;
     final previous = _statsVisibility;
     setState(() {
       _statsVisibility = next;
       _savingPrivacy = true;
     });
     try {
-      await ProfilePrivacyService.instance.saveVisibility(next);
+      if (widget.onSaveStatsVisibility != null) {
+        await widget.onSaveStatsVisibility!(next);
+      } else {
+        await ProfilePrivacyService.instance.saveVisibility(next);
+      }
       if (!mounted) return;
       setState(() => _savingPrivacy = false);
       _showNotice('Pengaturan privasi disimpan.');
@@ -575,106 +587,13 @@ class _SettingsPageState extends State<SettingsPage> {
     ThemeData theme,
     HiqeoColors colors,
   ) {
-    return _SectionCard(
+    return _PrivacyVisibilityDropdownCard(
       key: const ValueKey<String>('settings-section-privacy-visibility'),
-      title: 'Privasi',
-      subtitle: 'Visibilitas Statistik & Riwayat',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          for (var i = 0;
-              i < ProfileStatsVisibility.values.length;
-              i++) ...<Widget>[
-            () {
-              final option = ProfileStatsVisibility.values[i];
-              final selected = _statsVisibility == option;
-              return Semantics(
-                button: true,
-                selected: selected,
-                label: '${option.label}: ${option.description}',
-                child: InkWell(
-                  key: ValueKey<String>(
-                    'settings-privacy-${option.dbValue}',
-                  ),
-                  borderRadius: BorderRadius.circular(16),
-                  onTap: _savingPrivacy
-                      ? null
-                      : () => unawaited(_onSelectStatsVisibility(option)),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 11,
-                    ),
-                    decoration: BoxDecoration(
-                      color: selected
-                          ? colors.primary.withValues(alpha: 0.10)
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: selected ? colors.primary : colors.hairline,
-                        width: selected ? 1.4 : 1.0,
-                      ),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Padding(
-                          padding: const EdgeInsets.only(top: 1),
-                          child: Icon(
-                            selected
-                                ? Icons.radio_button_checked_rounded
-                                : Icons.radio_button_off_rounded,
-                            size: 19,
-                            color: selected
-                                ? colors.primary
-                                : colors.textSecondary,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                option.label,
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                  color: colors.textPrimary,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                option.description,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: colors.textSecondary,
-                                  height: 1.35,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (selected && _savingPrivacy) ...<Widget>[
-                          const SizedBox(width: 8),
-                          SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: colors.primary,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            }(),
-            if (i < ProfileStatsVisibility.values.length - 1)
-              const SizedBox(height: 8),
-          ],
-        ],
-      ),
+      activeVisibility: _statsVisibility,
+      expanded: _expandedSection == SettingsDropdownSection.privacyVisibility,
+      saving: _savingPrivacy,
+      onToggle: () => _toggleSection(SettingsDropdownSection.privacyVisibility),
+      onSelect: (next) => unawaited(_onSelectStatsVisibility(next)),
     );
   }
 
@@ -831,6 +750,276 @@ class _SettingsPageState extends State<SettingsPage> {
             onPressed: _clearingCache ? null : _confirmClearCache,
           ),
         ],
+      ),
+    );
+  }
+}
+
+IconData _privacyIconFor(ProfileStatsVisibility value) => switch (value) {
+      ProfileStatsVisibility.everyone => LucideIcons.globe,
+      ProfileStatsVisibility.friends => LucideIcons.users,
+      ProfileStatsVisibility.none => LucideIcons.lock,
+    };
+
+class _PrivacyVisibilityDropdownCard extends StatelessWidget {
+  const _PrivacyVisibilityDropdownCard({
+    super.key,
+    required this.activeVisibility,
+    required this.expanded,
+    required this.saving,
+    required this.onToggle,
+    required this.onSelect,
+  });
+
+  final ProfileStatsVisibility activeVisibility;
+  final bool expanded;
+  final bool saving;
+  final VoidCallback onToggle;
+  final ValueChanged<ProfileStatsVisibility> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = HiqeoColors.of(context);
+    final theme = Theme.of(context);
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 240);
+
+    return RepaintBoundary(
+      child: HiqeoTelemetrySurface(
+        borderRadius: 24,
+        padding: EdgeInsets.zero,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Semantics(
+              button: true,
+              expanded: expanded,
+              label:
+                  'Visibilitas Statistik & Riwayat, ${activeVisibility.label}',
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  key: const ValueKey<String>(
+                    'settings-privacy-dropdown-trigger',
+                  ),
+                  borderRadius: BorderRadius.circular(24),
+                  onTap: onToggle,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 56),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 14,
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          ExcludeSemantics(
+                            child: Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color: colors.primary.withValues(alpha: 0.10),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Icon(
+                                _privacyIconFor(activeVisibility),
+                                size: 18,
+                                color: colors.primary,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Text(
+                                  'Visibilitas Statistik & Riwayat',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: colors.textSecondary,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  activeVisibility.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                    color: colors.textPrimary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          if (saving)
+                            SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: colors.primary,
+                              ),
+                            )
+                          else
+                            AnimatedRotation(
+                              key: const ValueKey<String>(
+                                'settings-chevron-privacy-visibility',
+                              ),
+                              turns: expanded ? 0.5 : 0.0,
+                              duration: duration,
+                              curve: Curves.easeInOutCubic,
+                              child: Icon(
+                                LucideIcons.chevronDown,
+                                size: 20,
+                                color: colors.textSecondary,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            ClipRect(
+              child: AnimatedSize(
+                duration: duration,
+                curve: Curves.easeInOutCubic,
+                alignment: Alignment.topCenter,
+                child: expanded
+                    ? Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Divider(color: colors.hairline, height: 1),
+                            const SizedBox(height: 10),
+                            for (var i = 0;
+                                i < ProfileStatsVisibility.values.length;
+                                i++) ...<Widget>[
+                              () {
+                                final option = ProfileStatsVisibility.values[i];
+                                final selected = activeVisibility == option;
+                                return Semantics(
+                                  button: true,
+                                  selected: selected,
+                                  label:
+                                      '${option.label}: ${option.description}',
+                                  child: Material(
+                                    color: selected
+                                        ? colors.primary.withValues(alpha: 0.10)
+                                        : Colors.transparent,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                      side: BorderSide(
+                                        color: selected
+                                            ? colors.primary
+                                            : Colors.transparent,
+                                        width: 1.2,
+                                      ),
+                                    ),
+                                    clipBehavior: Clip.antiAlias,
+                                    child: InkWell(
+                                      key: ValueKey<String>(
+                                        'settings-privacy-${option.dbValue}',
+                                      ),
+                                      borderRadius: BorderRadius.circular(14),
+                                      onTap: saving
+                                          ? null
+                                          : () => onSelect(option),
+                                      child: ConstrainedBox(
+                                        constraints: const BoxConstraints(
+                                          minHeight: 48,
+                                        ),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                            vertical: 10,
+                                          ),
+                                          child: Row(
+                                            children: <Widget>[
+                                              Icon(
+                                                _privacyIconFor(option),
+                                                size: 17,
+                                                color: selected
+                                                    ? colors.primary
+                                                    : colors.textSecondary,
+                                              ),
+                                              const SizedBox(width: 10),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: <Widget>[
+                                                    Text(
+                                                      option.label,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: theme
+                                                          .textTheme.bodyMedium
+                                                          ?.copyWith(
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color:
+                                                            colors.textPrimary,
+                                                      ),
+                                                    ),
+                                                    const SizedBox(height: 2),
+                                                    Text(
+                                                      option.description,
+                                                      maxLines: 2,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: theme
+                                                          .textTheme.bodySmall
+                                                          ?.copyWith(
+                                                        color: colors
+                                                            .textSecondary,
+                                                        height: 1.3,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              if (selected) ...<Widget>[
+                                                const SizedBox(width: 8),
+                                                Icon(
+                                                  LucideIcons.check,
+                                                  size: 17,
+                                                  color: colors.primary,
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }(),
+                              if (i < ProfileStatsVisibility.values.length - 1)
+                                const SizedBox(height: 6),
+                            ],
+                          ],
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
