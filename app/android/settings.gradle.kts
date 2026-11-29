@@ -29,7 +29,7 @@ plugins {
 // skips its own KGP fallback because the plugin script mentions kotlin-android,
 // so the project ends up with no Kotlin plugin and fails on its `kotlin {}` block.
 gradle.beforeProject {
-    if (name == "mapbox_maps_flutter_mobile") {
+    if (name == "mapbox_maps_flutter_mobile" || name == "sentry_flutter") {
         pluginManager.apply("org.jetbrains.kotlin.android")
     }
 }

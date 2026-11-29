@@ -1,6 +1,8 @@
 import AVFoundation
 import Contacts
 import ContactsUI
+import CoreGraphics
+import CoreMedia
 import Flutter
 import Photos
 import UIKit
@@ -196,78 +198,80 @@ import UserNotifications
     mirrorHorizontal: Bool = false,
     completion: @escaping (String?) -> Void
   ) {
-    let srcUrl = URL(fileURLWithPath: sourcePath)
-    let asset = AVURLAsset(url: srcUrl)
-    let preset = maxHeight >= 1080
-      ? AVAssetExportPreset1920x1080
-      : AVAssetExportPreset1280x720
+    DispatchQueue.global(qos: .userInitiated).async {
+      let srcUrl = URL(fileURLWithPath: sourcePath)
+      let asset = AVURLAsset(url: srcUrl)
+      let preset = maxHeight >= 1080
+        ? AVAssetExportPreset1920x1080
+        : AVAssetExportPreset1280x720
 
-    guard let session = AVAssetExportSession(asset: asset, presetName: preset)
-        ?? AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1280x720)
-        ?? AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetMediumQuality) else {
-      completion(nil)
-      return
-    }
-
-    let outFileName = "hiqeo_vid_\(Int(Date().timeIntervalSince1970 * 1000)).mp4"
-    let outUrl = FileManager.default.temporaryDirectory.appendingPathComponent(outFileName)
-    try? FileManager.default.removeItem(at: outUrl)
-
-    if mirrorHorizontal, let videoTrack = asset.tracks(withMediaType: .video).first {
-      let naturalSize = videoTrack.naturalSize
-      let preferredTransform = videoTrack.preferredTransform
-      let transformedRect = CGRect(origin: .zero, size: naturalSize).applying(preferredTransform)
-      let displayW = abs(transformedRect.width)
-      let displayH = abs(transformedRect.height)
-      if displayW > 0 && displayH > 0 {
-        let shortSide = min(displayW, displayH)
-        let safeMaxHeight = CGFloat(max(360, min(maxHeight, 2160)))
-        let scale = min(1.0, safeMaxHeight / shortSide)
-        let outW = max(16, (Int((displayW * scale).rounded()) / 2) * 2)
-        let outH = max(16, (Int((displayH * scale).rounded()) / 2) * 2)
-
-        let displayTransform = preferredTransform.concatenating(
-          CGAffineTransform(translationX: -transformedRect.minX, y: -transformedRect.minY)
-        )
-        let finalTransform = displayTransform
-          .concatenating(
-            CGAffineTransform(
-              scaleX: -(CGFloat(outW) / displayW),
-              y: CGFloat(outH) / displayH
-            )
-          )
-          .concatenating(CGAffineTransform(translationX: CGFloat(outW), y: 0))
-
-        let layerInstruction = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTrack)
-        layerInstruction.setTransform(finalTransform, at: .zero)
-
-        let instruction = AVMutableVideoCompositionInstruction()
-        instruction.timeRange = CMTimeRange(start: .zero, duration: asset.duration)
-        instruction.layerInstructions = [layerInstruction]
-
-        let composition = AVMutableVideoComposition()
-        let fps = videoTrack.nominalFrameRate > 0 ? Int32(round(videoTrack.nominalFrameRate)) : 30
-        composition.frameDuration = CMTime(value: 1, timescale: max(24, fps))
-        composition.renderSize = CGSize(width: CGFloat(outW), height: CGFloat(outH))
-        composition.instructions = [instruction]
-        session.videoComposition = composition
-      }
-    }
-
-    session.outputURL = outUrl
-    session.outputFileType = .mp4
-    session.shouldOptimizeForNetworkUse = true
-    session.fileLengthLimit = Int64(maxBytes)
-
-    session.exportAsynchronously {
-      if session.status == .completed,
-         let attrs = try? FileManager.default.attributesOfItem(atPath: outUrl.path),
-         let size = attrs[.size] as? NSNumber,
-         size.intValue > 0 && size.intValue <= maxBytes {
-        completion(outUrl.path)
-      } else {
-        try? FileManager.default.removeItem(at: outUrl)
+      guard let session = AVAssetExportSession(asset: asset, presetName: preset)
+          ?? AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1280x720)
+          ?? AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetMediumQuality) else {
         completion(nil)
+        return
+      }
+
+      let outFileName = "hiqeo_vid_\(Int(Date().timeIntervalSince1970 * 1000)).mp4"
+      let outUrl = FileManager.default.temporaryDirectory.appendingPathComponent(outFileName)
+      try? FileManager.default.removeItem(at: outUrl)
+
+      if mirrorHorizontal, let videoTrack = asset.tracks(withMediaType: .video).first {
+        let naturalSize = videoTrack.naturalSize
+        let preferredTransform = videoTrack.preferredTransform
+        let transformedRect = CGRect(origin: .zero, size: naturalSize).applying(preferredTransform)
+        let displayW = abs(transformedRect.width)
+        let displayH = abs(transformedRect.height)
+        if displayW > 0 && displayH > 0 {
+          let shortSide = min(displayW, displayH)
+          let safeMaxHeight = CGFloat(max(360, min(maxHeight, 2160)))
+          let scale = min(1.0, safeMaxHeight / shortSide)
+          let outW = max(16, (Int((displayW * scale).rounded()) / 2) * 2)
+          let outH = max(16, (Int((displayH * scale).rounded()) / 2) * 2)
+
+          let displayTransform = preferredTransform.concatenating(
+            CGAffineTransform(translationX: -transformedRect.minX, y: -transformedRect.minY)
+          )
+          let finalTransform = displayTransform
+            .concatenating(
+              CGAffineTransform(
+                scaleX: -(CGFloat(outW) / displayW),
+                y: CGFloat(outH) / displayH
+              )
+            )
+            .concatenating(CGAffineTransform(translationX: CGFloat(outW), y: 0))
+
+          let layerInstruction = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTrack)
+          layerInstruction.setTransform(finalTransform, at: .zero)
+
+          let instruction = AVMutableVideoCompositionInstruction()
+          instruction.timeRange = CMTimeRange(start: .zero, duration: asset.duration)
+          instruction.layerInstructions = [layerInstruction]
+
+          let composition = AVMutableVideoComposition()
+          let fps = videoTrack.nominalFrameRate > 0 ? Int32(videoTrack.nominalFrameRate.rounded()) : 30
+          composition.frameDuration = CMTime(value: 1, timescale: max(24, fps))
+          composition.renderSize = CGSize(width: CGFloat(outW), height: CGFloat(outH))
+          composition.instructions = [instruction]
+          session.videoComposition = composition
+        }
+      }
+
+      session.outputURL = outUrl
+      session.outputFileType = .mp4
+      session.shouldOptimizeForNetworkUse = true
+      session.fileLengthLimit = Int64(maxBytes)
+
+      session.exportAsynchronously {
+        if session.status == .completed,
+           let attrs = try? FileManager.default.attributesOfItem(atPath: outUrl.path),
+           let size = attrs[.size] as? NSNumber,
+           size.int64Value > 0 && size.int64Value <= Int64(maxBytes) {
+          completion(outUrl.path)
+        } else {
+          try? FileManager.default.removeItem(at: outUrl)
+          completion(nil)
+        }
       }
     }
   }
@@ -314,27 +318,14 @@ import UserNotifications
       }
     }
 
-    if #available(iOS 14, *) {
-      PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-        if status == .authorized || status == .limited {
-          performSave()
-        } else {
-          if let tmp = tempUrlToClean {
-            try? FileManager.default.removeItem(at: tmp)
-          }
-          completion(nil)
+    PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+      if status == .authorized || status == .limited {
+        performSave()
+      } else {
+        if let tmp = tempUrlToClean {
+          try? FileManager.default.removeItem(at: tmp)
         }
-      }
-    } else {
-      PHPhotoLibrary.requestAuthorization { status in
-        if status == .authorized {
-          performSave()
-        } else {
-          if let tmp = tempUrlToClean {
-            try? FileManager.default.removeItem(at: tmp)
-          }
-          completion(nil)
-        }
+        completion(nil)
       }
     }
   }

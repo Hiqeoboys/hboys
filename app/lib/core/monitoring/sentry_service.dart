@@ -153,6 +153,7 @@ class HiqeoMonitoring {
     SentryTraceContext.type,
     SentryResponse.type,
     SentryFeedback.type,
+    SentryFeatureFlags.type,
   };
 
   /// Penyaring privasi sebelum event dikirim ke Sentry: menghapus kata sandi,
@@ -196,12 +197,24 @@ class HiqeoMonitoring {
     final scrubbedTags =
         event.tags == null ? null : _scrubStringMap(event.tags!);
 
-    final scrubbedContexts = event.contexts.clone();
-    final contextKeys = scrubbedContexts.keys.toList(growable: false);
-    for (final key in contextKeys) {
-      if (_defaultContextKeys.contains(key)) continue;
-      final val = scrubbedContexts[key];
-      if (val == null) continue;
+    final srcCtx = event.contexts;
+    final scrubbedContexts = Contexts(
+      device: srcCtx.device,
+      operatingSystem: srcCtx.operatingSystem,
+      runtimes: srcCtx.runtimes,
+      app: srcCtx.app,
+      browser: srcCtx.browser,
+      gpu: srcCtx.gpu,
+      culture: srcCtx.culture,
+      trace: srcCtx.trace,
+      response: srcCtx.response,
+      feedback: srcCtx.feedback,
+      flags: srcCtx.flags,
+    );
+    for (final entry in srcCtx.entries) {
+      final key = entry.key;
+      final val = entry.value;
+      if (_defaultContextKeys.contains(key) || val == null) continue;
       if (_isSensitiveKey(key)) {
         scrubbedContexts[key] = <String, dynamic>{'value': _redacted};
       } else if (val is Map) {
@@ -212,25 +225,37 @@ class HiqeoMonitoring {
     }
 
     final scrubbedBreadcrumbs = event.breadcrumbs
-        ?.map(
-          (b) => b.copyWith(
+        ?.map<Breadcrumb>(
+          (b) => Breadcrumb(
             message: b.message == null ? null : scrubText(b.message!),
+            timestamp: b.timestamp,
+            category: b.category,
             data: b.data == null ? null : scrubMap(b.data!),
+            level: b.level,
+            type: b.type,
           ),
         )
         .toList(growable: false);
 
     final msg = event.message;
-    final scrubbedMessage = msg?.copyWith(
-      formatted: scrubText(msg.formatted),
-      template: msg.template == null ? null : scrubText(msg.template!),
-      params: msg.params?.map(_scrubDynamic).toList(growable: false),
-    );
+    final scrubbedMessage = msg == null
+        ? null
+        : SentryMessage(
+            scrubText(msg.formatted),
+            template: msg.template == null ? null : scrubText(msg.template!),
+            params: msg.params?.map(_scrubDynamic).toList(growable: false),
+          );
 
     final scrubbedExceptions = event.exceptions
-        ?.map(
-          (ex) => ex.copyWith(
+        ?.map<SentryException>(
+          (ex) => SentryException(
+            type: ex.type,
             value: ex.value == null ? null : scrubText(ex.value!),
+            module: ex.module,
+            stackTrace: ex.stackTrace,
+            mechanism: ex.mechanism,
+            threadId: ex.threadId,
+            throwable: ex.throwable,
           ),
         )
         .toList(growable: false);

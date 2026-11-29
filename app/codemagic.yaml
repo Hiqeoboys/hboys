@@ -13,8 +13,9 @@ workflows:
     scripts:
       - name: Siapkan kredensial Mapbox (~/.netrc)
         script: |
-          if [ -n "$RNMAPBOX_MAPS_DOWNLOAD_TOKEN" ]; then
-            printf "machine api.mapbox.com\nlogin mapbox\npassword %s\n" "$RNMAPBOX_MAPS_DOWNLOAD_TOKEN" > ~/.netrc
+          MAPBOX_TOKEN="${RNMAPBOX_MAPS_DOWNLOAD_TOKEN:-$MAPBOX_DOWNLOADS_TOKEN}"
+          if [ -n "$MAPBOX_TOKEN" ]; then
+            printf "machine api.mapbox.com\nlogin mapbox\npassword %s\n" "$MAPBOX_TOKEN" > ~/.netrc
             chmod 600 ~/.netrc
             echo "Mapbox .netrc berhasil dibuat."
           else
@@ -24,7 +25,11 @@ workflows:
       - name: Decode GoogleService-Info.plist & .env
         script: |
           if [ -n "$GOOGLE_SERVICE_INFO_PLIST_BASE64" ]; then
-            echo "$GOOGLE_SERVICE_INFO_PLIST_BASE64" | base64 --decode > ios/Runner/GoogleService-Info.plist
+            if [ -d "ios/Runner" ]; then
+              echo "$GOOGLE_SERVICE_INFO_PLIST_BASE64" | base64 --decode > ios/Runner/GoogleService-Info.plist
+            elif [ -d "app/ios/Runner" ]; then
+              echo "$GOOGLE_SERVICE_INFO_PLIST_BASE64" | base64 --decode > app/ios/Runner/GoogleService-Info.plist
+            fi
             echo "GoogleService-Info.plist berhasil didekode."
           else
             echo "ERROR: GOOGLE_SERVICE_INFO_PLIST_BASE64 belum disetel di Codemagic!"
@@ -40,16 +45,21 @@ workflows:
 
       - name: Install dependensi Flutter & CocoaPods
         script: |
+          rm -rf ios/Pods ios/Podfile.lock ios/.symlinks ios/Flutter/Flutter.podspec ios/Flutter/ephemeral
           flutter pub get
+          flutter precache --ios
           cd ios
           pod install --repo-update
 
       - name: Build iOS Release (No Codesign)
         script: |
+          export SENTRY_DISABLE_AUTO_UPLOAD=true
+          export SENTRY_ALLOW_FAILURE=true
           ARGS="--release --no-codesign"
           [ -n "$SUPABASE_URL" ] && ARGS="$ARGS --dart-define=SUPABASE_URL=$SUPABASE_URL"
           [ -n "$SUPABASE_ANON_KEY" ] && ARGS="$ARGS --dart-define=SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"
           [ -n "$MAPBOX_ACCESS_TOKEN" ] && ARGS="$ARGS --dart-define=MAPBOX_ACCESS_TOKEN=$MAPBOX_ACCESS_TOKEN"
+          [ -n "$SENTRY_DSN" ] && ARGS="$ARGS --dart-define=SENTRY_DSN=$SENTRY_DSN"
           flutter build ios $ARGS
 
       - name: Kemas Runner.app menjadi Hiqeo-unsigned.ipa

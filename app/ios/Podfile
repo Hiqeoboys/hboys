@@ -43,6 +43,15 @@ post_install do |installer|
     flutter_additional_ios_build_settings(target)
     target.build_configurations.each do |config|
       config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
+      config.build_settings['CLANG_ALLOW_NON_MODULAR_INCLUDES_IN_FRAMEWORK_MODULES'] = 'YES'
+      config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'
+      config.build_settings['CODE_SIGNING_REQUIRED'] = 'NO'
+
+      # Xcode 16+ drops Swift 4.2 support (e.g. flutter_compass); clamp pods below 5.0 to Swift 5.0.
+      swift_ver = config.build_settings['SWIFT_VERSION']
+      if swift_ver && swift_ver.to_f > 0 && swift_ver.to_f < 5.0
+        config.build_settings['SWIFT_VERSION'] = '5.0'
+      end
 
       # Enable permission_handler_apple features for CocoaPods builds.
       defs = config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] || ['$(inherited)']

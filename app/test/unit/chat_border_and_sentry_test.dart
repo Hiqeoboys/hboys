@@ -418,7 +418,7 @@ void main() {
           'fcm_token': 'fcm-device-secret',
           'hiqeo.context': 'chat.send',
         },
-        message: const SentryMessage(
+        message: SentryMessage(
           'Auth failed with Bearer abc.def.ghi and eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.sig123',
         ),
         breadcrumbs: <Breadcrumb>[
@@ -430,7 +430,7 @@ void main() {
             },
           ),
         ],
-        exceptions: const <SentryException>[
+        exceptions: <SentryException>[
           SentryException(
             type: 'AuthException',
             value: 'password=topsecret failed',
