@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:geo_utils/geo_utils.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../auth/application/account_controller.dart';
 import '../presentation/paywall_page.dart';
+import '../presentation/student_verification_page.dart';
 
 /// Konteks gunung dan jalur yang dibawa ke layar Cuaca Rute dan Estimasi.
 class PlusRouteContext {
@@ -50,6 +52,7 @@ abstract final class PlusRoutes {
   static const String recap = '/plus/rekap';
   static const String manage = '/plus/kelola';
   static const String leaderboard = '/plus/leaderboard';
+  static const String studentVerification = '/plus/verifikasi-pelajar';
 
   static String weatherFor(String routeName) =>
       '$weather?rute=${Uri.encodeQueryComponent(routeName)}';
@@ -104,6 +107,23 @@ void openPlusPaywall(
       builder: (_) => PaywallPage(
         notice: notice,
         requireFullSocialPlan: requireFullSocialPlan,
+      ),
+    ),
+  );
+}
+
+Future<bool?> openStudentVerification(
+  BuildContext context, {
+  AccountController? accountController,
+}) {
+  final router = GoRouter.maybeOf(context);
+  if (router != null && !_isImperativeRoute(context)) {
+    return router.push<bool>(PlusRoutes.studentVerification);
+  }
+  return Navigator.of(context, rootNavigator: true).push<bool>(
+    MaterialPageRoute<bool>(
+      builder: (_) => StudentVerificationPage(
+        accountController: accountController,
       ),
     ),
   );

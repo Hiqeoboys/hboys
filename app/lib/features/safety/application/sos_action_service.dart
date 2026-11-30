@@ -676,10 +676,14 @@ class DeviceSosActionRunner implements SosActionRunner {
         final client = SupabaseServices.clientOrNull;
         if (client != null && client.auth.currentUser != null) {
           try {
-            await client.from('sos_events').update(<String, dynamic>{
-              'status': 'cancelled',
-              'cancelled_at': nowUtc.toIso8601String(),
-            }).eq('id', remoteSosId);
+            await client
+                .from('sos_events')
+                .update(<String, dynamic>{
+                  'status': 'cancelled',
+                  'cancelled_at': nowUtc.toIso8601String(),
+                })
+                .eq('id', remoteSosId)
+                .timeout(const Duration(seconds: 6));
           } catch (error, stackTrace) {
             debugPrint('[SOS] cancel sos_events failed ($remoteSosId): $error');
             unawaited(

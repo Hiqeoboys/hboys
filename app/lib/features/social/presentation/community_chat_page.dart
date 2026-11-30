@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -90,7 +91,8 @@ class CommunityChatPage extends StatefulWidget {
   State<CommunityChatPage> createState() => _CommunityChatPageState();
 }
 
-class _CommunityChatPageState extends State<CommunityChatPage> {
+class _CommunityChatPageState extends State<CommunityChatPage>
+    with WidgetsBindingObserver {
   final ScrollController _scrollController =
       ScrollController(keepScrollOffset: false);
   final FocusNode _composerFocusNode = FocusNode();
@@ -110,10 +112,15 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
   String? _error;
   RealtimeChannel? _channel;
 
+  static final math.Random _rtRandom = math.Random();
   Timer? _topToastTimer;
   Timer? _highlightTimer;
   Timer? _hydrateBatchTimer;
-  Timer? _realtimeReloadTimer;
+  Timer? _readSyncTimer;
+  Timer? _realtimeResumeTimer;
+  bool _realtimePaused = false;
+  CommunityMessage? _pendingServerReadMsg;
+  String? _lastServerSyncedReadMsgId;
   final Set<String> _pendingHydrateSenderIds = <String>{};
 
   final ValueNotifier<bool> _sendingNotifier = ValueNotifier<bool>(false);
@@ -176,6 +183,7 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _scrollController.addListener(_onScrollChanged);
     _community = widget.community;
     _firstEnteredAtUtc = widget.firstEnteredAtOverride?.toUtc();
@@ -203,50 +211,95 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
       unawaited(_resolveInitialCursorAndScroll());
     } else {
       unawaited(_initLoadWithCursor());
-      _channel = CommunityService.instance.subscribeMessages(
-        communityId: _community.id,
-        onSenderActivity: _hydrateRealtimeSenderProfile,
-        onChange: _scheduleRealtimeReload,
-      );
+      _subscribeRoomChannel();
+    }
+  }
+
+  void _subscribeRoomChannel() {
+    if (widget.initialMessages != null || _channel != null) return;
+    _channel = CommunityService.instance.subscribeMessages(
+      communityId: _community.id,
+      onSenderActivity: _hydrateRealtimeSenderProfile,
+      onInsert: _handleRealtimeInsert,
+      onUpdate: _handleRealtimeUpdate,
+      onDelete: _handleRealtimeDelete,
+      onChange: () {
+        if (mounted) unawaited(_loadMessages(silent: true));
+      },
+    );
+  }
+
+  void _unsubscribeRoomChannel() {
+    final channel = _channel;
+    _channel = null;
+    if (channel != null) {
+      unawaited(SupabaseServices.clientOrNull?.removeChannel(channel));
     }
   }
 
   @override
-  void dispose() {
-    _topToastTimer?.cancel();
-    _highlightTimer?.cancel();
-    _hydrateBatchTimer?.cancel();
-    _realtimeReloadTimer?.cancel();
-    NavBarVisibilityController.instance.setRoomChatOpen(false);
-    FcmNotificationService.instance.clearActiveRoom(
-      type: 'community',
-      id: _community.id,
-    );
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _realtimeResumeTimer?.cancel();
+      _realtimeResumeTimer = null;
+      _flushReadOnPauseOrExit();
+      if (!_realtimePaused) {
+        _realtimePaused = true;
+        _unsubscribeRoomChannel();
+      }
+      return;
+    }
+    if (state == AppLifecycleState.resumed &&
+        _realtimePaused &&
+        widget.initialMessages == null) {
+      _realtimePaused = false;
+      _realtimeResumeTimer?.cancel();
+      final jitterMs = _rtRandom.nextInt(3001);
+      _realtimeResumeTimer = Timer(Duration(milliseconds: jitterMs), () {
+        if (!mounted ||
+            WidgetsBinding.instance.lifecycleState !=
+                AppLifecycleState.resumed) {
+          return;
+        }
+        _subscribeRoomChannel();
+        unawaited(_loadMessages(silent: true));
+      });
+    }
+  }
+
+  void _flushReadOnPauseOrExit() {
+    _readSyncTimer?.cancel();
+    _readSyncTimer = null;
     final isAtBottomNow = _scrollController.hasClients &&
         _scrollController.position.hasContentDimensions &&
         (_scrollController.position.maxScrollExtent -
                 _scrollController.position.pixels) <=
             80;
-    final shouldMarkReadOnExit = _messages.isNotEmpty &&
+    final shouldMarkRead = _messages.isNotEmpty &&
         (_hasViewedLatestMessage || isAtBottomNow || _unreadDividerCount == 0);
-    if (shouldMarkReadOnExit) {
-      final latestMsg = _messages.last;
-      final nowUtc = DateTime.now().toUtc();
-      final readAt = latestMsg.createdAt.isAfter(nowUtc)
-          ? latestMsg.createdAt
-          : nowUtc;
-      unawaited(
-        SocialUnreadStore.instance.markCommunityRead(
-          _community.id,
-          at: readAt,
-          lastMessageId: latestMsg.id,
-        ),
-      );
+    final candidate =
+        shouldMarkRead ? _messages.last : _pendingServerReadMsg;
+    if (candidate != null && candidate.id != _lastServerSyncedReadMsgId) {
+      _flushServerReadSync(explicitMsg: candidate);
     }
-    final channel = _channel;
-    if (channel != null) {
-      unawaited(SupabaseServices.clientOrNull?.removeChannel(channel));
-    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _topToastTimer?.cancel();
+    _highlightTimer?.cancel();
+    _hydrateBatchTimer?.cancel();
+    _realtimeResumeTimer?.cancel();
+    NavBarVisibilityController.instance.setRoomChatOpen(false);
+    FcmNotificationService.instance.clearActiveRoom(
+      type: 'community',
+      id: _community.id,
+    );
+    _flushReadOnPauseOrExit();
+    _unsubscribeRoomChannel();
     _sendingNotifier.dispose();
     _menuOpenNotifier.dispose();
     _topToastNotifier.dispose();
@@ -324,21 +377,128 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
     final ids = _pendingHydrateSenderIds.toList(growable: false);
     _pendingHydrateSenderIds.clear();
     unawaited(
-      PublicProfileCacheService.instance.fetchProfiles(
-        ids,
-        forceRefresh: true,
-      ),
+      PublicProfileCacheService.instance.fetchProfiles(ids).then((fetched) {
+        if (mounted && fetched.isNotEmpty) {
+          setState(() {});
+        }
+      }),
     );
   }
 
-  void _scheduleRealtimeReload() {
-    _realtimeReloadTimer?.cancel();
-    _realtimeReloadTimer = Timer(
-      const Duration(milliseconds: 250),
-      () {
-        if (mounted) unawaited(_loadMessages(silent: true));
-      },
+  void _handleRealtimeInsert(CommunityMessage incoming) {
+    if (!mounted || incoming.communityId != _community.id) return;
+    final bound = _firstEnteredAtUtc;
+    if (bound != null && incoming.createdAt.isBefore(bound)) return;
+    if (_messagesById.containsKey(incoming.id)) {
+      _handleRealtimeUpdate(incoming);
+      return;
+    }
+
+    var resolved = incoming;
+    final cachedProfile =
+        PublicProfileCacheService.instance.getCached(incoming.senderId);
+    final resolvedName = (cachedProfile?.fullName?.trim().isNotEmpty == true)
+        ? cachedProfile!.fullName!.trim()
+        : (cachedProfile?.username?.trim().isNotEmpty == true
+            ? cachedProfile!.username!.trim()
+            : null);
+    final replyId = incoming.replyToMessageId;
+    final replyTarget = replyId != null ? _messagesById[replyId] : null;
+    if (resolvedName != null ||
+        cachedProfile?.avatarUrl != null ||
+        (replyTarget != null && incoming.replyToSenderName == null)) {
+      resolved = incoming.copyWith(
+        senderName: resolvedName ?? incoming.senderName,
+        senderUsername: cachedProfile?.username ?? incoming.senderUsername,
+        senderAvatarUrl: cachedProfile?.avatarUrl ?? incoming.senderAvatarUrl,
+        replyToSenderId: incoming.replyToSenderId ?? replyTarget?.senderId,
+        replyToSenderName:
+            incoming.replyToSenderName ?? replyTarget?.senderName,
+        replyToContent: incoming.replyToContent ??
+            (replyTarget?.isDeleted == true ? null : replyTarget?.content),
+        replyToMessageType:
+            incoming.replyToMessageType ?? replyTarget?.messageType,
+        replyToIsDeleted:
+            incoming.replyToIsDeleted || (replyTarget?.isDeleted ?? false),
+      );
+    }
+
+    final nearBottom = !_scrollController.hasClients ||
+        (_scrollController.position.maxScrollExtent -
+                _scrollController.position.pixels) <
+            180;
+    final nextList = List<CommunityMessage>.of(_messages)..add(resolved);
+    if (nextList.length >= 2 &&
+        nextList[nextList.length - 2].createdAt.isAfter(resolved.createdAt)) {
+      nextList.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    }
+
+    setState(() {
+      _assignMessages(nextList);
+      _loading = false;
+    });
+
+    final snippet = resolved.isDeleted
+        ? '${resolved.senderName}: Pesan telah dihapus'
+        : resolved.messageType == CommunityMessageType.image
+            ? '${resolved.senderName}: Foto'
+            : resolved.messageType == CommunityMessageType.video
+                ? '${resolved.senderName}: Video'
+                : '${resolved.senderName}: ${resolved.content ?? ''}';
+    CommunityService.instance
+        .recordLatestActivity(_community.id, resolved.createdAt);
+    SocialUnreadStore.instance.recordCommunityActivity(
+      communityId: _community.id,
+      createdAtUtc: resolved.createdAt,
+      snippet: snippet,
+      senderId: resolved.senderId,
+      messageId: resolved.id,
+      markUnread: false,
     );
+
+    if (resolved.senderId == _currentUserId || nearBottom) {
+      _hasViewedLatestMessage = true;
+      _scrollToBottom();
+      _syncReadStateToLatest(
+        clearUnreadDivider: resolved.senderId == _currentUserId,
+      );
+    } else {
+      _pendingNewMessages.value += 1;
+    }
+  }
+
+  void _handleRealtimeUpdate(CommunityMessage updated) {
+    if (!mounted || updated.communityId != _community.id) return;
+    if (!_messagesById.containsKey(updated.id)) return;
+    final nextList = _messages.map((m) {
+      if (m.id == updated.id) {
+        return updated.copyWith(
+          senderName: m.senderName.isNotEmpty ? m.senderName : null,
+          senderUsername: updated.senderUsername ?? m.senderUsername,
+          senderAvatarUrl: updated.senderAvatarUrl ?? m.senderAvatarUrl,
+          replyToSenderId: updated.replyToSenderId ?? m.replyToSenderId,
+          replyToSenderName: updated.replyToSenderName ?? m.replyToSenderName,
+          replyToContent: updated.replyToContent ?? m.replyToContent,
+          replyToMessageType:
+              updated.replyToMessageType ?? m.replyToMessageType,
+          replyToIsDeleted: updated.replyToIsDeleted || m.replyToIsDeleted,
+        );
+      }
+      if (updated.isDeleted &&
+          m.replyToMessageId == updated.id &&
+          !m.replyToIsDeleted) {
+        return m.copyWith(replyToIsDeleted: true);
+      }
+      return m;
+    }).toList(growable: false);
+    setState(() => _assignMessages(nextList));
+  }
+
+  void _handleRealtimeDelete(String deletedId) {
+    if (!mounted || !_messagesById.containsKey(deletedId)) return;
+    final nextList =
+        _messages.where((m) => m.id != deletedId).toList(growable: false);
+    setState(() => _assignMessages(nextList));
   }
 
   void _refreshActiveSenderProfiles(
@@ -367,10 +527,7 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
     }).toList(growable: false);
     if (staleOrMissing.isNotEmpty) {
       unawaited(
-        PublicProfileCacheService.instance.fetchProfiles(
-          staleOrMissing,
-          forceRefresh: true,
-        ),
+        PublicProfileCacheService.instance.fetchProfiles(staleOrMissing),
       );
     }
   }
@@ -385,6 +542,25 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
     final cleanA = a.lastReadMessageId?.trim();
     if (cleanA != null && cleanA.isNotEmpty) return a;
     return b;
+  }
+
+  void _flushServerReadSync({CommunityMessage? explicitMsg}) {
+    _readSyncTimer?.cancel();
+    _readSyncTimer = null;
+    final target = explicitMsg ?? _pendingServerReadMsg;
+    _pendingServerReadMsg = null;
+    if (target == null || target.id == _lastServerSyncedReadMsgId) return;
+    _lastServerSyncedReadMsgId = target.id;
+    final nowUtc = DateTime.now().toUtc();
+    final readAt = target.createdAt.isAfter(nowUtc) ? target.createdAt : nowUtc;
+    unawaited(
+      SocialUnreadStore.instance.markCommunityRead(
+        _community.id,
+        at: readAt,
+        lastMessageId: target.id,
+        syncToServer: true,
+      ),
+    );
   }
 
   void _syncReadStateToLatest({
@@ -405,18 +581,27 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
     }
     if (_messages.isEmpty) return;
     final latest = _messages.last;
-    if (!force && _lastSyncedReadMessageId == latest.id) return;
-    _lastSyncedReadMessageId = latest.id;
-    final nowUtc = DateTime.now().toUtc();
-    final readAt =
-        latest.createdAt.isAfter(nowUtc) ? latest.createdAt : nowUtc;
-    unawaited(
-      SocialUnreadStore.instance.markCommunityRead(
-        _community.id,
-        at: readAt,
-        lastMessageId: latest.id,
-      ),
-    );
+    if (force || _lastSyncedReadMessageId != latest.id) {
+      _lastSyncedReadMessageId = latest.id;
+      final nowUtc = DateTime.now().toUtc();
+      final readAt =
+          latest.createdAt.isAfter(nowUtc) ? latest.createdAt : nowUtc;
+      unawaited(
+        SocialUnreadStore.instance.markCommunityRead(
+          _community.id,
+          at: readAt,
+          lastMessageId: latest.id,
+          syncToServer: false,
+        ),
+      );
+    }
+    if (latest.id != _lastServerSyncedReadMsgId) {
+      _pendingServerReadMsg = latest;
+      _readSyncTimer ??= Timer(
+        const Duration(seconds: 12),
+        _flushServerReadSync,
+      );
+    }
   }
 
   Future<void> _initLoadWithCursor() async {
@@ -438,11 +623,11 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
         _loading = false;
       });
       _applyCursorAndScrollOnMessages(isInitialAuthoritative: false);
-      _refreshActiveSenderProfiles(cached, forceRefresh: true);
+      _refreshActiveSenderProfiles(cached);
       unawaited(
         _loadMessages(
           silent: true,
-          forceProfileRefresh: true,
+          forceProfileRefresh: false,
           isInitialSync: true,
         ),
       );
@@ -450,7 +635,7 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
     }
     await _loadMessages(
       silent: false,
-      forceProfileRefresh: true,
+      forceProfileRefresh: false,
       isInitialSync: true,
     );
   }
@@ -1402,6 +1587,7 @@ class _CommunityChatPageState extends State<CommunityChatPage> {
                               pickedPhoto!,
                               width: 76,
                               height: 76,
+                              cacheWidth: 256,
                               fit: BoxFit.cover,
                             ),
                           )
@@ -3621,12 +3807,16 @@ class _InlineVideoCardState extends State<_InlineVideoCard> {
   Future<void> _decodeThumbAspect(Uint8List bytes) async {
     try {
       final decoded = await decodeImageFromList(bytes);
-      final w = decoded.width.toDouble();
-      final h = decoded.height.toDouble();
-      if (w > 0 && h > 0) {
-        final ratio = w / h;
-        _cache.setAspectRatio(widget.url, ratio);
-        if (mounted) setState(() => _aspectRatio = ratio);
+      try {
+        final w = decoded.width.toDouble();
+        final h = decoded.height.toDouble();
+        if (w > 0 && h > 0) {
+          final ratio = w / h;
+          _cache.setAspectRatio(widget.url, ratio);
+          if (mounted) setState(() => _aspectRatio = ratio);
+        }
+      } finally {
+        decoded.dispose();
       }
     } catch (_) {}
   }

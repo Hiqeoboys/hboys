@@ -33,7 +33,6 @@ class _SocialCommunityTabState extends State<SocialCommunityTab> {
     super.initState();
     _service.addListener(_onChanged);
     _unreadStore.addListener(_onChanged);
-    _unreadStore.ensureRealtimeSubscribed();
     unawaited(_service.loadCommunities());
     unawaited(_unreadStore.refresh());
   }

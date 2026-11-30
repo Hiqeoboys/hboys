@@ -51,6 +51,8 @@ class PlusController extends ChangeNotifier {
         _clock = clock;
 
   static const String _historyCachePrefix = 'hiqeo_plus_history_v1_';
+  static const String _historySyncedAtPrefix = 'hiqeo_plus_history_synced_at_v1_';
+  static const Duration _historyRefreshTtl = Duration(hours: 24);
 
   final PlusRemoteConfigRepository _configRepository;
   final PlusConfigStore _configStore;
@@ -203,13 +205,31 @@ class PlusController extends ChangeNotifier {
 
   /// Mengambil riwayat berlangganan akun dari server (atau cache per-akun bila
   /// offline). Hanya berisi data bila akun sedang/pernah berlangganan.
-  Future<void> refreshSubscriptionHistory({String? userId}) async {
+  Future<void> refreshSubscriptionHistory({
+    String? userId,
+    bool forceRefresh = false,
+  }) async {
     final uid = userId ??
         _accountGrant?.userId ??
         SupabaseServices.clientOrNull?.auth.currentUser?.id;
     if (uid == null || uid.trim().isEmpty) return;
 
     await _loadCachedHistory(uid);
+
+    if (!forceRefresh) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final syncedMs = prefs.getInt('$_historySyncedAtPrefix$uid');
+        if (syncedMs != null && syncedMs > 0) {
+          final syncedUtc =
+              DateTime.fromMillisecondsSinceEpoch(syncedMs, isUtc: true);
+          if (_clock.nowUtc().difference(syncedUtc).abs() <
+              _historyRefreshTtl) {
+            return;
+          }
+        }
+      } catch (_) {}
+    }
 
     try {
       final fetched = _historyFetcher != null
@@ -218,6 +238,13 @@ class PlusController extends ChangeNotifier {
       if (fetched != null) {
         _subscriptionHistory = fetched;
         await _persistCachedHistory(uid, fetched);
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setInt(
+            '$_historySyncedAtPrefix$uid',
+            _clock.nowUtc().millisecondsSinceEpoch,
+          );
+        } catch (_) {}
         notifyListeners();
       }
     } catch (_) {
@@ -270,8 +297,15 @@ class PlusController extends ChangeNotifier {
 
   /// Menghapus cache status Hiqeo Plus akun saat pengguna keluar/ganti/hapus akun.
   Future<void> clearAccountPlus() async {
+    final prevUid = _accountGrant?.userId;
     _accountGrant = null;
     _subscriptionHistory = const <PlusSubscriptionHistoryEntry>[];
+    if (prevUid != null && prevUid.isNotEmpty) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove('$_historySyncedAtPrefix$prevUid');
+      } catch (_) {}
+    }
     try {
       await _accountPlusStore?.clear();
     } catch (_) {}
@@ -358,6 +392,14 @@ class PlusController extends ChangeNotifier {
           // Hak akses tetap berlaku untuk sesi ini meskipun penyimpanan gagal.
         }
         _payload = payload;
+        final activeUid = _accountGrant?.userId ??
+            SupabaseServices.clientOrNull?.auth.currentUser?.id;
+        if (activeUid != null && activeUid.isNotEmpty) {
+          try {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.remove('$_historySyncedAtPrefix$activeUid');
+          } catch (_) {}
+        }
         await _evaluateAndPersist();
         return const PlusActionResult.success();
       case PlusBillingStatus.cancelled:

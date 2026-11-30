@@ -51,6 +51,7 @@ interface InboxInsertRow {
 
 interface FcmDispatch {
   userIds: string[];
+  topic?: string;
   title: string;
   body: string;
   data: Record<string, string>;
@@ -133,8 +134,51 @@ function pemToArrayBuffer(pem: string): ArrayBuffer {
   return out.buffer;
 }
 
+let cachedFcmOAuthToken: {
+  token: string;
+  clientEmail: string;
+  expiresAtMs: number;
+} | null = null;
+const OAUTH_CACHE_TTL_MS = 50 * 60 * 1000;
+
+function chunkArray<T>(items: T[], size = 200): T[][] {
+  if (items.length === 0) return [];
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
+
+async function runWithConcurrency<T>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) return;
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  await Promise.allSettled(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const idx = nextIndex++;
+        await worker(items[idx]);
+      }
+    }),
+  );
+}
+
 async function fetchGoogleAccessToken(sa: ServiceAccount): Promise<string> {
-  const now = Math.floor(Date.now() / 1000);
+  const nowMs = Date.now();
+  if (
+    cachedFcmOAuthToken &&
+    cachedFcmOAuthToken.clientEmail === sa.clientEmail &&
+    nowMs < cachedFcmOAuthToken.expiresAtMs
+  ) {
+    return cachedFcmOAuthToken.token;
+  }
+
+  const now = Math.floor(nowMs / 1000);
   const header = b64Url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
   const claim = b64Url(
     JSON.stringify({
@@ -174,7 +218,15 @@ async function fetchGoogleAccessToken(sa: ServiceAccount): Promise<string> {
     throw new Error(`oauth_token_failed_${res.status}: ${errText}`);
   }
   const data = await res.json();
-  return String(data.access_token ?? "");
+  const accessToken = String(data.access_token ?? "");
+  if (accessToken) {
+    cachedFcmOAuthToken = {
+      token: accessToken,
+      clientEmail: sa.clientEmail,
+      expiresAtMs: nowMs + OAUTH_CACHE_TTL_MS,
+    };
+  }
+  return accessToken;
 }
 
 function isUnregisteredFcmError(status: number, bodyText: string): boolean {
@@ -435,13 +487,16 @@ async function sendFcmDispatches(
   sentEmergencyCount: number;
   cleanedStaleTokens: number;
 }> {
+  const topicDispatches = dispatches.filter((d) => Boolean(d.topic));
+  const tokenDispatches = dispatches.filter((d) => !d.topic);
+
   const allRecipients = new Set<string>();
-  for (const d of dispatches) {
+  for (const d of tokenDispatches) {
     for (const uid of d.userIds) {
       if (uid) allRecipients.add(uid);
     }
   }
-  if (allRecipients.size === 0) {
+  if (allRecipients.size === 0 && topicDispatches.length === 0) {
     return {
       sent: 0,
       total: 0,
@@ -451,68 +506,74 @@ async function sendFcmDispatches(
     };
   }
 
-  const recipientArray = Array.from(allRecipients);
-  const [profileRes, deviceTokenRes] = await Promise.all([
-    admin.from("profiles").select("id, fcm_token").in("id", recipientArray),
-    admin
-      .from("user_fcm_tokens")
-      .select("user_id, token, platform")
-      .in("user_id", recipientArray),
-  ]);
-
-  if (profileRes.error) {
-    const msg = `profiles_token_query: ${profileRes.error.message}`;
-    console.error("[send-push-notif]", msg);
-    errors.push(msg);
-  }
-  if (deviceTokenRes.error) {
-    const msg = `user_fcm_tokens_query: ${deviceTokenRes.error.message}`;
-    console.error("[send-push-notif]", msg);
-    errors.push(msg);
-  }
-
   const tokensByUser = new Map<string, Map<string, "android" | "ios">>();
-  for (const row of profileRes.data ?? []) {
-    const uid = String((row as { id?: string }).id ?? "").trim();
-    const token = String(
-      (row as { fcm_token?: string | null }).fcm_token ?? "",
-    ).trim();
-    if (uid && token) {
-      let map = tokensByUser.get(uid);
-      if (!map) {
-        map = new Map<string, "android" | "ios">();
-        tokensByUser.set(uid, map);
-      }
-      if (!map.has(token)) {
-        map.set(token, "android");
-      }
-    }
-  }
-  for (const row of deviceTokenRes.data ?? []) {
-    const uid = String((row as { user_id?: string }).user_id ?? "").trim();
-    const token = String((row as { token?: string | null }).token ?? "").trim();
-    const rawPlatform = String(
-      (row as { platform?: string | null }).platform ?? "",
-    ).trim().toLowerCase();
-    const platform: "android" | "ios" = rawPlatform === "ios" ? "ios" : "android";
-    if (uid && token) {
-      let map = tokensByUser.get(uid);
-      if (!map) {
-        map = new Map<string, "android" | "ios">();
-        tokensByUser.set(uid, map);
-      }
-      map.set(token, platform);
-    }
-  }
+  const recipientChunks = chunkArray(Array.from(allRecipients), 200);
+  await Promise.all(
+    recipientChunks.map(async (chunk) => {
+      const [profileRes, deviceTokenRes] = await Promise.all([
+        admin.from("profiles").select("id, fcm_token").in("id", chunk),
+        admin
+          .from("user_fcm_tokens")
+          .select("user_id, token, platform")
+          .in("user_id", chunk),
+      ]);
 
-  let totalTokens = 0;
+      if (profileRes.error) {
+        const msg = `profiles_token_query: ${profileRes.error.message}`;
+        console.error("[send-push-notif]", msg);
+        errors.push(msg);
+      }
+      if (deviceTokenRes.error) {
+        const msg = `user_fcm_tokens_query: ${deviceTokenRes.error.message}`;
+        console.error("[send-push-notif]", msg);
+        errors.push(msg);
+      }
+
+      for (const row of profileRes.data ?? []) {
+        const uid = String((row as { id?: string }).id ?? "").trim();
+        const token = String(
+          (row as { fcm_token?: string | null }).fcm_token ?? "",
+        ).trim();
+        if (uid && token) {
+          let map = tokensByUser.get(uid);
+          if (!map) {
+            map = new Map<string, "android" | "ios">();
+            tokensByUser.set(uid, map);
+          }
+          if (!map.has(token)) {
+            map.set(token, "android");
+          }
+        }
+      }
+      for (const row of deviceTokenRes.data ?? []) {
+        const uid = String((row as { user_id?: string }).user_id ?? "").trim();
+        const token = String((row as { token?: string | null }).token ?? "")
+          .trim();
+        const rawPlatform = String(
+          (row as { platform?: string | null }).platform ?? "",
+        ).trim().toLowerCase();
+        const platform: "android" | "ios" =
+          rawPlatform === "ios" ? "ios" : "android";
+        if (uid && token) {
+          let map = tokensByUser.get(uid);
+          if (!map) {
+            map = new Map<string, "android" | "ios">();
+            tokensByUser.set(uid, map);
+          }
+          map.set(token, platform);
+        }
+      }
+    }),
+  );
+
+  let totalTargets = topicDispatches.length;
   const seenPhysicalTokens = new Set<string>();
   const dispatchTokenLists: Array<{
     dispatch: FcmDispatch;
     tokens: Array<{ token: string; platform: "android" | "ios" }>;
   }> = [];
 
-  for (const d of dispatches) {
+  for (const d of tokenDispatches) {
     const tokenMap = new Map<string, "android" | "ios">();
     for (const uid of d.userIds) {
       const userTokens = tokensByUser.get(uid);
@@ -530,12 +591,12 @@ async function sendFcmDispatches(
         seenPhysicalTokens.add(token);
         return { token, platform };
       });
-      totalTokens += tokens.length;
+      totalTargets += tokens.length;
       dispatchTokenLists.push({ dispatch: d, tokens });
     }
   }
 
-  if (totalTokens === 0) {
+  if (totalTargets === 0) {
     return {
       sent: 0,
       total: 0,
@@ -554,7 +615,7 @@ async function sendFcmDispatches(
     errors.push(msg);
     return {
       sent: 0,
-      total: totalTokens,
+      total: totalTargets,
       sentNearbyCount: 0,
       sentEmergencyCount: 0,
       cleanedStaleTokens: 0,
@@ -564,21 +625,57 @@ async function sendFcmDispatches(
   const endpoint =
     `https://fcm.googleapis.com/v1/projects/${sa.projectId}/messages:send`;
 
-  let sent = 0;
-  let sentNearbyCount = 0;
-  let sentEmergencyCount = 0;
-  const staleTokens = new Set<string>();
+  type SendJob = {
+    dispatch: FcmDispatch;
+    label: string;
+    token?: string;
+    payload: Record<string, unknown>;
+  };
+
+  const buildBaseData = (dispatch: FcmDispatch) => ({
+    ...dispatch.data,
+    title: dispatch.title,
+    body: dispatch.body,
+    channel_id: dispatch.channelId,
+    urgent: dispatch.urgent ? "true" : "false",
+    silent: dispatch.silent ? "true" : "false",
+  });
+
+  const jobs: SendJob[] = [];
+
+  for (const dispatch of topicDispatches) {
+    const baseData = buildBaseData(dispatch);
+    const threadId =
+      dispatch.data.room_type && dispatch.data.room_id
+        ? `${dispatch.data.room_type}:${dispatch.data.room_id}`
+        : undefined;
+    jobs.push({
+      dispatch,
+      label: `topic ${dispatch.topic}`,
+      payload: {
+        message: {
+          topic: dispatch.topic,
+          data: baseData,
+          android: { priority: "HIGH" },
+          apns: {
+            headers: { "apns-priority": "10" },
+            payload: {
+              aps: {
+                alert: { title: dispatch.title, body: dispatch.body },
+                sound: "default",
+                "mutable-content": 1,
+                ...(threadId ? { "thread-id": threadId } : {}),
+              },
+            },
+          },
+        },
+      },
+    });
+  }
 
   for (const item of dispatchTokenLists) {
     const { dispatch, tokens } = item;
-    const baseData = {
-      ...dispatch.data,
-      title: dispatch.title,
-      body: dispatch.body,
-      channel_id: dispatch.channelId,
-      urgent: dispatch.urgent ? "true" : "false",
-      silent: dispatch.silent ? "true" : "false",
-    };
+    const baseData = buildBaseData(dispatch);
     const threadId =
       dispatch.data.room_type && dispatch.data.room_id
         ? `${dispatch.data.room_type}:${dispatch.data.room_id}`
@@ -670,52 +767,69 @@ async function sendFcmDispatches(
               },
             };
 
-      try {
-        const res = await fetch(endpoint, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(fcmMessage),
-        });
-
-        if (res.ok) {
-          sent++;
-          if (dispatch.category === "nearby") sentNearbyCount++;
-          if (dispatch.category === "emergency") sentEmergencyCount++;
-        } else {
-          const errText = await res.text();
-          const tokenPrefix = token.slice(0, 10);
-          const msg = `FCM HTTP ${res.status} (${platform} ${tokenPrefix}...): ${errText.slice(0, 300)}`;
-          console.error("[send-push-notif]", msg);
-          errors.push(msg);
-          if (isUnregisteredFcmError(res.status, errText)) {
-            staleTokens.add(token);
-          }
-        }
-      } catch (e) {
-        const msg = `FCM fetch error: ${String(e)}`;
-        console.error("[send-push-notif]", msg);
-        errors.push(msg);
-      }
+      jobs.push({
+        dispatch,
+        token,
+        label: `${platform} ${token.slice(0, 10)}...`,
+        payload: fcmMessage,
+      });
     }
   }
 
+  let sent = 0;
+  let sentNearbyCount = 0;
+  let sentEmergencyCount = 0;
+  const staleTokens = new Set<string>();
+
+  await runWithConcurrency(jobs, 25, async (job) => {
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(job.payload),
+      });
+
+      if (res.ok) {
+        sent++;
+        if (job.dispatch.category === "nearby") sentNearbyCount++;
+        if (job.dispatch.category === "emergency") sentEmergencyCount++;
+      } else {
+        const errText = await res.text();
+        const msg = `FCM HTTP ${res.status} (${job.label}): ${errText.slice(0, 300)}`;
+        console.error("[send-push-notif]", msg);
+        errors.push(msg);
+        if (job.token && isUnregisteredFcmError(res.status, errText)) {
+          staleTokens.add(job.token);
+        }
+      }
+    } catch (e) {
+      const msg = `FCM fetch error: ${String(e)}`;
+      console.error("[send-push-notif]", msg);
+      errors.push(msg);
+    }
+  });
+
   const staleList = Array.from(staleTokens);
   if (staleList.length > 0) {
-    await Promise.all([
-      admin
-        .from("profiles")
-        .update({ fcm_token: null })
-        .in("fcm_token", staleList),
-      admin.from("user_fcm_tokens").delete().in("token", staleList),
-    ]);
+    await Promise.all(
+      chunkArray(staleList, 200).map((chunk) =>
+        Promise.all([
+          admin
+            .from("profiles")
+            .update({ fcm_token: null })
+            .in("fcm_token", chunk),
+          admin.from("user_fcm_tokens").delete().in("token", chunk),
+        ]),
+      ),
+    );
   }
 
   return {
     sent,
-    total: totalTokens,
+    total: totalTargets,
     sentNearbyCount,
     sentEmergencyCount,
     cleanedStaleTokens: staleList.length,
@@ -1110,7 +1224,8 @@ serve(async (req: Request) => {
       );
       if (regularPushIds.length > 0) {
         dispatches.push({
-          userIds: regularPushIds,
+          userIds: [],
+          topic: `community_${communityId}`,
           title: commName,
           body: `${senderProf.name}: ${snippet}`,
           channelId: "hiqeo_community_messages",

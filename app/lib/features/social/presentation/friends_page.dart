@@ -53,6 +53,7 @@ class _FriendsPageState extends State<FriendsPage> {
     _debounce?.cancel();
     _searchCtrl.dispose();
     _service.removeListener(_onChanged);
+    unawaited(_service.disposeChannel());
     super.dispose();
   }
 

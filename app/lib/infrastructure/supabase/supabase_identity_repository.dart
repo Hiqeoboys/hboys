@@ -451,6 +451,11 @@ class SupabaseIdentityRepository implements ProfileRepository, KeyDirectory {
     if (rawPlusExp is String && rawPlusExp.isNotEmpty) {
       plusExpiresAt = DateTime.tryParse(rawPlusExp)?.toUtc();
     }
+    DateTime? studentVerifiedAt;
+    final rawStudentVer = row['student_verified_at'];
+    if (rawStudentVer is String && rawStudentVer.isNotEmpty) {
+      studentVerifiedAt = DateTime.tryParse(rawStudentVer)?.toUtc();
+    }
     DateTime? birthDate;
     final rawBirth = row['birth_date'] ??
         _client.auth.currentUser?.userMetadata?['birth_date'];
@@ -482,6 +487,11 @@ class SupabaseIdentityRepository implements ProfileRepository, KeyDirectory {
       plusStartedAtUtc: plusStartedAt,
       plusExpiresAtUtc: plusExpiresAt,
       isOfficial: isOfficial,
+      studentVerifiedAtUtc: studentVerifiedAt,
+      studentVerificationMethod:
+          (row['student_verification_method'] as String?)?.trim(),
+      studentInstitutionDomain:
+          (row['student_institution_domain'] as String?)?.trim(),
     );
   }
 

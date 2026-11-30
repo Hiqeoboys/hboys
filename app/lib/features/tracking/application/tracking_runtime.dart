@@ -106,6 +106,7 @@ class TrackingRuntime {
 
   StreamSubscription<TrackPoint>? _subscription;
   Timer? _batteryTimer;
+  Timer? _gpsRetryTimer;
   Future<void> _fixQueue = Future<void>.value();
   int? _batteryPercent;
   bool _started = false;
@@ -135,6 +136,8 @@ class TrackingRuntime {
   }
 
   Future<void> _startLocation() async {
+    _gpsRetryTimer?.cancel();
+    _gpsRetryTimer = null;
     await _subscription?.cancel();
     final config = PowerProfileConfig.of(_power.profile);
     _subscription = _location.positions(config).listen(
@@ -146,9 +149,17 @@ class TrackingRuntime {
         _onError(
           const TrackingRuntimeError(
             'Sinyal GPS terputus sementara.',
-            fatal: true,
+            fatal: false,
           ),
         );
+        if (_started && !_paused && !_stopped) {
+          _gpsRetryTimer?.cancel();
+          _gpsRetryTimer = Timer(const Duration(seconds: 3), () {
+            if (_started && !_paused && !_stopped) {
+              unawaited(_startLocation());
+            }
+          });
+        }
       },
     );
   }
@@ -199,6 +210,8 @@ class TrackingRuntime {
   Future<void> pause() async {
     if (!_started || _stopped || _paused) return;
     _paused = true;
+    _gpsRetryTimer?.cancel();
+    _gpsRetryTimer = null;
     await _subscription?.cancel();
     _subscription = null;
     _emit();
@@ -220,6 +233,8 @@ class TrackingRuntime {
     if (_stopped) return _recording.session;
     _stopped = true;
     _batteryTimer?.cancel();
+    _gpsRetryTimer?.cancel();
+    _gpsRetryTimer = null;
     await _subscription?.cancel();
     _subscription = null;
     await _fixQueue;
@@ -234,6 +249,8 @@ class TrackingRuntime {
     if (_stopped) return;
     _stopped = true;
     _batteryTimer?.cancel();
+    _gpsRetryTimer?.cancel();
+    _gpsRetryTimer = null;
     await _subscription?.cancel();
     _subscription = null;
     await _fixQueue;

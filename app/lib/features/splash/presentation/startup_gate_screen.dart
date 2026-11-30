@@ -20,19 +20,16 @@ import '../../../infrastructure/cache/media_cache_manager.dart';
 import '../../../infrastructure/cache/offline_account_cache.dart';
 import '../../../infrastructure/notifications/push_notification_overlay.dart';
 import '../../../infrastructure/notifications/push_notification_service.dart';
-import '../../../infrastructure/supabase/app_presence_service.dart';
 import '../../../infrastructure/supabase/supabase_services.dart';
 import '../../../infrastructure/tracking/tracking_foreground_service.dart';
 import '../../home/beranda_page.dart';
 import '../../map/data/mountain_catalog_repository.dart';
 import '../../map/domain/map_package.dart';
-import '../../notifications/data/user_notifications_service.dart';
 import '../../plus/plus_dependencies.dart';
 import '../../preparation/application/packing_list_store.dart';
-import '../../safety/application/sos_offline_queue_service.dart';
+import '../../shell/hiqeo_shell.dart';
 import '../../social/data/chat_mute_service.dart';
 import '../../tracking/application/active_hike_session_store.dart';
-import '../../tracking/application/hike_sync_outbox_worker.dart';
 import '../../tracking/application/tracking_controller.dart';
 
 /// Lapisan 3 startup lokal-first: latar Obsidian `#080B12` dan posisi logo identik
@@ -190,12 +187,15 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
       }
     }
 
-    // Sinkronisasi online berjalan asinkron di latar SETELAH masuk Beranda.
+    // Sinkronisasi online berjalan sekali via HiqeoShell (atau langsung bila
+    // navigasi langsung masuk ke /peta/jalur melewati shell).
     final postSync = widget.onPostEntrySync;
     if (postSync != null) {
       postSync();
-    } else if (customInit == null) {
-      _scheduleBackgroundSync(hasLocalSession: hasLocalSession);
+    } else if (customInit == null &&
+        restoredActiveHike != null &&
+        restoredActiveHike.isActiveHike) {
+      HiqeoShell.ensurePostStartupSync(hasLocalSession: hasLocalSession);
     }
   }
 
@@ -262,37 +262,6 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
     await BerandaPage.preloadLastTrip(
       repository: TrackingController.instance.repository,
     );
-  }
-
-  void _scheduleBackgroundSync({required bool hasLocalSession}) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (hasLocalSession || SupabaseServices.isAvailable) {
-        SupabaseServices.startBackgroundAccountSync();
-        AppPresenceService.instance.start();
-      }
-      if (SupabaseServices.isAvailable) {
-        UserNotificationsService.instance.ensureRealtimeSubscribed();
-        unawaited(ChatMuteService.instance.loadAll(forceRemote: true));
-        SosOfflineQueueService.instance.startConnectivityAutoSync();
-        unawaited(SosOfflineQueueService.instance.flushPending());
-        HikeSyncOutboxWorker.instance.startConnectivityAutoSync();
-        unawaited(HikeSyncOutboxWorker.instance.syncBidirectional());
-        unawaited(
-          Future<void>.delayed(
-            const Duration(milliseconds: 300),
-            () => UserNotificationsService.instance.loadNotifications(),
-          ),
-        );
-      }
-      unawaited(
-        Future<void>.delayed(
-          const Duration(milliseconds: 200),
-          () => PlusDependencies.controller.refreshRemote(),
-        ),
-      );
-      unawaited(PushNotificationService.instance.initialize());
-    });
   }
 
   @override

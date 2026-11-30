@@ -3,7 +3,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../infrastructure/notifications/push_notification_service.dart';
 import '../../../infrastructure/supabase/supabase_services.dart';
@@ -174,67 +173,18 @@ class SocialUnreadStore extends ChangeNotifier {
   final Map<String, int> _localLastReadMs = <String, int>{};
   final Map<String, String> _localLastReadMsgId = <String, String>{};
   bool _refreshing = false;
-  RealtimeChannel? _realtimeChannel;
-  String? _realtimeUserId;
 
   SocialLatestPreview? communityPreview(String communityId) =>
       _communityPreviews[communityId];
 
   bool get hasAnyUnread => _communityPreviews.values.any((e) => e.hasUnread);
 
-  /// Berlangganan Supabase Realtime (`community_messages`) untuk akun aktif agar
-  /// daftar Komunitas langsung naik ke teratas begitu pesan baru tiba.
-  void ensureRealtimeSubscribed() {
-    final client = SupabaseServices.clientOrNull;
-    final uid = _currentUserIdProvider()?.trim();
-    if (client == null || uid == null || uid.isEmpty) return;
-    if (_realtimeChannel != null && _realtimeUserId == uid) return;
-    unawaited(unsubscribeRealtime());
-    _realtimeUserId = uid;
-    try {
-      final channel = client.channel('hiqeo_social_activity_$uid');
-      channel
-          .onPostgresChanges(
-            event: PostgresChangeEvent.insert,
-            schema: 'public',
-            table: 'community_messages',
-            callback: (payload) {
-              final r = payload.newRecord;
-              final cid = r['community_id']?.toString() ?? '';
-              if (cid.isEmpty) return;
-              final rawCreated = r['created_at']?.toString() ?? '';
-              final ts = DateTime.tryParse(rawCreated)?.toUtc() ??
-                  DateTime.now().toUtc();
-              final senderId = r['sender_id']?.toString() ?? '';
-              final msgId = r['id']?.toString();
-              recordCommunityActivity(
-                communityId: cid,
-                createdAtUtc: ts,
-                snippet: resolveCommunitySnippetFromRow(r),
-                senderId: senderId,
-                messageId: msgId,
-                markUnread: senderId.isNotEmpty && senderId != uid,
-              );
-            },
-          )
-          .subscribe();
-      _realtimeChannel = channel;
-    } catch (_) {
-      _realtimeChannel = null;
-      _realtimeUserId = null;
-    }
-  }
+  /// [Scale P0.2] Channel Realtime global unfiltered `community_messages`
+  /// dihapus agar tidak memicu fan-out O(N_online * N_msg) di 10k+ user.
+  /// Cuplikan & unread tab Komunitas disegarkan O(1) saat membuka tab / FCM.
+  void ensureRealtimeSubscribed() {}
 
-  Future<void> unsubscribeRealtime() async {
-    _realtimeUserId = null;
-    final ch = _realtimeChannel;
-    _realtimeChannel = null;
-    if (ch != null) {
-      try {
-        await SupabaseServices.clientOrNull?.removeChannel(ch);
-      } catch (_) {}
-    }
-  }
+  Future<void> unsubscribeRealtime() async {}
 
   /// Mencatat aktivitas pesan komunitas terbaru secara langsung di memori.
   void recordCommunityActivity({
@@ -517,6 +467,7 @@ class SocialUnreadStore extends ChangeNotifier {
     String communityId, {
     DateTime? at,
     String? lastMessageId,
+    bool syncToServer = true,
   }) async {
     unawaited(
       PushNotificationService.instance
@@ -531,6 +482,7 @@ class SocialUnreadStore extends ChangeNotifier {
       _communityPreviews,
       at: at,
       lastMessageId: lastMessageId,
+      syncToServer: syncToServer,
     );
   }
 
@@ -542,6 +494,7 @@ class SocialUnreadStore extends ChangeNotifier {
     Map<String, SocialLatestPreview> cache, {
     DateTime? at,
     String? lastMessageId,
+    bool syncToServer = true,
   }) async {
     if (roomId.isEmpty) return;
     final preview = cache[roomId];
@@ -599,14 +552,17 @@ class SocialUnreadStore extends ChangeNotifier {
     } catch (_) {}
 
     final persistedMsgId = _localLastReadMsgId[memMsgKey] ?? cleanMsgId;
-    unawaited(
-      _roomReadSyncer(
-        roomKind: roomKind,
-        roomId: roomId,
-        lastReadAtUtc: DateTime.fromMillisecondsSinceEpoch(stampMs, isUtc: true),
-        lastMessageId: persistedMsgId,
-      ).catchError((_) {}),
-    );
+    if (syncToServer) {
+      unawaited(
+        _roomReadSyncer(
+          roomKind: roomKind,
+          roomId: roomId,
+          lastReadAtUtc:
+              DateTime.fromMillisecondsSinceEpoch(stampMs, isUtc: true),
+          lastMessageId: persistedMsgId,
+        ).catchError((_) {}),
+      );
+    }
   }
 
   /// Menjalankan 1 kueri ringan untuk memperbarui cuplikan pesan terakhir dan

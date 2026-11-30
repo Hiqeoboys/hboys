@@ -126,6 +126,10 @@ class HiqeoMediaCacheService {
     return _memoryFileCache[normalized];
   }
 
+  /// Menghapus indeks memori seluruh berkas cache (mis. saat pengguna
+  /// membersihkan cache penyimpanan dari Pengaturan).
+  void clearMemoryCache() => _memoryFileCache.clear();
+
   /// Menghapus entri memori untuk [url] saat berkas ditemukan rusak/hilang.
   void evictMemoryEntry(String? url) {
     final normalized = MediaUrlNormalizer.normalize(url);
@@ -249,7 +253,10 @@ class HiqeoMediaCacheService {
 
     final objectKey = MediaUrlNormalizer.extractR2ObjectKey(normalized);
     final isPresigned = MediaUrlNormalizer.isPresignedOrPrivateR2Url(normalized);
-    final isR2Dev = uri.host.toLowerCase().endsWith('.r2.dev');
+    final host = uri.host.toLowerCase();
+    final isR2Dev = host.endsWith('.r2.dev');
+    final isR2DirectHost =
+        isR2Dev || host.endsWith('.r2.cloudflarestorage.com');
 
     Uint8List? downloadedBytes;
     var directFailedNetwork = false;
@@ -270,7 +277,10 @@ class HiqeoMediaCacheService {
     }
 
     // 2. Fallback melalui Edge Function `r2-presign` (`proxy` lalu `get-url`)
-    if (downloadedBytes == null && objectKey != null) {
+    //    HANYA untuk origin R2 langsung/presigned, bukan domain Custom CDN.
+    if (downloadedBytes == null &&
+        objectKey != null &&
+        (isR2DirectHost || isPresigned)) {
       final proxyRes = await _fetchViaEdgeProxy(objectKey);
       if (proxyRes.statusCode == 200 &&
           _isValidMediaPayload(proxyRes.bytes, isVideo: isVideo)) {

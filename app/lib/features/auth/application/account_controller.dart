@@ -96,6 +96,10 @@ class AccountController extends ChangeNotifier {
   bool _isOnline = true;
   bool _syncingOnReconnect = false;
   String? _cloudBackupSyncedUserId;
+  String? _inFlightHandleUserKey;
+  Future<void>? _handleUserFuture;
+  String? _lastHandledUserId;
+  DateTime? _lastHandledAtUtc;
 
   AuthUser? _user;
   UserProfile? _profile;
@@ -788,6 +792,8 @@ class AccountController extends ChangeNotifier {
       await PushNotificationService.instance.clearTokenForCurrentUser();
       await _auth.signOut();
       await EmergencyContactSyncService.instance.disposeChannel();
+      _lastHandledUserId = null;
+      _lastHandledAtUtc = null;
       _cloudBackupSyncedUserId = null;
       if (prevUserId != null) {
         await _cache?.clearUser(prevUserId);
@@ -831,6 +837,8 @@ class AccountController extends ChangeNotifier {
       await PushNotificationService.instance.clearTokenForCurrentUser();
       await _auth.deleteAccount();
       await EmergencyContactSyncService.instance.disposeChannel();
+      _lastHandledUserId = null;
+      _lastHandledAtUtc = null;
       _cloudBackupSyncedUserId = null;
       if (prevUserId != null) {
         await _cache?.clearUser(prevUserId);
@@ -903,7 +911,33 @@ class AccountController extends ChangeNotifier {
     }
   }
 
-  Future<void> _handleUser(AuthUser? user) async {
+  Future<void> _handleUser(AuthUser? user) {
+    final targetKey = user?.id ?? '__null__';
+    if (_inFlightHandleUserKey == targetKey && _handleUserFuture != null) {
+      return _handleUserFuture!;
+    }
+    if (user != null &&
+        _user?.id == user.id &&
+        _profileResolved &&
+        _profile != null &&
+        _lastHandledUserId == user.id &&
+        _lastHandledAtUtc != null &&
+        DateTime.now().toUtc().difference(_lastHandledAtUtc!) <
+            const Duration(seconds: 20)) {
+      return Future<void>.value();
+    }
+    final future = _runHandleUser(user);
+    _inFlightHandleUserKey = targetKey;
+    _handleUserFuture = future;
+    return future.whenComplete(() {
+      if (identical(_handleUserFuture, future)) {
+        _inFlightHandleUserKey = null;
+        _handleUserFuture = null;
+      }
+    });
+  }
+
+  Future<void> _runHandleUser(AuthUser? user) async {
     final generation = ++_generation;
     final previousUserId = _user?.id;
     final switchingFromOtherUser =
@@ -914,9 +948,22 @@ class AccountController extends ChangeNotifier {
     _notice = null;
 
     if (user == null) {
+      _lastHandledUserId = null;
+      _lastHandledAtUtc = null;
       if (SupabaseServices.isAvailable) {
         AppPresenceService.instance.stop();
         UserNotificationsService.instance.clear();
+        FriendsService.instance.clear(userId: previousUserId);
+        unawaited(EmergencyContactSyncService.instance.disposeChannel());
+      }
+      final trackingActive = TrackingController.instance.isRecording ||
+          TrackingController.instance.isPaused;
+      if (trackingActive) {
+        // Offline mountain safety: keep active hike recording & cached profile
+        // intact across transient token/session nulls.
+        _loading = false;
+        _notify();
+        return;
       }
       _profile = null;
       _profileResolved = false;
@@ -932,12 +979,16 @@ class AccountController extends ChangeNotifier {
       return;
     }
 
+    _lastHandledUserId = user.id;
+    _lastHandledAtUtc = DateTime.now().toUtc();
+
     if (switchingFromOtherUser) {
       if (SupabaseServices.isAvailable) {
         AppPresenceService.instance.stop();
         unawaited(ChatMuteService.instance.setActiveUser(user.id));
         UserNotificationsService.instance.clear();
-        FriendsService.instance.clear();
+        FriendsService.instance.clear(userId: previousUserId);
+        unawaited(EmergencyContactSyncService.instance.disposeChannel());
       }
       _cloudBackupSyncedUserId = null;
       _profile = null;
@@ -1194,6 +1245,12 @@ class AccountController extends ChangeNotifier {
       email: resolvedEmail,
       birthDate: incoming.birthDate ?? existing?.birthDate,
       isProfileComplete: resolvedComplete,
+      studentVerifiedAtUtc:
+          incoming.studentVerifiedAtUtc ?? existing?.studentVerifiedAtUtc,
+      studentVerificationMethod:
+          incoming.studentVerificationMethod ?? existing?.studentVerificationMethod,
+      studentInstitutionDomain:
+          incoming.studentInstitutionDomain ?? existing?.studentInstitutionDomain,
     );
   }
 
@@ -1233,10 +1290,11 @@ class AccountController extends ChangeNotifier {
       startedAtUtc: profile.plusStartedAtUtc,
       expiresAtUtc: profile.plusExpiresAtUtc,
     );
-    unawaited(
-      _plusController?.refreshSubscriptionHistory(userId: profile.userId),
-    );
-    unawaited(PushNotificationService.instance.registerForCurrentUser());
+    if (profile.isPlus) {
+      unawaited(
+        _plusController?.refreshSubscriptionHistory(userId: profile.userId),
+      );
+    }
     if (profile.isPlus &&
         _isOnline &&
         _cloudBackupSyncedUserId != profile.userId) {

@@ -22,6 +22,7 @@ class SupabaseAuthService implements domain.AuthService {
 
   @override
   Stream<domain.AuthUser?> get authStateChanges => _client.auth.onAuthStateChange
+      .where((state) => state.event != AuthChangeEvent.tokenRefreshed)
       .map((state) => _toUser(state.session?.user));
 
   @override

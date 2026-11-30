@@ -276,6 +276,7 @@ class _ChatMediaPreviewPageState extends State<ChatMediaPreviewPage> {
                       child: Center(
                         child: Image.file(
                           widget.file,
+                          cacheWidth: 1440,
                           fit: BoxFit.contain,
                           errorBuilder: (_, __, ___) => const Icon(
                             Icons.broken_image_outlined,

@@ -47,9 +47,15 @@ class PaywallPage extends StatefulWidget {
 class _PaywallPageState extends State<PaywallPage> {
   String? _selectedPlanId;
   bool _historyRequested = false;
+  bool _studentVerifiedLocally = false;
 
   AccountController? get _account =>
       widget.accountController ?? SupabaseServices.sharedAccountController;
+
+  bool get _isStudentVerified =>
+      _studentVerifiedLocally || (_account?.profile?.isStudentVerified ?? false);
+
+  String? get _studentDomain => _account?.profile?.studentInstitutionDomain;
 
   bool get _isSignedIn {
     final override = widget.isSignedInOverride;
@@ -157,6 +163,20 @@ class _PaywallPageState extends State<PaywallPage> {
     );
   }
 
+  Future<void> _openStudentVerification() async {
+    final signedIn = await _ensureSignedInBeforePurchase();
+    if (!signedIn || !mounted) return;
+    final verified = await openStudentVerification(
+      context,
+      accountController: widget.accountController,
+    );
+    if (!mounted) return;
+    if (verified == true) {
+      setState(() => _studentVerifiedLocally = true);
+      unawaited(_account?.refresh());
+    }
+  }
+
   void _showMessage(String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -241,6 +261,10 @@ class _PaywallPageState extends State<PaywallPage> {
     final active = hasPlus && !showSocialUpgrade && !isGrace;
     final busy = plus?.isWorking ?? false;
     final canBuy = !active && !busy && selected != null;
+    final requiresStudentVerification =
+        !active && selected != null && _isStudentPlanId(selected.id);
+    final needsStudentVerifyFirst =
+        requiresStudentVerification && !_isStudentVerified;
     final noticeText = widget.notice?.trim();
     final graceDays =
         plus?.config?.effectiveGraceDays ?? PlusRemoteConfig.fallbackGraceDays;
@@ -261,12 +285,18 @@ class _PaywallPageState extends State<PaywallPage> {
             ? 'Kelola Langganan'
             : (plans.isEmpty
                 ? 'Paket belum tersedia'
-                : (busy ? 'Memproses...' : 'Langganan Sekarang')),
+                : (busy
+                    ? 'Memproses...'
+                    : (needsStudentVerifyFirst
+                        ? 'Verifikasi Pelajar'
+                        : 'Langganan Sekarang'))),
         onPressed: active
             ? () => unawaited(_openStoreSubscriptions())
             : (canBuy
                 ? () {
-                    if (plus != null) {
+                    if (needsStudentVerifyFirst) {
+                      unawaited(_openStudentVerification());
+                    } else if (plus != null) {
                       _purchase(plus, selected);
                     } else {
                       _showMessage('Pembayaran belum tersedia');
@@ -328,6 +358,14 @@ class _PaywallPageState extends State<PaywallPage> {
             ),
             const SizedBox(height: HiqeoSpacing.lg),
             _FreePlanPriceCard(plan: selected),
+            if (requiresStudentVerification) ...<Widget>[
+              const SizedBox(height: HiqeoSpacing.md),
+              _StudentVerificationBanner(
+                verified: _isStudentVerified,
+                domain: _studentDomain,
+                onVerifyTap: () => unawaited(_openStudentVerification()),
+              ),
+            ],
             const SizedBox(height: HiqeoSpacing.lg),
             _PlanBenefitsCard(
               heading:
@@ -991,4 +1029,84 @@ List<_PlanBenefit> _benefitsForPlan(String? planId, PlusController? plus) {
         subtitle: 'Catat puncakmu dan tampil di peringkat global',
       ),
   ];
+}
+
+bool _isStudentPlanId(String? planId) {
+  final id = (planId ?? '').trim().toLowerCase();
+  return id == 'student_annual' ||
+      id == 'mahasiswa' ||
+      id == 'student' ||
+      id == 'pelajar' ||
+      id == 'plus_student';
+}
+
+class _StudentVerificationBanner extends StatelessWidget {
+  const _StudentVerificationBanner({
+    required this.verified,
+    required this.onVerifyTap,
+    this.domain,
+  });
+
+  final bool verified;
+  final String? domain;
+  final VoidCallback onVerifyTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final prism = HiqeoPrismTheme.of(context);
+    final theme = Theme.of(context);
+    return PlusCard(
+      padding: const EdgeInsets.all(HiqeoSpacing.md),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: <Widget>[
+          Icon(
+            verified ? LucideIcons.badgeCheck : LucideIcons.graduationCap,
+            size: 20,
+            color: verified ? prism.emerald : prism.accentTeal,
+          ),
+          const SizedBox(width: HiqeoSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  verified
+                      ? 'Status pelajar terverifikasi'
+                      : 'Khusus pelajar & mahasiswa',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: prism.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  verified
+                      ? (domain != null && domain!.isNotEmpty
+                          ? 'Terhubung dengan $domain'
+                          : 'Tarif pelajar aktif untuk akunmu')
+                      : 'Verifikasi email kampus/sekolah (1 menit) atau upload KTM.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: prism.textSecondary,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (!verified) ...<Widget>[
+            const SizedBox(width: HiqeoSpacing.sm),
+            TextButton(
+              key: const ValueKey<String>('paywall-student-verify-btn'),
+              onPressed: onVerifyTap,
+              style: TextButton.styleFrom(
+                minimumSize: const Size(48, 44),
+              ),
+              child: const Text('Verifikasi'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }

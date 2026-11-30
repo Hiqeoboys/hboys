@@ -8,6 +8,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show WidgetsFlutterBinding;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../features/notifications/data/user_notifications_service.dart';
 import '../../features/social/data/chat_mute_service.dart';
@@ -397,14 +398,22 @@ class PushNotificationService {
       _foregroundCtrl.stream;
   Stream<InAppPushNotification> get onNotificationTap => _tapCtrl.stream;
 
+  static const String _lastRegisteredTokenPrefKey = 'hiqeo_last_fcm_reg_v1';
+  static const String _subscribedTopicsPrefKey = 'hiqeo_fcm_topics_v1';
+
   bool _firebaseInitialized = false;
   bool _messagingWired = false;
   bool _localNotifReady = false;
   String? _currentToken;
   String? _persistedTokenUserId;
   String? _persistedTokenValue;
+  final Set<String> _subscribedCommunityTopics = <String>{};
+  bool _topicsLoadedFromPrefs = false;
   InAppPushNotification? _pendingInitialTap;
   int _intentNonce = 0;
+
+  static String communityTopicName(String communityId) =>
+      'community_${communityId.trim()}';
 
   /// Ruang komunitas yang sedang dibuka user saat ini (`'community'`)
   /// untuk mencegah notifikasi muncul di ruang yang sama.
@@ -562,10 +571,6 @@ class PushNotificationService {
         _pendingInitialTap = notif;
         if (!_tapCtrl.isClosed) _tapCtrl.add(notif);
       }
-
-      if (SupabaseServices.clientOrNull?.auth.currentUser != null) {
-        await registerForCurrentUser();
-      }
     } catch (e) {
       if (kDebugMode) {
         debugPrint('FCM listener setup failed: $e');
@@ -696,6 +701,11 @@ class PushNotificationService {
     _currentToken = null;
     _persistedTokenUserId = null;
     _persistedTokenValue = null;
+    unawaited(_clearCommunityTopicsOnSignOut());
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_lastRegisteredTokenPrefKey);
+    } catch (_) {}
     final client = SupabaseServices.clientOrNull;
     final user = client?.auth.currentUser;
     if (client == null || user == null) return;
@@ -727,6 +737,19 @@ class PushNotificationService {
     final client = SupabaseServices.clientOrNull;
     final user = client?.auth.currentUser;
     if (client == null || user == null) return;
+    final registrationKey = '${user.id}:$token';
+    if (_persistedTokenUserId == user.id && _persistedTokenValue == token) {
+      return;
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getString(_lastRegisteredTokenPrefKey) == registrationKey) {
+        _persistedTokenUserId = user.id;
+        _persistedTokenValue = token;
+        return;
+      }
+    } catch (_) {}
+
     final platform = Platform.isIOS ? 'ios' : 'android';
     var wroteProfile = false;
     var wroteTokenTable = false;
@@ -756,11 +779,117 @@ class PushNotificationService {
     if (wroteProfile || wroteTokenTable) {
       _persistedTokenUserId = user.id;
       _persistedTokenValue = token;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_lastRegisteredTokenPrefKey, registrationKey);
+      } catch (_) {}
     }
+  }
+
+  Future<void> _ensureTopicsLoaded() async {
+    if (_topicsLoadedFromPrefs) return;
+    _topicsLoadedFromPrefs = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getStringList(_subscribedTopicsPrefKey);
+      if (saved != null) {
+        _subscribedCommunityTopics.addAll(saved);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveSubscribedTopics() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+        _subscribedTopicsPrefKey,
+        _subscribedCommunityTopics.toList(growable: false),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> subscribeCommunityTopic(String communityId) async {
+    final clean = communityId.trim();
+    if (clean.isEmpty || kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) {
+      return;
+    }
+    await initializeFirebase();
+    if (!_firebaseInitialized) return;
+    await _ensureTopicsLoaded();
+    final topic = communityTopicName(clean);
+    if (_subscribedCommunityTopics.contains(topic)) return;
+    try {
+      await FirebaseMessaging.instance.subscribeToTopic(topic);
+      _subscribedCommunityTopics.add(topic);
+      unawaited(_saveSubscribedTopics());
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[FCM] subscribeToTopic($topic) failed: $e');
+      }
+    }
+  }
+
+  Future<void> unsubscribeCommunityTopic(String communityId) async {
+    final clean = communityId.trim();
+    if (clean.isEmpty || kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) {
+      return;
+    }
+    await initializeFirebase();
+    if (!_firebaseInitialized) return;
+    await _ensureTopicsLoaded();
+    final topic = communityTopicName(clean);
+    try {
+      await FirebaseMessaging.instance.unsubscribeFromTopic(topic);
+    } catch (_) {}
+    if (_subscribedCommunityTopics.remove(topic)) {
+      unawaited(_saveSubscribedTopics());
+    }
+  }
+
+  Future<void> syncCommunityTopicSubscription({
+    required String communityId,
+    required bool isJoined,
+    required bool isMuted,
+  }) {
+    if (isJoined && !isMuted) {
+      return subscribeCommunityTopic(communityId);
+    }
+    return unsubscribeCommunityTopic(communityId);
+  }
+
+  Future<void> _clearCommunityTopicsOnSignOut() async {
+    if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) {
+      _subscribedCommunityTopics.clear();
+      return;
+    }
+    await _ensureTopicsLoaded();
+    final topics = _subscribedCommunityTopics.toList(growable: false);
+    _subscribedCommunityTopics.clear();
+    if (_firebaseInitialized) {
+      for (final topic in topics) {
+        try {
+          await FirebaseMessaging.instance.unsubscribeFromTopic(topic);
+        } catch (_) {}
+      }
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_subscribedTopicsPrefKey);
+    } catch (_) {}
+  }
+
+  bool _isSelfAuthoredRemoteMessage(InAppPushNotification notif) {
+    final currentUid = SupabaseServices.clientOrNull?.auth.currentUser?.id;
+    final senderId = notif.senderId?.trim();
+    return currentUid != null &&
+        currentUid.isNotEmpty &&
+        senderId != null &&
+        senderId == currentUid;
   }
 
   Future<void> _handleForegroundRemoteMessage(RemoteMessage message) async {
     final notif = _toNotification(message);
+    if (_isSelfAuthoredRemoteMessage(notif)) return;
     if (notif.type == 'community_message_deleted') {
       await handleRemoteMessageDeleted(notif);
       unawaited(UserNotificationsService.instance.loadNotifications());
@@ -792,6 +921,7 @@ class PushNotificationService {
     }
     await ChatMuteService.instance.ensureLoaded(forceReload: true);
     final notif = _toNotification(message);
+    if (_isSelfAuthoredRemoteMessage(notif)) return;
     if (await isSuppressedByMuteAsync(notif, forceReloadPrefs: true)) {
       return;
     }

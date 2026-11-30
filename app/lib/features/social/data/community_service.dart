@@ -10,9 +10,11 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/ui/prism/hiqeo_avatar_border_painters.dart';
 import '../../../infrastructure/cache/public_profile_cache_service.dart';
+import '../../../infrastructure/notifications/push_notification_service.dart';
 import '../../../infrastructure/storage/media_url_normalizer.dart';
 import '../../../infrastructure/storage/r2_media_service.dart';
 import '../../../infrastructure/supabase/supabase_services.dart';
+import 'chat_mute_service.dart';
 import 'community_media_tools.dart';
 import 'social_unread_store.dart';
 
@@ -150,6 +152,44 @@ class CommunityMessage {
   final List<String> mentionedUserIds;
   final DateTime createdAt;
 
+  CommunityMessage copyWith({
+    String? senderName,
+    String? senderUsername,
+    String? senderAvatarUrl,
+    String? content,
+    bool? isDeleted,
+    DateTime? deletedAt,
+    String? replyToMessageId,
+    String? replyToSenderId,
+    String? replyToSenderName,
+    String? replyToContent,
+    CommunityMessageType? replyToMessageType,
+    bool? replyToIsDeleted,
+  }) =>
+      CommunityMessage(
+        id: id,
+        communityId: communityId,
+        senderId: senderId,
+        senderName: senderName ?? this.senderName,
+        senderUsername: senderUsername ?? this.senderUsername,
+        senderAvatarUrl: senderAvatarUrl ?? this.senderAvatarUrl,
+        messageType: messageType,
+        content: content ?? this.content,
+        mediaUrl: mediaUrl,
+        mediaThumbnailUrl: mediaThumbnailUrl,
+        mediaDurationSec: mediaDurationSec,
+        isDeleted: isDeleted ?? this.isDeleted,
+        deletedAt: deletedAt ?? this.deletedAt,
+        replyToMessageId: replyToMessageId ?? this.replyToMessageId,
+        replyToSenderId: replyToSenderId ?? this.replyToSenderId,
+        replyToSenderName: replyToSenderName ?? this.replyToSenderName,
+        replyToContent: replyToContent ?? this.replyToContent,
+        replyToMessageType: replyToMessageType ?? this.replyToMessageType,
+        replyToIsDeleted: replyToIsDeleted ?? this.replyToIsDeleted,
+        mentionedUserIds: mentionedUserIds,
+        createdAt: createdAt,
+      );
+
   Map<String, Object?> toJson() => <String, Object?>{
         'id': id,
         'community_id': communityId,
@@ -198,8 +238,9 @@ class CommunityMessage {
       senderId: senderId,
       senderName: raw['sender_name']?.toString() ?? 'Pendaki',
       senderUsername: raw['sender_username']?.toString(),
-      senderAvatarUrl:
-          MediaUrlNormalizer.normalize(raw['sender_avatar_url']?.toString()),
+      senderAvatarUrl: MediaUrlNormalizer.normalize(
+        (raw['sender_avatar_url'] ?? raw['sender_avatar'])?.toString(),
+      ),
       messageType: CommunityService._parseMessageType(
         raw['message_type']?.toString(),
       ),
@@ -574,6 +615,7 @@ class CommunityService extends ChangeNotifier {
       }
       _loading = false;
       notifyListeners();
+      _syncJoinedCommunityTopics();
     } catch (e) {
       if (kDebugMode) {
         debugPrint('CommunityService.loadCommunities failed: $e');
@@ -776,6 +818,24 @@ class CommunityService extends ChangeNotifier {
     return updated;
   }
 
+  void _syncJoinedCommunityTopics() {
+    final snapshot = List<CommunitySummary>.of(_communities);
+    if (snapshot.isEmpty) return;
+    unawaited(
+      ChatMuteService.instance.ensureLoaded().then((_) {
+        for (final c in snapshot) {
+          unawaited(
+            PushNotificationService.instance.syncCommunityTopicSubscription(
+              communityId: c.id,
+              isJoined: c.isJoined,
+              isMuted: ChatMuteService.instance.isMuted('community', c.id),
+            ),
+          );
+        }
+      }).catchError((_) {}),
+    );
+  }
+
   Future<void> joinCommunity(
     String communityId, {
     bool isOwner = false,
@@ -801,6 +861,13 @@ class CommunityService extends ChangeNotifier {
         )
         .toList(growable: false);
     notifyListeners();
+    unawaited(
+      PushNotificationService.instance.syncCommunityTopicSubscription(
+        communityId: communityId,
+        isJoined: true,
+        isMuted: ChatMuteService.instance.isMuted('community', communityId),
+      ),
+    );
     unawaited(loadCommunities());
   }
 
@@ -825,6 +892,9 @@ class CommunityService extends ChangeNotifier {
         )
         .toList(growable: false);
     notifyListeners();
+    unawaited(
+      PushNotificationService.instance.unsubscribeCommunityTopic(communityId),
+    );
     unawaited(loadCommunities());
   }
 
@@ -1039,7 +1109,6 @@ class CommunityService extends ChangeNotifier {
           unawaited(
             PublicProfileCacheService.instance.fetchProfiles(
               sendersNeedingTierFetch,
-              forceRefresh: true,
             ),
           );
         }
@@ -1101,10 +1170,7 @@ class CommunityService extends ChangeNotifier {
         if (r['sender_id'] != null) r['sender_id'].toString(),
     };
     final profilesById = senderIds.isNotEmpty
-        ? await PublicProfileCacheService.instance.fetchProfiles(
-            senderIds,
-            forceRefresh: true,
-          )
+        ? await PublicProfileCacheService.instance.fetchProfiles(senderIds)
         : const <String, PublicProfile>{};
 
     final parsed = rows.map<CommunityMessage>((r) {
@@ -1500,28 +1566,72 @@ class CommunityService extends ChangeNotifier {
 
   RealtimeChannel? subscribeMessages({
     required String communityId,
-    required VoidCallback onChange,
+    VoidCallback? onChange,
+    void Function(CommunityMessage message)? onInsert,
+    void Function(CommunityMessage message)? onUpdate,
+    void Function(String messageId)? onDelete,
     void Function(String senderId)? onSenderActivity,
   }) {
     final client = SupabaseServices.clientOrNull;
     if (client == null) return null;
+    final filter = PostgresChangeFilter(
+      type: PostgresChangeFilterType.eq,
+      column: 'community_id',
+      value: communityId,
+    );
     return client
         .channel('hiqeo_community_msg_$communityId')
         .onPostgresChanges(
-          event: PostgresChangeEvent.all,
+          event: PostgresChangeEvent.insert,
           schema: 'public',
           table: 'community_messages',
-          filter: PostgresChangeFilter(
-            type: PostgresChangeFilterType.eq,
-            column: 'community_id',
-            value: communityId,
-          ),
+          filter: filter,
           callback: (payload) {
-            final sid = payload.newRecord['sender_id']?.toString().trim();
+            final row = payload.newRecord;
+            final sid = row['sender_id']?.toString().trim();
             if (sid != null && sid.isNotEmpty) {
               onSenderActivity?.call(sid);
             }
-            onChange();
+            if (onInsert != null) {
+              final msg = CommunityMessage.fromJson(row);
+              if (msg != null) {
+                onInsert(msg);
+                return;
+              }
+            }
+            onChange?.call();
+          },
+        )
+        .onPostgresChanges(
+          event: PostgresChangeEvent.update,
+          schema: 'public',
+          table: 'community_messages',
+          filter: filter,
+          callback: (payload) {
+            if (onUpdate != null) {
+              final msg = CommunityMessage.fromJson(payload.newRecord);
+              if (msg != null) {
+                onUpdate(msg);
+                return;
+              }
+            }
+            onChange?.call();
+          },
+        )
+        .onPostgresChanges(
+          event: PostgresChangeEvent.delete,
+          schema: 'public',
+          table: 'community_messages',
+          filter: filter,
+          callback: (payload) {
+            if (onDelete != null) {
+              final deletedId = payload.oldRecord['id']?.toString().trim();
+              if (deletedId != null && deletedId.isNotEmpty) {
+                onDelete(deletedId);
+                return;
+              }
+            }
+            onChange?.call();
           },
         )
         .subscribe();

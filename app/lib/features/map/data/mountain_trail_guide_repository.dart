@@ -4,6 +4,7 @@ import 'dart:io' show SocketException;
 
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/monitoring/sentry_service.dart';
 import '../../../infrastructure/database/app_database.dart';
@@ -29,21 +30,22 @@ class MountainTrailGuideRepository {
   static final MountainTrailGuideRepository instance =
       MountainTrailGuideRepository();
 
+  static const Duration _remoteTtl = Duration(hours: 18);
+  static const String _syncedAtPrefKey = 'hiqeo_trail_guides_synced_at_v1';
+
   final AppDatabase? _injectedDb;
   final TrailGuideRemoteFetcher _remoteFetcher;
 
   final Map<String, MountainTrailGuide> _memory = <String, MountainTrailGuide>{};
+  final Map<String, DateTime> _lastSyncedAtMemory = <String, DateTime>{};
   AppDatabase? _openedDb;
   Completer<AppDatabase?>? _openCompleter;
 
-  MountainTrailGuide? getCachedSync(String trailId) {
-    final clean = trailId.trim();
-    if (clean.isEmpty) return null;
-    return _memory[clean];
-  }
-
   @visibleForTesting
-  void clearMemoryForTesting() => _memory.clear();
+  void clearMemoryForTesting() {
+    _memory.clear();
+    _lastSyncedAtMemory.clear();
+  }
 
   Future<AppDatabase?> _db() async {
     if (_injectedDb != null) return _injectedDb;
@@ -210,9 +212,75 @@ class MountainTrailGuideRepository {
     } catch (_) {}
   }
 
+  MountainTrailGuide? getCachedSync(String trailId) {
+    final clean = trailId.trim();
+    if (clean.isEmpty) return null;
+    return _memory[clean];
+  }
+
+  Future<bool> _isRemoteSyncFresh(
+    String trailId,
+    MountainTrailGuide? cached,
+  ) async {
+    final nowUtc = DateTime.now().toUtc();
+    final memSync = _lastSyncedAtMemory[trailId];
+    if (memSync != null && nowUtc.difference(memSync).abs() < _remoteTtl) {
+      return true;
+    }
+    final dbCachedAt = cached?.cachedAtUtc;
+    if (cached != null &&
+        cached.isFromServer &&
+        dbCachedAt != null &&
+        nowUtc.difference(dbCachedAt).abs() < _remoteTtl) {
+      _lastSyncedAtMemory[trailId] = dbCachedAt;
+      return true;
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_syncedAtPrefKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          final ms = (decoded[trailId] as num?)?.toInt();
+          if (ms != null && ms > 0) {
+            final prefUtc = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+            if (nowUtc.difference(prefUtc).abs() < _remoteTtl) {
+              _lastSyncedAtMemory[trailId] = prefUtc;
+              return true;
+            }
+          }
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  Future<void> _recordRemoteSync(String trailId) async {
+    final nowUtc = DateTime.now().toUtc();
+    _lastSyncedAtMemory[trailId] = nowUtc;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final map = <String, int>{};
+      final raw = prefs.getString(_syncedAtPrefKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          for (final entry in decoded.entries) {
+            final v = (entry.value as num?)?.toInt();
+            if (v != null && v > 0) {
+              map[entry.key.toString()] = v;
+            }
+          }
+        }
+      }
+      map[trailId] = nowUtc.millisecondsSinceEpoch;
+      await prefs.setString(_syncedAtPrefKey, jsonEncode(map));
+    } catch (_) {}
+  }
+
   /// Memuat info jalur:
-  /// 1) coba ambil terbaru dari Supabase bila online & simpan ke SQLite;
-  /// 2) saat offline / gagal, kembalikan cache lokal SQLite;
+  /// 1) coba ambil terbaru dari Supabase bila online & melewati TTL 18 jam;
+  /// 2) saat offline / gagal / masih segar, kembalikan cache lokal SQLite;
   /// 3) jika belum pernah ter-cache, kembalikan data otomatis dari GPX lokal.
   Future<MountainTrailGuide> loadForTrail({
     required String trailId,
@@ -222,6 +290,7 @@ class MountainTrailGuideRepository {
     TrackRoute? route,
     MapTrail? fallbackTrail,
     bool allowRemote = true,
+    bool forceRefresh = false,
   }) async {
     final localFallback = MountainTrailGuide.fromLocalGpx(
       trailId: trailId,
@@ -233,10 +302,14 @@ class MountainTrailGuideRepository {
     );
 
     final cached = await getCached(localFallback.trailId);
+    final isFresh = !forceRefresh &&
+        allowRemote &&
+        await _isRemoteSyncFresh(localFallback.trailId, cached);
 
-    if (allowRemote) {
+    if (allowRemote && !isFresh) {
       try {
         final remote = await _remoteFetcher(localFallback.trailId);
+        await _recordRemoteSync(localFallback.trailId);
         if (remote != null && remote.trailId.isNotEmpty) {
           final merged = remote.mergeWithLocalGpx(localFallback);
           await put(merged);

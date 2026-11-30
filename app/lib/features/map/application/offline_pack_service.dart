@@ -304,6 +304,7 @@ class OfflinePackService extends ChangeNotifier {
     try {
       final store = await _getTileStore();
       await store.removeRegion('pack_$packId');
+      await store.removeRegion('nama_$packId');
     } catch (_) {}
 
     notifyListeners();
@@ -319,6 +320,7 @@ class OfflinePackService extends ChangeNotifier {
     try {
       final store = await _getTileStore();
       await store.removeRegion('pack_$packId');
+      await store.removeRegion('nama_$packId');
     } catch (_) {}
 
     try {

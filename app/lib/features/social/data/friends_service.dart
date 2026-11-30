@@ -358,6 +358,9 @@ class FriendsService extends ChangeNotifier {
   String? _cachedForUserId;
   RealtimeChannel? _channel;
   String? _subscribedUserId;
+  Timer? _rtRefreshDebounce;
+  bool _refreshInFlight = false;
+  bool _refreshPending = false;
 
   List<FriendRecord> get friends => _friends;
   List<FriendRecord> get incomingRequests => _incomingRequests;
@@ -366,13 +369,21 @@ class FriendsService extends ChangeNotifier {
   bool get isLoading => _loading;
   String? get error => _error;
 
+  void _scheduleRealtimeRefresh() {
+    _rtRefreshDebounce?.cancel();
+    _rtRefreshDebounce = Timer(
+      const Duration(milliseconds: 500),
+      () => unawaited(refresh()),
+    );
+  }
+
   void ensureRealtimeSubscribed() {
     final client = SupabaseServices.clientOrNull;
     final user = client?.auth.currentUser;
     if (client == null || user == null) return;
     if (_subscribedUserId == user.id && _channel != null) return;
+    unawaited(disposeChannel());
     _subscribedUserId = user.id;
-    _channel?.unsubscribe();
 
     _channel = client
         .channel('hiqeo_friendships_${user.id}')
@@ -403,15 +414,38 @@ class FriendsService extends ChangeNotifier {
           event: PostgresChangeEvent.update,
           schema: 'public',
           table: 'friendships',
-          callback: (_) => unawaited(refresh()),
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'addressee_id',
+            value: user.id,
+          ),
+          callback: (_) => _scheduleRealtimeRefresh(),
         )
         .onPostgresChanges(
-          event: PostgresChangeEvent.delete,
+          event: PostgresChangeEvent.update,
           schema: 'public',
           table: 'friendships',
-          callback: (_) => unawaited(refresh()),
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'requester_id',
+            value: user.id,
+          ),
+          callback: (_) => _scheduleRealtimeRefresh(),
         )
         .subscribe();
+  }
+
+  Future<void> disposeChannel() async {
+    _rtRefreshDebounce?.cancel();
+    _rtRefreshDebounce = null;
+    final ch = _channel;
+    _channel = null;
+    _subscribedUserId = null;
+    if (ch != null) {
+      try {
+        await SupabaseServices.clientOrNull?.removeChannel(ch);
+      } catch (_) {}
+    }
   }
 
   Future<void> loadCached({String? userIdOverride}) async {
@@ -500,6 +534,7 @@ class FriendsService extends ChangeNotifier {
   }
 
   void clear({String? userId}) {
+    unawaited(disposeChannel());
     final uid = userId ?? _cachedForUserId;
     _friends = const <FriendRecord>[];
     _incomingRequests = const <FriendRecord>[];
@@ -534,6 +569,12 @@ class FriendsService extends ChangeNotifier {
       await loadCached();
       return;
     }
+    if (_refreshInFlight) {
+      _refreshPending = true;
+      return;
+    }
+    _refreshInFlight = true;
+    _refreshPending = false;
 
     if (_friends.isEmpty &&
         _incomingRequests.isEmpty &&
@@ -568,10 +609,7 @@ class FriendsService extends ChangeNotifier {
 
       final profilesById = <String, PublicProfile>{
         if (otherIds.isNotEmpty)
-          ...await PublicProfileCacheService.instance.fetchProfiles(
-            otherIds,
-            forceRefresh: true,
-          ),
+          ...await PublicProfileCacheService.instance.fetchProfiles(otherIds),
       };
 
       // Fallback RPC user_public_profile bila get_public_profiles belum terdeploy
@@ -683,6 +721,12 @@ class FriendsService extends ChangeNotifier {
             'Belum bisa memuat daftar teman. Periksa sinyal lalu coba lagi.';
       }
       notifyListeners();
+    } finally {
+      _refreshInFlight = false;
+      if (_refreshPending) {
+        _refreshPending = false;
+        _scheduleRealtimeRefresh();
+      }
     }
   }
 

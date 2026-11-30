@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -17,10 +18,14 @@ import '../../infrastructure/auth/active_account_scope.dart';
 import '../../infrastructure/notifications/fcm_notification_service.dart';
 import '../../infrastructure/notifications/push_notification_overlay.dart';
 import '../../infrastructure/power/power_profile_controller.dart';
+import '../../infrastructure/supabase/app_presence_service.dart';
 import '../../infrastructure/supabase/supabase_services.dart';
 import '../auth/application/account_controller.dart';
 import '../notifications/data/user_notifications_service.dart';
+import '../plus/plus_dependencies.dart';
 import '../safety/application/emergency_contact_sync_service.dart';
+import '../safety/application/sos_offline_queue_service.dart';
+import '../social/data/chat_mute_service.dart';
 import '../social/data/friends_service.dart';
 import '../social/data/social_unread_store.dart';
 import '../tracking/application/active_hike_session_store.dart';
@@ -75,6 +80,31 @@ class HiqeoShell extends StatefulWidget {
   /// Indeks tab aktif terkini agar animasi Beranda berhenti saat pengguna pindah tab.
   static final ValueNotifier<int> activeBranchIndex = ValueNotifier<int>(0);
 
+  static bool _postStartupSyncStarted = false;
+
+  /// Menjalankan inisialisasi sinkronisasi online latar sekali per sesi
+  /// aplikasi agar StartupGateScreen -> HiqeoShell tidak memicu thundering herd
+  /// atau race condition saat Splash dilepas.
+  static void ensurePostStartupSync({bool hasLocalSession = false}) {
+    if (_postStartupSyncStarted) return;
+    _postStartupSyncStarted = true;
+    final available = SupabaseServices.isAvailable;
+    if (hasLocalSession || available) {
+      SupabaseServices.startBackgroundAccountSync();
+      AppPresenceService.instance.start();
+    }
+    if (available) {
+      UserNotificationsService.instance.ensureRealtimeSubscribed();
+      unawaited(ChatMuteService.instance.loadAll());
+      SosOfflineQueueService.instance.startConnectivityAutoSync();
+      unawaited(SosOfflineQueueService.instance.flushPending());
+      HikeSyncOutboxWorker.instance.startConnectivityAutoSync();
+      unawaited(HikeSyncOutboxWorker.instance.syncBidirectional());
+      unawaited(PlusDependencies.controller.refreshRemote());
+      unawaited(PushNotificationService.instance.initialize());
+    }
+  }
+
   static AppBackgroundPage _pageForBranch(int index) => switch (index) {
         0 => AppBackgroundPage.beranda,
         1 => AppBackgroundPage.petaPenuh,
@@ -99,8 +129,12 @@ class _HiqeoShellState extends State<HiqeoShell> with WidgetsBindingObserver {
 
   AccountController? _account;
   StreamSubscription<InAppPushNotification>? _fcmTapSub;
+  Timer? _rtResumeTimer;
+  bool _rtPaused = false;
   bool _redirectingToOnboarding = false;
   bool _reopeningActiveHike = false;
+
+  static final math.Random _rtRandom = math.Random();
 
   @override
   void initState() {
@@ -117,11 +151,13 @@ class _HiqeoShellState extends State<HiqeoShell> with WidgetsBindingObserver {
     _account =
         widget.accountController ?? SupabaseServices.sharedAccountController;
     _account?.addListener(_checkProfileOnboardingRedirect);
-    FriendsService.instance.ensureRealtimeSubscribed();
-    EmergencyContactSyncService.instance.ensureRealtimeSubscribed();
+    HiqeoShell.ensurePostStartupSync(
+      hasLocalSession: SupabaseServices.hasLocalSession,
+    );
     UserNotificationsService.instance.ensureRealtimeSubscribed();
-    SocialUnreadStore.instance.ensureRealtimeSubscribed();
-    unawaited(UserNotificationsService.instance.loadNotifications());
+    if (widget.accountController != null) {
+      unawaited(UserNotificationsService.instance.loadNotifications());
+    }
     _fcmTapSub = FcmNotificationService.instance.onNotificationTap.listen((
       notif,
     ) {
@@ -200,10 +236,38 @@ class _HiqeoShellState extends State<HiqeoShell> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _rtResumeTimer?.cancel();
+      _rtResumeTimer = null;
+      if (!_rtPaused) {
+        _rtPaused = true;
+        unawaited(UserNotificationsService.instance.disposeChannel());
+        unawaited(FriendsService.instance.disposeChannel());
+        unawaited(EmergencyContactSyncService.instance.disposeChannel());
+        AppPresenceService.instance.stop();
+      }
+      return;
+    }
     if (state == AppLifecycleState.resumed) {
       unawaited(HikeSyncOutboxWorker.instance.flushPending());
       unawaited(TrackingController.instance.refreshPermissionsAndResume());
       unawaited(_reopenActiveHikeIfNeeded());
+      if (_rtPaused) {
+        _rtPaused = false;
+        _rtResumeTimer?.cancel();
+        final jitterMs = _rtRandom.nextInt(3001);
+        _rtResumeTimer = Timer(Duration(milliseconds: jitterMs), () {
+          if (!mounted ||
+              WidgetsBinding.instance.lifecycleState !=
+                  AppLifecycleState.resumed) {
+            return;
+          }
+          UserNotificationsService.instance.ensureRealtimeSubscribed();
+          AppPresenceService.instance.start();
+        });
+      }
     }
   }
 
@@ -241,8 +305,7 @@ class _HiqeoShellState extends State<HiqeoShell> with WidgetsBindingObserver {
           'trail': target?.trail,
           'allowStartAscent': activeHike.allowStartAscent,
           'restoredActiveHike': activeHike,
-          'initialDescentMode':
-              activeHike.mode == ActiveHikeMode.descent,
+          'initialDescentMode': activeHike.mode == ActiveHikeMode.descent,
         },
       );
     } catch (_) {
@@ -253,6 +316,7 @@ class _HiqeoShellState extends State<HiqeoShell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _rtResumeTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _account?.removeListener(_checkProfileOnboardingRedirect);
     unawaited(_fcmTapSub?.cancel());

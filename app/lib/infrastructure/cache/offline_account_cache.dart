@@ -189,6 +189,10 @@ class SqliteOfflineAccountCache implements OfflineAccountCache {
       merged['plusExpiresAtUtc'] =
           profile.plusExpiresAtUtc?.toUtc().toIso8601String();
       merged['isOfficial'] = profile.isOfficial;
+      merged['studentVerifiedAtUtc'] =
+          profile.studentVerifiedAtUtc?.toUtc().toIso8601String();
+      merged['studentVerificationMethod'] = profile.studentVerificationMethod;
+      merged['studentInstitutionDomain'] = profile.studentInstitutionDomain;
       await prefs.setString(key, jsonEncode(merged));
     } catch (_) {}
   }
@@ -213,6 +217,7 @@ class SqliteOfflineAccountCache implements OfflineAccountCache {
       final rawChanged = d['usernameChangedAtUtc'] as String?;
       final rawPlusStarted = d['plusStartedAtUtc'] as String?;
       final rawPlusExp = d['plusExpiresAtUtc'] as String?;
+      final rawStudentVerifiedAt = d['studentVerifiedAtUtc'] as String?;
       return UserProfile(
         userId: (d['userId'] as String?) ?? userId,
         username: d['username'] as String?,
@@ -233,6 +238,11 @@ class SqliteOfflineAccountCache implements OfflineAccountCache {
         plusExpiresAtUtc:
             rawPlusExp != null ? DateTime.tryParse(rawPlusExp)?.toUtc() : null,
         isOfficial: d['isOfficial'] == true,
+        studentVerifiedAtUtc: rawStudentVerifiedAt != null
+            ? DateTime.tryParse(rawStudentVerifiedAt)?.toUtc()
+            : null,
+        studentVerificationMethod: d['studentVerificationMethod'] as String?,
+        studentInstitutionDomain: d['studentInstitutionDomain'] as String?,
       );
     } catch (_) {
       return null;
@@ -292,6 +302,7 @@ class SqliteOfflineAccountCache implements OfflineAccountCache {
         userId,
         avatarUrl,
       );
+      final mirror = await _readProfileMirror(userId);
       return UserProfile(
         userId: d['user_id'] as String,
         username: d['username'] as String?,
@@ -313,6 +324,9 @@ class SqliteOfflineAccountCache implements OfflineAccountCache {
         plusExpiresAtUtc:
             rawPlusExp != null ? DateTime.tryParse(rawPlusExp)?.toUtc() : null,
         isOfficial: ((d['is_official'] as num?)?.toInt() ?? 0) == 1,
+        studentVerifiedAtUtc: mirror?.studentVerifiedAtUtc,
+        studentVerificationMethod: mirror?.studentVerificationMethod,
+        studentInstitutionDomain: mirror?.studentInstitutionDomain,
       );
     } catch (_) {
       return _readProfileMirror(userId);

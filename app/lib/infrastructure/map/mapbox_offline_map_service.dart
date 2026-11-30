@@ -44,9 +44,10 @@ class MapboxOfflineMapService implements OfflineMapService {
     final regions = await store.allTileRegions();
     TileRegion? region;
     for (final item in regions) {
-      if (item.id == package.offlineRegionId) {
+      if (item.id == package.offlineRegionId ||
+          item.id == package.legacyOfflineRegionId) {
         region = item;
-        break;
+        if (item.id == package.offlineRegionId) break;
       }
     }
 

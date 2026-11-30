@@ -203,6 +203,10 @@ class SocialLeaderboardTab extends StatefulWidget {
 
 class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
   static const String _cachePrefix = 'hiqeo_leaderboard_cache_v1_';
+  static const Duration _swrTtl = Duration(minutes: 20);
+  static final Map<String, ({DateTime fetchedAtUtc, List<LeaderboardRowEntry> entries})>
+      _memorySwrCache =
+      <String, ({DateTime fetchedAtUtc, List<LeaderboardRowEntry> entries})>{};
 
   LeaderboardCategory _category = LeaderboardCategory.mountains;
   final LeaderboardPeriod _period = LeaderboardPeriod.yearly;
@@ -256,11 +260,13 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
       return;
     }
     if (!mounted || widget.fetchRankingsOverride != null) return;
-    unawaited(_load());
+    _memorySwrCache.clear();
+    unawaited(_load(forceRefresh: true));
   }
 
   void _onAccountChanged() {
     if (!mounted) return;
+    _memorySwrCache.clear();
     unawaited(_load());
   }
 
@@ -433,14 +439,33 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
       }
     }
     if (mounted) {
-      await _load();
+      await _load(forceRefresh: true);
     }
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool forceRefresh = false}) async {
     final gen = ++_loadGeneration;
     final category = _category;
     final period = _period;
+    final overrideFetcher = widget.fetchRankingsOverride;
+    final swrKey = '${_currentUserId ?? 'anon'}_${category.rpcKey}_${period.rpcKey}';
+
+    if (!forceRefresh && overrideFetcher == null) {
+      final swrHit = _memorySwrCache[swrKey];
+      if (swrHit != null &&
+          DateTime.now().toUtc().difference(swrHit.fetchedAtUtc).abs() <
+              _swrTtl) {
+        if (mounted) {
+          setState(() {
+            _entries = swrHit.entries;
+            _loadState = _LeaderboardLoadState.ready;
+            _showingCachedData = false;
+            _cacheNoticeMessage = null;
+          });
+        }
+        return;
+      }
+    }
 
     if (mounted) {
       setState(() {
@@ -450,7 +475,6 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
       });
     }
 
-    final overrideFetcher = widget.fetchRankingsOverride;
     final online = await _isOnline();
     if (!mounted || gen != _loadGeneration) return;
     if (!online) {
@@ -562,6 +586,10 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
         rows = await _invokeLeaderboardRpc(client, category, period);
       }
       final parsed = _parseRows(rows, category);
+      _memorySwrCache[swrKey] = (
+        fetchedAtUtc: DateTime.now().toUtc(),
+        entries: parsed,
+      );
       await _writeCache(category, period, parsed);
       unawaited(
         PublicProfileCacheService.instance.putAll(
@@ -815,7 +843,7 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
                     ),
                   ),
                   TextButton(
-                    onPressed: () => unawaited(_load()),
+                    onPressed: () => unawaited(_load(forceRefresh: true)),
                     style: TextButton.styleFrom(
                       minimumSize: const Size(44, 36),
                       padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -844,7 +872,7 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
               message: 'Papan peringkat hanya tersedia saat online.',
               isError: true,
               actionLabel: 'Coba lagi',
-              onAction: () => unawaited(_load()),
+              onAction: () => unawaited(_load(forceRefresh: true)),
             )
           else if (_loadState == _LeaderboardLoadState.unauthenticated)
             HiqeoStateView(
@@ -863,7 +891,7 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
                   'Gagal memuat papan peringkat. Periksa sinyal lalu coba lagi.',
               isError: true,
               actionLabel: 'Coba lagi',
-              onAction: () => unawaited(_load()),
+              onAction: () => unawaited(_load(forceRefresh: true)),
             )
           else if (_entries.isEmpty)
             const HiqeoStateView(

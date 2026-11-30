@@ -189,9 +189,10 @@ serve(async (req: Request) => {
   const r2BucketName =
     Deno.env.get("R2_BUCKET_NAME") ?? Deno.env.get("R2_BUCKET");
   const rawR2PublicUrl =
-    Deno.env.get("R2_PUBLIC_URL") ??
     Deno.env.get("R2_PUBLIC_BASE_URL") ??
+    Deno.env.get("R2_PUBLIC_URL") ??
     "";
+  const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 
   if (
     !supabaseUrl ||
@@ -239,6 +240,21 @@ serve(async (req: Request) => {
   });
 
   if (action === "get-url" || action === "proxy") {
+    if (action === "proxy" && typeof body.url === "string" && body.url.trim()) {
+      try {
+        const parsedProxyUrl = new URL(body.url.trim());
+        const host = parsedProxyUrl.hostname.toLowerCase();
+        const isR2Origin =
+          host.endsWith(".r2.dev") ||
+          host.endsWith(".r2.cloudflarestorage.com");
+        if (!isR2Origin) {
+          return json({ error: "use_cdn_directly" }, 400);
+        }
+      } catch {
+        // Defer key validation below when `url` is actually a bare object key.
+      }
+    }
+
     const readKey = extractKeyFromUrlOrKey(body.objectKey, body.url, r2BucketName);
     if (hasUnsafeKeyChars(readKey)) {
       return json({ error: "invalid_object_key" }, 400);
@@ -332,7 +348,7 @@ serve(async (req: Request) => {
     const headers: Record<string, string> = {
       ...CORS_HEADERS,
       "Content-Type": obj.ContentType || inferContentTypeFromKey(readKey),
-      "Cache-Control": "private, max-age=3600",
+      "Cache-Control": IMMUTABLE_CACHE_CONTROL,
       "X-Content-Type-Options": "nosniff",
     };
     if (typeof obj.ContentLength === "number" && obj.ContentLength > 0) {
@@ -499,6 +515,7 @@ serve(async (req: Request) => {
     Key: finalKey,
     ContentType: contentType,
     ContentLength: contentLength,
+    CacheControl: IMMUTABLE_CACHE_CONTROL,
   });
 
   const uploadUrl = await getSignedUrl(s3, command, {
@@ -513,6 +530,7 @@ serve(async (req: Request) => {
     objectKey: finalKey,
     headers: {
       "Content-Type": contentType,
+      "Cache-Control": IMMUTABLE_CACHE_CONTROL,
     },
   });
 });

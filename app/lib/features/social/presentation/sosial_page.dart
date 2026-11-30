@@ -36,7 +36,6 @@ class _SosialPageState extends State<SosialPage> {
     super.initState();
     _unreadStore.addListener(_onUnreadChanged);
     _pushService.pendingSocialIntent.addListener(_onPendingSocialIntent);
-    _unreadStore.ensureRealtimeSubscribed();
     unawaited(_unreadStore.refresh());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _consumePendingIntentIfAny();

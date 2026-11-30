@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
@@ -29,6 +30,7 @@ class PendingSosSyncItem {
     this.senderName,
     this.status = 'active',
     this.cancelledAtUtc,
+    this.dbSynced = false,
   });
 
   final String sosUuid;
@@ -48,10 +50,12 @@ class PendingSosSyncItem {
   final DateTime queuedAtUtc;
   final String status;
   final DateTime? cancelledAtUtc;
+  final bool dbSynced;
 
   PendingSosSyncItem copyWith({
     String? status,
     DateTime? cancelledAtUtc,
+    bool? dbSynced,
   }) =>
       PendingSosSyncItem(
         sosUuid: sosUuid,
@@ -71,6 +75,7 @@ class PendingSosSyncItem {
         queuedAtUtc: queuedAtUtc,
         status: status ?? this.status,
         cancelledAtUtc: cancelledAtUtc ?? this.cancelledAtUtc,
+        dbSynced: dbSynced ?? this.dbSynced,
       );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -91,6 +96,7 @@ class PendingSosSyncItem {
         'queuedAtUtc': queuedAtUtc.toUtc().toIso8601String(),
         'status': status,
         'cancelledAtUtc': cancelledAtUtc?.toUtc().toIso8601String(),
+        'dbSynced': dbSynced,
       };
 
   static PendingSosSyncItem? fromJson(Map<String, dynamic> map) {
@@ -124,6 +130,7 @@ class PendingSosSyncItem {
       status: map['status']?.toString() ?? 'active',
       cancelledAtUtc:
           DateTime.tryParse(map['cancelledAtUtc']?.toString() ?? '')?.toUtc(),
+      dbSynced: map['dbSynced'] == true,
     );
   }
 }
@@ -134,21 +141,36 @@ class PendingSosSyncItem {
 /// mengunggahnya ke Supabase `sos_events` begitu sinyal internet kembali agar
 /// kontak darurat online segera menerima push notification prioritas tinggi.
 class SosOfflineQueueService extends ChangeNotifier {
-  SosOfflineQueueService._({bool persist = true}) : _persist = persist;
+  SosOfflineQueueService._({
+    bool persist = true,
+    bool pruneExpired = true,
+  })  : _persist = persist,
+        _pruneExpired = pruneExpired;
 
   static final SosOfflineQueueService instance = SosOfflineQueueService._();
 
   @visibleForTesting
-  factory SosOfflineQueueService.forTesting({bool persist = false}) =>
-      SosOfflineQueueService._(persist: persist);
+  factory SosOfflineQueueService.forTesting({
+    bool persist = false,
+    bool pruneExpired = false,
+  }) =>
+      SosOfflineQueueService._(
+        persist: persist,
+        pruneExpired: pruneExpired,
+      );
 
   static const String _storageKey = 'hiqeo_pending_sos_queue_v1';
+  static const Duration _maxQueueAge = Duration(hours: 12);
+  static final math.Random _retryRandom = math.Random();
 
   final bool _persist;
+  final bool _pruneExpired;
   List<PendingSosSyncItem> _items = <PendingSosSyncItem>[];
   final Set<String> _recentlySyncedIds = <String>{};
   bool _loaded = false;
   bool _flushing = false;
+  int _consecutiveFailures = 0;
+  Timer? _retryTimer;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
 
   List<PendingSosSyncItem> get pendingItems =>
@@ -158,6 +180,9 @@ class SosOfflineQueueService extends ChangeNotifier {
       _items.any((item) => item.sosUuid == sosUuid);
 
   bool wasSynced(String sosUuid) => _recentlySyncedIds.contains(sosUuid);
+
+  bool _isExpired(PendingSosSyncItem item, DateTime nowUtc) =>
+      _pruneExpired && nowUtc.difference(item.queuedAtUtc) > _maxQueueAge;
 
   Future<void> load() async {
     if (_loaded || !_persist) {
@@ -170,12 +195,14 @@ class SosOfflineQueueService extends ChangeNotifier {
       if (raw != null && raw.trim().isNotEmpty) {
         final decoded = jsonDecode(raw);
         if (decoded is List) {
+          final nowUtc = DateTime.now().toUtc();
           _items = decoded
               .whereType<Map>()
               .map(
                 (m) => PendingSosSyncItem.fromJson(Map<String, dynamic>.from(m)),
               )
               .whereType<PendingSosSyncItem>()
+              .where((item) => !_isExpired(item, nowUtc))
               .toList();
         }
       }
@@ -213,6 +240,7 @@ class SosOfflineQueueService extends ChangeNotifier {
       return item.copyWith(
         status: 'cancelled',
         cancelledAtUtc: cancelledAtUtc.toUtc(),
+        dbSynced: false,
       );
     }).toList();
     if (updated) {
@@ -225,11 +253,26 @@ class SosOfflineQueueService extends ChangeNotifier {
     if (_connectivitySub != null) return;
     try {
       _connectivitySub = Connectivity().onConnectivityChanged.listen((results) {
-        if (results.any((r) => r != ConnectivityResult.none)) {
+        if (hasInternetTransport(results)) {
+          _consecutiveFailures = 0;
+          _retryTimer?.cancel();
+          _retryTimer = null;
           unawaited(flushPending());
         }
       });
     } catch (_) {}
+  }
+
+  void _scheduleBackoffRetry() {
+    if (!_persist || _items.isEmpty) return;
+    _retryTimer?.cancel();
+    final exponent = math.min(_consecutiveFailures, 5);
+    final delaySec =
+        math.min(300, (5 * (1 << exponent)) + _retryRandom.nextInt(4));
+    _retryTimer = Timer(Duration(seconds: delaySec), () {
+      _retryTimer = null;
+      unawaited(flushPending());
+    });
   }
 
   Future<int> flushPending({
@@ -242,27 +285,69 @@ class SosOfflineQueueService extends ChangeNotifier {
     var syncedCount = 0;
 
     try {
+      final nowUtc = DateTime.now().toUtc();
+      final beforePrune = _items.length;
+      if (_pruneExpired) {
+        _items = _items
+            .where((item) => !_isExpired(item, nowUtc))
+            .toList();
+      }
+      final pruned = _items.length != beforePrune;
+      if (_items.isEmpty) {
+        if (pruned) {
+          await _save();
+          notifyListeners();
+        }
+        return 0;
+      }
+
       final online = connectivityCheckOverride != null
           ? await connectivityCheckOverride()
           : await _hasNetwork();
-      if (!online) return 0;
+      if (!online) {
+        if (pruned) {
+          await _save();
+          notifyListeners();
+        }
+        return 0;
+      }
 
       final remaining = <PendingSosSyncItem>[];
+      var mutatedState = pruned;
       for (final item in List<PendingSosSyncItem>.of(_items)) {
-        final ok = uploaderOverride != null
-            ? await uploaderOverride(item)
-            : await _uploadToSupabase(item);
-        if (ok) {
+        if (uploaderOverride != null) {
+          final ok = await uploaderOverride(item);
+          if (ok) {
+            syncedCount++;
+            _recentlySyncedIds.add(item.sosUuid);
+          } else {
+            remaining.add(item);
+          }
+          continue;
+        }
+        final res = await _uploadToSupabase(item);
+        if (res.done) {
           syncedCount++;
           _recentlySyncedIds.add(item.sosUuid);
         } else {
-          remaining.add(item);
+          if (res.item.dbSynced != item.dbSynced) {
+            mutatedState = true;
+          }
+          remaining.add(res.item);
         }
       }
       _items = remaining;
-      if (syncedCount > 0) {
+      if (syncedCount > 0 || mutatedState) {
         await _save();
         notifyListeners();
+      }
+      if (remaining.isEmpty) {
+        _consecutiveFailures = 0;
+        _retryTimer?.cancel();
+        _retryTimer = null;
+      } else if (uploaderOverride == null) {
+        _consecutiveFailures++;
+        _scheduleBackoffRetry();
       }
     } finally {
       _flushing = false;
@@ -280,10 +365,14 @@ class SosOfflineQueueService extends ChangeNotifier {
     }
   }
 
-  Future<bool> _uploadToSupabase(PendingSosSyncItem item) async {
+  Future<({bool done, PendingSosSyncItem item})> _uploadToSupabase(
+    PendingSosSyncItem item,
+  ) async {
     final client = SupabaseServices.clientOrNull;
     final authUser = client?.auth.currentUser;
-    if (client == null || authUser == null) return false;
+    if (client == null || authUser == null) {
+      return (done: false, item: item);
+    }
     final normalizedMode =
         item.sosMode == 'solo_hike' ? 'solo_hike' : 'nearby';
     final cleanMsg = item.message.trim();
@@ -309,28 +398,32 @@ class SosOfflineQueueService extends ChangeNotifier {
       if (item.cancelledAtUtc != null)
         'cancelled_at': item.cancelledAtUtc!.toUtc().toIso8601String(),
     };
-    try {
-      await client
-          .from('sos_events')
-          .upsert(payload, onConflict: 'id')
-          .timeout(const Duration(seconds: 8));
-    } catch (error, stackTrace) {
-      debugPrint(
-        '[SOS Queue] upsert sos_events failed for ${item.sosUuid}: '
-        '$error\n$stackTrace',
-      );
-      unawaited(
-        HiqeoMonitoring.captureException(
-          error,
-          stackTrace,
-          context: 'sos_queue.upsert_event',
-          extras: <String, Object?>{'sos_id': item.sosUuid},
-        ),
-      );
-      return false;
+    var currentItem = item;
+    if (!currentItem.dbSynced) {
+      try {
+        await client
+            .from('sos_events')
+            .upsert(payload, onConflict: 'id')
+            .timeout(const Duration(seconds: 8));
+        currentItem = currentItem.copyWith(dbSynced: true);
+      } catch (error, stackTrace) {
+        debugPrint(
+          '[SOS Queue] upsert sos_events failed for ${item.sosUuid}: '
+          '$error\n$stackTrace',
+        );
+        unawaited(
+          HiqeoMonitoring.captureException(
+            error,
+            stackTrace,
+            context: 'sos_queue.upsert_event',
+            extras: <String, Object?>{'sos_id': item.sosUuid},
+          ),
+        );
+        return (done: false, item: currentItem);
+      }
     }
 
-    if (item.status == 'active') {
+    if (currentItem.status == 'active') {
       try {
         final pushRes = await client.functions
             .invoke(
@@ -343,12 +436,15 @@ class SosOfflineQueueService extends ChangeNotifier {
             )
             .timeout(const Duration(seconds: 8));
         debugPrint(
-          '[SOS Queue] send-push-notif response (${item.sosUuid}): '
+          '[SOS Queue] send-push-notif response (${currentItem.sosUuid}): '
           '${pushRes.status} ${pushRes.data}',
         );
+        if (pushRes.status >= 400) {
+          return (done: false, item: currentItem);
+        }
       } catch (error, stackTrace) {
         debugPrint(
-          '[SOS Queue] send-push-notif failed for ${item.sosUuid}: '
+          '[SOS Queue] send-push-notif failed for ${currentItem.sosUuid}: '
           '$error\n$stackTrace',
         );
         unawaited(
@@ -356,15 +452,18 @@ class SosOfflineQueueService extends ChangeNotifier {
             error,
             stackTrace,
             context: 'sos_queue.send_push',
-            extras: <String, Object?>{'sos_id': item.sosUuid},
+            extras: <String, Object?>{'sos_id': currentItem.sosUuid},
           ),
         );
+        return (done: false, item: currentItem);
       }
     }
-    return true;
+    return (done: true, item: currentItem);
   }
 
   Future<void> disposeListener() async {
+    _retryTimer?.cancel();
+    _retryTimer = null;
     await _connectivitySub?.cancel();
     _connectivitySub = null;
   }

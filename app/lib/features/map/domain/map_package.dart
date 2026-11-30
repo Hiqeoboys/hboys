@@ -215,7 +215,9 @@ class MountainMapPackage {
   final int? sizeMb;
   final String? gpxAssetPath;
 
-  String get offlineRegionId => 'nama_$id';
+  String get offlineRegionId => 'pack_$id';
+
+  String get legacyOfflineRegionId => 'nama_$id';
 
   MapTrail? trailById(String id) {
     for (final trail in trails) {

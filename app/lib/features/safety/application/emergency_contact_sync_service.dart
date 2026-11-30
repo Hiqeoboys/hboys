@@ -144,10 +144,7 @@ class EmergencyContactSyncService extends ChangeNotifier {
             r['user_id'].toString(),
       };
       final profs = requesterIds.isNotEmpty
-          ? await PublicProfileCacheService.instance.fetchProfiles(
-              requesterIds,
-              forceRefresh: true,
-            )
+          ? await PublicProfileCacheService.instance.fetchProfiles(requesterIds)
           : const <String, PublicProfile>{};
 
       _incomingRequests = rows.map((r) {

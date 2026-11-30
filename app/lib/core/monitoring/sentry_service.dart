@@ -15,11 +15,12 @@ class HiqeoMonitoring {
   static const String _redacted = '[REDACTED]';
 
   static bool _enabled = false;
+  static String? _environmentOverride;
 
   static bool get isEnabled => _enabled;
 
   static String get environment =>
-      kReleaseMode ? 'production' : 'development';
+      _environmentOverride ?? (kReleaseMode ? 'production' : 'development');
 
   static const Set<String> _sensitiveExactKeys = <String>{
     'password',
@@ -131,7 +132,12 @@ class HiqeoMonitoring {
   static Future<void> initAndRun({
     required FutureOr<void> Function() appRunner,
     String? dsnOverride,
+    String? environmentOverride,
   }) async {
+    final cleanEnv = environmentOverride?.trim();
+    if (cleanEnv != null && cleanEnv.isNotEmpty) {
+      _environmentOverride = cleanEnv;
+    }
     final dsn = (dsnOverride ?? _defineDsn).trim();
     if (dsn.isEmpty) {
       _enabled = false;
@@ -148,7 +154,7 @@ class HiqeoMonitoring {
           options.enableAutoSessionTracking = true;
           options.attachStacktrace = true;
           options.environment = environment;
-          options.tracesSampleRate = 0.2;
+          options.tracesSampleRate = 0.05;
           options.maxCacheItems = 30;
           options.sendDefaultPii = false;
           options.beforeSend = scrubSentryEvent;
@@ -187,9 +193,41 @@ class HiqeoMonitoring {
     SentryFeatureFlags.type,
   };
 
+  static bool _isNonFatalNetworkError(SentryEvent event) {
+    const networkTypes = <String>{
+      'SocketException',
+      'TimeoutException',
+      'ClientException',
+      'HandshakeException',
+      'AuthRetryableFetchException',
+    };
+    final throwable = event.throwable;
+    if (throwable != null) {
+      if (throwable is TimeoutException) return true;
+      final typeName = throwable.runtimeType.toString();
+      for (final target in networkTypes) {
+        if (typeName.contains(target)) return true;
+      }
+    }
+    final exceptions = event.exceptions;
+    if (exceptions != null) {
+      for (final ex in exceptions) {
+        final exType = ex.type ?? '';
+        for (final target in networkTypes) {
+          if (exType.contains(target)) return true;
+        }
+      }
+    }
+    return false;
+  }
+
   /// Penyaring privasi sebelum event dikirim ke Sentry: menghapus kata sandi,
-  /// token auth/FCM, header sensitif, email/IP, serta isi pesan obrolan pribadi.
+  /// token auth/FCM, header sensitif, email/IP, serta isi pesan obrolan pribadi,
+  /// dan membuang error jaringan offline non-fatal agar kuota tetap hemat.
   static SentryEvent? scrubSentryEvent(SentryEvent event, Hint hint) {
+    if (_isNonFatalNetworkError(event)) {
+      return null;
+    }
     final user = event.user;
     SentryUser? scrubbedUser;
     if (user != null) {
@@ -215,9 +253,8 @@ class HiqeoMonitoring {
         : SentryRequest(
             url: req.url == null ? null : _scrubUrl(req.url!),
             method: req.method,
-            queryString: req.queryString == null
-                ? null
-                : _scrubQueryString(req.queryString!),
+            queryString:
+                req.queryString == null ? null : scrubText(req.queryString!),
             cookies: null,
             fragment: req.fragment == null ? null : scrubText(req.fragment!),
             apiTarget: req.apiTarget,
@@ -481,9 +518,8 @@ class HiqeoMonitoring {
   static Map<String, String> _scrubStringMap(Map<String, String> input) {
     final out = <String, String>{};
     for (final entry in input.entries) {
-      out[entry.key] = _isSensitiveKey(entry.key)
-          ? _redacted
-          : scrubText(entry.value);
+      out[entry.key] =
+          _isSensitiveKey(entry.key) ? _redacted : scrubText(entry.value);
     }
     return out;
   }
@@ -493,8 +529,7 @@ class HiqeoMonitoring {
     if (value is String) return scrubText(value);
     if (value is Map) {
       return scrubMap(<String, Object?>{
-        for (final entry in value.entries)
-          entry.key.toString(): entry.value,
+        for (final entry in value.entries) entry.key.toString(): entry.value,
       });
     }
     if (value is List) {
@@ -503,20 +538,12 @@ class HiqeoMonitoring {
     return value;
   }
 
-  static String _scrubQueryString(String query) {
-    final trimmed = query;
-    if (trimmed.isEmpty) return trimmed;
-    final prefixed = trimmed.startsWith('?') ? trimmed : '?$trimmed';
-    final scrubbed = scrubText(prefixed);
-    return trimmed.startsWith('?') ? scrubbed : scrubbed.substring(1);
-  }
-
   static String _scrubUrl(String url) {
     final qIdx = url.indexOf('?');
     if (qIdx < 0) return scrubText(url);
     final base = url.substring(0, qIdx);
     final query = url.substring(qIdx + 1);
-    return '${scrubText(base)}?${_scrubQueryString(query)}';
+    return '${scrubText(base)}?${scrubText(query)}';
   }
 
   static String scrubText(String input) {

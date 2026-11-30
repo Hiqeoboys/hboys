@@ -271,7 +271,7 @@ void main() {
       expect(package.version, 1);
       expect(package.dataDateUtc, DateTime.utc(2026, 10, 1));
       expect(package.verified, isFalse);
-      expect(package.offlineRegionId, 'nama_gunung_uji');
+      expect(package.offlineRegionId, 'pack_gunung_uji');
       expect(package.trails, hasLength(1));
 
       final trail = package.trails.single;

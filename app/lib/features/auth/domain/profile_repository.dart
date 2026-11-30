@@ -30,6 +30,9 @@ class UserProfile {
     this.plusStartedAtUtc,
     this.plusExpiresAtUtc,
     this.isOfficial = false,
+    this.studentVerifiedAtUtc,
+    this.studentVerificationMethod,
+    this.studentInstitutionDomain,
   }) : _isProfileCompleteOverride = isProfileComplete;
 
   final String userId;
@@ -84,6 +87,11 @@ class UserProfile {
   final DateTime? plusStartedAtUtc;
   final DateTime? plusExpiresAtUtc;
   final bool isOfficial;
+  final DateTime? studentVerifiedAtUtc;
+  final String? studentVerificationMethod;
+  final String? studentInstitutionDomain;
+
+  bool get isStudentVerified => studentVerifiedAtUtc != null;
 
   bool get isUltima =>
       resolveAvatarBorderTier(
@@ -147,6 +155,9 @@ class UserProfile {
     DateTime? plusStartedAtUtc,
     DateTime? plusExpiresAtUtc,
     bool? isOfficial,
+    DateTime? studentVerifiedAtUtc,
+    String? studentVerificationMethod,
+    String? studentInstitutionDomain,
     bool clearPlusExpiresAt = false,
   }) {
     return UserProfile(
@@ -166,6 +177,11 @@ class UserProfile {
       plusExpiresAtUtc:
           clearPlusExpiresAt ? null : (plusExpiresAtUtc ?? this.plusExpiresAtUtc),
       isOfficial: isOfficial ?? this.isOfficial,
+      studentVerifiedAtUtc: studentVerifiedAtUtc ?? this.studentVerifiedAtUtc,
+      studentVerificationMethod:
+          studentVerificationMethod ?? this.studentVerificationMethod,
+      studentInstitutionDomain:
+          studentInstitutionDomain ?? this.studentInstitutionDomain,
     );
   }
 }

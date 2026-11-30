@@ -25,6 +25,7 @@ import '../features/plus/presentation/manage_subscription_page.dart';
 import '../features/plus/presentation/paywall_page.dart';
 import '../features/plus/presentation/route_estimate_page.dart';
 import '../features/plus/presentation/route_weather_page.dart';
+import '../features/plus/presentation/student_verification_page.dart';
 import '../features/plus/presentation/widgets/plus_gate.dart';
 import '../features/preparation/presentation/siap_naik_page.dart';
 import '../features/notifications/presentation/notifications_page.dart';
@@ -229,6 +230,11 @@ GoRouter buildHiqeoRouter() {
           path: PlusRoutes.manage,
           name: 'plus-manage',
           builder: (context, state) => const ManageSubscriptionPage(),
+        ),
+        GoRoute(
+          path: PlusRoutes.studentVerification,
+          name: 'plus-student-verification',
+          builder: (context, state) => const StudentVerificationPage(),
         ),
         StatefulShellRoute.indexedStack(
           pageBuilder: (context, state, navigationShell) =>

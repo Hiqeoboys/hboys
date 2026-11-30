@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../infrastructure/auth/active_account_scope.dart';
+import '../../../infrastructure/notifications/push_notification_service.dart';
 import '../../../infrastructure/supabase/supabase_services.dart';
 
 typedef MutePrefsLoader = Future<SharedPreferences> Function();
@@ -330,6 +331,18 @@ class ChatMuteService extends ChangeNotifier {
     );
     notifyListeners();
     await _persistLocal(scope: scope);
+
+    if (cleanType == 'community' && cleanId.isNotEmpty) {
+      final isMutedNow =
+          normalized != null && normalized.isAfter(DateTime.now().toUtc());
+      unawaited(
+        PushNotificationService.instance.syncCommunityTopicSubscription(
+          communityId: cleanId,
+          isJoined: true,
+          isMuted: isMutedNow,
+        ),
+      );
+    }
 
     if (uid != null && uid.isNotEmpty) {
       try {

@@ -147,6 +147,10 @@ class UserNotificationsService extends ChangeNotifier {
   String? _loadedSeenOwnerKey;
   RealtimeChannel? _channel;
   String? _subscribedUserId;
+  Timer? _rtReloadDebounce;
+  bool _loadInFlight = false;
+  bool _loadPending = false;
+  DateTime? _suppressUpdateEchoUntilUtc;
 
   List<UserNotificationItem> get items => _items;
   DateTime? get badgeSeenAtUtc => _badgeSeenAtUtc;
@@ -248,6 +252,12 @@ class UserNotificationsService extends ChangeNotifier {
       return;
     }
 
+    if (_loadInFlight) {
+      _loadPending = true;
+      return;
+    }
+    _loadInFlight = true;
+    _loadPending = false;
     _loading = true;
     _loadError = null;
     notifyListeners();
@@ -272,9 +282,22 @@ class UserNotificationsService extends ChangeNotifier {
             'Notifikasi belum dapat dimuat dari server. Periksa koneksi lalu coba lagi.';
       }
     } finally {
+      _loadInFlight = false;
       _loading = false;
       notifyListeners();
+      if (_loadPending) {
+        _loadPending = false;
+        _scheduleRealtimeReload();
+      }
     }
+  }
+
+  void _scheduleRealtimeReload() {
+    _rtReloadDebounce?.cancel();
+    _rtReloadDebounce = Timer(
+      const Duration(milliseconds: 500),
+      () => unawaited(loadNotifications()),
+    );
   }
 
   void ensureRealtimeSubscribed() {
@@ -286,18 +309,33 @@ class UserNotificationsService extends ChangeNotifier {
 
     unawaited(disposeChannel());
     _subscribedUserId = user.id;
+    final filter = PostgresChangeFilter(
+      type: PostgresChangeFilterType.eq,
+      column: 'user_id',
+      value: user.id,
+    );
     _channel = client
         .channel('hiqeo_user_notifications_${user.id}')
         .onPostgresChanges(
-          event: PostgresChangeEvent.all,
+          event: PostgresChangeEvent.insert,
           schema: 'public',
           table: 'user_notifications',
-          filter: PostgresChangeFilter(
-            type: PostgresChangeFilterType.eq,
-            column: 'user_id',
-            value: user.id,
-          ),
-          callback: (_) => unawaited(loadNotifications()),
+          filter: filter,
+          callback: (_) => _scheduleRealtimeReload(),
+        )
+        .onPostgresChanges(
+          event: PostgresChangeEvent.update,
+          schema: 'public',
+          table: 'user_notifications',
+          filter: filter,
+          callback: (_) {
+            final suppressUntil = _suppressUpdateEchoUntilUtc;
+            if (suppressUntil != null &&
+                DateTime.now().toUtc().isBefore(suppressUntil)) {
+              return;
+            }
+            _scheduleRealtimeReload();
+          },
         )
         .subscribe();
   }
@@ -317,6 +355,7 @@ class UserNotificationsService extends ChangeNotifier {
     final client = SupabaseServices.clientOrNull;
     final user = client?.auth.currentUser;
     if (client == null || user == null) return;
+    _suppressUpdateEchoUntilUtc = nowUtc.add(const Duration(seconds: 3));
     try {
       await client
           .from('user_notifications')
@@ -345,6 +384,7 @@ class UserNotificationsService extends ChangeNotifier {
     final client = SupabaseServices.clientOrNull;
     final user = client?.auth.currentUser;
     if (client == null || user == null) return;
+    _suppressUpdateEchoUntilUtc = nowUtc.add(const Duration(seconds: 3));
     try {
       await client.rpc('mark_all_notifications_read').timeout(_timeout);
     } catch (_) {
@@ -363,6 +403,8 @@ class UserNotificationsService extends ChangeNotifier {
   }
 
   Future<void> disposeChannel() async {
+    _rtReloadDebounce?.cancel();
+    _rtReloadDebounce = null;
     final ch = _channel;
     _channel = null;
     _subscribedUserId = null;

@@ -17,6 +17,7 @@ import '../../../design/theme_mode_controller.dart';
 import '../../../design/tokens.dart';
 import '../../../design/widgets/hiqeo_back_button.dart';
 import '../../../design/widgets/hiqeo_button.dart';
+import '../../../infrastructure/cache/hiqeo_media_cache_service.dart';
 import '../../auth/application/account_controller.dart';
 import '../../debug/glass_diagnostics_page.dart';
 import '../../onboarding/permission_service.dart';
@@ -231,6 +232,12 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  static const List<String> _supportMediaCacheDirs = <String>[
+    'hiqeo_media_cache_v1',
+    'avatar_cache',
+    'community_video_thumbs',
+  ];
+
   Future<CacheUsageSummary> _computeDeviceCache() async {
     var tempBytes = 0;
     var mapBytes = 0;
@@ -245,6 +252,12 @@ class _SettingsPageState extends State<SettingsPage> {
       final mapDir = Directory('${supportDir.path}/offline_maps');
       if (await mapDir.exists()) {
         mapBytes = await _directorySizeBytes(mapDir);
+      }
+      for (final subDirName in _supportMediaCacheDirs) {
+        final subDir = Directory('${supportDir.path}/$subDirName');
+        if (await subDir.exists()) {
+          tempBytes += await _directorySizeBytes(subDir);
+        }
       }
     } catch (_) {
       mapBytes = 0;
@@ -381,6 +394,17 @@ class _SettingsPageState extends State<SettingsPage> {
       if (await mapDir.exists()) {
         await mapDir.delete(recursive: true);
       }
+      for (final subDirName in _supportMediaCacheDirs) {
+        final subDir = Directory('${supportDir.path}/$subDirName');
+        if (await subDir.exists()) {
+          await subDir.delete(recursive: true);
+        }
+      }
+    } catch (_) {}
+    try {
+      HiqeoMediaCacheService.instance.clearMemoryCache();
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
     } catch (_) {}
   }
 

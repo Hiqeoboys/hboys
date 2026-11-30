@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart' hide AuthUser;
 
 import '../../core/config/supabase_config.dart';
@@ -53,6 +55,7 @@ class SupabaseServices {
         url: SupabaseConfig.url,
         // ignore: deprecated_member_use
         anonKey: SupabaseConfig.effectiveKey,
+        httpClient: _HiqeoSupabaseHttpClient(),
         authOptions: const FlutterAuthClientOptions(
           authFlowType: AuthFlowType.pkce,
           localStorage: SecureSupabaseLocalStorage(store),
@@ -234,4 +237,36 @@ class _DisabledKeyDirectory implements KeyDirectory {
 class _DisabledIdentity implements IdentityService {
   @override
   Future<Uint8List> publicKey() async => Uint8List(0);
+}
+
+/// HTTP client wrapper untuk Supabase SDK dengan read timeout 15 detik dan
+/// proteksi refresh token (408/429 dipetakan ke 503) agar sinyal gunung buruk
+/// tidak memutus sesi akun secara keliru.
+class _HiqeoSupabaseHttpClient extends http.BaseClient {
+  _HiqeoSupabaseHttpClient() : _inner = http.Client();
+
+  static const Duration _requestTimeout = Duration(seconds: 15);
+  final http.Client _inner;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final response = await _inner.send(request).timeout(_requestTimeout);
+    final isTokenRefresh = request.url.path.contains('/auth/v1/token') &&
+        request.url.queryParameters['grant_type'] == 'refresh_token';
+    if (isTokenRefresh &&
+        (response.statusCode == 408 || response.statusCode == 429)) {
+      unawaited(response.stream.drain<void>().catchError((_) {}));
+      return http.StreamedResponse(
+        const Stream<List<int>>.empty(),
+        503,
+        request: request,
+        headers: response.headers,
+        reasonPhrase: 'Service Unavailable (transient refresh protection)',
+      );
+    }
+    return response;
+  }
+
+  @override
+  void close() => _inner.close();
 }

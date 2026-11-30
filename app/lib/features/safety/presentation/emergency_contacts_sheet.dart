@@ -326,6 +326,7 @@ class _EmergencyContactsSheetContentState
   @override
   void dispose() {
     _sync.removeListener(_onSyncChanged);
+    unawaited(_sync.disposeChannel());
     _searchDebounce?.cancel();
     _nameController.dispose();
     _phoneController.dispose();

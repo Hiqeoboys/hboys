@@ -33,9 +33,20 @@
       height: 100%;
     }
 
-    .maplibregl-ctrl-logo,
-    .maplibregl-ctrl-attrib {
+    .maplibregl-ctrl-logo {
       display: none !important;
+    }
+
+    .maplibregl-ctrl-attrib {
+      font-size: 9px;
+      line-height: 1.2;
+      background: rgba(8, 11, 18, 0.55) !important;
+      color: rgba(248, 250, 252, 0.72) !important;
+      border-radius: 999px;
+    }
+
+    .maplibregl-ctrl-attrib a {
+      color: rgba(248, 250, 252, 0.85) !important;
     }
 
     .hiqeo-pin-label {
@@ -423,7 +434,8 @@
                 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}'
               ],
               tileSize: 256,
-              maxzoom: 18
+              maxzoom: 18,
+              attribution: '&copy; Esri'
             },
             esriSatellite: {
               type: 'raster',
@@ -431,7 +443,8 @@
                 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
               ],
               tileSize: 256,
-              maxzoom: 18
+              maxzoom: 18,
+              attribution: '&copy; Esri'
             },
             terrainSource: {
               type: 'raster-dem',
@@ -440,16 +453,8 @@
               ],
               encoding: 'terrarium',
               tileSize: 256,
-              maxzoom: 15
-            },
-            hillshadeSource: {
-              type: 'raster-dem',
-              tiles: [
-                'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'
-              ],
-              encoding: 'terrarium',
-              tileSize: 256,
-              maxzoom: 15
+              maxzoom: 15,
+              attribution: '&copy; Mapzen'
             }
           },
           terrain: {
@@ -491,7 +496,7 @@
             {
               id: 'hillshade-layer',
               type: 'hillshade',
-              source: 'hillshadeSource',
+              source: 'terrainSource',
               paint: {
                 'hillshade-exaggeration': 0.38,
                 'hillshade-shadow-color': '#09111E',
@@ -1033,7 +1038,7 @@
           bearing: initBearing,
           maxPitch: 78,
           pixelRatio: Math.min(window.devicePixelRatio || 1, 1.5),
-          attributionControl: false,
+          attributionControl: { compact: true },
           antialias: false,
           preserveDrawingBuffer: true,
           fadeDuration: 150,
@@ -1099,7 +1104,6 @@
             srcId === 'esriTopo' ||
             srcId === 'esriSatellite' ||
             srcId === 'terrainSource' ||
-            srcId === 'hillshadeSource' ||
             !navigator.onLine
           ) {
             if (tileLoadedCount === 0 || !navigator.onLine) {

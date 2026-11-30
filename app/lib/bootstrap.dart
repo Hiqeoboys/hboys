@@ -22,7 +22,9 @@ class AppConfig {
 /// pada frame pertama agar serah-terima dari Android native splash mulus.
 Future<void> bootstrap(Flavor flavor) async {
   await HiqeoMonitoring.initAndRun(
+    environmentOverride: flavor.name,
     appRunner: () {
+      PaintingBinding.instance.imageCache.maximumSizeBytes = 48 << 20;
       if (!kIsWeb) {
         HttpOverrides.global = HiqeoHttpOverrides();
       }

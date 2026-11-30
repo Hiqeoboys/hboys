@@ -57,7 +57,7 @@ class PublicProfile {
 
   bool isTierStale(
     DateTime nowUtc, {
-    Duration ttl = const Duration(minutes: 2),
+    Duration ttl = const Duration(minutes: 30),
   }) =>
       !hasCompleteTierInfo ||
       updatedAtUtc == null ||
