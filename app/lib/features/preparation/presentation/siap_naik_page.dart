@@ -24,6 +24,7 @@ import '../../map/presentation/mountain_detail_page.dart';
 import '../../onboarding/permission_service.dart';
 import '../../plus/application/plus_navigation.dart';
 import '../../safety/domain/emergency_contact.dart';
+import '../../tracking/application/active_hike_session_store.dart';
 import '../application/packing_list_store.dart';
 
 // Helper domain yang tetap diekspor untuk kompatibilitas pengujian & modul lain.
@@ -725,6 +726,8 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
         'package': resolvedPack.package,
         'trail': trail,
         'allowStartAscent': true,
+        'autoStartTracking': true,
+        'initialDirection': ActiveHikeMode.ascent,
         'startButtonLabel': 'Mulai pendakian',
       },
     );

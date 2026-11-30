@@ -499,13 +499,32 @@ class FriendsService extends ChangeNotifier {
     } catch (_) {}
   }
 
-  void clear() {
+  void clear({String? userId}) {
+    final uid = userId ?? _cachedForUserId;
     _friends = const <FriendRecord>[];
     _incomingRequests = const <FriendRecord>[];
     _outgoingRequests = const <FriendRecord>[];
     _cachedForUserId = null;
     _error = null;
     notifyListeners();
+    unawaited(clearPersistedCache(userId: uid));
+  }
+
+  Future<void> clearPersistedCache({String? userId}) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (userId != null && userId.trim().isNotEmpty) {
+        await prefs.remove('$_cachePrefix${userId.trim()}');
+      } else {
+        final keys = prefs
+            .getKeys()
+            .where((k) => k.startsWith(_cachePrefix))
+            .toList(growable: false);
+        for (final key in keys) {
+          await prefs.remove(key);
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> refresh() async {
@@ -743,6 +762,11 @@ class FriendsService extends ChangeNotifier {
         .toList();
   }
 
+  static final RegExp _uuidRe = RegExp(
+    r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+    caseSensitive: false,
+  );
+
   /// Mengirim permintaan pertemanan (khusus Plus Mahasiswa & Tahunan).
   Future<void> sendFriendRequest(String targetUserId) async {
     final client = SupabaseServices.clientOrNull;
@@ -750,15 +774,19 @@ class FriendsService extends ChangeNotifier {
     if (client == null || user == null) {
       throw StateError('Masuk akun terlebih dahulu untuk menambah teman.');
     }
-    if (targetUserId == user.id) {
+    final cleanTargetId = targetUserId.trim();
+    if (!_uuidRe.hasMatch(cleanTargetId) || !_uuidRe.hasMatch(user.id)) {
+      throw ArgumentError('ID pengguna tidak valid.');
+    }
+    if (cleanTargetId == user.id) {
       throw StateError('Tidak dapat menambahkan diri sendiri sebagai teman.');
     }
     final existing = await client
         .from('friendships')
         .select('id, status')
         .or(
-          'and(requester_id.eq.${user.id},addressee_id.eq.$targetUserId),'
-          'and(requester_id.eq.$targetUserId,addressee_id.eq.${user.id})',
+          'and(requester_id.eq.${user.id},addressee_id.eq.$cleanTargetId),'
+          'and(requester_id.eq.$cleanTargetId,addressee_id.eq.${user.id})',
         )
         .maybeSingle();
     if (existing != null) {
@@ -774,7 +802,7 @@ class FriendsService extends ChangeNotifier {
 
     await client.from('friendships').insert(<String, dynamic>{
       'requester_id': user.id,
-      'addressee_id': targetUserId,
+      'addressee_id': cleanTargetId,
       'status': 'pending',
     });
     await refresh();

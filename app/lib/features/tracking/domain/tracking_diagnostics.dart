@@ -8,6 +8,7 @@ class TrackingDiagnostics {
 
   int received = 0;
   int accepted = 0;
+  int rejectedMocked = 0;
   int rejectedAccuracy = 0;
   int rejectedDuplicateTime = 0;
   int rejectedJump = 0;
@@ -30,7 +31,11 @@ class TrackingDiagnostics {
   String provider = 'geolocator/FusedLocation';
 
   int get rejected =>
-      rejectedAccuracy + rejectedDuplicateTime + rejectedJump + rejectedJitter;
+      rejectedMocked +
+      rejectedAccuracy +
+      rejectedDuplicateTime +
+      rejectedJump +
+      rejectedJitter;
 
   double? lastFixAgeSeconds(DateTime nowUtc) {
     final at = lastReceivedAtUtc;
@@ -43,6 +48,8 @@ class TrackingDiagnostics {
     switch (reason) {
       case null:
         accepted++;
+      case FixRejectReason.mocked:
+        rejectedMocked++;
       case FixRejectReason.accuracy:
         rejectedAccuracy++;
       case FixRejectReason.duplicateTime:
@@ -70,6 +77,7 @@ class TrackingDiagnostics {
   Map<String, Object?> toMap() => <String, Object?>{
         'received': received,
         'accepted': accepted,
+        'rejectedMocked': rejectedMocked,
         'rejectedAccuracy': rejectedAccuracy,
         'rejectedDuplicateTime': rejectedDuplicateTime,
         'rejectedJump': rejectedJump,
@@ -93,6 +101,7 @@ class TrackingDiagnostics {
     final diag = TrackingDiagnostics()
       ..received = i('received')
       ..accepted = i('accepted')
+      ..rejectedMocked = i('rejectedMocked')
       ..rejectedAccuracy = i('rejectedAccuracy')
       ..rejectedDuplicateTime = i('rejectedDuplicateTime')
       ..rejectedJump = i('rejectedJump')
@@ -122,7 +131,7 @@ class TrackingDiagnostics {
     String f(double? v, [int digits = 1]) =>
         v == null ? '-' : v.toStringAsFixed(digits);
     return 'fix=$received ok=$accepted '
-        'tolak(akurasi=$rejectedAccuracy,waktu=$rejectedDuplicateTime,'
+        'tolak(mock=$rejectedMocked,akurasi=$rejectedAccuracy,waktu=$rejectedDuplicateTime,'
         'loncat=$rejectedJump,jitter=$rejectedJitter) '
         'acc=${f(lastAccuracyM)}m avg=${f(avgAccuracyM)}m '
         'spd=${f(lastSpeedMps, 2)} alt=${f(lastAltitudeM)} '

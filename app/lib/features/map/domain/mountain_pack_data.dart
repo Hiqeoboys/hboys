@@ -7,26 +7,13 @@ import 'package:flutter/services.dart';
 import 'package:geo_utils/geo_utils.dart';
 
 import '../../trails/data/gpx_loader.dart';
+import '../../trails/domain/gpx_trail_parser.dart';
 import '../../trails/domain/track_route.dart';
 import 'indonesia_region_resolver.dart';
 import 'map_package.dart';
 import 'mountain_pack.dart';
 
-/// Hasil parsing nama berkas GPX berformat `"NAMA GUNUNG VIA RUTE.gpx"`.
-@immutable
-class ParsedGpxFileName {
-  const ParsedGpxFileName({
-    required this.mountainId,
-    required this.mountainName,
-    required this.trailId,
-    required this.trailName,
-  });
-
-  final String mountainId;
-  final String mountainName;
-  final String trailId;
-  final String trailName;
-}
+export '../../trails/domain/gpx_trail_parser.dart' show ParsedGpxFileName;
 
 class _DiscoveredTrail {
   const _DiscoveredTrail({
@@ -466,59 +453,8 @@ class MountainPackData {
 
   /// Mem-parsing nama berkas GPX berformat `"NAMA GUNUNG VIA RUTE.gpx"` atau `.gpx.gz`.
   /// Pemisahan kata `VIA` bersifat case-insensitive.
-  static ParsedGpxFileName parseGpxFilename(String assetPath) {
-    final decoded = Uri.decodeFull(assetPath);
-    final slash = math.max(decoded.lastIndexOf('/'), decoded.lastIndexOf('\\'));
-    final fileName = slash >= 0 ? decoded.substring(slash + 1) : decoded;
-    final stem = fileName
-        .replaceFirst(RegExp(r'\.gpx(?:\.gz)?$', caseSensitive: false), '')
-        .replaceAll(RegExp(r'[-_—–]+'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-
-    final viaMatch =
-        RegExp(r'\s+via\s+', caseSensitive: false).firstMatch(stem);
-    final String rawMountain;
-    final String? rawTrail;
-    if (viaMatch != null) {
-      rawMountain = stem.substring(0, viaMatch.start).trim();
-      rawTrail = stem.substring(viaMatch.end).trim();
-    } else {
-      rawMountain = stem;
-      rawTrail = null;
-    }
-
-    final bareMountain = rawMountain
-        .replaceFirst(
-          RegExp(r'^(?:gunung|gn\.?|mt\.?)\s+', caseSensitive: false),
-          '',
-        )
-        .trim();
-    final safeMountain = bareMountain.isEmpty ? stem : bareMountain;
-    final mountainId = _slugify(safeMountain, fallback: 'gunung');
-    final mountainName = 'Gunung ${_toTitleCase(safeMountain)}';
-
-    final String trailName;
-    final String trailSlugPart;
-    if (rawTrail == null || rawTrail.isEmpty) {
-      trailName = 'Jalur Utama';
-      trailSlugPart = 'utama';
-    } else {
-      final bareTrail = rawTrail
-          .replaceFirst(RegExp(r'^(?:via|jalur)\s+', caseSensitive: false), '')
-          .trim();
-      final safeTrail = bareTrail.isEmpty ? rawTrail : bareTrail;
-      trailName = 'Via ${_toTitleCase(safeTrail)}';
-      trailSlugPart = _slugify(safeTrail);
-    }
-
-    return ParsedGpxFileName(
-      mountainId: mountainId,
-      mountainName: mountainName,
-      trailId: '${mountainId}_$trailSlugPart',
-      trailName: trailName,
-    );
-  }
+  static ParsedGpxFileName parseGpxFilename(String assetPath) =>
+      parseGpxTrailFilename(assetPath);
 
   /// Memindai seluruh aset `.gpx` dan `.gpx.gz` pada `assets/gpx/` dan
   /// `assets/routes/` dari `AssetManifest` Flutter secara otomatis.
@@ -892,29 +828,10 @@ class MountainPackData {
     );
   }
 
-  static String _slugify(String value, {String fallback = 'jalur'}) {
-    final normalized = value
-        .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
-        .replaceAll(RegExp(r'^_+|_+$'), '');
-    return normalized.isEmpty ? fallback : normalized;
-  }
+  static String _slugify(String value, {String fallback = 'jalur'}) =>
+      slugifyTrailToken(value, fallback: fallback);
 
-  static String _toTitleCase(String value) {
-    final words = value
-        .trim()
-        .split(RegExp(r'\s+'))
-        .where((w) => w.isNotEmpty)
-        .toList(growable: false);
-    if (words.isEmpty) return '';
-    return words
-        .map(
-          (w) => w.length == 1
-              ? w.toUpperCase()
-              : '${w[0].toUpperCase()}${w.substring(1).toLowerCase()}',
-        )
-        .join(' ');
-  }
+  static String _toTitleCase(String value) => toTitleCaseLabel(value);
 
   static MapTrail _trail({
     required String id,

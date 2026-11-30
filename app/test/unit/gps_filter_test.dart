@@ -4,11 +4,14 @@ import 'package:nama_app/features/tracking/domain/track_point.dart';
 
 final t0 = DateTime.utc(2027, 6, 1, 8);
 
-TrackPoint fix(double lat, double lon, int seconds, {double acc = 5}) => TrackPoint(
+TrackPoint fix(double lat, double lon, int seconds,
+        {double acc = 5, bool isMocked = false}) =>
+    TrackPoint(
       lat: lat,
       lon: lon,
       timestampUtc: t0.add(Duration(seconds: seconds)),
       accuracyM: acc,
+      isMocked: isMocked,
     );
 
 void main() {
@@ -40,5 +43,16 @@ void main() {
     final f = GpsFilter()..accept(fix(-6.9, 107.6, 10));
     expect(f.accept(fix(-6.9, 107.6, 10)), isNull);
     expect(f.accept(fix(-6.9, 107.6, 5)), isNull);
+  });
+
+  test('menolak lokasi palsu (isMocked) ketika rejectMocked aktif', () {
+    final strict = GpsFilter(rejectMocked: true);
+    expect(
+      strict.evaluate(fix(-6.9, 107.6, 0, isMocked: true)),
+      FixRejectReason.mocked,
+    );
+
+    final debugBypass = GpsFilter(rejectMocked: false);
+    expect(debugBypass.evaluate(fix(-6.9, 107.6, 0, isMocked: true)), isNull);
   });
 }

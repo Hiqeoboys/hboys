@@ -398,143 +398,161 @@ class DeviceSosActionRunner implements SosActionRunner {
     var whatsappAutoSent = false;
     var openedWhatsappFallback = false;
 
+    final sosRowReady = Completer<bool>();
+    void completeSosRowReady(bool value) {
+      if (!sosRowReady.isCompleted) {
+        sosRowReady.complete(value);
+      }
+    }
+
     final dispatchFutures = <Future<void>>[
       // (a) Server `sos_events` UPSERT (online -> 5 km nearby + kontak darurat)
       //     dan pemicuan langsung Edge Function `send-push-notif`,
       //     atau simpan ke antrean sinkronisasi lokal saat offline.
       () async {
-        if (fix == null) {
-          debugPrint('[SOS] GPS fix null; melewati upsert sos_events');
-          return;
-        }
-        final canAttemptUpsert = _remoteSosUpserter != null ||
-            (client != null && authUser != null);
-
-        if (isOnline && canAttemptUpsert) {
-          final payload = <String, dynamic>{
-            'id': sosUuid,
-            'author_id': authUser?.id ?? senderId,
-            'sos_mode': sosMode.wireValue,
-            'local_time_hhmm': localTimeHhmm,
-            'category': category.index,
-            'lat': fix.lat,
-            'lon': fix.lon,
-            if (fix.accuracyM != null) 'accuracy_m': fix.accuracyM,
-            if (fix.altitudeM != null) 'altitude_m': fix.altitudeM,
-            if (batteryPercent != null) 'battery_pct': batteryPercent,
-            if (mountainName != null && mountainName.trim().isNotEmpty)
-              'mountain_name': mountainName.trim(),
-            'message': emergencyMessage,
-            'created_at': triggeredAtUtc.toUtc().toIso8601String(),
-            'status': 'active',
-          };
-          try {
-            if (_remoteSosUpserter != null) {
-              savedRemoteUpsert = await _remoteSosUpserter(payload);
-            } else if (client != null) {
-              await client
-                  .from('sos_events')
-                  .upsert(payload, onConflict: 'id')
-                  .timeout(const Duration(seconds: 8));
-              savedRemoteUpsert = true;
-            }
-          } catch (error, stackTrace) {
-            debugPrint(
-              '[SOS] upsert sos_events failed ($sosUuid): '
-              '$error\n$stackTrace',
-            );
-            unawaited(
-              HiqeoMonitoring.captureException(
-                error,
-                stackTrace,
-                context: 'sos.upsert_event',
-                extras: <String, Object?>{
-                  'sos_id': sosUuid,
-                  'mode': sosMode.wireValue,
-                },
-              ),
-            );
-            savedRemoteUpsert = false;
+        try {
+          if (fix == null) {
+            debugPrint('[SOS] GPS fix null; melewati upsert sos_events');
+            completeSosRowReady(false);
+            return;
           }
-          if (savedRemoteUpsert) {
-            notifiedEmergencyContacts = true;
-            if (client != null && authUser != null) {
-              unawaited(
-                AppPresenceService.instance.syncDeviceLocation(
-                  lat: fix.lat,
-                  lon: fix.lon,
-                  accuracyM: fix.accuracyM,
-                  force: true,
-                ),
-              );
-            }
+          final canAttemptUpsert = _remoteSosUpserter != null ||
+              (client != null && authUser != null);
+
+          if (isOnline && canAttemptUpsert) {
+            final dbMessage = emergencyMessage.length > 240
+                ? emergencyMessage.substring(0, 240)
+                : emergencyMessage;
+            final payload = <String, dynamic>{
+              'id': sosUuid,
+              'author_id': authUser?.id ?? senderId,
+              'sos_mode': sosMode.wireValue,
+              'local_time_hhmm': localTimeHhmm,
+              'category': category.index,
+              'lat': fix.lat,
+              'lon': fix.lon,
+              if (fix.accuracyM != null) 'accuracy_m': fix.accuracyM,
+              if (fix.altitudeM != null) 'altitude_m': fix.altitudeM,
+              if (batteryPercent != null) 'battery_pct': batteryPercent,
+              if (mountainName != null && mountainName.trim().isNotEmpty)
+                'mountain_name': mountainName.trim(),
+              'message': dbMessage,
+              'created_at': triggeredAtUtc.toUtc().toIso8601String(),
+              'status': 'active',
+            };
             try {
-              if (_sosPushInvoker != null) {
-                final ok = await _sosPushInvoker(payload)
+              if (_remoteSosUpserter != null) {
+                savedRemoteUpsert = await _remoteSosUpserter(payload);
+              } else if (client != null) {
+                await client
+                    .from('sos_events')
+                    .upsert(payload, onConflict: 'id')
                     .timeout(const Duration(seconds: 8));
-                debugPrint('[SOS] send-push-notif override result: $ok');
-              } else if (client != null && authUser != null) {
-                final pushRes = await client.functions
-                    .invoke(
-                      'send-push-notif',
-                      body: <String, dynamic>{
-                        'table': 'sos_events',
-                        'type': 'INSERT',
-                        'record': payload,
-                      },
-                    )
-                    .timeout(const Duration(seconds: 8));
-                debugPrint(
-                  '[SOS] send-push-notif response ($sosUuid): '
-                  '${pushRes.status} ${pushRes.data}',
-                );
+                savedRemoteUpsert = true;
               }
             } catch (error, stackTrace) {
               debugPrint(
-                '[SOS] send-push-notif failed ($sosUuid): '
+                '[SOS] upsert sos_events failed ($sosUuid): '
                 '$error\n$stackTrace',
               );
               unawaited(
                 HiqeoMonitoring.captureException(
                   error,
                   stackTrace,
-                  context: 'sos.send_push',
+                  context: 'sos.upsert_event',
                   extras: <String, Object?>{
                     'sos_id': sosUuid,
                     'mode': sosMode.wireValue,
                   },
                 ),
               );
+              savedRemoteUpsert = false;
             }
-            return;
+            completeSosRowReady(savedRemoteUpsert);
+            if (savedRemoteUpsert) {
+              notifiedEmergencyContacts = true;
+              if (client != null && authUser != null) {
+                unawaited(
+                  AppPresenceService.instance.syncDeviceLocation(
+                    lat: fix.lat,
+                    lon: fix.lon,
+                    accuracyM: fix.accuracyM,
+                    force: true,
+                  ),
+                );
+              }
+              try {
+                if (_sosPushInvoker != null) {
+                  final ok = await _sosPushInvoker(payload)
+                      .timeout(const Duration(seconds: 8));
+                  debugPrint('[SOS] send-push-notif override result: $ok');
+                } else if (client != null && authUser != null) {
+                  final pushRes = await client.functions
+                      .invoke(
+                        'send-push-notif',
+                        body: <String, dynamic>{
+                          'table': 'sos_events',
+                          'type': 'INSERT',
+                          'record': <String, dynamic>{'id': sosUuid},
+                        },
+                      )
+                      .timeout(const Duration(seconds: 8));
+                  debugPrint(
+                    '[SOS] send-push-notif response ($sosUuid): '
+                    '${pushRes.status}',
+                  );
+                }
+              } catch (error, stackTrace) {
+                debugPrint(
+                  '[SOS] send-push-notif failed ($sosUuid): '
+                  '$error\n$stackTrace',
+                );
+                unawaited(
+                  HiqeoMonitoring.captureException(
+                    error,
+                    stackTrace,
+                    context: 'sos.send_push',
+                    extras: <String, Object?>{
+                      'sos_id': sosUuid,
+                      'mode': sosMode.wireValue,
+                    },
+                  ),
+                );
+              }
+              return;
+            }
           }
-        }
 
-        await _offlineQueue.enqueue(
-          PendingSosSyncItem(
-            sosUuid: sosUuid,
-            authorId: authUser?.id ?? senderId,
-            sosMode: sosMode.wireValue,
-            localTimeHhmm: localTimeHhmm,
-            categoryIndex: category.index,
-            lat: fix.lat,
-            lon: fix.lon,
-            accuracyM: fix.accuracyM,
-            altitudeM: fix.altitudeM,
-            batteryPercent: batteryPercent,
-            mountainName: mountainName?.trim(),
-            senderName: senderName,
-            message: emergencyMessage,
-            createdAtUtc: triggeredAtUtc.toUtc(),
-            queuedAtUtc: DateTime.now().toUtc(),
-          ),
-        );
-        queuedForServerSync = true;
+          completeSosRowReady(false);
+          await _offlineQueue.enqueue(
+            PendingSosSyncItem(
+              sosUuid: sosUuid,
+              authorId: authUser?.id ?? senderId,
+              sosMode: sosMode.wireValue,
+              localTimeHhmm: localTimeHhmm,
+              categoryIndex: category.index,
+              lat: fix.lat,
+              lon: fix.lon,
+              accuracyM: fix.accuracyM,
+              altitudeM: fix.altitudeM,
+              batteryPercent: batteryPercent,
+              mountainName: mountainName?.trim(),
+              senderName: senderName,
+              message: emergencyMessage,
+              createdAtUtc: triggeredAtUtc.toUtc(),
+              queuedAtUtc: DateTime.now().toUtc(),
+            ),
+          );
+          queuedForServerSync = true;
+        } finally {
+          completeSosRowReady(false);
+        }
       }(),
 
       // (b) Hook WhatsApp otomatis non-blocking (online) + fallback app/web.
       () async {
         if (!isOnline || phones.isEmpty) return;
+        final rowPersisted = await sosRowReady.future;
         try {
           if (_whatsappInvoker != null) {
             final res = await _whatsappInvoker(
@@ -547,13 +565,12 @@ class DeviceSosActionRunner implements SosActionRunner {
               whatsappAutoSent = true;
               notifiedEmergencyContacts = true;
             }
-          } else if (client != null && authUser != null) {
+          } else if (rowPersisted && client != null && authUser != null) {
             final response = await client.functions
                 .invoke(
                   'send-sos-whatsapp',
                   body: <String, dynamic>{
                     'sos_id': sosUuid,
-                    'message': emergencyMessage,
                   },
                 )
                 .timeout(const Duration(seconds: 4));

@@ -28,10 +28,42 @@ String formatDistanceId(double meters) {
 
 /// Menormalkan selisih sudut ke rentang -180 .. 180 derajat.
 double normalizeAngleDiff(double diff) {
+  if (!diff.isFinite) return 0.0;
   var d = diff % 360.0;
   if (d > 180.0) d -= 360.0;
   if (d < -180.0) d += 360.0;
   return d;
+}
+
+/// Hasil kalkulasi arah relatif panah & label instruksi dari sudut target
+/// (0..360° dari utara) dikurangi arah hadap perangkat (0..360° dari utara).
+///
+/// Menggunakan ikon simetris vertikal [LucideIcons.navigation2] (ujung di jam 12 / 0 rad)
+/// sehingga sudut positif berputar searah jarum jam (kanan) dan negatif berlawanan (kiri).
+({double relativeDeg, String title, double arrowAngleRad})
+    computeRelativeDirectionGuidance({
+  required double targetBearingDeg,
+  required double currentHeadingDeg,
+}) {
+  final delta = normalizeAngleDiff(targetBearingDeg - currentHeadingDeg);
+  if (delta.abs() < 12.0) {
+    return (relativeDeg: delta, title: 'Lurus', arrowAngleRad: 0.0);
+  }
+  if (delta.abs() >= 168.0) {
+    return (
+      relativeDeg: delta,
+      title: 'Putar balik',
+      arrowAngleRad: delta * (math.pi / 180.0),
+    );
+  }
+  final title = delta > 0
+      ? 'Belok kanan ${delta.round()}°'
+      : 'Belok kiri ${delta.abs().round()}°';
+  return (
+    relativeDeg: delta,
+    title: title,
+    arrowAngleRad: delta * (math.pi / 180.0),
+  );
 }
 
 /// Panel "Petunjuk jalur" yang SELALU memakai gaya mode gelap di atas peta
@@ -421,23 +453,27 @@ class _DirectionsPanelState extends State<DirectionsPanel>
   Widget _buildMinimizedPill(BuildContext context, GuidanceState state) {
     final bool isStraight = state is GuidanceStraightLine;
 
-    double bearingDeg = 0.0;
+    double targetTurnAngleRad = 0.0;
+    String turnTitle = '';
     if (state is GuidanceFollowingTrail) {
-      bearingDeg = state.bearingDeg;
+      final heading = _directionHeadingFor(state.bearingDeg);
+      targetTurnAngleRad = heading.turnAngleRad;
+      turnTitle = heading.title;
     } else if (state is GuidanceStraightLine) {
-      bearingDeg = state.bearingDeg;
+      final heading = _directionHeadingFor(state.bearingDeg);
+      targetTurnAngleRad = heading.turnAngleRad;
+      turnTitle = heading.title;
     }
-    final heading = _directionHeadingFor(bearingDeg);
-    final arrowAngle = _calcShortestAngle(
+    _continuousArrowAngleRad = _calcShortestAngle(
       _continuousArrowAngleRad,
-      heading.turnAngleRad,
+      targetTurnAngleRad,
     );
 
     final String summaryText = switch (state) {
       GuidanceStraightLine(:final distToRouteM) =>
-        '${formatDistanceId(distToRouteM)} · ${heading.title}',
+        '${formatDistanceId(distToRouteM)} · $turnTitle',
       GuidanceFollowingTrail(:final distToNextM) =>
-        '${formatDistanceId(distToNextM)} · ${heading.title}',
+        '${formatDistanceId(distToNextM)} · $turnTitle',
       GuidanceOnRoute(:final distanceToRouteM) =>
         'Kamu masih di jalur · ${formatDistanceId(distanceToRouteM)}',
       GuidanceCheckingPosition() => 'Memeriksa posisi…',
@@ -463,9 +499,10 @@ class _DirectionsPanelState extends State<DirectionsPanel>
       leadingIcon = Icon(LucideIcons.check, size: 18, color: _dark.primary);
     } else {
       leadingIcon = Transform.rotate(
-        angle: arrowAngle,
+        key: const ValueKey<String>('directions-minimized-arrow'),
+        angle: _continuousArrowAngleRad,
         child: Icon(
-          LucideIcons.navigation,
+          LucideIcons.navigation2,
           size: 18,
           color: isStraight ? _dark.warning : _dark.primary,
         ),
@@ -583,16 +620,11 @@ class _DirectionsPanelState extends State<DirectionsPanel>
 
   ({String title, double turnAngleRad}) _directionHeadingFor(
       double bearingDeg) {
-    final delta = normalizeAngleDiff(bearingDeg - _currentPhoneHeading);
-    final isStraightAhead = delta.abs() < 12.0;
-    final title = isStraightAhead
-        ? 'Lurus'
-        : (delta > 0
-            ? 'Belok kanan ${delta.round()}°'
-            : 'Belok kiri ${delta.abs().round()}°');
-    final targetTurnAngleRad =
-        isStraightAhead ? 0.0 : delta * (math.pi / 180.0);
-    return (title: title, turnAngleRad: targetTurnAngleRad);
+    final guidance = computeRelativeDirectionGuidance(
+      targetBearingDeg: bearingDeg,
+      currentHeadingDeg: _currentPhoneHeading,
+    );
+    return (title: guidance.title, turnAngleRad: guidance.arrowAngleRad);
   }
 
   Widget _buildTopBar(BuildContext context, GuidanceState state) {
@@ -760,10 +792,14 @@ class _DirectionsPanelState extends State<DirectionsPanel>
       progress = 0.25;
     }
 
-    final heading = _directionHeadingFor(bearingDeg);
+    final bool hasDirectionalTurn =
+        state is GuidanceFollowingTrail || state is GuidanceStraightLine;
+    final heading =
+        hasDirectionalTurn ? _directionHeadingFor(bearingDeg) : null;
+    final double targetTurnAngleRad = heading?.turnAngleRad ?? 0.0;
 
     final String mainTitle;
-    if (state is GuidanceFollowingTrail || state is GuidanceStraightLine) {
+    if (heading != null) {
       mainTitle = heading.title;
     } else if (state is GuidanceReturned) {
       mainTitle = 'Kamu sudah kembali di jalur';
@@ -784,7 +820,7 @@ class _DirectionsPanelState extends State<DirectionsPanel>
 
     _continuousArrowAngleRad = _calcShortestAngle(
       _continuousArrowAngleRad,
-      heading.turnAngleRad,
+      targetTurnAngleRad,
     );
 
     final titleAndSubtitle = Column(
@@ -876,9 +912,10 @@ class _DirectionsPanelState extends State<DirectionsPanel>
             : const Duration(milliseconds: 500),
         curve: Curves.easeOutBack,
         builder: (context, angle, _) => Transform.rotate(
+          key: const ValueKey<String>('directions-orb-arrow'),
           angle: angle,
           child: Icon(
-            LucideIcons.navigation,
+            LucideIcons.navigation2,
             size: 32,
             color: isStraight ? _dark.warning : _dark.primary,
           ),

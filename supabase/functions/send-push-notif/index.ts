@@ -722,8 +722,39 @@ async function sendFcmDispatches(
   };
 }
 
+function buildServerSosWhatsappBody(
+  senderName: string,
+  record: Record<string, unknown>,
+): string {
+  const latNum = Number(record.lat);
+  const lonNum = Number(record.lon);
+  const hasCoords = Number.isFinite(latNum) && Number.isFinite(lonNum);
+  const coords = hasCoords
+    ? `${latNum.toFixed(5)}, ${lonNum.toFixed(5)} (https://maps.google.com/?q=${latNum.toFixed(5)},${lonNum.toFixed(5)})`
+    : "Koordinat belum tersedia";
+  const mountain = String(record.mountain_name ?? record.area_label ?? "")
+    .replace(/[\r\n\t]+/g, " ")
+    .trim()
+    .slice(0, 100) || "Lokasi saat ini";
+  const altNum = record.altitude_m != null ? Number(record.altitude_m) : NaN;
+  const elev = Number.isFinite(altNum) ? `${Math.round(altNum)} mdpl` : "Tidak diketahui";
+  const batNum = record.battery_pct != null ? Number(record.battery_pct) : NaN;
+  const bat = Number.isFinite(batNum)
+    ? `${Math.max(0, Math.min(100, Math.round(batNum)))}%`
+    : "Tidak diketahui";
+  return [
+    "DARURAT SOS HIQEO",
+    `Pendaki: ${senderName}`,
+    `Lokasi: ${mountain}`,
+    `Koordinat: ${coords}`,
+    `Elevasi: ${elev}`,
+    `Baterai: ${bat}`,
+  ].join("\n");
+}
+
 async function dispatchSosWhatsAppHook(
   admin: ReturnType<typeof createClient>,
+  sosId: string,
   authorId: string,
   message: string,
 ): Promise<{ configured: boolean; sent: number }> {
@@ -732,7 +763,13 @@ async function dispatchSosWhatsAppHook(
     Deno.env.get("WHATSAPP_PHONE_NUMBER_ID")?.trim() ?? "";
   const templateName =
     Deno.env.get("WHATSAPP_SOS_TEMPLATE_NAME")?.trim() ?? "";
-  if (!accessToken || !phoneNumberId || !UUID_RE.test(authorId) || !message) {
+  if (
+    !accessToken ||
+    !phoneNumberId ||
+    !UUID_RE.test(sosId) ||
+    !UUID_RE.test(authorId) ||
+    !message
+  ) {
     return { configured: false, sent: 0 };
   }
 
@@ -742,7 +779,8 @@ async function dispatchSosWhatsAppHook(
       .select("phone_e164")
       .eq("user_id", authorId)
       .eq("contact_kind", "phone")
-      .eq("consent_status", "granted");
+      .eq("consent_status", "granted")
+      .limit(5);
 
     const e164Re = /^\+[0-9]{8,15}$/;
     const phones = Array.from(
@@ -753,8 +791,19 @@ async function dispatchSosWhatsAppHook(
           )
           .filter((p: string) => e164Re.test(p)),
       ),
-    );
+    ).slice(0, 5);
     if (phones.length === 0) return { configured: true, sent: 0 };
+
+    // Atomic idempotency claim prevents duplicate WhatsApp dispatches with `send-sos-whatsapp`.
+    const waClaim = await admin
+      .from("sos_events")
+      .update({ whatsapp_dispatched_at: new Date().toISOString() })
+      .eq("id", sosId)
+      .is("whatsapp_dispatched_at", null)
+      .select("id");
+    if (waClaim.error || !waClaim.data || waClaim.data.length === 0) {
+      return { configured: true, sent: 0 };
+    }
 
     const endpoint =
       `https://graph.facebook.com/v21.0/${phoneNumberId}/messages`;
@@ -783,7 +832,7 @@ async function dispatchSosWhatsAppHook(
                 messaging_product: "whatsapp",
                 to: phone.replace(/^\+/, ""),
                 type: "text",
-                text: { preview_url: true, body: message },
+                text: { preview_url: false, body: message },
               };
           const res = await fetch(endpoint, {
             method: "POST",
@@ -803,6 +852,12 @@ async function dispatchSosWhatsAppHook(
     const sent = settled.filter(
       (r) => r.status === "fulfilled" && r.value === true,
     ).length;
+    if (sent === 0) {
+      await admin
+        .from("sos_events")
+        .update({ whatsapp_dispatched_at: null })
+        .eq("id", sosId);
+    }
     return { configured: true, sent };
   } catch {
     return { configured: true, sent: 0 };
@@ -855,6 +910,7 @@ serve(async (req: Request) => {
   let claimedSosId: string | null = null;
   let nearbyCandidatesCount = 0;
   let emergencyContactsCount = 0;
+  let sosSenderNameForWhatsapp = "Pendaki";
 
   if (table === "sos_events" && auth.mode === "user_jwt") {
     const sosId = String(rawRecord.id ?? "").trim();
@@ -867,10 +923,7 @@ serve(async (req: Request) => {
       .eq("id", sosId)
       .maybeSingle();
     if (dbErr || !dbRow) {
-      return json(
-        { error: "sos_not_found", details: dbErr?.message ?? "not_found" },
-        404,
-      );
+      return json({ error: "sos_not_found" }, 404);
     }
     const dbAuthor = String(
       (dbRow as Record<string, unknown>).author_id ?? "",
@@ -878,21 +931,26 @@ serve(async (req: Request) => {
     if (!dbAuthor || dbAuthor !== auth.callerUserId) {
       return json({ error: "forbidden_author_mismatch" }, 403);
     }
+    if ((dbRow as Record<string, unknown>).status !== "active") {
+      return json({ ok: true, dispatched: false, skipped: "sos_not_active" });
+    }
+    const receivedMs = Date.parse(
+      String(
+        (dbRow as Record<string, unknown>).received_at ??
+          (dbRow as Record<string, unknown>).created_at ??
+          "",
+      ),
+    );
+    if (!Number.isFinite(receivedMs) || Date.now() - receivedMs > 15 * 60 * 1000) {
+      return json({ ok: true, dispatched: false, skipped: "sos_expired" });
+    }
     const cleanDbRow: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(dbRow as Record<string, unknown>)) {
       if (v !== null && v !== undefined) {
         cleanDbRow[k] = v;
       }
     }
-    const safeFallbacks: Record<string, unknown> = {
-      mountain_name: rawRecord.mountain_name,
-      area_label: rawRecord.area_label,
-      local_time_hhmm: rawRecord.local_time_hhmm,
-      altitude_m: rawRecord.altitude_m,
-      battery_pct: rawRecord.battery_pct,
-      message: rawRecord.message,
-    };
-    record = { ...safeFallbacks, ...cleanDbRow };
+    record = cleanDbRow;
   }
 
   const dispatches: FcmDispatch[] = [];
@@ -979,9 +1037,9 @@ serve(async (req: Request) => {
       const memberSet = new Set(memberIds);
 
       const mentionedSet = new Set(
-        parseUuidArray(record.mentioned_user_ids).filter((uid) =>
-          memberSet.has(uid)
-        ),
+        parseUuidArray(record.mentioned_user_ids)
+          .slice(0, 20)
+          .filter((uid) => memberSet.has(uid)),
       );
       const mentionRecipients = Array.from(mentionedSet);
       const regularRecipients = memberIds.filter((uid) => !mentionedSet.has(uid));
@@ -1139,34 +1197,26 @@ serve(async (req: Request) => {
         .eq("id", sosId)
         .is("push_dispatched_at", null)
         .select("id");
-      if (!claimRes.error) {
-        if (!claimRes.data || claimRes.data.length === 0) {
-          return json({
-            skipped: "sos_already_dispatched",
-            sent: 0,
-            sent_nearby_count: 0,
-            sent_emergency_count: 0,
-            errors: [],
-          });
-        }
-        claimedSosId = sosId;
-      } else {
-        const { data: existingNotifs } = await admin
-          .from("user_notifications")
-          .select("id")
-          .eq("message_id", sosId)
-          .in("type", ["sos", "sos_nearby"])
-          .limit(1);
-        if (existingNotifs && existingNotifs.length > 0) {
-          return json({
-            skipped: "sos_already_dispatched",
-            sent: 0,
-            sent_nearby_count: 0,
-            sent_emergency_count: 0,
-            errors: [],
-          });
-        }
+      if (claimRes.error) {
+        return json({ error: "sos_claim_failed" }, 500);
       }
+      if (!claimRes.data || claimRes.data.length === 0) {
+        if (auth.mode === "user_jwt") {
+          return json({
+            ok: true,
+            dispatched: false,
+            skipped: "sos_already_dispatched",
+          });
+        }
+        return json({
+          skipped: "sos_already_dispatched",
+          sent: 0,
+          sent_nearby_count: 0,
+          sent_emergency_count: 0,
+          errors: [],
+        });
+      }
+      claimedSosId = sosId;
     }
 
     const releaseSosClaim = async () => {
@@ -1245,6 +1295,7 @@ serve(async (req: Request) => {
         nearbyPromise,
         contactsPromise,
       ]);
+      sosSenderNameForWhatsapp = senderProf.name;
 
       const nearbyMap = new Map<string, number>();
       if (nearbyRes.error) {
@@ -1411,6 +1462,9 @@ serve(async (req: Request) => {
       await releaseSosClaim();
       const msg = `sos_prepare_error: ${String(e)}`;
       console.error("[send-push-notif]", msg);
+      if (auth.mode === "user_jwt") {
+        return json({ ok: false, error: "sos_prepare_error" }, 500);
+      }
       return json({
         error: msg,
         sent: 0,
@@ -1472,6 +1526,19 @@ serve(async (req: Request) => {
   const inboxRecorded = await insertInboxNotifications(admin, inboxRows, errors);
 
   if (dispatches.length === 0) {
+    console.info("[send-push-notif] no_push_recipients", {
+      table,
+      nearbyCandidatesCount,
+      emergencyContactsCount,
+      inboxRecorded,
+    });
+    if (auth.mode === "user_jwt") {
+      return json({
+        ok: true,
+        dispatched: false,
+        reason: "no_push_recipients",
+      });
+    }
     return json({
       sent: 0,
       total: 0,
@@ -1494,6 +1561,13 @@ serve(async (req: Request) => {
         .eq("id", claimedSosId);
     }
     errors.push("fcm_service_account_missing");
+    if (auth.mode === "user_jwt") {
+      return json({
+        ok: true,
+        dispatched: false,
+        skipped: "fcm_not_configured",
+      });
+    }
     return json({
       skipped: "fcm_not_configured",
       sent: 0,
@@ -1508,18 +1582,41 @@ serve(async (req: Request) => {
   }
 
   const fcmPromise = sendFcmDispatches(admin, sa, dispatches, errors);
+  const sosRecordId = String(record.id ?? "").trim();
+  const sosAuthorId = String(record.author_id ?? record.user_id ?? "").trim();
   const waPromise =
     table === "sos_events" &&
     (!record.status || record.status === "active") &&
-    String(record.author_id ?? record.user_id ?? "").trim().length > 0
+    UUID_RE.test(sosRecordId) &&
+    UUID_RE.test(sosAuthorId)
       ? dispatchSosWhatsAppHook(
           admin,
-          String(record.author_id ?? record.user_id ?? "").trim(),
-          String(record.message ?? "").trim(),
+          sosRecordId,
+          sosAuthorId,
+          buildServerSosWhatsappBody(sosSenderNameForWhatsapp, record),
         )
       : Promise.resolve({ configured: false, sent: 0 });
 
   const [fcmResult, whatsappResult] = await Promise.all([fcmPromise, waPromise]);
+  console.info("[send-push-notif] dispatched", {
+    table,
+    mode: auth.mode,
+    sent: fcmResult.sent,
+    total: fcmResult.total,
+    sentNearbyCount: fcmResult.sentNearbyCount,
+    sentEmergencyCount: fcmResult.sentEmergencyCount,
+    nearbyCandidatesCount,
+    emergencyContactsCount,
+    whatsappSent: whatsappResult.sent,
+  });
+
+  if (auth.mode === "user_jwt") {
+    return json({
+      ok: true,
+      dispatched: fcmResult.sent > 0 || whatsappResult.sent > 0,
+    });
+  }
+
   return json({
     sent: fcmResult.sent,
     total: fcmResult.total,

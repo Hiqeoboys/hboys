@@ -26,6 +26,11 @@ typedef VideoCompressorFn = Future<File?> Function(
   File source,
   VideoCompressionProfile profile,
 );
+typedef ImageCompressorFn = Future<Uint8List?> Function(
+  File source, {
+  required int quality,
+  required int maxLongestSide,
+});
 
 /// Layanan unggahan media ke Cloudflare R2 lewat Edge Function `r2-presign`.
 ///
@@ -42,12 +47,14 @@ class R2MediaService {
     R2MediaPutCall? put,
     VideoDurationReader? videoDurationReader,
     VideoCompressorFn? videoCompressor,
+    ImageCompressorFn? imageCompressor,
     int Function()? nowMs,
   })  : _presign = presign ?? _invokeR2Presign,
         _put = put ?? _httpPut,
         _hasCustomDurationReader = videoDurationReader != null,
         _videoDurationReader = videoDurationReader ?? _probeVideoDuration,
         _videoCompressor = videoCompressor ?? _defaultCompressVideo,
+        _imageCompressor = imageCompressor ?? _defaultCompressImageToWebp,
         _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch);
 
   static final R2MediaService instance = R2MediaService();
@@ -63,6 +70,7 @@ class R2MediaService {
   final bool _hasCustomDurationReader;
   final VideoDurationReader _videoDurationReader;
   final VideoCompressorFn _videoCompressor;
+  final ImageCompressorFn _imageCompressor;
   final int Function() _nowMs;
 
   /// Menambahkan query `?v=timestamp` (atau memperbarui bila sudah ada) agar
@@ -237,7 +245,7 @@ class R2MediaService {
     );
 
     File? tempCompressed;
-    File uploadTarget = file;
+    File? uploadTarget;
     try {
       final compressed = await _videoCompressor(file, profile);
       if (compressed != null && await compressed.exists()) {
@@ -250,7 +258,14 @@ class R2MediaService {
         }
       }
     } catch (_) {
-      // Tetap lanjutkan dengan file asli jika transcoding platform tidak tersedia.
+      uploadTarget = null;
+    }
+
+    // Fail-closed: never fall back to raw video containing EXIF/ISO-6709 GPS atoms.
+    if (uploadTarget == null) {
+      throw StateError(
+        'Gagal memproses video secara aman. Coba pilih video lain.',
+      );
     }
 
     try {
@@ -346,46 +361,63 @@ class R2MediaService {
     return publicUrl;
   }
 
-  static Future<Uint8List> _compressImageToWebp(
+  Future<Uint8List> _compressImageToWebp(
     File source, {
     int quality = HiqeoMediaCompressionConfig.chatPhotoQuality,
     int maxLongestSide = HiqeoMediaCompressionConfig.chatPhotoMaxLongestSide,
   }) async {
     try {
-      var targetWidth = maxLongestSide;
-      var targetHeight = maxLongestSide;
-      ui.ImmutableBuffer? buffer;
-      ui.ImageDescriptor? descriptor;
-      try {
-        buffer = await ui.ImmutableBuffer.fromFilePath(source.absolute.path);
-        descriptor = await ui.ImageDescriptor.encoded(buffer);
-        final dims = computeProportionalMaxDimensions(
-          width: descriptor.width,
-          height: descriptor.height,
-          maxLongestSide: maxLongestSide,
-        );
-        targetWidth = dims.width;
-        targetHeight = dims.height;
-      } catch (_) {
-        // Pakai batas sisi terpanjang standar jika header tidak dapat dibaca.
-      } finally {
-        descriptor?.dispose();
-        buffer?.dispose();
-      }
-
-      final result = await FlutterImageCompress.compressWithFile(
-        source.absolute.path,
-        format: CompressFormat.webp,
+      final result = await _imageCompressor(
+        source,
         quality: quality,
-        minWidth: targetWidth,
-        minHeight: targetHeight,
-        autoCorrectionAngle: true,
+        maxLongestSide: maxLongestSide,
       );
       if (result != null && result.isNotEmpty) return result;
+    } on StateError {
+      rethrow;
     } catch (_) {
-      // Fallback bila plugin kompresi native tidak tersedia (mis. unit test).
+      // Fail-closed below: never return raw image bytes containing EXIF GPS metadata.
     }
-    return source.readAsBytes();
+    throw StateError(
+      'Gagal memproses foto secara aman. Coba pilih foto lain.',
+    );
+  }
+
+  static Future<Uint8List?> _defaultCompressImageToWebp(
+    File source, {
+    required int quality,
+    required int maxLongestSide,
+  }) async {
+    var targetWidth = maxLongestSide;
+    var targetHeight = maxLongestSide;
+    ui.ImmutableBuffer? buffer;
+    ui.ImageDescriptor? descriptor;
+    try {
+      buffer = await ui.ImmutableBuffer.fromFilePath(source.absolute.path);
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+      final dims = computeProportionalMaxDimensions(
+        width: descriptor.width,
+        height: descriptor.height,
+        maxLongestSide: maxLongestSide,
+      );
+      targetWidth = dims.width;
+      targetHeight = dims.height;
+    } catch (_) {
+      // Pakai batas sisi terpanjang standar jika header tidak dapat dibaca.
+    } finally {
+      descriptor?.dispose();
+      buffer?.dispose();
+    }
+
+    return FlutterImageCompress.compressWithFile(
+      source.absolute.path,
+      format: CompressFormat.webp,
+      quality: quality,
+      minWidth: targetWidth,
+      minHeight: targetHeight,
+      autoCorrectionAngle: true,
+      keepExif: false,
+    );
   }
 
   static Future<File?> _defaultCompressVideo(

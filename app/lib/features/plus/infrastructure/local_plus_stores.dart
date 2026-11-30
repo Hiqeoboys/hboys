@@ -277,16 +277,7 @@ class SecureAccountPlusCacheStore implements AccountPlusCacheStore {
 
   @override
   Future<AccountPlusGrant?> read() async {
-    var raw = await _store.read(SharedPreferencesAccountPlusCacheStore.key);
-    if (raw == null || raw.isEmpty) {
-      final prefs = await SharedPreferences.getInstance();
-      final legacy = prefs.getString(SharedPreferencesAccountPlusCacheStore.key);
-      if (legacy != null && legacy.isNotEmpty) {
-        await _store.write(SharedPreferencesAccountPlusCacheStore.key, legacy);
-        await prefs.remove(SharedPreferencesAccountPlusCacheStore.key);
-        raw = legacy;
-      }
-    }
+    final raw = await _store.read(SharedPreferencesAccountPlusCacheStore.key);
     if (raw == null || raw.isEmpty) return null;
     try {
       return AccountPlusGrant.tryParse(jsonDecode(raw));

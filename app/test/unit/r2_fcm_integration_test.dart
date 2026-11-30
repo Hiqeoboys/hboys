@@ -63,6 +63,7 @@ void main() {
       final service = R2MediaService(
         nowMs: () => 1732100000123,
         videoDurationReader: (_) async => const Duration(seconds: 75),
+        videoCompressor: (f, _) async => f,
         presign: (body) async {
           requestedKey = body['objectKey']?.toString();
           requestedMime = body['contentType']?.toString();
@@ -99,6 +100,22 @@ void main() {
             r'^community-media/11111111-1111-4111-8111-111111111111/1732100000123_[0-9a-f-]+\.mp4$',
           ),
         ),
+      );
+
+      // Fail-closed: jika kompresor gagal/null (tidak melucuti metadata GPS), tolak unggahan.
+      final failClosedService = R2MediaService(
+        videoDurationReader: (_) async => const Duration(seconds: 15),
+        videoCompressor: (_, __) async => null,
+        presign: (_) async => throw StateError('presign should not run'),
+        put: (_, __, ___) async => 200,
+      );
+      await expectLater(
+        () => failClosedService.uploadCommunityVideo(
+          mp4,
+          communityId: '11111111-1111-4111-8111-111111111111',
+          durationSec: 15,
+        ),
+        throwsStateError,
       );
     });
   });

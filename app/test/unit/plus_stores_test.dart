@@ -4,7 +4,25 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nama_app/features/plus/domain/plus_plan.dart';
 import 'package:nama_app/features/plus/domain/plus_remote_config.dart';
 import 'package:nama_app/features/plus/infrastructure/local_plus_stores.dart';
+import 'package:nama_app/infrastructure/crypto/crypto_interfaces.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _MemorySecretValueStore implements SecretValueStore {
+  final Map<String, String> _values = <String, String>{};
+
+  @override
+  Future<void> delete(String key) async {
+    _values.remove(key);
+  }
+
+  @override
+  Future<String?> read(String key) async => _values[key];
+
+  @override
+  Future<void> write(String key, String value) async {
+    _values[key] = value;
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -92,6 +110,25 @@ void main() {
         await const SharedPreferencesEntitlementLocalStore().readLastSeenUtc(),
         isNull,
       );
+    });
+  });
+
+  group('SecureAccountPlusCacheStore', () {
+    test('does not trust or migrate plaintext SharedPreferences cache', () async {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setString(
+        SharedPreferencesAccountPlusCacheStore.key,
+        jsonEncode(<String, Object?>{
+          'user_id': 'u-tamper',
+          'is_plus': true,
+          'plan_id': 'ultima',
+        }),
+      );
+
+      final store = SecureAccountPlusCacheStore(
+        store: _MemorySecretValueStore(),
+      );
+      expect(await store.read(), isNull);
     });
   });
 }

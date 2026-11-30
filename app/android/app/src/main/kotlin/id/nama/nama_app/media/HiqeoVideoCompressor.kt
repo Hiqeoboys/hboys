@@ -115,9 +115,30 @@ object HiqeoVideoCompressor {
         val isAvc = videoMime.equals(MediaFormat.MIMETYPE_VIDEO_AVC, ignoreCase = true)
         val withinBitrate = meta.bitrate <= 0 || meta.bitrate <= (bitrateBps * 1.15).roundToInt()
 
-        // Fast-path passthrough jika sudah MP4 H.264 yang ringkas dan tidak melebihi batas ukuran/resolusi.
+        val rotation = when {
+            meta.rotation != 0 -> meta.rotation
+            srcVideoFormat.containsKey(MediaFormat.KEY_ROTATION) ->
+                srcVideoFormat.getInteger(MediaFormat.KEY_ROTATION)
+            else -> 0
+        }
+
+        // Fast-path H.264: remux audio+video tanpa metadata GPS/lokasi (jangan pernah kembalikan sourcePath mentah).
         if (!mirrorHorizontal && isMp4File && isAvc && scale >= 0.999 && srcLength <= maxBytes.toLong() && withinBitrate) {
-            return sourcePath
+            val remuxOutFile = File(cacheDir, "hiqeo_vid_${System.currentTimeMillis()}.mp4")
+            if (remuxOutFile.exists()) remuxOutFile.delete()
+            val remuxed = remuxStrippingMetadata(
+                sourcePath = sourcePath,
+                outFile = remuxOutFile,
+                videoTrackIndex = videoTrackIndex,
+                audioTrackIndex = audioTrackIndex,
+                rotationDegrees = rotation,
+            )
+            if (remuxed && remuxOutFile.exists() && remuxOutFile.length() > 0L && remuxOutFile.length() <= maxBytes.toLong()) {
+                return remuxOutFile.absolutePath
+            }
+            if (remuxOutFile.exists()) {
+                remuxOutFile.delete()
+            }
         }
 
         // Hitung anggaran bitrate adaptif agar klip berdurasi panjang tetap aman di bawah maxBytes.
@@ -134,13 +155,6 @@ object HiqeoVideoCompressor {
             srcVideoFormat.getInteger(MediaFormat.KEY_FRAME_RATE).coerceIn(15, 60)
         } else {
             DEFAULT_FRAME_RATE
-        }
-
-        val rotation = when {
-            meta.rotation != 0 -> meta.rotation
-            srcVideoFormat.containsKey(MediaFormat.KEY_ROTATION) ->
-                srcVideoFormat.getInteger(MediaFormat.KEY_ROTATION)
-            else -> 0
         }
 
         val outFile = File(cacheDir, "hiqeo_vid_${System.currentTimeMillis()}.mp4")
@@ -170,6 +184,106 @@ object HiqeoVideoCompressor {
         }
 
         return outFile.absolutePath
+    }
+
+    private fun remuxStrippingMetadata(
+        sourcePath: String,
+        outFile: File,
+        videoTrackIndex: Int,
+        audioTrackIndex: Int,
+        rotationDegrees: Int,
+    ): Boolean {
+        var extractor: MediaExtractor? = null
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
+        try {
+            extractor = MediaExtractor().apply { setDataSource(sourcePath) }
+            val vFmt = extractor.getTrackFormat(videoTrackIndex)
+            val aFmt = if (audioTrackIndex >= 0) extractor.getTrackFormat(audioTrackIndex) else null
+
+            extractor.selectTrack(videoTrackIndex)
+            if (audioTrackIndex >= 0) {
+                extractor.selectTrack(audioTrackIndex)
+            }
+
+            muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            if (rotationDegrees != 0) {
+                muxer.setOrientationHint(rotationDegrees)
+            }
+            val outVideoTrack = muxer.addTrack(vFmt)
+            val outAudioTrack = if (aFmt != null) {
+                try {
+                    muxer.addTrack(aFmt)
+                } catch (_: Throwable) {
+                    -1
+                }
+            } else {
+                -1
+            }
+
+            muxer.start()
+            muxerStarted = true
+
+            val buffer = ByteBuffer.allocateDirect(1024 * 1024)
+            val info = MediaCodec.BufferInfo()
+            var lastVideoPtsUs = -1L
+            var lastAudioPtsUs = -1L
+
+            while (true) {
+                val trackIdx = extractor.sampleTrackIndex
+                if (trackIdx < 0) break
+
+                val targetTrack = when (trackIdx) {
+                    videoTrackIndex -> outVideoTrack
+                    audioTrackIndex -> outAudioTrack
+                    else -> -1
+                }
+                if (targetTrack < 0) {
+                    if (!extractor.advance()) break
+                    continue
+                }
+
+                buffer.clear()
+                val sampleSize = extractor.readSampleData(buffer, 0)
+                if (sampleSize < 0) break
+
+                val rawPtsUs = extractor.sampleTime.coerceAtLeast(0L)
+                val safePtsUs = if (trackIdx == videoTrackIndex) {
+                    val next = max(rawPtsUs, lastVideoPtsUs + 1L)
+                    lastVideoPtsUs = next
+                    next
+                } else {
+                    val next = max(rawPtsUs, lastAudioPtsUs + 1L)
+                    lastAudioPtsUs = next
+                    next
+                }
+
+                buffer.position(0)
+                buffer.limit(sampleSize)
+                info.set(0, sampleSize, safePtsUs, extractor.sampleFlags)
+                muxer.writeSampleData(targetTrack, buffer, info)
+                if (!extractor.advance()) break
+            }
+
+            return true
+        } catch (_: Throwable) {
+            return false
+        } finally {
+            try {
+                extractor?.release()
+            } catch (_: Throwable) {
+            }
+            if (muxerStarted) {
+                try {
+                    muxer?.stop()
+                } catch (_: Throwable) {
+                }
+            }
+            try {
+                muxer?.release()
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     private fun transcode(

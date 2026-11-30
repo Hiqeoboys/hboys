@@ -75,7 +75,6 @@ flutter_launcher_icons:
 flutter:
   uses-material-design: true
   assets:
-    - .env
     - assets/audio/
     - assets/map_packs/
     - assets/brand/apple_logo.png

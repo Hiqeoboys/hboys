@@ -1,6 +1,13 @@
 {
   "version": 2,
   "skills": {
+    "apk-redteam-pipeline": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/apk-redteam-pipeline/SKILL.md",
+      "computedHash": "994de1241508a9d6a3ede9532e97fba12a2d950151d619b47fa5bdfc56c0fff5"
+    },
     "banner-design": {
       "source": "nextlevelbuilder/ui-ux-pro-max-skill",
       "commit": "2de1134dc4d1cfe112934611ae5803ae17a1bd7e",
@@ -8,12 +15,47 @@
       "skillPath": ".claude/skills/banner-design/SKILL.md",
       "computedHash": "4b22f6f48afc6fcd72e6f3ae106a4dca11b33b88221efded1f5c62d8f9afb50d"
     },
+    "bb-local-toolkit": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/bb-local-toolkit/SKILL.md",
+      "computedHash": "3b89daf7b550508227b92deb41286fbb5efdd2faf74837a0c5c40c317c310c7c"
+    },
+    "bb-methodology": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/bb-methodology/SKILL.md",
+      "computedHash": "f5202b4eaa9fc500bc53de643b3f727fa4052b3e3a8a89a4dd5d54e6546f1c1f"
+    },
     "brand": {
       "source": "nextlevelbuilder/ui-ux-pro-max-skill",
       "commit": "2de1134dc4d1cfe112934611ae5803ae17a1bd7e",
       "sourceType": "github",
       "skillPath": ".claude/skills/brand/SKILL.md",
       "computedHash": "d5619310b76bd204efd2f8b3832f72b5a2899712be0ab94d1b4b671271419c54"
+    },
+    "bug-bounty": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/bug-bounty/SKILL.md",
+      "computedHash": "301fffaace521fe8a8d406ace309277f355f0e0ae9e3a3681e385fc44220dce5"
+    },
+    "bugcrowd-reporting": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/bugcrowd-reporting/SKILL.md",
+      "computedHash": "fe50b2b78f565a9dbd5d0ae217fa597751251cc7df01543ca9b6fe824ffea678"
+    },
+    "cloud-iam-deep": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/cloud-iam-deep/SKILL.md",
+      "computedHash": "4009f0bf5ac876781d65c8011b5d24a7770a633006ad609034c003b4a431f725"
     },
     "design": {
       "source": "nextlevelbuilder/ui-ux-pro-max-skill",
@@ -36,6 +78,27 @@
       "skillPath": "skills/taste-skill/SKILL.md",
       "computedHash": "b10eab0a9684cd09cf34c31ef04a3bf530a5f4404422f9c520d42372d670c7fc"
     },
+    "enterprise-vpn-attack": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/enterprise-vpn-attack/SKILL.md",
+      "computedHash": "3af67eaf412f9ffe4f7613a7ae77427808843eefea6e51b5b16b272b261dfee2"
+    },
+    "evidence-hygiene": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/evidence-hygiene/SKILL.md",
+      "computedHash": "6ead6e921adc3088df99a1cd290ab3216f2c74f10c4fb5ad48c0f125e78a8ec3"
+    },
+    "exploit-completion": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/exploit-completion/SKILL.md",
+      "computedHash": "eaecd6d3cfa8171ec14743a49b8c35e25fe666fd739d6c7a0ecb61e551ad43c5"
+    },
     "frontend-design": {
       "source": "anthropics/skills",
       "commit": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",
@@ -49,6 +112,503 @@
       "sourceType": "github",
       "skillPath": "SKILL.md",
       "computedHash": "3b6f8c6e6950c2e0886bfed8acb050f38b7d7bd514f1769a18c04096690337df"
+    },
+    "hunt-api-misconfig": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-api-misconfig/SKILL.md",
+      "computedHash": "2e9212bcdf90bfe6efcd84acb9c4da54128ff2ec63fdeee7bba003e47ab9921c"
+    },
+    "hunt-aspnet": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-aspnet/SKILL.md",
+      "computedHash": "d31802245ce2b6639137b8047a9141d0e235dc5d074efdbec4cd657cac3e10ff"
+    },
+    "hunt-ato": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-ato/SKILL.md",
+      "computedHash": "cb7a9083ec0c380bbb165c97b5b9117e8c96ce6d8cfca1fc3ecc014e306eeaa7"
+    },
+    "hunt-auth-bypass": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-auth-bypass/SKILL.md",
+      "computedHash": "a2ab27ba07bfee0802362383ca8f2096d13bede4529d95a56253283f3398df82"
+    },
+    "hunt-brute-force": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-brute-force/SKILL.md",
+      "computedHash": "2d0a87b51f0a815a5d9002d2112215202c28f879245d0f208205e0c2068f9488"
+    },
+    "hunt-business-logic": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-business-logic/SKILL.md",
+      "computedHash": "a8fa78457460155eb7275538da6631513ef84d198a79c28f9f49c7c78552c4ae"
+    },
+    "hunt-cache-poison": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-cache-poison/SKILL.md",
+      "computedHash": "882e853493908f071a96aea4fce2934d11dca2f9f81dab6977875ec751bab5b0"
+    },
+    "hunt-captcha-bypass": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-captcha-bypass/SKILL.md",
+      "computedHash": "bd1cc9fc790f5731826b2ac23d57e602be244ede070035c9dc3445a777b4b5d0"
+    },
+    "hunt-cicd": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-cicd/SKILL.md",
+      "computedHash": "b393ba68ef625729c1d4b628d13c4c0997c591d6ba0d4786fef397fe145113f2"
+    },
+    "hunt-clickjacking": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-clickjacking/SKILL.md",
+      "computedHash": "a421fa798e7e31db0cd0f21514eb713a49322d8d2bcf138ea5760ecbdb36098d"
+    },
+    "hunt-cloud-misconfig": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-cloud-misconfig/SKILL.md",
+      "computedHash": "ba40821b6a7729db7948162c33ffca12fb6d4fdb814a51af1109b8d78826075e"
+    },
+    "hunt-cors": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-cors/SKILL.md",
+      "computedHash": "04acb22eaa868c2df8a092018ef866b9fc45570639c60fa0d979995fae018c9c"
+    },
+    "hunt-csrf": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-csrf/SKILL.md",
+      "computedHash": "9b0eb77e3d88b2924af0dd7c18b3abb87800ef9c1b65c03ea679aa04f83090b5"
+    },
+    "hunt-deserialization": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-deserialization/SKILL.md",
+      "computedHash": "c472e685dc1595b29fab3512047a67d5531b8635b14f70f5104b8421062b98e3"
+    },
+    "hunt-dispatch": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-dispatch/SKILL.md",
+      "computedHash": "cc559f80ef0dad99f9b8276617c524ad73a58a452985ec314bf012d382c3eb1f"
+    },
+    "hunt-dom": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-dom/SKILL.md",
+      "computedHash": "5cd6b12fb1991f10a5c3b2b9aeb7160600d23b12c15b89ab7ad4cd89b2f3c810"
+    },
+    "hunt-exceptional-conditions": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-exceptional-conditions/SKILL.md",
+      "computedHash": "4b8b28c8d25cb64e7ba0ff79697572c750fbedcdb868d90cce3c113326bf4b89"
+    },
+    "hunt-file-upload": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-file-upload/SKILL.md",
+      "computedHash": "8f566126102147f39e11e5ec850a7ee45c084fc7e90df335c900431b7fa0b4a3"
+    },
+    "hunt-fintech-graphql": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-fintech-graphql/SKILL.md",
+      "computedHash": "0cfc32d18ba7004cd1d7a24f64c9d0f7cb738af35690ed9a2e5a7b96f026a34a"
+    },
+    "hunt-forgot-password": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-forgot-password/SKILL.md",
+      "computedHash": "0664d007015e75b5d349808d633c6c62e1df9a4d055a29e350869fb5e3e08d30"
+    },
+    "hunt-graphql": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-graphql/SKILL.md",
+      "computedHash": "0fbab8a10e9d0efa96e5e1e795b4d1fbaeb7a9f2be323978c3e737df371ccf02"
+    },
+    "hunt-grpc": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-grpc/SKILL.md",
+      "computedHash": "a091e35ace2ab4d0304432cadfbfba3422433143a0e6b2677053f8d687f3e3c1"
+    },
+    "hunt-host-header": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-host-header/SKILL.md",
+      "computedHash": "4b45cd7c1d7327b2f46aa521969bf5bcee52e2eb0c43064b245859ab23ca7faa"
+    },
+    "hunt-html-injection": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-html-injection/SKILL.md",
+      "computedHash": "91a25b5ef56f35e2124198a4ed97886607536a19570dbc2ce67bc33da38a065f"
+    },
+    "hunt-http-smuggling": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-http-smuggling/SKILL.md",
+      "computedHash": "9472d9f5fd38e57d271ad74f0392af9e3a122cfa8fd687179d0feae235746ffb"
+    },
+    "hunt-idor": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-idor/SKILL.md",
+      "computedHash": "260f06572584465e609ca3b5471b2f7eeb21255a4c796f3cabc99a21fbffdd50"
+    },
+    "hunt-jwt-crypto": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-jwt-crypto/SKILL.md",
+      "computedHash": "18e8892040823b54db5f9fafdb4909529a157959d76cb04803fd3aa2ed725e36"
+    },
+    "hunt-k8s": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-k8s/SKILL.md",
+      "computedHash": "6bad666ae608c521029a47b4e6fd78a24872647326dff4ab54ee6015516143ce"
+    },
+    "hunt-laravel": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-laravel/SKILL.md",
+      "computedHash": "401b211f09a3818bd155354f8eeb45717c1223d9a258ba55a519a73af0ec3c63"
+    },
+    "hunt-ldap": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-ldap/SKILL.md",
+      "computedHash": "0cb1633a0507b0cc452a0500e6373f03d5b8317ddfb7b735c8e7e3fe3826ae84"
+    },
+    "hunt-lfi": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-lfi/SKILL.md",
+      "computedHash": "e6d2facd82b5f590e8ef26b50913964168708857ff2acaf19f28ec70f8519aa1"
+    },
+    "hunt-llm-ai": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-llm-ai/SKILL.md",
+      "computedHash": "d57bf814675d985791ba8d36f304f794d2de80cfcd235b795e4c93c659130421"
+    },
+    "hunt-mfa-bypass": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-mfa-bypass/SKILL.md",
+      "computedHash": "11541d5ceea3f6256e3eb600fa4a48b8a142d79dda610955ab603da127ebc3da"
+    },
+    "hunt-misc": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-misc/SKILL.md",
+      "computedHash": "ad23be9cd826c140acdba5da4b7c14ffd69b289b7345902a32dd0b3f9a82db4e"
+    },
+    "hunt-nextjs": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-nextjs/SKILL.md",
+      "computedHash": "781667fa845c373088eb60bfd5661194d81f06f773459b4a0d7e178c10e20f64"
+    },
+    "hunt-nodejs": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-nodejs/SKILL.md",
+      "computedHash": "1b665e968480cc66b41662bbea173b76669bb36622da301f0dce27fdadc5a27b"
+    },
+    "hunt-nosqli": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-nosqli/SKILL.md",
+      "computedHash": "83fce45e9c7c8bdcfc4c949b48e1a90fd330b8efb07f0e9039782355b188ea30"
+    },
+    "hunt-ntlm-info": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-ntlm-info/SKILL.md",
+      "computedHash": "054abd9587ca024984fe004736c9dba2e4dbb2e7cfd3b15952ceb34ff1bc6c2c"
+    },
+    "hunt-oauth": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-oauth/SKILL.md",
+      "computedHash": "df668930362134b1019600fe5cbe14184202a80a4df88b5bc59edba21017d9fc"
+    },
+    "hunt-open-redirect": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-open-redirect/SKILL.md",
+      "computedHash": "e9d9d165455655bac95272bd180d0757b93932a76ae88d663c6977f5bc7d6025"
+    },
+    "hunt-race-condition": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-race-condition/SKILL.md",
+      "computedHash": "a95d419e139e4a83f0fb9cd0c8baf68902828cd54fb811501eb13a5d95e78d57"
+    },
+    "hunt-rag-vector": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-rag-vector/SKILL.md",
+      "computedHash": "5306981f50307fabb5746a7611f730558b52bb347bd3bfabf84fc6eab59c6089"
+    },
+    "hunt-rce": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-rce/SKILL.md",
+      "computedHash": "9f5167946a55f880207c116eae7749ebc4ac839f4a9a6461ac23fe4691d0e2ca"
+    },
+    "hunt-saml": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-saml/SKILL.md",
+      "computedHash": "6e27090f380dbefcc2a7260d2c3d66802267e0406697eedbe495c9b0060533cb"
+    },
+    "hunt-session": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-session/SKILL.md",
+      "computedHash": "3d6ac65d7d940e4326f13ceb9ca94d3e35cda2c73326882dbe7c0c5202882577"
+    },
+    "hunt-shadow-api": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-shadow-api/SKILL.md",
+      "computedHash": "8cdb38bc1562b95740704f33c08a4e26ec44e8436c3cfd329bee18c514e790fc"
+    },
+    "hunt-sharepoint": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-sharepoint/SKILL.md",
+      "computedHash": "29fe782204953bbef959ef583686a42afee8dcc0d5a973286bb11109303ccf44"
+    },
+    "hunt-source-leak": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-source-leak/SKILL.md",
+      "computedHash": "efeb9e27c713971a71ccb17918623901706b3f7423e17095d38930c0f606d4d1"
+    },
+    "hunt-spa-api": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-spa-api/SKILL.md",
+      "computedHash": "a48c578ab7b89bfa6030258639361517641212be689958116744431e5beb54e5"
+    },
+    "hunt-springboot": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-springboot/SKILL.md",
+      "computedHash": "aed04a54752b96f3def560e5792b0a2ad850b990be312aa46d61530241a39fe3"
+    },
+    "hunt-sqli": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-sqli/SKILL.md",
+      "computedHash": "534b463a0cc47eee142a002708b5a304ec7cc4ea6ddd7e4395c52e27a5b47a29"
+    },
+    "hunt-ssrf": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-ssrf/SKILL.md",
+      "computedHash": "237f1fd5728e648348e8b2409eab25ab99d84fcc9b09fe8ea50c1b429aedecfd"
+    },
+    "hunt-ssti": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-ssti/SKILL.md",
+      "computedHash": "58c3a325d5421a178cde30358cb8081e132850a49ea28af6a8191d77ba36a68a"
+    },
+    "hunt-subdomain": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-subdomain/SKILL.md",
+      "computedHash": "59039d4499153ecd03e95f17a6e2bae333a09cb77b6a36081e9bcdbc90f1326c"
+    },
+    "hunt-tls-network": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-tls-network/SKILL.md",
+      "computedHash": "5cf4f3de604b55da5051f727ca13962f6732621fdf4d384617250a83ee7c280e"
+    },
+    "hunt-websocket": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-websocket/SKILL.md",
+      "computedHash": "2d17c45f0837ad18c3d8dcafc8f407d23ef82d09bf99869e73e0ff16eefaad2d"
+    },
+    "hunt-xss": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-xss/SKILL.md",
+      "computedHash": "130855976da24bf5b14f15c5f19131f2da0159554affaca79af0d75d31450ba4"
+    },
+    "hunt-xxe": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/hunt-xxe/SKILL.md",
+      "computedHash": "659f3eac281c09dca398da361e2807e816cf257c9e56524066a8b96ab01d96eb"
+    },
+    "ios-redteam-pipeline": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/ios-redteam-pipeline/SKILL.md",
+      "computedHash": "e0facdd08d7d303882ac622d4b3cb99f5b1bbefa4adc50ecca0ba9ea598acbf2"
+    },
+    "m365-entra-attack": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/m365-entra-attack/SKILL.md",
+      "computedHash": "75f0cd8d7eafdebca985453e4f9ce2c848af462fa124a5883e100943fcee6e31"
+    },
+    "meme-coin-audit": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/meme-coin-audit/SKILL.md",
+      "computedHash": "22a657d7ee3f00ea56ceef51c28cc04734a7a22c8c9f285a9ff983daea105f20"
+    },
+    "mid-engagement-ir-detection": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/mid-engagement-ir-detection/SKILL.md",
+      "computedHash": "b83dad32703a2c92e6af3d4ad8c48932709f5bfcfec9ab6b47da77153fa94b0d"
+    },
+    "offensive-osint": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/offensive-osint/SKILL.md",
+      "computedHash": "57e43bc9acf143a2663b3ba46665eae00c15d828f57bc6797636c8e7fea10b3f"
+    },
+    "okta-attack": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/okta-attack/SKILL.md",
+      "computedHash": "0fb7a729a09142f11ef272cda5c163e4eaa395ea9e6ad0da885e58342bd53824"
+    },
+    "osint-methodology": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/osint-methodology/SKILL.md",
+      "computedHash": "ae734f2ee2fea510ec315689a0ea3ce250a2128ccdc0125a1b13ae0cdde5ec9d"
+    },
+    "recon-scope-triage": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/recon-scope-triage/SKILL.md",
+      "computedHash": "bd21d05ce9567bf41883d4739344479174b71d6cc3087744bae4bb8b3835f53a"
+    },
+    "redteam-mindset": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/redteam-mindset/SKILL.md",
+      "computedHash": "162f135e1d40c670fb1492b19adf9d4d26eca0dc2669b6a9c480d3104e250a2f"
+    },
+    "redteam-report-template": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/redteam-report-template/SKILL.md",
+      "computedHash": "003a60204a8ef5038c961173003b3f0f24a8ac6b24ad6b6690606d9582b5066e"
+    },
+    "regression-hunting": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/regression-hunting/SKILL.md",
+      "computedHash": "464eb0c23b9dcab5b142882cc38d17e8c30d2927110beaa5933d18bfc49c6091"
+    },
+    "report-writing": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/report-writing/SKILL.md",
+      "computedHash": "c067a51717cf031212b49b7110126cf84f9a7b20b4166f2d45c82d9102b52271"
+    },
+    "security-arsenal": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/security-arsenal/SKILL.md",
+      "computedHash": "d0f2ddbc0fd5200a21d9c3f22b5ed63469de3cc6df11e232e9a728883a8264c7"
     },
     "slides": {
       "source": "nextlevelbuilder/ui-ux-pro-max-skill",
@@ -64,6 +624,20 @@
       "skillPath": "skills/supabase-postgres-best-practices/SKILL.md",
       "computedHash": "3eb972c2d7c818e544e35cc33ea8d7147d4d78ae08142ef40037b0fbac7a2505"
     },
+    "supply-chain-attack-recon": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/supply-chain-attack-recon/SKILL.md",
+      "computedHash": "4c535bd4b56213bb7ffa73ca1c6c239ecafaf767a52ef256e6966c0292a753dd"
+    },
+    "triage-validation": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/triage-validation/SKILL.md",
+      "computedHash": "4b9122f7a20e15b605d051c7a3decea0bd5af9f66458fdec6f0a4508b3b4a4c8"
+    },
     "ui-styling": {
       "source": "nextlevelbuilder/ui-ux-pro-max-skill",
       "commit": "2de1134dc4d1cfe112934611ae5803ae17a1bd7e",
@@ -77,6 +651,27 @@
       "sourceType": "github",
       "skillPath": ".claude/skills/ui-ux-pro-max/SKILL.md",
       "computedHash": "605686282fb6812d8e3f4b1a06c9fb8ba7be4d7395090f41f221a9ba5a3dbe6b"
+    },
+    "vmware-vcenter-attack": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/vmware-vcenter-attack/SKILL.md",
+      "computedHash": "c066a7367816da4933efc470bd9b9e6e3c605aeed9c5723baa1a5fd995867c8c"
+    },
+    "web2-recon": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/web2-recon/SKILL.md",
+      "computedHash": "5fb5c7f85e90053a8c6fd2e669108e4319ddeb74c8b3e83b4dccf85c3d074a8b"
+    },
+    "web3-audit": {
+      "source": "elementalsouls/Claude-BugHunter",
+      "commit": "08e7a233aef636d778555076f339270dd8f86928",
+      "sourceType": "github",
+      "skillPath": "skills/web3-audit/SKILL.md",
+      "computedHash": "f9fb63c61e07f88a2ce490cf468c106403a52c699f2f62d811dfda38c67d0458"
     }
   }
 }

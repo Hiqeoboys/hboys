@@ -56,6 +56,8 @@ void main() {
       String? sentContentType;
       final r2 = R2MediaService(
         nowMs: () => 1732200000000,
+        imageCompressor: (file, {required quality, required maxLongestSide}) =>
+            file.readAsBytes(),
         presign: (body) async {
           sentKey = body['objectKey']?.toString();
           sentContentType = body['contentType']?.toString();
@@ -75,6 +77,18 @@ void main() {
       expect(sentContentType, 'image/jpeg');
       expect(uploadedUrl, startsWith('https://media.hiqeo.app/community-media/'));
       expect(uploadedUrl.contains('//community-media'), isFalse);
+
+      // Fail-closed: ketika kompresor mengembalikan null/error, raw image dengan EXIF TIDAK diunggah.
+      final failClosed = R2MediaService(
+        imageCompressor: (_, {required quality, required maxLongestSide}) async =>
+            null,
+        presign: (_) async => throw StateError('presign should not run'),
+        put: (_, __, ___) async => 200,
+      );
+      await expectLater(
+        () => failClosed.uploadCommunityImage(f, communityId: 'cid-1'),
+        throwsStateError,
+      );
     });
 
     test('rejects persisting presigned publicUrl returned by edge function', () async {

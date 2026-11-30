@@ -52,6 +52,16 @@ class HiqeoMonitoring {
     'content',
     'caption',
     'emergency_message',
+    'email',
+    'phone',
+    'phone_e164',
+    'lat',
+    'lon',
+    'lng',
+    'latitude',
+    'longitude',
+    'birth_date',
+    'student_id_number',
   };
 
   static const List<String> _sensitiveKeyFragments = <String>[
@@ -78,6 +88,10 @@ class HiqeoMonitoring {
     'message_body',
     'text_message',
     'emergency_message',
+    'email',
+    'phone_e164',
+    'birth_date',
+    'student_id',
   ];
 
   static final RegExp _bearerRegex = RegExp(
@@ -90,6 +104,22 @@ class HiqeoMonitoring {
   static final RegExp _supabaseKeyRegex = RegExp(
     r'\b(?:sb_secret|sbp)_[A-Za-z0-9_-]+',
   );
+  static final RegExp _discordWebhookRegex = RegExp(
+    r'https://(?:canary\.|ptb\.)?discord(?:app)?\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+',
+    caseSensitive: false,
+  );
+  static final RegExp _telegramBotRegex = RegExp(
+    r'\bbot\d{6,}:[A-Za-z0-9_-]{20,}',
+  );
+  static final RegExp _oauthCodeRegex = RegExp(
+    r'([?&]code=)[^&\s#]+',
+    caseSensitive: false,
+  );
+  static final RegExp _emailRegex = RegExp(
+    r'[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}',
+    caseSensitive: false,
+  );
+  static final RegExp _e164PhoneRegex = RegExp(r'\+[1-9][0-9]{7,14}\b');
   static final RegExp _kvSecretRegex = RegExp(
     r'(password|passwd|pwd|secret|fcm_?token|access_?token|refresh_?token|id_?token|api_?key|authorization|token)(\s*[:=]\s*)(?:"[^"]*"|'
     r"'[^']*'|[^\s,&;"
@@ -122,6 +152,7 @@ class HiqeoMonitoring {
           options.maxCacheItems = 30;
           options.sendDefaultPii = false;
           options.beforeSend = scrubSentryEvent;
+          options.beforeSendTransaction = scrubSentryTransaction;
         },
         appRunner: () async {
           _enabled = true;
@@ -184,8 +215,9 @@ class HiqeoMonitoring {
         : SentryRequest(
             url: req.url == null ? null : _scrubUrl(req.url!),
             method: req.method,
-            queryString:
-                req.queryString == null ? null : scrubText(req.queryString!),
+            queryString: req.queryString == null
+                ? null
+                : _scrubQueryString(req.queryString!),
             cookies: null,
             fragment: req.fragment == null ? null : scrubText(req.fragment!),
             apiTarget: req.apiTarget,
@@ -295,6 +327,36 @@ class HiqeoMonitoring {
       debugMeta: event.debugMeta,
       type: event.type,
     );
+  }
+
+  /// Penyaring privasi untuk transaction/trace sebelum dikirim ke Sentry.
+  static SentryTransaction? scrubSentryTransaction(
+    SentryTransaction transaction,
+    Hint hint,
+  ) {
+    final scrubbed = scrubSentryEvent(transaction, hint);
+    if (scrubbed == null) return null;
+
+    transaction
+      ..user = scrubbed.user
+      ..request = scrubbed.request
+      ..tags = scrubbed.tags
+      ..breadcrumbs = scrubbed.breadcrumbs
+      // ignore: deprecated_member_use
+      ..extra = scrubbed.extra
+      ..transaction = transaction.transaction == null
+          ? null
+          : scrubText(transaction.transaction!);
+
+    final customKeys = transaction.contexts.keys
+        .where((key) => !_defaultContextKeys.contains(key))
+        .toList(growable: false);
+    for (final key in customKeys) {
+      if (scrubbed.contexts.containsKey(key)) {
+        transaction.contexts[key] = scrubbed.contexts[key];
+      }
+    }
+    return transaction;
   }
 
   /// Menyelaraskan konteks pengguna aktif ke scope Sentry (hanya `id`, `username`, `tier`).
@@ -441,12 +503,20 @@ class HiqeoMonitoring {
     return value;
   }
 
+  static String _scrubQueryString(String query) {
+    final trimmed = query;
+    if (trimmed.isEmpty) return trimmed;
+    final prefixed = trimmed.startsWith('?') ? trimmed : '?$trimmed';
+    final scrubbed = scrubText(prefixed);
+    return trimmed.startsWith('?') ? scrubbed : scrubbed.substring(1);
+  }
+
   static String _scrubUrl(String url) {
     final qIdx = url.indexOf('?');
     if (qIdx < 0) return scrubText(url);
     final base = url.substring(0, qIdx);
     final query = url.substring(qIdx + 1);
-    return '$base?${scrubText(query)}';
+    return '${scrubText(base)}?${_scrubQueryString(query)}';
   }
 
   static String scrubText(String input) {
@@ -454,6 +524,14 @@ class HiqeoMonitoring {
     out = out.replaceAll(_bearerRegex, 'Bearer $_redacted');
     out = out.replaceAll(_jwtRegex, '[REDACTED_JWT]');
     out = out.replaceAll(_supabaseKeyRegex, '[REDACTED_SECRET]');
+    out = out.replaceAll(_discordWebhookRegex, '[REDACTED_WEBHOOK]');
+    out = out.replaceAll(_telegramBotRegex, '[REDACTED_BOT_TOKEN]');
+    out = out.replaceAllMapped(
+      _oauthCodeRegex,
+      (m) => '${m.group(1)}$_redacted',
+    );
+    out = out.replaceAll(_emailRegex, '[REDACTED_EMAIL]');
+    out = out.replaceAll(_e164PhoneRegex, '[REDACTED_PHONE]');
     out = out.replaceAllMapped(
       _kvSecretRegex,
       (m) => '${m.group(1)}${m.group(2)}$_redacted',

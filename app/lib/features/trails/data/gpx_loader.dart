@@ -2,13 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:geo_utils/geo_utils.dart';
-import 'package:gpx/gpx.dart';
 
 import '../../../core/monitoring/sentry_service.dart';
+import '../domain/gpx_trail_parser.dart';
 import '../domain/track_route.dart';
 
 /// Item masukan untuk pemuatan GPX paralel dalam satu batch isolate.
@@ -40,6 +40,7 @@ class GpxLoader {
   const GpxLoader._();
 
   static const String defaultGpxAssetPath = 'assets/gpx/CIREMAI VIA APUY.gpx';
+  static const int maxDecodedGpxBytes = 5 * 1024 * 1024;
 
   static final Map<String, TrackRoute> _assetCache = <String, TrackRoute>{};
   static final Map<String, Future<TrackRoute>> _inFlightAssets =
@@ -71,8 +72,30 @@ class GpxLoader {
     final isGzip =
         (bytes.length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b) ||
             assetPath.toLowerCase().endsWith('.gz');
-    final decodedBytes = isGzip ? gzip.decode(bytes) : bytes;
-    return utf8.decode(decodedBytes);
+    if (!isGzip) {
+      if (bytes.length > maxDecodedGpxBytes) {
+        throw const FormatException(
+          'Berkas GPX melebihi batas ukuran aman (5 MB).',
+        );
+      }
+      return utf8.decode(bytes);
+    }
+
+    final builder = BytesBuilder(copy: false);
+    var totalBytes = 0;
+    final byteSink = ByteConversionSink.withCallback((accumulated) {
+      totalBytes += accumulated.length;
+      if (totalBytes > maxDecodedGpxBytes) {
+        throw const FormatException(
+          'Berkas GPX terkompresi melebihi batas ukuran aman (5 MB).',
+        );
+      }
+      builder.add(accumulated);
+    });
+    final gzipSink = gzip.decoder.startChunkedConversion(byteSink);
+    gzipSink.add(bytes);
+    gzipSink.close();
+    return utf8.decode(builder.takeBytes());
   }
 
   static Future<Uint8List> _loadRawAssetBytes(
@@ -309,202 +332,14 @@ class GpxLoader {
     String defaultName = 'Jalur GPX',
     double simplifyToleranceM = 5.0,
     double elevationThresholdM = 2.5,
-  }) {
-    final gpx = GpxReader().fromString(xmlString);
-    final points = <TrackRoutePoint>[];
-    String? resolvedName;
-    String? resolvedDescription = gpx.metadata?.desc?.trim();
-
-    // 1. Baca semua <trk> dan <trkseg>
-    for (final trk in gpx.trks) {
-      if (resolvedName == null && (trk.name?.trim().isNotEmpty ?? false)) {
-        resolvedName = trk.name!.trim();
-      }
-      if ((resolvedDescription == null || resolvedDescription.isEmpty) &&
-          (trk.desc?.trim().isNotEmpty ?? false)) {
-        resolvedDescription = trk.desc!.trim();
-      }
-      for (final seg in trk.trksegs) {
-        for (final pt in seg.trkpts) {
-          final converted = _convertWpt(pt);
-          if (converted != null) {
-            points.add(converted);
-          }
-        }
-      }
-    }
-
-    // 2. Bila tidak ada titik pada <trk> (atau berkas memakai <rte>), baca <rte>
-    if (points.isEmpty) {
-      for (final rte in gpx.rtes) {
-        if (resolvedName == null && (rte.name?.trim().isNotEmpty ?? false)) {
-          resolvedName = rte.name!.trim();
-        }
-        for (final pt in rte.rtepts) {
-          final converted = _convertWpt(pt);
-          if (converted != null) {
-            points.add(converted);
-          }
-        }
-      }
-    } else {
-      // Jika file memiliki <trk> sekaligus <rte> tambahan yang terpisah,
-      // tetap utamakan <trk> agar titik tidak terduplikasi, namun ambil nama
-      // dari <rte> bila <trk> tidak bernama.
-      if (resolvedName == null) {
-        for (final rte in gpx.rtes) {
-          if (rte.name?.trim().isNotEmpty ?? false) {
-            resolvedName = rte.name!.trim();
-            break;
-          }
-        }
-      }
-    }
-
-    // 3. Fallback ke <wpt> bila <trk> dan <rte> sama-sama kosong
-    if (points.isEmpty) {
-      for (final wpt in gpx.wpts) {
-        final converted = _convertWpt(wpt);
-        if (converted != null) {
-          points.add(converted);
-        }
-      }
-    }
-
-    // 4. Fallback nama dari metadata GPX atau defaultName
-    if (resolvedName == null || resolvedName.isEmpty) {
-      final metaName = gpx.metadata?.name?.trim();
-      resolvedName =
-          (metaName != null && metaName.isNotEmpty) ? metaName : defaultName;
-    }
-
-    final waypoints = _extractWaypoints(gpx.wpts, points);
-    double? maxWptElevation;
-    for (final wpt in waypoints) {
-      final ele = wpt.elevationM;
-      if (ele != null &&
-          ele.isFinite &&
-          (maxWptElevation == null || ele > maxWptElevation)) {
-        maxWptElevation = ele;
-      }
-    }
-    final regionHint = _extractRegionTag(xmlString);
-
-    return TrackRoute.fromPoints(
-      id: id,
-      name: resolvedName,
-      points: points,
-      waypoints: waypoints,
-      simplifyToleranceM: simplifyToleranceM,
-      elevationThresholdM: elevationThresholdM,
-      description:
-          (resolvedDescription != null && resolvedDescription.isNotEmpty)
-              ? resolvedDescription
-              : null,
-      regionHint: regionHint,
-      maxElevationOverrideM: maxWptElevation,
-    );
-  }
-
-  static final RegExp _regionTagRegex = RegExp(
-    r'<\s*(?:[a-zA-Z0-9_-]+:)?region\s*>\s*([^<]+?)\s*<\s*/\s*(?:[a-zA-Z0-9_-]+:)?region\s*>',
-    caseSensitive: false,
-  );
-
-  static String? _extractRegionTag(String xml) {
-    final match = _regionTagRegex.firstMatch(xml);
-    final raw = match?.group(1)?.trim();
-    if (raw == null || raw.isEmpty) return null;
-    return raw;
-  }
-
-  static List<TrackWaypoint> _extractWaypoints(
-    List<Wpt> rawWpts,
-    List<TrackRoutePoint> points,
-  ) {
-    if (rawWpts.isEmpty) return const <TrackWaypoint>[];
-    final cumulative = <double>[0.0];
-    for (var i = 1; i < points.length; i++) {
-      cumulative.add(
-        cumulative.last +
-            distanceMeters(points[i - 1].position, points[i].position),
+  }) =>
+      parseGpxXmlString(
+        xmlString,
+        id: id,
+        defaultName: defaultName,
+        simplifyToleranceM: simplifyToleranceM,
+        elevationThresholdM: elevationThresholdM,
       );
-    }
-
-    final result = <TrackWaypoint>[];
-    for (final wpt in rawWpts) {
-      final lat = wpt.lat;
-      final lon = wpt.lon;
-      final name = wpt.name?.trim();
-      if (lat == null ||
-          lon == null ||
-          !lat.isFinite ||
-          !lon.isFinite ||
-          name == null ||
-          name.isEmpty) {
-        continue;
-      }
-      if (lat < -90 || lat > 90 || lon < -180 || lon > 180) continue;
-
-      double? ele = (wpt.ele != null && wpt.ele!.isFinite) ? wpt.ele : null;
-      var distFromStart = 0.0;
-      if (points.isNotEmpty) {
-        final wptPos = LatLng(lat, lon);
-        var bestIdx = 0;
-        var bestDist = double.infinity;
-        for (var i = 0; i < points.length; i++) {
-          final d = distanceMeters(wptPos, points[i].position);
-          if (d < bestDist) {
-            bestDist = d;
-            bestIdx = i;
-          }
-        }
-        distFromStart = cumulative[bestIdx];
-        ele ??= points[bestIdx].ele;
-      }
-
-      final descTrimmed = wpt.desc?.trim();
-      final cmtTrimmed = wpt.cmt?.trim();
-      final resolvedDesc = (descTrimmed != null && descTrimmed.isNotEmpty)
-          ? descTrimmed
-          : ((cmtTrimmed != null && cmtTrimmed.isNotEmpty) ? cmtTrimmed : null);
-
-      result.add(
-        TrackWaypoint(
-          name: name,
-          lat: lat,
-          lon: lon,
-          elevationM: ele,
-          distanceFromStartM: distFromStart,
-          symbol: wpt.sym?.trim(),
-          description: resolvedDesc,
-        ),
-      );
-    }
-    result.sort(
-      (a, b) => a.distanceFromStartM.compareTo(b.distanceFromStartM),
-    );
-    return List<TrackWaypoint>.unmodifiable(result);
-  }
-
-  static TrackRoutePoint? _convertWpt(Wpt wpt) {
-    final lat = wpt.lat;
-    final lon = wpt.lon;
-    if (lat == null || lon == null || !lat.isFinite || !lon.isFinite) {
-      return null;
-    }
-    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) {
-      return null;
-    }
-    final ele = (wpt.ele != null && wpt.ele!.isFinite) ? wpt.ele : null;
-    final time = wpt.time?.toUtc();
-    return TrackRoutePoint(
-      lat: lat,
-      lon: lon,
-      ele: ele,
-      time: time,
-    );
-  }
 
   static String _idFromPath(String path) {
     final slash = path.lastIndexOf('/');

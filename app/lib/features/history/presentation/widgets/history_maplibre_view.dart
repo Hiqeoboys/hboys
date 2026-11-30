@@ -190,6 +190,16 @@ class _HistoryMapLibreViewState extends State<HistoryMapLibreView> {
       )
       ..setNavigationDelegate(
         NavigationDelegate(
+          onNavigationRequest: (NavigationRequest request) {
+            final url = request.url.trim();
+            final isAllowedLocal = url == 'about:blank' ||
+                url.startsWith('file:///android_asset/') ||
+                (url.startsWith('file://') &&
+                    url.endsWith('/assets/maplibre/history_map.html'));
+            return isAllowedLocal
+                ? NavigationDecision.navigate
+                : NavigationDecision.prevent;
+          },
           onPageFinished: (_) {
             _pageLoaded = true;
             if (!mounted || _destroyed) return;

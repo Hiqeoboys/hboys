@@ -326,13 +326,35 @@ class CommunityService extends ChangeNotifier {
   }
 
   /// Mengosongkan daftar komunitas dan stempel kunjungan saat berganti akun.
-  void clearForAccountChange() {
+  void clearForAccountChange({String? userId}) {
     _communities = const <CommunitySummary>[];
     _firstEnteredCache.clear();
     _messagesCache.clear();
     _loading = false;
     _error = null;
     notifyListeners();
+    unawaited(clearPersistedCaches(userId: userId));
+  }
+
+  /// Menghapus cache pesan komunitas & kunjungan dari disk (`SharedPreferences`)
+  /// saat keluar akun agar riwayat privat tidak tertinggal di penyimpanan datar.
+  Future<void> clearPersistedCaches({String? userId}) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final msgPrefix = userId != null && userId.trim().isNotEmpty
+          ? 'hiqeo_comm_msgs_v1_${userId.trim()}_'
+          : 'hiqeo_comm_msgs_v1_';
+      final entryPrefix = userId != null && userId.trim().isNotEmpty
+          ? 'community_first_entry_${userId.trim()}_'
+          : 'community_first_entry_';
+      final keysToRemove = prefs
+          .getKeys()
+          .where((k) => k.startsWith(msgPrefix) || k.startsWith(entryPrefix))
+          .toList(growable: false);
+      for (final key in keysToRemove) {
+        await prefs.remove(key);
+      }
+    } catch (_) {}
   }
 
   final Map<String, List<CommunityMessage>> _messagesCache =

@@ -261,6 +261,8 @@ import UserNotifications
       session.outputFileType = .mp4
       session.shouldOptimizeForNetworkUse = true
       session.fileLengthLimit = Int64(maxBytes)
+      session.metadataItemFilter = AVMetadataItemFilter.forSharing()
+      session.metadata = []
 
       session.exportAsynchronously {
         if session.status == .completed,

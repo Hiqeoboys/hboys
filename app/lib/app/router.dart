@@ -279,6 +279,7 @@ GoRouter buildHiqeoRouter() {
                         var startButtonLabel = 'Mulai tracking';
                         ActiveHikeSession? restoredActiveHike;
                         var initialDescentMode = false;
+                        var initialDirection = ActiveHikeMode.ascent;
                         if (extra is MountainMapPackage) {
                           initialPackage = extra;
                         } else if (extra is MountainPack) {
@@ -293,6 +294,16 @@ GoRouter buildHiqeoRouter() {
                               extra['restoredActiveHike'] as ActiveHikeSession?;
                           initialDescentMode =
                               extra['initialDescentMode'] == true;
+                          final rawDirection = extra['initialDirection'];
+                          if (rawDirection is ActiveHikeMode) {
+                            initialDirection = rawDirection;
+                          } else if (rawDirection is String &&
+                              rawDirection.trim().toLowerCase() == 'descent') {
+                            initialDirection = ActiveHikeMode.descent;
+                          }
+                          if (initialDescentMode) {
+                            initialDirection = ActiveHikeMode.descent;
+                          }
                           final customLabel = extra['startButtonLabel'] as String?;
                           if (customLabel != null && customLabel.isNotEmpty) {
                             startButtonLabel = customLabel;
@@ -306,6 +317,7 @@ GoRouter buildHiqeoRouter() {
                           startButtonLabel: startButtonLabel,
                           restoredActiveHike: restoredActiveHike,
                           initialDescentMode: initialDescentMode,
+                          initialDirection: initialDirection,
                         );
                       },
                     ),

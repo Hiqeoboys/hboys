@@ -488,7 +488,7 @@ class _DestinationGuidanceBadge extends StatelessWidget {
           Transform.rotate(
             angle: relRad,
             child: Icon(
-              LucideIcons.navigation,
+              LucideIcons.navigation2,
               size: 16,
               color: colors.primary,
             ),

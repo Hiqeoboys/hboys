@@ -286,6 +286,9 @@ class SosOfflineQueueService extends ChangeNotifier {
     if (client == null || authUser == null) return false;
     final normalizedMode =
         item.sosMode == 'solo_hike' ? 'solo_hike' : 'nearby';
+    final cleanMsg = item.message.trim();
+    final dbMessage =
+        cleanMsg.length > 240 ? cleanMsg.substring(0, 240) : cleanMsg;
     final payload = <String, dynamic>{
       'id': item.sosUuid,
       'author_id': authUser.id,
@@ -300,7 +303,7 @@ class SosOfflineQueueService extends ChangeNotifier {
       if (item.batteryPercent != null) 'battery_pct': item.batteryPercent,
       if (item.mountainName != null && item.mountainName!.trim().isNotEmpty)
         'mountain_name': item.mountainName!.trim(),
-      'message': item.message,
+      'message': dbMessage,
       'created_at': item.createdAtUtc.toUtc().toIso8601String(),
       'status': item.status,
       if (item.cancelledAtUtc != null)

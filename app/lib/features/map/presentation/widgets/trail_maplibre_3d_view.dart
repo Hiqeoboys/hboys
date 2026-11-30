@@ -14,6 +14,7 @@ import '../../../../core/ui/prism/mountain_terrain_3d_view.dart';
 import '../../../tracking/domain/track_point.dart';
 import '../../../trails/domain/guidance_state.dart';
 import '../../../trails/domain/track_route.dart';
+import 'map_liquid_glass.dart';
 
 /// Snapshot kamera 3D MapLibre yang valid sebelum menutup mode 3D.
 @immutable
@@ -29,6 +30,117 @@ class Trail3DCameraState {
   final double lng;
   final double zoom;
   final double bearing;
+}
+
+/// Antrean perintah JS sementara sampai `map.on('style.load')` / `'load'`
+/// mengirim sinyal `'ready'` ke Flutter, agar gaya, jalur, waypoint, dan posisi
+/// pengguna tidak pernah hilang karena race condition inisialisasi WebView.
+class Trail3DCommandQueue {
+  bool? _pendingSatelliteStyle;
+  Map<String, Object?>? _pendingTrailPayload;
+  List<List<double>>? _pendingRecordedTrack;
+  bool _hasPendingUserLocation = false;
+  TrackPoint? _pendingUserPoint;
+  Map<String, Object?>? _pendingGuidancePayload;
+  ({String action, TrackPoint? point})? _pendingCameraAction;
+
+  bool get isEmpty =>
+      _pendingSatelliteStyle == null &&
+      _pendingTrailPayload == null &&
+      _pendingRecordedTrack == null &&
+      !_hasPendingUserLocation &&
+      _pendingGuidancePayload == null &&
+      _pendingCameraAction == null;
+
+  void enqueueStyle(bool satellite) {
+    _pendingSatelliteStyle = satellite;
+  }
+
+  void enqueueTrail(Map<String, Object?> payload) {
+    _pendingTrailPayload = payload;
+  }
+
+  void enqueueRecordedTrack(List<List<double>> coords) {
+    _pendingRecordedTrack = coords;
+  }
+
+  void enqueueUserLocation(TrackPoint? point) {
+    _hasPendingUserLocation = true;
+    _pendingUserPoint = point;
+  }
+
+  void enqueueGuidance(Map<String, Object?> payload) {
+    _pendingGuidancePayload = payload;
+  }
+
+  void enqueueCameraAction(String action, {TrackPoint? point}) {
+    _pendingCameraAction = (action: action, point: point);
+  }
+
+  void clear() {
+    _pendingSatelliteStyle = null;
+    _pendingTrailPayload = null;
+    _pendingRecordedTrack = null;
+    _hasPendingUserLocation = false;
+    _pendingUserPoint = null;
+    _pendingGuidancePayload = null;
+    _pendingCameraAction = null;
+  }
+
+  /// Mengambil dan mengosongkan skrip JS tertunda dalam urutan deterministik:
+  /// style -> trail + waypoints -> recordedTrack -> userLocation -> guidance -> camera.
+  List<String> drainScripts() {
+    final scripts = <String>[];
+    if (_pendingSatelliteStyle != null) {
+      final style = _pendingSatelliteStyle! ? 'satellite' : 'default';
+      scripts.add("window.setTrailStyle && window.setTrailStyle('$style');");
+    }
+    if (_pendingTrailPayload != null) {
+      scripts.add(
+        'window.updateTrailData && window.updateTrailData(${jsonEncode(_pendingTrailPayload)});',
+      );
+    }
+    if (_pendingRecordedTrack != null) {
+      scripts.add(
+        'window.updateRecordedTrack && window.updateRecordedTrack(${jsonEncode(_pendingRecordedTrack)});',
+      );
+    }
+    if (_hasPendingUserLocation) {
+      final pt = _pendingUserPoint;
+      if (pt != null && pt.lat.isFinite && pt.lon.isFinite) {
+        scripts.add(
+          'window.updateUserLocation && window.updateUserLocation(${pt.lat}, ${pt.lon});',
+        );
+      } else {
+        scripts.add(
+          'window.updateUserLocation && window.updateUserLocation(null, null);',
+        );
+      }
+    }
+    if (_pendingGuidancePayload != null) {
+      scripts.add(
+        'window.updateGuidanceOverlay && window.updateGuidanceOverlay(${jsonEncode(_pendingGuidancePayload)});',
+      );
+    }
+    if (_pendingCameraAction != null) {
+      final cam = _pendingCameraAction!;
+      switch (cam.action) {
+        case 'flyToUser':
+          final pt = cam.point;
+          if (pt != null && pt.lat.isFinite && pt.lon.isFinite) {
+            scripts.add('window.flyToUser && window.flyToUser(${pt.lat}, ${pt.lon});');
+          } else {
+            scripts.add('window.fitTrail && window.fitTrail();');
+          }
+        case 'fitTrail':
+          scripts.add('window.fitTrail && window.fitTrail();');
+        case 'resetNorth':
+          scripts.add('window.resetNorth && window.resetNorth();');
+      }
+    }
+    clear();
+    return scripts;
+  }
 }
 
 /// Controller for synchronizing MapPage HUD buttons and live tracking data
@@ -100,19 +212,203 @@ class TrailMapLibre3DView extends StatefulWidget {
   final VoidCallback? onUserPan;
   final ValueChanged<bool>? onOfflineChanged;
 
+  static const int _maxTrailPoints = 1800;
+
+  static List<List<double>> sampleTrailCoords(TrackRoute? route) {
+    final pts = route?.simplifiedPoints ?? const <TrackRoutePoint>[];
+    if (pts.isEmpty) return const <List<double>>[];
+    if (pts.length <= _maxTrailPoints) {
+      return pts
+          .where((p) => p.lat.isFinite && p.lon.isFinite)
+          .map((p) => <double>[p.lon, p.lat])
+          .toList(growable: false);
+    }
+    final step = (pts.length - 1) / (_maxTrailPoints - 1);
+    final sampled = <List<double>>[];
+    for (var i = 0; i < _maxTrailPoints - 1; i++) {
+      final p = pts[(i * step).round()];
+      if (p.lat.isFinite && p.lon.isFinite) {
+        sampled.add(<double>[p.lon, p.lat]);
+      }
+    }
+    final last = pts.last;
+    if (last.lat.isFinite && last.lon.isFinite) {
+      sampled.add(<double>[last.lon, last.lat]);
+    }
+    return sampled;
+  }
+
+  static ({
+    String basecampName,
+    String summitName,
+    List<Map<String, Object?>> waypoints,
+  }) extractWaypointDisplay(TrackRoute? route) {
+    if (route == null || route.waypoints.isEmpty) {
+      return (
+        basecampName: 'Basecamp',
+        summitName: 'Puncak',
+        waypoints: const <Map<String, Object?>>[],
+      );
+    }
+    final startPos = route.startPoint?.position;
+    final endPos = route.endPoint?.position;
+    String basecampName = 'Basecamp';
+    String summitName = 'Puncak';
+    final intermediate = <Map<String, Object?>>[];
+
+    for (final w in route.waypoints) {
+      final name = w.name.trim();
+      if (!w.lat.isFinite || !w.lon.isFinite || name.isEmpty) continue;
+      if (startPos != null && distanceMeters(w.position, startPos) < 45) {
+        if (basecampName == 'Basecamp') {
+          basecampName = name;
+        }
+        continue;
+      }
+      if (endPos != null && distanceMeters(w.position, endPos) < 45) {
+        if (summitName == 'Puncak') {
+          summitName = name;
+        }
+        continue;
+      }
+      intermediate.add(<String, Object?>{
+        'name': name,
+        'lat': w.lat,
+        'lon': w.lon,
+      });
+    }
+
+    return (
+      basecampName: basecampName,
+      summitName: summitName,
+      waypoints: intermediate,
+    );
+  }
+
+  static List<double>? _pointCoord(TrackRoutePoint? pt) {
+    if (pt == null || !pt.lat.isFinite || !pt.lon.isFinite) return null;
+    return <double>[pt.lon, pt.lat];
+  }
+
+  static List<double>? _userCoord(TrackPoint? pt) {
+    if (pt == null || !pt.lat.isFinite || !pt.lon.isFinite) return null;
+    return <double>[pt.lon, pt.lat];
+  }
+
+  static List<List<double>> serializeTrackCoords(List<TrackPoint> points) {
+    if (points.length < 2) return const <List<double>>[];
+    final step = math.max(1, points.length ~/ 600);
+    final out = <List<double>>[];
+    for (var i = 0; i < points.length; i += step) {
+      final p = points[i];
+      if (p.lat.isFinite && p.lon.isFinite) {
+        out.add(<double>[p.lon, p.lat]);
+      }
+    }
+    final last = points.last;
+    if (last.lat.isFinite && last.lon.isFinite) {
+      out.add(<double>[last.lon, last.lat]);
+    }
+    return out;
+  }
+
+  static Map<String, Object?> buildTrailUpdatePayload(
+    TrackRoute? route, {
+    bool fitBounds = false,
+  }) {
+    final wpData = extractWaypointDisplay(route);
+    return <String, Object?>{
+      'trailCoords': sampleTrailCoords(route),
+      'basecamp': _pointCoord(route?.startPoint),
+      'summit': _pointCoord(route?.endPoint),
+      'basecampName': wpData.basecampName,
+      'summitName': wpData.summitName,
+      'waypoints': wpData.waypoints,
+      'fitBounds': fitBounds,
+    };
+  }
+
+  static Map<String, Object?> buildInitConfigPayload({
+    required bool isDark,
+    required bool isSatellite,
+    required double initialBearingDeg,
+    double? initialCenterLat,
+    double? initialCenterLon,
+    double? initialZoom,
+    TrackRoute? route,
+    List<TrackPoint> recordedTrack = const <TrackPoint>[],
+    TrackPoint? userPoint,
+  }) {
+    final initialCenter = (initialCenterLat != null &&
+            initialCenterLon != null &&
+            initialCenterLat.isFinite &&
+            initialCenterLon.isFinite)
+        ? <double>[initialCenterLon, initialCenterLat]
+        : null;
+    final trailPayload = buildTrailUpdatePayload(route, fitBounds: false);
+    return <String, Object?>{
+      'theme': isDark ? 'dark' : 'light',
+      'isSatellite': isSatellite,
+      'initialBearing': initialBearingDeg.isFinite ? initialBearingDeg : 0.0,
+      if (initialCenter != null) 'initialCenter': initialCenter,
+      if (initialZoom != null && initialZoom.isFinite)
+        'initialZoom': initialZoom,
+      'trailCoords': trailPayload['trailCoords'],
+      'basecamp': trailPayload['basecamp'],
+      'summit': trailPayload['summit'],
+      'basecampName': trailPayload['basecampName'],
+      'summitName': trailPayload['summitName'],
+      'waypoints': trailPayload['waypoints'],
+      'recordedTrack': serializeTrackCoords(recordedTrack),
+      'userLocation': _userCoord(userPoint),
+    };
+  }
+
+  static Map<String, Object?> buildGuidancePayload(
+    GuidanceState state,
+    TrackPoint? userPoint,
+  ) {
+    List<List<double>> guidePath = const <List<double>>[];
+    List<List<double>> straightPath = const <List<double>>[];
+    List<double>? target;
+
+    if (state is GuidanceFollowingTrail) {
+      guidePath = state.guidePath
+          .map((p) => <double>[p.lon, p.lat])
+          .toList(growable: false);
+      target = <double>[state.targetPoint.lon, state.targetPoint.lat];
+    } else if (state is GuidanceStraightLine) {
+      straightPath = <List<double>>[
+        if (userPoint != null) <double>[userPoint.lon, userPoint.lat],
+        <double>[state.targetPoint.lon, state.targetPoint.lat],
+      ];
+      target = <double>[state.targetPoint.lon, state.targetPoint.lat];
+    }
+
+    return <String, Object?>{
+      'guidePath': guidePath,
+      'straightPath': straightPath,
+      'target': target,
+    };
+  }
+
   @override
   State<TrailMapLibre3DView> createState() => _TrailMapLibre3DViewState();
 }
 
 class _TrailMapLibre3DViewState extends State<TrailMapLibre3DView> {
-  static const int _maxTrailPoints = 1800;
-
   WebViewController? _webController;
   bool _pageLoaded = false;
-  bool _mapInitialized = false;
+  bool _htmlReady = false;
+  bool _initialConfigSent = false;
+  bool _pushingInitialConfig = false;
+  bool _mapReady = false;
   bool _lastIsDark = true;
+  bool? _lastRequestedSatellite;
   bool _destroyed = false;
+  Timer? _loadingFallbackTimer;
   Trail3DCameraState? _lastCamera;
+  final Trail3DCommandQueue _commandQueue = Trail3DCommandQueue();
 
   bool get _canRunWebView =>
       !kIsWeb &&
@@ -124,8 +420,14 @@ class _TrailMapLibre3DViewState extends State<TrailMapLibre3DView> {
   void initState() {
     super.initState();
     widget.controller._state = this;
+    _lastRequestedSatellite = widget.isSatellite;
     if (_canRunWebView) {
       _initWebView();
+      _loadingFallbackTimer = Timer(const Duration(seconds: 6), () {
+        if (mounted && !_destroyed && !_mapReady) {
+          setState(() => _mapReady = true);
+        }
+      });
     }
   }
 
@@ -142,7 +444,7 @@ class _TrailMapLibre3DViewState extends State<TrailMapLibre3DView> {
             isDark ? const Color(0xFF0E1624) : const Color(0xFFE8EEF5),
           ),
         );
-        if (_pageLoaded && _mapInitialized) {
+        if (_initialConfigSent) {
           unawaited(
             _safeRunJs(
               "window.setTheme && window.setTheme('${isDark ? 'dark' : 'light'}');",
@@ -162,6 +464,28 @@ class _TrailMapLibre3DViewState extends State<TrailMapLibre3DView> {
       }
       widget.controller._state = this;
     }
+    if (!_canRunWebView || _destroyed) return;
+    if (widget.isSatellite != oldWidget.isSatellite) {
+      unawaited(_setStyle(widget.isSatellite));
+    }
+    if (widget.route != oldWidget.route) {
+      unawaited(_updateTrail(widget.route, fitBounds: false));
+    }
+    if (widget.recordedTrack != oldWidget.recordedTrack) {
+      unawaited(_updateRecordedTrack(widget.recordedTrack));
+    }
+    if (widget.userPoint != oldWidget.userPoint) {
+      unawaited(_updateUserLocation(widget.userPoint));
+    }
+    if (widget.guidanceState != oldWidget.guidanceState) {
+      unawaited(
+        _updateGuidance(
+          widget.guidanceState ??
+              const GuidanceUnavailable(GuidanceUnavailableReason.noRoute),
+          widget.userPoint,
+        ),
+      );
+    }
   }
 
   void _initWebView() {
@@ -174,12 +498,22 @@ class _TrailMapLibre3DViewState extends State<TrailMapLibre3DView> {
       )
       ..setNavigationDelegate(
         NavigationDelegate(
+          onNavigationRequest: (NavigationRequest request) {
+            final url = request.url.trim();
+            final isAllowedLocal = url == 'about:blank' ||
+                url.startsWith('file:///android_asset/') ||
+                (url.startsWith('file://') &&
+                    url.endsWith('/assets/maplibre/trail_3d_map.html'));
+            return isAllowedLocal
+                ? NavigationDecision.navigate
+                : NavigationDecision.prevent;
+          },
           onPageFinished: (_) {
             _pageLoaded = true;
             if (!mounted || _destroyed) return;
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted && !_destroyed) {
-                unawaited(_pushInitialConfig());
+                unawaited(_maybePushInitialConfig());
               }
             });
           },
@@ -217,6 +551,18 @@ class _TrailMapLibre3DViewState extends State<TrailMapLibre3DView> {
       final decoded = jsonDecode(msg.message);
       if (decoded is! Map) return;
       switch (decoded['type']?.toString()) {
+        case 'htmlLoaded':
+          _htmlReady = true;
+          unawaited(_maybePushInitialConfig());
+        case 'ready':
+          _loadingFallbackTimer?.cancel();
+          _loadingFallbackTimer = null;
+          final wasReady = _mapReady;
+          _mapReady = true;
+          unawaited(_flushCommandQueueAndResize());
+          if (!wasReady && mounted) {
+            setState(() {});
+          }
         case 'bearing':
           final raw = decoded['value'];
           if (raw is num && raw.isFinite) {
@@ -235,150 +581,102 @@ class _TrailMapLibre3DViewState extends State<TrailMapLibre3DView> {
     } catch (_) {}
   }
 
-  List<List<double>> _sampleTrailCoords(TrackRoute? route) {
-    final pts = route?.simplifiedPoints ?? const <TrackRoutePoint>[];
-    if (pts.isEmpty) return const <List<double>>[];
-    if (pts.length <= _maxTrailPoints) {
-      return pts
-          .where((p) => p.lat.isFinite && p.lon.isFinite)
-          .map((p) => <double>[p.lon, p.lat])
-          .toList(growable: false);
-    }
-    final step = (pts.length - 1) / (_maxTrailPoints - 1);
-    final sampled = <List<double>>[];
-    for (var i = 0; i < _maxTrailPoints - 1; i++) {
-      final p = pts[(i * step).round()];
-      if (p.lat.isFinite && p.lon.isFinite) {
-        sampled.add(<double>[p.lon, p.lat]);
-      }
-    }
-    final last = pts.last;
-    if (last.lat.isFinite && last.lon.isFinite) {
-      sampled.add(<double>[last.lon, last.lat]);
-    }
-    return sampled;
-  }
-
-  List<Map<String, Object?>> _serializeWaypoints(TrackRoute? route) {
-    if (route == null || route.waypoints.isEmpty) {
-      return const <Map<String, Object?>>[];
-    }
-    final startPos = route.startPoint?.position;
-    final endPos = route.endPoint?.position;
-    return route.waypoints
-        .where((w) {
-          if (!w.lat.isFinite || !w.lon.isFinite || w.name.trim().isEmpty) {
-            return false;
-          }
-          if (startPos != null && distanceMeters(w.position, startPos) < 45) {
-            return false;
-          }
-          if (endPos != null && distanceMeters(w.position, endPos) < 45) {
-            return false;
-          }
-          return true;
-        })
-        .map(
-          (w) => <String, Object?>{
-            'name': w.name.trim(),
-            'lat': w.lat,
-            'lon': w.lon,
-          },
-        )
-        .toList(growable: false);
-  }
-
-  List<double>? _pointCoord(TrackRoutePoint? pt) {
-    if (pt == null || !pt.lat.isFinite || !pt.lon.isFinite) return null;
-    return <double>[pt.lon, pt.lat];
-  }
-
-  List<double>? _userCoord(TrackPoint? pt) {
-    if (pt == null || !pt.lat.isFinite || !pt.lon.isFinite) return null;
-    return <double>[pt.lon, pt.lat];
-  }
-
-  List<List<double>> _trackCoords(List<TrackPoint> points) {
-    if (points.length < 2) return const <List<double>>[];
-    final step = math.max(1, points.length ~/ 600);
-    final out = <List<double>>[];
-    for (var i = 0; i < points.length; i += step) {
-      final p = points[i];
-      if (p.lat.isFinite && p.lon.isFinite) {
-        out.add(<double>[p.lon, p.lat]);
-      }
-    }
-    final last = points.last;
-    if (last.lat.isFinite && last.lon.isFinite) {
-      out.add(<double>[last.lon, last.lat]);
-    }
-    return out;
-  }
-
-  Future<void> _pushInitialConfig() async {
-    if (_destroyed || !_pageLoaded || _mapInitialized || _webController == null) {
+  Future<void> _maybePushInitialConfig() async {
+    final ctrl = _webController;
+    if (_destroyed ||
+        _initialConfigSent ||
+        _pushingInitialConfig ||
+        ctrl == null ||
+        (!_htmlReady && !_pageLoaded)) {
       return;
     }
-    _mapInitialized = true;
-    final route = widget.route;
-    final initialCenter = (widget.initialCenterLat != null &&
-            widget.initialCenterLon != null &&
-            widget.initialCenterLat!.isFinite &&
-            widget.initialCenterLon!.isFinite)
-        ? <double>[widget.initialCenterLon!, widget.initialCenterLat!]
-        : null;
+    _pushingInitialConfig = true;
+    try {
+      final probe = await ctrl.runJavaScriptReturningResult(
+        "typeof window.initTrail3DMap === 'function'",
+      );
+      final fnReady = probe == true || probe.toString() == 'true';
+      if (!fnReady || _destroyed || _initialConfigSent) return;
 
-    final config = <String, Object?>{
-      'theme': _lastIsDark ? 'dark' : 'light',
-      'isSatellite': widget.isSatellite,
-      'initialBearing': widget.initialBearingDeg,
-      if (initialCenter != null) 'initialCenter': initialCenter,
-      if (widget.initialZoom != null && widget.initialZoom!.isFinite)
-        'initialZoom': widget.initialZoom,
-      'trailCoords': _sampleTrailCoords(route),
-      'basecamp': _pointCoord(route?.startPoint),
-      'summit': _pointCoord(route?.endPoint),
-      'waypoints': _serializeWaypoints(route),
-      'recordedTrack': _trackCoords(widget.recordedTrack),
-      'userLocation': _userCoord(widget.userPoint),
-    };
-    await _safeRunJs(
-      'window.initTrail3DMap && window.initTrail3DMap(${jsonEncode(config)});',
-    );
-    if (widget.guidanceState != null) {
-      unawaited(_updateGuidance(widget.guidanceState!, widget.userPoint));
-    }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_destroyed && mounted) {
-        unawaited(_safeRunJs('window.resizeTrailMap && window.resizeTrailMap();'));
+      _initialConfigSent = true;
+      final config = TrailMapLibre3DView.buildInitConfigPayload(
+        isDark: _lastIsDark,
+        isSatellite: _lastRequestedSatellite ?? widget.isSatellite,
+        initialBearingDeg: widget.initialBearingDeg,
+        initialCenterLat: widget.initialCenterLat,
+        initialCenterLon: widget.initialCenterLon,
+        initialZoom: widget.initialZoom,
+        route: widget.route,
+        recordedTrack: widget.recordedTrack,
+        userPoint: widget.userPoint,
+      );
+      await _safeRunJs(
+        'window.initTrail3DMap && window.initTrail3DMap(${jsonEncode(config)});',
+      );
+      if (widget.guidanceState != null) {
+        unawaited(_updateGuidance(widget.guidanceState!, widget.userPoint));
       }
-    });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_destroyed && mounted) {
+          unawaited(_safeRunJs('window.resizeTrailMap && window.resizeTrailMap();'));
+        }
+      });
+    } catch (_) {
+      // Abaikan error sesaat sebelum DOM WebView selesai parsing.
+    } finally {
+      _pushingInitialConfig = false;
+    }
+  }
+
+  Future<void> _flushCommandQueueAndResize() async {
+    if (_destroyed || !_mapReady) return;
+    final scripts = _commandQueue.drainScripts();
+    for (final script in scripts) {
+      if (_destroyed) return;
+      await _safeRunJs(script);
+    }
+    if (!_destroyed) {
+      await _safeRunJs('window.resizeTrailMap && window.resizeTrailMap();');
+    }
   }
 
   Future<void> _setStyle(bool satellite) async {
-    if (_destroyed || !_mapInitialized) return;
+    if (_destroyed) return;
+    if (_lastRequestedSatellite == satellite && _mapReady) return;
+    _lastRequestedSatellite = satellite;
+    if (!_mapReady) {
+      _commandQueue.enqueueStyle(satellite);
+      return;
+    }
     final style = satellite ? 'satellite' : 'default';
     await _safeRunJs("window.setTrailStyle && window.setTrailStyle('$style');");
   }
 
   Future<void> _updateTrail(TrackRoute? route, {bool fitBounds = false}) async {
-    if (_destroyed || !_mapInitialized) return;
-    final payload = jsonEncode(<String, Object?>{
-      'trailCoords': _sampleTrailCoords(route),
-      'basecamp': _pointCoord(route?.startPoint),
-      'summit': _pointCoord(route?.endPoint),
-      'waypoints': _serializeWaypoints(route),
-      'fitBounds': fitBounds,
-    });
+    if (_destroyed) return;
+    final payload = TrailMapLibre3DView.buildTrailUpdatePayload(
+      route,
+      fitBounds: fitBounds,
+    );
+    if (!_mapReady) {
+      _commandQueue.enqueueTrail(payload);
+      return;
+    }
     await _safeRunJs(
-      'window.updateTrailData && window.updateTrailData($payload);',
+      'window.updateTrailData && window.updateTrailData(${jsonEncode(payload)});',
     );
   }
 
   Future<void> _updateUserLocation(TrackPoint? pt) async {
-    if (_destroyed || !_mapInitialized) return;
+    if (_destroyed) return;
+    if (!_mapReady) {
+      _commandQueue.enqueueUserLocation(pt);
+      return;
+    }
     if (pt == null || !pt.lat.isFinite || !pt.lon.isFinite) {
-      await _safeRunJs('window.updateUserLocation && window.updateUserLocation(null, null);');
+      await _safeRunJs(
+        'window.updateUserLocation && window.updateUserLocation(null, null);',
+      );
       return;
     }
     await _safeRunJs(
@@ -387,44 +685,35 @@ class _TrailMapLibre3DViewState extends State<TrailMapLibre3DView> {
   }
 
   Future<void> _updateRecordedTrack(List<TrackPoint> points) async {
-    if (_destroyed || !_mapInitialized) return;
-    final payload = jsonEncode(_trackCoords(points));
+    if (_destroyed) return;
+    final coords = TrailMapLibre3DView.serializeTrackCoords(points);
+    if (!_mapReady) {
+      _commandQueue.enqueueRecordedTrack(coords);
+      return;
+    }
     await _safeRunJs(
-      'window.updateRecordedTrack && window.updateRecordedTrack($payload);',
+      'window.updateRecordedTrack && window.updateRecordedTrack(${jsonEncode(coords)});',
     );
   }
 
   Future<void> _updateGuidance(GuidanceState state, TrackPoint? userPoint) async {
-    if (_destroyed || !_mapInitialized) return;
-    List<List<double>> guidePath = const <List<double>>[];
-    List<List<double>> straightPath = const <List<double>>[];
-    List<double>? target;
-
-    if (state is GuidanceFollowingTrail) {
-      guidePath = state.guidePath
-          .map((p) => <double>[p.lon, p.lat])
-          .toList(growable: false);
-      target = <double>[state.targetPoint.lon, state.targetPoint.lat];
-    } else if (state is GuidanceStraightLine) {
-      straightPath = <List<double>>[
-        if (userPoint != null) <double>[userPoint.lon, userPoint.lat],
-        <double>[state.targetPoint.lon, state.targetPoint.lat],
-      ];
-      target = <double>[state.targetPoint.lon, state.targetPoint.lat];
+    if (_destroyed) return;
+    final payload = TrailMapLibre3DView.buildGuidancePayload(state, userPoint);
+    if (!_mapReady) {
+      _commandQueue.enqueueGuidance(payload);
+      return;
     }
-
-    final payload = jsonEncode(<String, Object?>{
-      'guidePath': guidePath,
-      'straightPath': straightPath,
-      'target': target,
-    });
     await _safeRunJs(
-      'window.updateGuidanceOverlay && window.updateGuidanceOverlay($payload);',
+      'window.updateGuidanceOverlay && window.updateGuidanceOverlay(${jsonEncode(payload)});',
     );
   }
 
   Future<void> _flyToUser(TrackPoint? pt) async {
-    if (_destroyed || !_mapInitialized) return;
+    if (_destroyed) return;
+    if (!_mapReady) {
+      _commandQueue.enqueueCameraAction('flyToUser', point: pt);
+      return;
+    }
     if (pt == null || !pt.lat.isFinite || !pt.lon.isFinite) {
       await _fitTrail();
       return;
@@ -435,18 +724,26 @@ class _TrailMapLibre3DViewState extends State<TrailMapLibre3DView> {
   }
 
   Future<void> _fitTrail() async {
-    if (_destroyed || !_mapInitialized) return;
+    if (_destroyed) return;
+    if (!_mapReady) {
+      _commandQueue.enqueueCameraAction('fitTrail');
+      return;
+    }
     await _safeRunJs('window.fitTrail && window.fitTrail();');
   }
 
   Future<void> _resetNorth() async {
-    if (_destroyed || !_mapInitialized) return;
+    if (_destroyed) return;
+    if (!_mapReady) {
+      _commandQueue.enqueueCameraAction('resetNorth');
+      return;
+    }
     await _safeRunJs('window.resetNorth && window.resetNorth();');
   }
 
   Future<Trail3DCameraState?> _readCameraState() async {
     final ctrl = _webController;
-    if (ctrl != null && !_destroyed && _mapInitialized) {
+    if (ctrl != null && !_destroyed && _initialConfigSent) {
       try {
         final rawResult = await ctrl
             .runJavaScriptReturningResult(
@@ -479,6 +776,9 @@ class _TrailMapLibre3DViewState extends State<TrailMapLibre3DView> {
   Future<void> _destroyMap() async {
     if (_destroyed) return;
     _destroyed = true;
+    _loadingFallbackTimer?.cancel();
+    _loadingFallbackTimer = null;
+    _commandQueue.clear();
     final ctrl = _webController;
     _webController = null;
     if (ctrl == null) return;
@@ -504,6 +804,8 @@ class _TrailMapLibre3DViewState extends State<TrailMapLibre3DView> {
 
   @override
   void dispose() {
+    _loadingFallbackTimer?.cancel();
+    _loadingFallbackTimer = null;
     if (widget.controller._state == this) {
       widget.controller._state = null;
     }
@@ -572,7 +874,53 @@ class _TrailMapLibre3DViewState extends State<TrailMapLibre3DView> {
 
     return ColoredBox(
       color: isDark ? const Color(0xFF0E1624) : const Color(0xFFE8EEF5),
-      child: webWidget,
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          webWidget,
+          if (!_mapReady)
+            Positioned(
+              top: MediaQuery.paddingOf(context).top + 70,
+              left: 16,
+              right: 16,
+              child: const IgnorePointer(
+                child: Center(
+                  child: MapLiquidGlass(
+                    key: ValueKey<String>('map-3d-loading-indicator'),
+                    borderRadius: 999,
+                    padding: EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        ),
+                        SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            'Memuat peta 3D...',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

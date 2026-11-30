@@ -782,7 +782,8 @@ class AccountController extends ChangeNotifier {
         AppPresenceService.instance.stop();
         unawaited(ChatMuteService.instance.clearLocal(userId: prevUserId));
         UserNotificationsService.instance.clear();
-        FriendsService.instance.clear();
+        FriendsService.instance.clear(userId: prevUserId);
+        CommunityService.instance.clearForAccountChange(userId: prevUserId);
       }
       await PushNotificationService.instance.clearTokenForCurrentUser();
       await _auth.signOut();
@@ -824,7 +825,8 @@ class AccountController extends ChangeNotifier {
         AppPresenceService.instance.stop();
         unawaited(ChatMuteService.instance.clearLocal(userId: prevUserId));
         UserNotificationsService.instance.clear();
-        FriendsService.instance.clear();
+        FriendsService.instance.clear(userId: prevUserId);
+        CommunityService.instance.clearForAccountChange(userId: prevUserId);
       }
       await PushNotificationService.instance.clearTokenForCurrentUser();
       await _auth.deleteAccount();

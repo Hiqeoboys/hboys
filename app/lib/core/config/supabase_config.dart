@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 /// Konfigurasi publik Supabase. Hanya kunci publik yang boleh masuk aplikasi;
@@ -20,16 +21,25 @@ class SupabaseConfig {
   static final Map<String, String> _runtimeEnv = <String, String>{};
   static bool _envLoaded = false;
 
-  /// Membaca berkas `.env` saat runtime bila `--dart-define` tidak diberikan.
-  /// Kunci rahasia (`*SECRET*`, `*SERVICE_ROLE*`) selalu diabaikan.
+  /// Memuat berkas `.env` saat mode development bila aset lokal tersedia.
+  /// Pada build rilis `.env` tidak dibundel ke aset; gunakan `--dart-define-from-file=.env`
+  /// atau `--dart-define=...`. Kunci rahasia (`*SECRET*`, `*SERVICE_ROLE*`) selalu diabaikan.
   static Future<void> loadEnv() async {
     if (_envLoaded) return;
     _envLoaded = true;
-    try {
-      final raw = await rootBundle.loadString('.env');
-      parseEnvString(raw);
-    } catch (_) {
-      // Berkas .env opsional bila nilai sudah dikirim lewat --dart-define.
+    if (url.isEmpty || effectiveKey.isEmpty) {
+      try {
+        final raw = await rootBundle.loadString('.env');
+        parseEnvString(raw);
+      } catch (_) {
+        // Berkas .env sengaja tidak dibundel di build produksi; konfigurasi dipasok via --dart-define.
+      }
+    }
+    if (kDebugMode && (url.isEmpty || effectiveKey.isEmpty)) {
+      debugPrint(
+        '[SupabaseConfig] Konfigurasi publik kosong. Jalankan build/run dengan '
+        '--dart-define-from-file=.env atau --dart-define=SUPABASE_URL=...&SUPABASE_ANON_KEY=...',
+      );
     }
   }
 

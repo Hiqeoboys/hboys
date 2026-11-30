@@ -25,10 +25,6 @@ const COMMUNITY_AVATAR_KEY_RE = new RegExp(
   `^community-avatars/(${UUID_PATTERN})\\.webp$`,
   "i",
 );
-const GROUP_AVATAR_KEY_RE = new RegExp(
-  `^group-avatars/(${UUID_PATTERN})\\.webp$`,
-  "i",
-);
 const COMMUNITY_MEDIA_KEY_RE = new RegExp(
   `^community-media/(${UUID_PATTERN})/(?:(${UUID_PATTERN})/)?((?:\\d+_)?${UUID_PATTERN}\\.(webp|jpg|jpeg|png|mp4|mov|webm))$`,
   "i",
@@ -44,13 +40,10 @@ const COMMUNITY_AVATAR_READ_KEY_RE = new RegExp(
   "i",
 );
 
-const GROUP_AVATAR_READ_KEY_RE = new RegExp(
-  `^group-avatars/${UUID_PATTERN}\\.(webp|jpg|jpeg|png)$`,
-  "i",
-);
-
 const MAX_PROXY_BYTES = 25 * 1024 * 1024;
 const GET_PRESIGN_EXPIRES_SECONDS = 3600;
+const MAX_UPLOADS_PER_HOUR = 30;
+const MAX_UPLOAD_BYTES_PER_DAY = 150 * 1024 * 1024;
 
 function extractKeyFromUrlOrKey(
   rawKey: unknown,
@@ -172,13 +165,6 @@ function resolveLegacyKey(
   ) {
     return `community-avatars/${communityId}.webp`;
   }
-  if (
-    kind === "group-avatar" &&
-    contentType === "image/webp" &&
-    UUID_RE.test(communityId)
-  ) {
-    return `group-avatars/${communityId}.webp`;
-  }
   if (kind === "community-media" && UUID_RE.test(communityId)) {
     const rule = ALLOWED_COMMUNITY_MEDIA_MIME[contentType];
     if (!rule) return null;
@@ -260,20 +246,20 @@ serve(async (req: Request) => {
 
     const isUserAvatar = AVATAR_READ_KEY_RE.test(readKey);
     const isCommAvatar = COMMUNITY_AVATAR_READ_KEY_RE.test(readKey);
-    const isGroupAvatar = GROUP_AVATAR_READ_KEY_RE.test(readKey);
     const commMediaMatch = COMMUNITY_MEDIA_KEY_RE.exec(readKey);
 
-    if (isUserAvatar || isCommAvatar || isGroupAvatar) {
-      // Authenticated users may fetch profile, group, and community avatars.
+    if (isUserAvatar || isCommAvatar) {
+      // Authenticated users may fetch profile and community avatars.
     } else if (commMediaMatch) {
       const communityId = commMediaMatch[1];
-      const { data: communityExists } = await admin
-        .from("communities")
-        .select("id")
-        .eq("id", communityId)
+      const { data: membership } = await admin
+        .from("community_members")
+        .select("user_id")
+        .eq("community_id", communityId)
+        .eq("user_id", user.id)
         .maybeSingle();
 
-      if (!communityExists) {
+      if (!membership) {
         return json({ error: "forbidden_object_key" }, 403);
       }
     } else {
@@ -392,45 +378,21 @@ serve(async (req: Request) => {
 
   const expectedAvatarKey = `avatars/${user.id}.webp`;
   const commAvatarMatch = COMMUNITY_AVATAR_KEY_RE.exec(objectKey);
-  const groupAvatarMatch = GROUP_AVATAR_KEY_RE.exec(objectKey);
   const commMediaMatch = COMMUNITY_MEDIA_KEY_RE.exec(objectKey);
 
   let finalKey = objectKey;
+  let uploadKind = "";
 
   if (objectKey === expectedAvatarKey) {
+    uploadKind = "avatar";
     if (contentType !== "image/webp") {
       return json({ error: "avatar_must_be_webp" }, 400);
     }
     if (contentLength > MAX_AVATAR_BYTES) {
       return json({ error: "file_too_large" }, 413);
     }
-  } else if (groupAvatarMatch) {
-    if (contentType !== "image/webp") {
-      return json({ error: "group_avatar_must_be_webp" }, 400);
-    }
-    if (contentLength > MAX_AVATAR_BYTES) {
-      return json({ error: "file_too_large" }, 413);
-    }
-    const groupId = groupAvatarMatch[1];
-    const { data: grp } = await admin
-      .from("groups")
-      .select("owner_id")
-      .eq("id", groupId)
-      .maybeSingle();
-    let allowed = grp?.owner_id === user.id;
-    if (!allowed) {
-      const { data: gm } = await admin
-        .from("group_members")
-        .select("role")
-        .eq("group_id", groupId)
-        .eq("user_id", user.id)
-        .maybeSingle();
-      allowed = gm?.role === "owner";
-    }
-    if (!allowed) {
-      return json({ error: "forbidden_group_avatar" }, 403);
-    }
   } else if (commAvatarMatch) {
+    uploadKind = "community-avatar";
     if (contentType !== "image/webp") {
       return json({ error: "community_avatar_must_be_webp" }, 400);
     }
@@ -447,6 +409,7 @@ serve(async (req: Request) => {
       return json({ error: "forbidden_community_avatar" }, 403);
     }
   } else if (commMediaMatch) {
+    uploadKind = "community-media";
     const communityId = commMediaMatch[1];
     const suppliedUserId = commMediaMatch[2];
     const filePart = commMediaMatch[3];
@@ -465,12 +428,20 @@ serve(async (req: Request) => {
       return json({ error: "file_too_large" }, 413);
     }
 
-    const { data: membership } = await admin
-      .from("community_members")
-      .select("user_id")
-      .eq("community_id", communityId)
-      .eq("user_id", user.id)
-      .maybeSingle();
+    const [{ data: hasPlus, error: plusErr }, { data: membership }] =
+      await Promise.all([
+        admin.rpc("has_full_plus_social", { p_uid: user.id }),
+        admin
+          .from("community_members")
+          .select("user_id")
+          .eq("community_id", communityId)
+          .eq("user_id", user.id)
+          .maybeSingle(),
+      ]);
+
+    if (plusErr || hasPlus !== true) {
+      return json({ error: "plus_required" }, 403);
+    }
     if (!membership) {
       return json({ error: "forbidden_community_media" }, 403);
     }
@@ -479,6 +450,48 @@ serve(async (req: Request) => {
     finalKey = normalizeObjectKey(`community-media/${communityId}/${user.id}/${filePart}`);
   } else {
     return json({ error: "forbidden_object_key" }, 403);
+  }
+
+  // Per-user hourly count & daily byte quota prevents R2 storage exhaustion / DoW.
+  const nowMs = Date.now();
+  const oneHourAgoIso = new Date(nowMs - 60 * 60 * 1000).toISOString();
+  const oneDayAgoIso = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
+  const { data: recentUploads, error: quotaErr } = await admin
+    .from("r2_upload_events")
+    .select("bytes, created_at")
+    .eq("user_id", user.id)
+    .gte("created_at", oneDayAgoIso);
+
+  if (quotaErr) {
+    return json({ error: "quota_check_failed" }, 500);
+  }
+
+  let hourlyCount = 0;
+  let dailyBytes = 0;
+  for (const row of recentUploads ?? []) {
+    const rowBytes = Number((row as { bytes?: unknown }).bytes ?? 0);
+    if (Number.isFinite(rowBytes) && rowBytes > 0) {
+      dailyBytes += rowBytes;
+    }
+    const createdAt = String((row as { created_at?: unknown }).created_at ?? "");
+    if (createdAt >= oneHourAgoIso) {
+      hourlyCount++;
+    }
+  }
+  if (
+    hourlyCount >= MAX_UPLOADS_PER_HOUR ||
+    dailyBytes + contentLength > MAX_UPLOAD_BYTES_PER_DAY
+  ) {
+    return json({ error: "rate_limit_exceeded" }, 429);
+  }
+
+  const { error: quotaLogErr } = await admin.from("r2_upload_events").insert({
+    user_id: user.id,
+    kind: uploadKind,
+    bytes: contentLength,
+  });
+  if (quotaLogErr) {
+    return json({ error: "quota_record_failed" }, 500);
   }
 
   const command = new PutObjectCommand({

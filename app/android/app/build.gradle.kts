@@ -62,10 +62,17 @@ android {
 
     buildTypes {
         release {
-            signingConfig = if (hasReleaseKeystore) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            val isReleaseTask = gradle.startParameter.taskNames.any {
+                it.contains("Release", ignoreCase = true)
+            }
+            if (!hasReleaseKeystore && isReleaseTask) {
+                throw GradleException(
+                    "Build release membutuhkan android/key.properties keystore. " +
+                        "Fallback ke debug keystore dilarang untuk build produksi."
+                )
+            }
+            if (hasReleaseKeystore) {
+                signingConfig = signingConfigs.getByName("release")
             }
             isMinifyEnabled = true
             isShrinkResources = true

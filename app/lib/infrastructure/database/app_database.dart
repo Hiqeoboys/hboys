@@ -373,6 +373,40 @@ class AppDatabase extends _$AppDatabase {
               created_at_utc INTEGER NOT NULL
             )
           ''');
+
+          await customStatement('''
+            CREATE TABLE IF NOT EXISTS cached_mountain_trail_guides (
+              trail_id TEXT PRIMARY KEY,
+              mountain_name TEXT NOT NULL,
+              route_name TEXT NOT NULL,
+              gpx_filename TEXT NOT NULL,
+              distance_km REAL,
+              max_elevation_m INTEGER,
+              elevation_gain_m INTEGER,
+              estimated_ascent_minutes INTEGER,
+              estimated_descent_minutes INTEGER,
+              waypoint_names_json TEXT NOT NULL DEFAULT '[]',
+              gpx_synced_at TEXT,
+              trail_status TEXT NOT NULL DEFAULT 'open',
+              trail_status_note TEXT,
+              difficulty_level TEXT,
+              beginner_friendly INTEGER,
+              htm_estimate TEXT,
+              htm_note TEXT,
+              booking_type TEXT,
+              booking_url TEXT,
+              booking_label TEXT,
+              guide_policy TEXT,
+              requirements_json TEXT NOT NULL DEFAULT '[]',
+              water_source_info TEXT,
+              facilities_info TEXT,
+              safety_notes TEXT,
+              verified_at TEXT,
+              updated_at TEXT,
+              cached_at INTEGER NOT NULL,
+              is_from_server INTEGER NOT NULL DEFAULT 1
+            )
+          ''');
         },
       );
 }

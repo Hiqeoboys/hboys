@@ -494,5 +494,38 @@ void main() {
       )!;
       expect(stripped.user, isNull);
     });
+
+    test('scrubSentryEvent redacts email, phone, lat/lon, birth_date, OAuth code, Discord & Telegram tokens', () {
+      final piiEvent = SentryEvent(
+        request: SentryRequest(
+          url: 'https://discord.com/api/webhooks/123456/secretHook?code=oauth_code_123&next=/admin',
+          data: <String, dynamic>{
+            'email': 'hiker@hiqeo.id',
+            'phone_e164': '+6281234567890',
+            'lat': -7.4551,
+            'lon': 110.4402,
+            'birth_date': '1999-05-01',
+          },
+        ),
+        message: SentryMessage(
+          'Alert bot12345678:AAH_abcdefghijklmnopqrstuvwxyz12 to hiker@hiqeo.id (+6281234567890)',
+        ),
+      );
+      final scrubbed = HiqeoMonitoring.scrubSentryEvent(piiEvent, Hint())!;
+      expect(
+        scrubbed.request?.url,
+        '[REDACTED_WEBHOOK]?code=[REDACTED]&next=/admin',
+      );
+      final data = scrubbed.request?.data as Map;
+      expect(data['email'], '[REDACTED]');
+      expect(data['phone_e164'], '[REDACTED]');
+      expect(data['lat'], '[REDACTED]');
+      expect(data['lon'], '[REDACTED]');
+      expect(data['birth_date'], '[REDACTED]');
+      expect(
+        scrubbed.message?.formatted,
+        'Alert [REDACTED_BOT_TOKEN] to [REDACTED_EMAIL] ([REDACTED_PHONE])',
+      );
+    });
   });
 }

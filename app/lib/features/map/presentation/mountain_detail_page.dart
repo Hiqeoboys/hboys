@@ -10,25 +10,34 @@ import '../../../core/ui/prism/dot_matrix_text.dart';
 import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../design/widgets/hiqeo_back_button.dart';
 import '../../plus/application/plus_navigation.dart';
+import '../../trails/data/gpx_loader.dart';
+import '../../trails/domain/track_route.dart';
 import '../application/offline_pack_service.dart';
 import '../data/mountain_catalog_repository.dart';
+import '../data/mountain_trail_guide_repository.dart';
 import '../domain/map_package.dart';
 import '../domain/mountain_pack.dart';
+import '../domain/mountain_trail_guide.dart';
 import 'map_page.dart';
+import 'widgets/mountain_trail_guide_card.dart';
 
 /// Halaman detail gunung: ringkasan elevasi puncak, daftar jalur (Unduh / Buka Peta),
-/// serta pintasan Cuaca Rute dan Estimasi.
+/// pintasan Cuaca Rute dan Estimasi, serta kartu INFORMASI JALUR terkurasi.
 class MountainDetailPage extends StatefulWidget {
   const MountainDetailPage({
     super.key,
     required this.pack,
     this.repository,
     this.offlineService,
+    this.trailGuideRepository,
+    this.gpxRouteLoader,
   });
 
   final MountainPack pack;
   final MountainCatalogRepository? repository;
   final OfflinePackService? offlineService;
+  final MountainTrailGuideRepository? trailGuideRepository;
+  final Future<TrackRoute?> Function(String assetPath)? gpxRouteLoader;
 
   @override
   State<MountainDetailPage> createState() => _MountainDetailPageState();
@@ -38,6 +47,7 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
   late MountainPack _pack;
   late final MountainCatalogRepository _repository;
   late final OfflinePackService _offlineService;
+  late final MountainTrailGuideRepository _guideRepository;
 
   StreamSubscription<OfflineDownloadProgress>? _progressSub;
   bool _isDownloading = false;
@@ -47,6 +57,9 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
   int _totalBytes = 0;
   String? _errorMessage;
   String? _selectedTrailId;
+  MountainTrailGuide? _trailGuide;
+  bool _loadingTrailGuide = false;
+  int _guideLoadTicket = 0;
 
   @override
   void initState() {
@@ -54,6 +67,8 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
     _pack = widget.pack;
     _repository = widget.repository ?? MountainCatalogRepository.instance;
     _offlineService = widget.offlineService ?? OfflinePackService.instance;
+    _guideRepository =
+        widget.trailGuideRepository ?? MountainTrailGuideRepository.instance;
 
     _totalBytes = _pack.sizeMb * 1024 * 1024;
     _progressFraction = _pack.progress;
@@ -61,9 +76,30 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
     _selectedTrailId =
         _pack.package.trails.isNotEmpty ? _pack.package.trails.first.id : null;
 
+    final initialTrail = _primaryTrail;
+    final initialFallback = _buildGuideFallback(initialTrail);
+    final syncCached = _guideRepository.getCachedSync(initialFallback.trailId);
+    _trailGuide = syncCached != null
+        ? syncCached.mergeWithLocalGpx(initialFallback)
+        : initialFallback;
+    _loadingTrailGuide = true;
+
     _repository.addListener(_onRepoChanged);
     _listenProgress();
     unawaited(_checkInitialStatus());
+    unawaited(_loadTrailGuideFor(initialTrail));
+  }
+
+  @override
+  void didUpdateWidget(MountainDetailPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.pack.id != oldWidget.pack.id) {
+      _pack = widget.pack;
+      _selectedTrailId = _pack.package.trails.isNotEmpty
+          ? _pack.package.trails.first.id
+          : null;
+      unawaited(_loadTrailGuideFor(_primaryTrail));
+    }
   }
 
   @override
@@ -134,15 +170,17 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
         (repoPack.isNotEmpty && repoPack.first.isDownloaded) ||
         serviceStatus == MountainDownloadStatus.downloaded ||
         serviceStatus == MountainDownloadStatus.updateAvailable;
-    final effectiveStatus = alreadyDownloaded
-        ? MountainDownloadStatus.downloaded
-        : serviceStatus;
+    final effectiveStatus =
+        alreadyDownloaded ? MountainDownloadStatus.downloaded : serviceStatus;
 
     if (!mounted) return;
+    var selectedTrailChanged = false;
     setState(() {
       if (savedTrailId != null &&
-          _pack.package.trails.any((t) => t.id == savedTrailId)) {
+          _pack.package.trails.any((t) => t.id == savedTrailId) &&
+          savedTrailId != _selectedTrailId) {
         _selectedTrailId = savedTrailId;
+        selectedTrailChanged = true;
       }
       if (effectiveStatus == MountainDownloadStatus.downloading &&
           savedProg > 0 &&
@@ -160,6 +198,9 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
         failureReason: errorMsg,
       );
     });
+    if (selectedTrailChanged) {
+      unawaited(_loadTrailGuideFor(_primaryTrail));
+    }
   }
 
   Future<void> _handleDownload({
@@ -167,8 +208,12 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
     String? trailId,
   }) async {
     if (trailId != null) {
+      final trailChanged = _selectedTrailId != trailId;
       _selectedTrailId = trailId;
       unawaited(_repository.saveSelectedTrailId(_pack.id, trailId));
+      if (trailChanged) {
+        unawaited(_loadTrailGuideFor(_primaryTrail));
+      }
     }
     unawaited(HapticFeedback.lightImpact());
     final check = await _offlineService.checkPreDownload(_pack);
@@ -193,7 +238,8 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
       return;
     }
 
-    if (!ignoreMobileData && check == PreDownloadCheckResult.mobileDataWarning) {
+    if (!ignoreMobileData &&
+        check == PreDownloadCheckResult.mobileDataWarning) {
       final proceed = await _showMobileDataConfirmationDialog();
       if (proceed != true) return;
     }
@@ -389,12 +435,124 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
     );
   }
 
+  String _guideTrailIdFor(MapTrail? trail) {
+    final rawId = trail?.id.trim();
+    if (rawId != null && rawId.isNotEmpty) {
+      return rawId.replaceFirst(RegExp(r'_turun$'), '');
+    }
+    return _pack.id;
+  }
+
+  MountainTrailGuide _buildGuideFallback(
+    MapTrail? trail, {
+    TrackRoute? route,
+  }) {
+    final trailId = _guideTrailIdFor(trail);
+    final routeName = (trail?.name.trim().isNotEmpty == true)
+        ? trail!.name.trim()
+        : 'Jalur Utama';
+    return MountainTrailGuide.fromLocalGpx(
+      trailId: trailId,
+      mountainName: _pack.name,
+      routeName: routeName,
+      gpxFilename: trail?.gpxAssetPath ?? _pack.gpxAssetPath,
+      route: route,
+      fallbackTrail: trail,
+    );
+  }
+
+  void _selectTrailForGuide(MapTrail trail) {
+    if (_selectedTrailId == trail.id) return;
+    setState(() => _selectedTrailId = trail.id);
+    unawaited(_repository.saveSelectedTrailId(_pack.id, trail.id));
+    unawaited(_loadTrailGuideFor(trail));
+  }
+
+  Future<void> _loadTrailGuideFor(MapTrail? trail) async {
+    final ticket = ++_guideLoadTicket;
+    final initialFallback = _buildGuideFallback(trail);
+    final syncCached = _guideRepository.getCachedSync(initialFallback.trailId);
+    if (mounted) {
+      setState(() {
+        _loadingTrailGuide = true;
+        _trailGuide = syncCached != null
+            ? syncCached.mergeWithLocalGpx(initialFallback)
+            : initialFallback;
+      });
+    }
+
+    MountainTrailGuide? diskCached;
+    try {
+      diskCached = await _guideRepository.getCached(initialFallback.trailId);
+    } catch (_) {
+      diskCached = null;
+    }
+    if (!mounted || ticket != _guideLoadTicket) return;
+    if (diskCached != null) {
+      setState(() {
+        _trailGuide = diskCached!.mergeWithLocalGpx(initialFallback);
+      });
+    }
+
+    TrackRoute? route;
+    final assetPath = (trail?.gpxAssetPath ?? _pack.gpxAssetPath).trim();
+    if (assetPath.isNotEmpty) {
+      try {
+        final loader = widget.gpxRouteLoader;
+        if (loader != null) {
+          route = await loader(assetPath);
+        } else {
+          route = await GpxLoader.loadAsset(
+            assetPath,
+            id: initialFallback.trailId,
+            defaultName: initialFallback.routeName,
+          );
+        }
+      } catch (_) {
+        route = null;
+      }
+    }
+    if (!mounted || ticket != _guideLoadTicket) return;
+
+    final gpxFallback = _buildGuideFallback(trail, route: route);
+    if (diskCached != null) {
+      setState(() {
+        _trailGuide = diskCached!.mergeWithLocalGpx(gpxFallback);
+      });
+    }
+
+    try {
+      final loaded = await _guideRepository.loadForTrail(
+        trailId: gpxFallback.trailId,
+        mountainName: gpxFallback.mountainName,
+        routeName: gpxFallback.routeName,
+        gpxFilename: gpxFallback.gpxFilename,
+        route: route,
+        fallbackTrail: trail,
+      );
+      if (!mounted || ticket != _guideLoadTicket) return;
+      setState(() {
+        _trailGuide = loaded;
+        _loadingTrailGuide = false;
+      });
+    } catch (_) {
+      if (!mounted || ticket != _guideLoadTicket) return;
+      setState(() {
+        _trailGuide = diskCached != null
+            ? diskCached.mergeWithLocalGpx(gpxFallback)
+            : gpxFallback;
+        _loadingTrailGuide = false;
+      });
+    }
+  }
+
   PlusRouteContext _buildRouteContext(MapTrail? trail) {
     final pts = trail?.points ?? const <LatLng>[];
     final center = _pack.package.offline.bounds.center;
     final summitM =
         (trail?.maxElevationM ?? _pack.elevationM.toDouble()).toDouble();
-    final gainM = (trail?.elevationGainM ?? (_pack.elevationM * 0.42)).toDouble();
+    final gainM =
+        (trail?.elevationGainM ?? (_pack.elevationM * 0.42)).toDouble();
     final basecampM = (summitM - gainM).clamp(100.0, summitM);
     return PlusRouteContext(
       name: _pack.name,
@@ -435,14 +593,14 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
     final padding = MediaQuery.paddingOf(context);
     final activeTrail = _primaryTrail;
     final trails = _pack.package.trails;
+    final activeGuide = _trailGuide ?? _buildGuideFallback(activeTrail);
 
     final heroDistM = activeTrail?.effectiveDistanceM ?? 0.0;
     final heroGainM = (activeTrail?.elevationGainM ?? 0.0).round();
     final pct = (_progressFraction * 100).clamp(0, 100).round();
     final completedMb = (_completedBytes / (1024 * 1024)).toStringAsFixed(1);
-    final totalMb = _totalBytes > 0
-        ? (_totalBytes / (1024 * 1024)).round()
-        : _pack.sizeMb;
+    final totalMb =
+        _totalBytes > 0 ? (_totalBytes / (1024 * 1024)).round() : _pack.sizeMb;
 
     return Scaffold(
       backgroundColor: prism.canvasColor,
@@ -459,7 +617,8 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
                 Row(
                   children: <Widget>[
                     HiqeoBackButton(
-                      key: const ValueKey<String>('mountain-detail-back-button'),
+                      key:
+                          const ValueKey<String>('mountain-detail-back-button'),
                       onTap: () {
                         unawaited(HapticFeedback.lightImpact());
                         Navigator.of(context).maybePop();
@@ -604,7 +763,9 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
                     progressPct: pct,
                     completedMb: completedMb,
                     totalMb: totalMb,
-                    errorMessage: _pack.isFailed ? (_errorMessage ?? 'Gagal mengunduh') : _errorMessage,
+                    errorMessage: _pack.isFailed
+                        ? (_errorMessage ?? 'Gagal mengunduh')
+                        : _errorMessage,
                     prism: prism,
                     onDownload: () => unawaited(_handleDownload()),
                     onPauseResume: () => unawaited(_handlePauseResume()),
@@ -628,7 +789,9 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
                       completedMb: completedMb,
                       totalMb: totalMb,
                       errorMessage: _pack.isFailed
-                          ? (_errorMessage ?? _pack.failureReason ?? 'Unduhan gagal')
+                          ? (_errorMessage ??
+                              _pack.failureReason ??
+                              'Unduhan gagal')
                           : _errorMessage,
                       prism: prism,
                       onDownload: () =>
@@ -732,6 +895,16 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
                       ),
                     ),
                   ],
+                ),
+
+                const SizedBox(height: 20),
+
+                MountainTrailGuideCard(
+                  guide: activeGuide,
+                  isLoading: _loadingTrailGuide,
+                  availableTrails: trails,
+                  selectedTrailId: activeTrail?.id,
+                  onSelectTrail: _selectTrailForGuide,
                 ),
 
                 if (_pack.isDownloaded || _pack.isUpdateAvailable) ...<Widget>[

@@ -1,9 +1,13 @@
+import 'package:flutter/foundation.dart';
 import 'package:geo_utils/geo_utils.dart';
 
 import 'track_point.dart';
 
 /// Alasan sebuah fix tidak masuk rekaman.
 enum FixRejectReason {
+  /// Lokasi berasal dari provider mock / fake GPS.
+  mocked,
+
   /// Akurasi horizontal lebih buruk dari ambang.
   accuracy,
 
@@ -20,6 +24,7 @@ enum FixRejectReason {
 /// Filter GPS berstandar Strava untuk akurasi jarak, kecepatan, & gerak nyata.
 ///
 /// Aturan utama:
+/// * fix `isMocked` ditolak tegas saat [rejectMocked] aktif (`!kDebugMode`);
 /// * akurasi <= [maxAccuracyM] (20 m) pada kondisi normal, atau <= [poorSignalAccuracyM]
 ///   (25 m) hanya saat pemanasan awal [warmupDuration] (20 detik) / kanopi hutan
 ///   setelah penolakan akurasi beruntun;
@@ -39,6 +44,7 @@ class GpsFilter {
     this.minMoveM = 2.5,
     this.movingSpeedMps = 0.45,
     this.speedEmaAlpha = 0.45,
+    this.rejectMocked = !kDebugMode,
   });
 
   final double maxAccuracyM;
@@ -57,6 +63,7 @@ class GpsFilter {
   final double minMoveM;
   final double movingSpeedMps;
   final double speedEmaAlpha;
+  final bool rejectMocked;
 
   TrackPoint? _last;
   DateTime? _firstFixAt;
@@ -71,6 +78,10 @@ class GpsFilter {
   /// Menilai satu fix. Mengembalikan `null` bila diterima, selain itu alasan
   /// penolakan. Titik acuan hanya maju untuk fix bergerak yang diterima.
   FixRejectReason? evaluate(TrackPoint p) {
+    if (rejectMocked && p.isMocked) {
+      return FixRejectReason.mocked;
+    }
+
     _firstFixAt ??= p.timestampUtc;
     final inWarmup = p.timestampUtc.difference(_firstFixAt!) <= warmupDuration;
 

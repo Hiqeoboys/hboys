@@ -290,6 +290,7 @@ class MapPage extends StatefulWidget {
     this.groupHikePlanStore,
     this.restoredActiveHike,
     this.initialDescentMode = false,
+    this.initialDirection = ActiveHikeMode.ascent,
     @visibleForTesting this.initialMapBearingDeg,
     @visibleForTesting this.testController,
     this.onCompassReset,
@@ -315,6 +316,7 @@ class MapPage extends StatefulWidget {
   final MapTrail? initialTrail;
   final ActiveHikeSession? restoredActiveHike;
   final bool initialDescentMode;
+  final ActiveHikeMode initialDirection;
 
   @visibleForTesting
   final double? initialMapBearingDeg;
@@ -481,6 +483,7 @@ class _MapPageState extends State<MapPage>
   bool _controlsExpanded = false;
   bool _isSatelliteStyle = false;
   bool _is3dMode = false;
+  bool _toggling3dMode = false;
   final TrailMapLibre3DController _trail3dController =
       TrailMapLibre3DController();
   double? _last2dCenterLat;
@@ -501,6 +504,7 @@ class _MapPageState extends State<MapPage>
   late final ValueNotifier<double> _mapBearingDeg;
   PermissionReport? _blockingPermissionReport;
   bool _pendingAutoStartTracking = false;
+  bool _autoStartingTracking = false;
   bool _autoStartAttempted = false;
   bool _hasRequestedLocationPrompt = false;
   Timer? _permissionPollTimer;
@@ -574,7 +578,10 @@ class _MapPageState extends State<MapPage>
     _nextPostProgressNotifier = ValueNotifier<NextPostProgress?>(null);
     _selectedWaypointNotifier = ValueNotifier<Map2dWaypointItem?>(null);
     _isDescentMode = widget.initialDescentMode ||
+        widget.initialDirection == ActiveHikeMode.descent ||
         widget.restoredActiveHike?.mode == ActiveHikeMode.descent;
+    _autoStartingTracking =
+        widget.autoStartTracking && !_isDescentMode && !_isTrackingActive;
     _lastKnownTrackingActive = _isTrackingActive;
     _lastKnownHasGuidance = _showDirectionsButton;
 
@@ -602,7 +609,8 @@ class _MapPageState extends State<MapPage>
     _panelTrackingController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 260),
-      value: isRecording ? 0.0 : 1.0,
+      value:
+          (isRecording || _isDescentMode || _autoStartingTracking) ? 0.0 : 1.0,
     );
     _panelTrackingAnimation = CurvedAnimation(
       parent: _panelTrackingController,
@@ -652,7 +660,7 @@ class _MapPageState extends State<MapPage>
     );
     unawaited(_refreshTrack());
     _entranceController.forward();
-    if (widget.autoStartTracking) {
+    if (widget.autoStartTracking && !_isDescentMode) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_attemptAutoStartTracking());
       });
@@ -679,7 +687,13 @@ class _MapPageState extends State<MapPage>
       _detachTestController(oldWidget.testController);
       _attachTestController(widget.testController);
     }
-    if (widget.autoStartTracking && !oldWidget.autoStartTracking) {
+    if (widget.autoStartTracking &&
+        !oldWidget.autoStartTracking &&
+        !_isDescentMode) {
+      _autoStartingTracking = !_isTrackingActive;
+      if (_autoStartingTracking) {
+        _panelTrackingController.value = 0.0;
+      }
       _autoStartAttempted = false;
       unawaited(_attemptAutoStartTracking());
     }
@@ -2223,97 +2237,128 @@ class _MapPageState extends State<MapPage>
 
   /// Mengganti tampilan peta 2D (Mapbox offline) <-> 3D nyata (MapLibre GL JS + AWS Terrarium).
   Future<void> _toggle3dMode() async {
-    unawaited(HapticFeedback.selectionClick());
-    final next3d = !_is3dMode;
-    if (next3d) {
-      final map = _map;
-      if (map != null) {
-        try {
-          final cam = await map.getCameraState();
-          final lat = cam.center.coordinates.lat.toDouble();
-          final lon = cam.center.coordinates.lng.toDouble();
-          if (lat.isFinite &&
-              lon.isFinite &&
-              lat.abs() <= 90.0 &&
-              lon.abs() <= 180.0 &&
-              !(lat == 0.0 && lon == 0.0)) {
-            _last2dCenterLat = lat;
-            _last2dCenterLon = lon;
-            _last2dZoom = cam.zoom;
-            _last2dBearing = cam.bearing;
-            _mapBearingDeg.value = _normalizeMapBearing(cam.bearing);
-          }
-        } catch (_) {}
+    if (_toggling3dMode) return;
+    _toggling3dMode = true;
+    try {
+      unawaited(HapticFeedback.selectionClick());
+      final next3d = !_is3dMode;
+      if (next3d) {
+        final map = _map;
+        MapCameraSnapshot? live2d;
+        if (map != null) {
+          try {
+            final cam = await map
+                .getCameraState()
+                .timeout(const Duration(milliseconds: 350));
+            final lat = cam.center.coordinates.lat.toDouble();
+            final lon = cam.center.coordinates.lng.toDouble();
+            if (lat.isFinite &&
+                lon.isFinite &&
+                lat.abs() <= 90.0 &&
+                lon.abs() <= 180.0 &&
+                !(lat == 0.0 && lon == 0.0)) {
+              live2d = MapCameraSnapshot(
+                lat: lat,
+                lon: lon,
+                zoom: cam.zoom,
+                bearing: cam.bearing,
+              );
+            }
+          } catch (_) {}
+        }
+        final saved2d = live2d ??
+            ((_last2dCenterLat != null && _last2dCenterLon != null)
+                ? MapCameraSnapshot(
+                    lat: _last2dCenterLat!,
+                    lon: _last2dCenterLon!,
+                    zoom: _last2dZoom ?? 13.5,
+                    bearing: _last2dBearing ?? _mapBearingDeg.value,
+                  )
+                : null);
+        final validated3dInit = resolveReturn2dCamera(
+          saved2dCamera: saved2d,
+          routeBounds: _effectiveRoute?.bounds,
+          packageBounds: _selectedPackage?.offline.bounds,
+        );
+        _last2dCenterLat = validated3dInit.lat;
+        _last2dCenterLon = validated3dInit.lon;
+        _last2dZoom = validated3dInit.zoom;
+        _last2dBearing = validated3dInit.bearing;
+        _mapBearingDeg.value = _normalizeMapBearing(validated3dInit.bearing);
+
+        _pendingRestore2dCamera = null;
+        _map = null;
+        _gpxRouteSource = null;
+        _gpxStartSource = null;
+        _gpxEndSource = null;
+        _gpxWaypointsSource = null;
+        _trackSource = null;
+        _positionSource = null;
+        _guidanceTrailSource = null;
+        _guidanceStraightSource = null;
+        _guidanceTargetSource = null;
+        _layersInstalled = false;
+        _styleReady = false;
+        _lastPushedRouteSignature = null;
+        _lastPushedTrackSignature = null;
+        _lastPushedPositionSignature = null;
+        _selectedWaypointNotifier.value = null;
+        _trail3dOfflineNotifier.value = false;
+        if (!mounted) return;
+        setState(() {
+          _is3dMode = true;
+        });
+        return;
       }
-      _pendingRestore2dCamera = null;
-      _map = null;
-      _gpxRouteSource = null;
-      _gpxStartSource = null;
-      _gpxEndSource = null;
-      _gpxWaypointsSource = null;
-      _trackSource = null;
-      _positionSource = null;
-      _guidanceTrailSource = null;
-      _guidanceStraightSource = null;
-      _guidanceTargetSource = null;
-      _layersInstalled = false;
-      _styleReady = false;
+
+      final cam3d = await _trail3dController.readCameraState();
+      final threeDCamera = cam3d != null
+          ? MapCameraSnapshot(
+              lat: cam3d.lat,
+              lon: cam3d.lng,
+              zoom: cam3d.zoom,
+              bearing: cam3d.bearing,
+            )
+          : null;
+      final saved2dCamera =
+          (_last2dCenterLat != null && _last2dCenterLon != null)
+              ? MapCameraSnapshot(
+                  lat: _last2dCenterLat!,
+                  lon: _last2dCenterLon!,
+                  zoom: _last2dZoom ?? 13.5,
+                  bearing: _last2dBearing ?? _mapBearingDeg.value,
+                )
+              : null;
+      final restore = resolveReturn2dCamera(
+        threeDCamera: threeDCamera,
+        saved2dCamera: saved2dCamera,
+        routeBounds: _effectiveRoute?.bounds,
+        packageBounds: _selectedPackage?.offline.bounds,
+      );
+
+      _pendingRestore2dCamera = restore;
+      _last2dCenterLat = restore.lat;
+      _last2dCenterLon = restore.lon;
+      _last2dZoom = restore.zoom;
+      _last2dBearing = restore.bearing;
+      _mapBearingDeg.value = _normalizeMapBearing(restore.bearing);
+      _map2dInitialViewport = _viewportFromSnapshot(restore);
+
+      await _trail3dController.destroyMap();
+      if (!mounted) return;
       _lastPushedRouteSignature = null;
       _lastPushedTrackSignature = null;
       _lastPushedPositionSignature = null;
-      _selectedWaypointNotifier.value = null;
       _trail3dOfflineNotifier.value = false;
-      if (!mounted) return;
       setState(() {
-        _is3dMode = true;
+        _is3dMode = false;
+        _cameraInitialized = false;
+        _layersInstalled = false;
+        _styleReady = false;
       });
-      return;
+    } finally {
+      _toggling3dMode = false;
     }
-
-    final cam3d = await _trail3dController.readCameraState();
-    final threeDCamera = cam3d != null
-        ? MapCameraSnapshot(
-            lat: cam3d.lat,
-            lon: cam3d.lng,
-            zoom: cam3d.zoom,
-            bearing: cam3d.bearing,
-          )
-        : null;
-    final saved2dCamera = (_last2dCenterLat != null && _last2dCenterLon != null)
-        ? MapCameraSnapshot(
-            lat: _last2dCenterLat!,
-            lon: _last2dCenterLon!,
-            zoom: _last2dZoom ?? 13.5,
-            bearing: _last2dBearing ?? _mapBearingDeg.value,
-          )
-        : null;
-    final restore = resolveReturn2dCamera(
-      threeDCamera: threeDCamera,
-      saved2dCamera: saved2dCamera,
-      routeBounds: _effectiveRoute?.bounds,
-      packageBounds: _selectedPackage?.offline.bounds,
-    );
-
-    _pendingRestore2dCamera = restore;
-    _last2dCenterLat = restore.lat;
-    _last2dCenterLon = restore.lon;
-    _last2dZoom = restore.zoom;
-    _last2dBearing = restore.bearing;
-    _mapBearingDeg.value = _normalizeMapBearing(restore.bearing);
-    _map2dInitialViewport = _viewportFromSnapshot(restore);
-
-    await _trail3dController.destroyMap();
-    if (!mounted) return;
-    _lastPushedRouteSignature = null;
-    _lastPushedTrackSignature = null;
-    _lastPushedPositionSignature = null;
-    _trail3dOfflineNotifier.value = false;
-    setState(() {
-      _is3dMode = false;
-      _cameraInitialized = false;
-      _layersInstalled = false;
-      _styleReady = false;
-    });
   }
 
   Future<void> _onAscentButtonPressed() async {
@@ -3149,6 +3194,12 @@ class _MapPageState extends State<MapPage>
     bool skipPackingConfirmation = false,
     bool isAutoStart = false,
   }) async {
+    if (isAutoStart && !_isDescentMode && !_isTrackingActive && !_autoStartingTracking) {
+      setState(() {
+        _autoStartingTracking = true;
+        _panelTrackingController.value = 0.0;
+      });
+    }
     if (!skipPackingConfirmation) {
       final canProceed = await _confirmPackingBeforeTracking();
       if (!canProceed || !mounted) return;
@@ -3159,8 +3210,12 @@ class _MapPageState extends State<MapPage>
     );
     if (!locationReady || !mounted) return;
 
-    await _lockInitialGpsFix();
-    if (!mounted) return;
+    if (isAutoStart) {
+      unawaited(_lockInitialGpsFix());
+    } else {
+      await _lockInitialGpsFix();
+      if (!mounted) return;
+    }
 
     try {
       if (_isDescentMode) {
@@ -3193,6 +3248,10 @@ class _MapPageState extends State<MapPage>
       );
       if (!mounted) return;
       if (!started && !TrackingController.instance.isRecording) {
+        if (_autoStartingTracking) {
+          setState(() => _autoStartingTracking = false);
+          _panelTrackingController.forward();
+        }
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -3214,12 +3273,16 @@ class _MapPageState extends State<MapPage>
           _panelTrackingController.value > 0) {
         _panelTrackingController.reverse();
       }
-      setState(() {});
+      setState(() => _autoStartingTracking = false);
     } catch (e) {
       if (kDebugMode) {
         debugPrint('MapPage start tracking failed: $e');
       }
       if (mounted) {
+        if (_autoStartingTracking) {
+          setState(() => _autoStartingTracking = false);
+          _panelTrackingController.forward();
+        }
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Rekaman perjalanan belum bisa dimulai. Coba lagi.'),
@@ -3623,7 +3686,10 @@ class _MapPageState extends State<MapPage>
                                   destinationLabel: targetLabel,
                                 ),
                               )
-                            : (_isTrackingActive || _isDescentMode)
+                            : (_isTrackingActive ||
+                                    _isDescentMode ||
+                                    (_autoStartingTracking &&
+                                        _blockingPermissionReport == null))
                                 ? ValueListenableBuilder<NextPostProgress?>(
                                     valueListenable: _nextPostProgressNotifier,
                                     builder: (context, progress, _) =>
