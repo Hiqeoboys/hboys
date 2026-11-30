@@ -495,7 +495,7 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
     }
 
     TrackRoute? route;
-    final assetPath = (trail?.gpxAssetPath ?? _pack.gpxAssetPath).trim();
+    final assetPath = (trail?.gpxAssetPath ?? _pack.gpxAssetPath ?? '').trim();
     if (assetPath.isNotEmpty) {
       try {
         final loader = widget.gpxRouteLoader;

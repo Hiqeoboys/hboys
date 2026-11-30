@@ -31,8 +31,11 @@ migrate_working_dir/
 *.mobileprovision
 AuthKey_*.p8
 *.jks
+**/*.jks
 *.keystore
+**/*.keystore
 key.properties
+**/android/key.properties
 *service-account*.json
 *firebase-adminsdk*.json
 google-services.json

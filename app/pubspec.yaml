@@ -67,7 +67,7 @@ flutter_launcher_icons:
   image_path: "assets/brand/hiqeo_launcher_ios.png"
   image_path_android: "assets/brand/hiqeo_launcher_ios.png"
   image_path_ios: "assets/brand/hiqeo_launcher_ios.png"
-  adaptive_icon_background: "#242B40"
+  adaptive_icon_background: "#080B12"
   adaptive_icon_foreground: "assets/brand/hiqeo_launcher_foreground.png"
   adaptive_icon_foreground_inset: 0
   remove_alpha_ios: true
