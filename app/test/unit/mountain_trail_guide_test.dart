@@ -74,6 +74,49 @@ void main() {
         }
       },
     );
+
+    test(
+      'expands Garmin gpxx:rpt route extensions for Welirang, Liman, and Salak',
+      () {
+        final welirangXml = File(
+          'assets/gpx/WELIRANG VIA SUMBER BRANTAS.gpx',
+        ).readAsStringSync();
+        final welirang = parseGpxXmlString(
+          welirangXml,
+          id: 'welirang_sumber_brantas',
+          defaultName: 'Via Sumber Brantas',
+          simplifyToleranceM: 6.0,
+          elevationThresholdM: 2.5,
+        );
+        expect(welirang.points.length, greaterThan(100));
+        expect(welirang.totalDistanceM, greaterThan(5000));
+        expect(welirang.maxElevationM?.round(), 3245);
+        expect(
+          extractOrderedWaypointNames(welirang),
+          <String>['Pos 1', 'Pos 2', 'Pos 3', 'PUNCAK WELIRANG'],
+        );
+        for (var i = 1; i < welirang.waypoints.length; i++) {
+          expect(
+            welirang.waypoints[i].distanceFromStartM,
+            greaterThan(welirang.waypoints[i - 1].distanceFromStartM),
+          );
+        }
+
+        final liman = parseGpxXmlString(
+          File('assets/gpx/LIMAN VIA PULOSARI.gpx').readAsStringSync(),
+          id: 'liman_pulosari',
+          defaultName: 'Via Pulosari',
+        );
+        expect(liman.points.length, greaterThan(100));
+
+        final salak = parseGpxXmlString(
+          File('assets/gpx/SALAK VIA CIDAHU.gpx').readAsStringSync(),
+          id: 'salak_cidahu',
+          defaultName: 'Via Cidahu',
+        );
+        expect(salak.points.length, greaterThan(100));
+      },
+    );
   });
 
   group('Pola 2 — Drift Offline Cache & Fallback Repository', () {

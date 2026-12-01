@@ -12,12 +12,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('Local GPX Mountain Catalog & Descent Mode', () {
-    test('loads exactly 9 mountains and 11 local GPX trails without exposing .gpx names', () {
+    test('loads exactly 10 mountains and 13 local GPX trails without exposing .gpx names', () {
       final packs = MountainPackData.createDefaultPacks();
-      expect(packs.length, 9);
+      expect(packs.length, 10);
 
       final allTrails = packs.expand((p) => p.package.trails).toList();
-      expect(allTrails.length, 11);
+      expect(allTrails.length, 13);
 
       for (final pack in packs) {
         expect(pack.name.toLowerCase(), isNot(contains('.gpx')));

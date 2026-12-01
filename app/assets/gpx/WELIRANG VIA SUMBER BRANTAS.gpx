@@ -12,9 +12,9 @@
             <text>Welirang Via Sumber Brantas</text>
         </link>
     </metadata>
-    <wpt lat="-7.754851" lon="112.550829">
-        <ele>2056</ele>
-        <name>Pos 1</name>
+    <wpt lat="-7.746208915067811" lon="112.56944861288076">
+        <ele>2570</ele>
+        <name>Pos 3</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-7.749279" lon="112.561606">
@@ -22,13 +22,13 @@
         <name>Pos 2</name>
         <sym>Campground</sym>
     </wpt>
-    <wpt lat="-7.746208915067811" lon="112.56944861288076">
-        <ele>2570</ele>
-        <name>Pos 3</name>
+    <wpt lat="-7.754851" lon="112.550829">
+        <ele>2056</ele>
+        <name>Pos 1</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-7.733083" lon="112.575823">
-        <ele>3156</ele>
+        <ele>3245</ele>
         <name>PUNCAK WELIRANG</name>
         <sym>Summit</sym>
     </wpt>
@@ -36,7 +36,6 @@
         <name>WELIRANG VIA SUMBER BRANTAS</name>
         <rtept lat="-7.754603" lon="112.548539">
             <ele>2000.82</ele>
-            <time>2018-07-03T14:14:51.000Z</time>
             <extensions>
                 <gpxx:RoutePointExtension>
                     <gpxx:rpt lat="-7.754612" lon="112.548596"/>

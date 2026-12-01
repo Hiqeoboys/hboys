@@ -113,6 +113,66 @@ String? _extractRegionTag(String xml) {
   return raw;
 }
 
+final RegExp _xmlCommentRegex = RegExp(r'<!--[\s\S]*?-->');
+final RegExp _rteBlockRegex = RegExp(
+  r'<\s*(?:[a-zA-Z0-9_-]+:)?rte\b[^>]*>([\s\S]*?)<\s*/\s*(?:[a-zA-Z0-9_-]+:)?rte\s*>',
+  caseSensitive: false,
+);
+final RegExp _rteptBlockRegex = RegExp(
+  r'<\s*(?:[a-zA-Z0-9_-]+:)?rtept\b[^>]*?(?:/>|>([\s\S]*?)<\s*/\s*(?:[a-zA-Z0-9_-]+:)?rtept\s*>)',
+  caseSensitive: false,
+);
+final RegExp _rptTagRegex = RegExp(
+  r'<\s*(?:[a-zA-Z0-9_-]+:)?rpt\b([^>]*)>',
+  caseSensitive: false,
+);
+final RegExp _latAttrRegex = RegExp(
+  r'''\blat\s*=\s*["']([^"']+)["']''',
+  caseSensitive: false,
+);
+final RegExp _lonAttrRegex = RegExp(
+  r'''\blon\s*=\s*["']([^"']+)["']''',
+  caseSensitive: false,
+);
+
+/// Mengekstrak sub-titik kurva Garmin (`<gpxx:rpt>` / `<*:rpt>`) di dalam tiap
+/// `<rtept>` secara berurutan agar rute `<rte>` tidak terpotong menjadi garis lurus.
+List<List<TrackRoutePoint>> _extractRteptExtensionPoints(String xmlString) {
+  final cleaned = xmlString.replaceAll(_xmlCommentRegex, '');
+  final result = <List<TrackRoutePoint>>[];
+  for (final rteMatch in _rteBlockRegex.allMatches(cleaned)) {
+    final rteBody = rteMatch.group(1);
+    if (rteBody == null) continue;
+    for (final rteptMatch in _rteptBlockRegex.allMatches(rteBody)) {
+      final body = rteptMatch.group(1);
+      if (body == null || body.isEmpty) {
+        result.add(const <TrackRoutePoint>[]);
+        continue;
+      }
+      final subPoints = <TrackRoutePoint>[];
+      for (final rptMatch in _rptTagRegex.allMatches(body)) {
+        final attrs = rptMatch.group(1);
+        if (attrs == null || attrs.isEmpty) continue;
+        final lat = double.tryParse(_latAttrRegex.firstMatch(attrs)?.group(1) ?? '');
+        final lon = double.tryParse(_lonAttrRegex.firstMatch(attrs)?.group(1) ?? '');
+        if (lat == null ||
+            lon == null ||
+            !lat.isFinite ||
+            !lon.isFinite ||
+            lat < -90 ||
+            lat > 90 ||
+            lon < -180 ||
+            lon > 180) {
+          continue;
+        }
+        subPoints.add(TrackRoutePoint(lat: lat, lon: lon));
+      }
+      result.add(subPoints);
+    }
+  }
+  return result;
+}
+
 TrackRoutePoint? _convertWpt(Wpt wpt) {
   final lat = wpt.lat;
   final lon = wpt.lon;
@@ -233,14 +293,35 @@ TrackRoute parseGpxXmlString(
   }
 
   if (points.isEmpty) {
-    for (final rte in gpx.rtes) {
-      if (resolvedName == null && (rte.name?.trim().isNotEmpty ?? false)) {
-        resolvedName = rte.name!.trim();
-      }
-      for (final pt in rte.rtepts) {
-        final converted = _convertWpt(pt);
-        if (converted != null) {
-          points.add(converted);
+    if (gpx.rtes.isNotEmpty) {
+      final totalRawRtepts = gpx.rtes.fold<int>(
+        0,
+        (sum, rte) => sum + rte.rtepts.length,
+      );
+      final extByRtept = _extractRteptExtensionPoints(xmlString);
+      final useExt = extByRtept.length == totalRawRtepts;
+      var rteptIdx = 0;
+
+      for (final rte in gpx.rtes) {
+        if (resolvedName == null && (rte.name?.trim().isNotEmpty ?? false)) {
+          resolvedName = rte.name!.trim();
+        }
+        for (final pt in rte.rtepts) {
+          final converted = _convertWpt(pt);
+          if (converted != null) {
+            points.add(converted);
+          }
+          if (useExt) {
+            for (final subPt in extByRtept[rteptIdx]) {
+              if (points.isNotEmpty &&
+                  (points.last.lat - subPt.lat).abs() < 1e-7 &&
+                  (points.last.lon - subPt.lon).abs() < 1e-7) {
+                continue;
+              }
+              points.add(subPt);
+            }
+          }
+          rteptIdx++;
         }
       }
     }
