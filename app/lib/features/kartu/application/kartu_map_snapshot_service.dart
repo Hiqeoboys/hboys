@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show Color, Colors;
 import 'package:geo_utils/geo_utils.dart';
 import 'package:http/http.dart' as http;
+import 'package:image/image.dart' as img;
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mbx;
 import 'package:path_provider/path_provider.dart';
 
@@ -44,7 +45,7 @@ class KartuMapSnapshotService {
     final first = points.first;
     final last = points.last;
     final safeSession = sessionId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    return 'snap_v2_${safeSession}_${is3d ? '3d' : '2d'}_'
+    return 'snap_v3_${safeSession}_${is3d ? '3d' : '2d'}_'
         '${isThumbnail ? 'sm' : 'lg'}_${showEndpoints ? 1 : 0}_${points.length}_'
         '${first.lat.toStringAsFixed(4)}_${first.lon.toStringAsFixed(4)}_'
         '${last.lat.toStringAsFixed(4)}_${last.lon.toStringAsFixed(4)}';
@@ -214,11 +215,12 @@ class KartuMapSnapshotService {
       final styleCompleter = Completer<void>();
       final width = isThumbnail ? 220.0 : 360.0;
       final height = isThumbnail ? 275.0 : 450.0;
+      final extraBottom = isThumbnail ? 28.0 : 42.0;
       final pixelRatio = isThumbnail ? 1.5 : 2.5;
 
       snapshotter = await mbx.Snapshotter.create(
         options: mbx.MapSnapshotOptions(
-          size: mbx.Size(width: width, height: height),
+          size: mbx.Size(width: width, height: height + extraBottom),
           pixelRatio: pixelRatio,
           showsLogo: false,
           showsAttribution: false,
@@ -328,7 +330,7 @@ class KartuMapSnapshotService {
         padding: mbx.MbxEdgeInsets(
           top: isThumbnail ? 44 : 76,
           left: isThumbnail ? 28 : 44,
-          bottom: isThumbnail ? 72 : 132,
+          bottom: (isThumbnail ? 72 : 132) + extraBottom,
           right: isThumbnail ? 28 : 44,
         ),
         bearing: is3d ? -25.0 : 0.0,
@@ -339,7 +341,10 @@ class KartuMapSnapshotService {
         const Duration(seconds: 6),
       );
       if (bytes == null || bytes.isEmpty) return null;
-      return bytes;
+      return cropBottomMargin(
+        bytes,
+        cropBottomPx: (extraBottom * pixelRatio).round(),
+      );
     } catch (_) {
       return null;
     } finally {
@@ -347,6 +352,27 @@ class KartuMapSnapshotService {
         await snapshotter?.dispose();
       } catch (_) {}
     }
+  }
+
+  /// Memotong margin bawah PNG secara aman agar watermark SDK yang tersisa di
+  /// tepi bawah kanvas tidak masuk ke pratinjau maupun ekspor kartu.
+  static Uint8List cropBottomMargin(
+    Uint8List pngBytes, {
+    required int cropBottomPx,
+  }) {
+    if (pngBytes.isEmpty || cropBottomPx <= 0) return pngBytes;
+    final decoded = img.decodeImage(pngBytes);
+    if (decoded == null || decoded.height <= cropBottomPx + 8) {
+      return pngBytes;
+    }
+    final cropped = img.copyCrop(
+      decoded,
+      x: 0,
+      y: 0,
+      width: decoded.width,
+      height: decoded.height - cropBottomPx,
+    );
+    return Uint8List.fromList(img.encodePng(cropped));
   }
 
   List<mbx.Point> _paddedCameraPoints(List<LatLng> routeLatLngs) {

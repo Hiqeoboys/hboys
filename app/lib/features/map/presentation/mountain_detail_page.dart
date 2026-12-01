@@ -88,8 +88,8 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
     _repository.addListener(_onRepoChanged);
     _guideUpdatesSub = _guideRepository.updates.listen((updated) {
       if (!mounted) return;
-      final activeTrailId = _primaryTrail?.id;
-      if (activeTrailId != null && updated.trailId == activeTrailId) {
+      final activeGuideTrailId = _guideTrailIdFor(_primaryTrail);
+      if (updated.trailId == activeGuideTrailId) {
         final fallback = _trailGuide ?? _buildGuideFallback(_primaryTrail);
         setState(() {
           _trailGuide = updated.mergeWithLocalGpx(fallback);
@@ -481,7 +481,15 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
     unawaited(_loadTrailGuideFor(trail));
   }
 
-  Future<void> _loadTrailGuideFor(MapTrail? trail) async {
+  Future<void> _handlePullToRefresh() async {
+    unawaited(HapticFeedback.lightImpact());
+    await _loadTrailGuideFor(_primaryTrail, forceRefresh: true);
+  }
+
+  Future<void> _loadTrailGuideFor(
+    MapTrail? trail, {
+    bool forceRefresh = false,
+  }) async {
     final ticket = ++_guideLoadTicket;
     final initialFallback = _buildGuideFallback(trail);
     final syncCached = _guideRepository.getCachedSync(initialFallback.trailId);
@@ -542,6 +550,7 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
         gpxFilename: gpxFallback.gpxFilename,
         route: route,
         fallbackTrail: trail,
+        forceRefresh: forceRefresh,
       );
       if (!mounted || ticket != _guideLoadTicket) return;
       setState(() {
@@ -568,7 +577,7 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
         (trail?.elevationGainM ?? (_pack.elevationM * 0.42)).toDouble();
     final basecampM = (summitM - gainM).clamp(100.0, summitM);
     return PlusRouteContext(
-      name: _pack.name,
+      name: trail != null ? '${_pack.name} - ${trail.name}' : _pack.name,
       points: pts,
       trailId: trail?.id,
       mountainId: _pack.id,
@@ -623,9 +632,13 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
           const Positioned.fill(child: HiqeoMicroDotGrid()),
           SafeArea(
             bottom: false,
-            child: ListView(
-              padding: EdgeInsets.fromLTRB(20, 10, 20, padding.bottom + 28),
-              children: <Widget>[
+            child: RefreshIndicator(
+              key: const ValueKey<String>('mountain-detail-refresh'),
+              onRefresh: _handlePullToRefresh,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: EdgeInsets.fromLTRB(20, 10, 20, padding.bottom + 28),
+                children: <Widget>[
                 // Top Bar: Back + Nama Gunung
                 Row(
                   children: <Widget>[
@@ -831,10 +844,11 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
                         ),
                         onTap: () {
                           unawaited(HapticFeedback.selectionClick());
+                          final routeCtx = _buildRouteContext(activeTrail);
                           openPlusWeather(
                             context,
-                            _pack.name,
-                            route: _buildRouteContext(activeTrail),
+                            routeCtx.name,
+                            route: routeCtx,
                           );
                         },
                         child: Column(
@@ -965,6 +979,7 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
               ],
             ),
           ),
+        ),
         ],
       ),
     );

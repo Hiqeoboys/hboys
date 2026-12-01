@@ -42,6 +42,20 @@ class PlusRouteContext {
       mountainId != null ||
       gpxAssetPath != null ||
       (distanceM != null && distanceM! >= 100);
+
+  /// Kunci cache cuaca kanonis lintas Beranda, Detail Gunung, & Siap Naik.
+  String get weatherCacheKey {
+    final tid = trailId?.trim().toLowerCase();
+    if (tid != null && tid.isNotEmpty) return 'trail:$tid';
+    if (summitCoord != null) {
+      final elev = (summitElevationM ?? 0).round();
+      return 'coord:${summitCoord!.lat.toStringAsFixed(3)},'
+          '${summitCoord!.lon.toStringAsFixed(3)}:$elev';
+    }
+    final mid = mountainId?.trim().toLowerCase();
+    if (mid != null && mid.isNotEmpty) return 'mountain:$mid';
+    return name.trim();
+  }
 }
 
 abstract final class PlusRoutes {

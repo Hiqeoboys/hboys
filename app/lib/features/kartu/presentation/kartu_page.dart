@@ -886,6 +886,7 @@ class _KartuPageState extends State<KartuPage> {
                           showEndpoints: !data.isJogging,
                           interactive: true,
                           showControls: false,
+                          hideMapWatermark: true,
                           initialSatellite: true,
                           fallbackMountainSeed:
                               (data.maxElevationM ?? 3145).round(),

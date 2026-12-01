@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../../infrastructure/supabase/supabase_services.dart';
@@ -15,6 +17,18 @@ import 'infrastructure/supabase_cloud_backup_service.dart';
 
 /// Sumber data untuk layar Plus D2–D9.
 abstract final class PlusContentDependencies {
+  static final StreamController<RouteWeatherForecast> _weatherUpdates =
+      StreamController<RouteWeatherForecast>.broadcast();
+
+  static Stream<RouteWeatherForecast> get weatherUpdates =>
+      _weatherUpdates.stream;
+
+  static void notifyWeatherUpdated(RouteWeatherForecast forecast) {
+    if (!_weatherUpdates.isClosed) {
+      _weatherUpdates.add(forecast);
+    }
+  }
+
   static RouteWeatherRepository get routeWeather =>
       OpenMeteoRouteWeatherRepository();
 

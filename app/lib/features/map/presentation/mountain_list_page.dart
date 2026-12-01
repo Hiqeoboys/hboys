@@ -9,6 +9,7 @@ import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../design/background/app_background.dart';
 import '../../../design/layout.dart';
 import '../data/mountain_catalog_repository.dart';
+import '../data/mountain_trail_guide_repository.dart';
 import '../domain/mountain_pack.dart';
 import 'mountain_detail_page.dart';
 
@@ -17,11 +18,13 @@ class MountainListPage extends StatefulWidget {
   const MountainListPage({
     super.key,
     this.repository,
+    this.trailGuideRepository,
     this.onOpenMountain,
     this.initialFilter,
   });
 
   final MountainCatalogRepository? repository;
+  final MountainTrailGuideRepository? trailGuideRepository;
   final void Function(MountainPack pack)? onOpenMountain;
   final String? initialFilter;
 
@@ -35,6 +38,7 @@ class _MountainListPageState extends State<MountainListPage>
   bool get wantKeepAlive => true;
 
   late final MountainCatalogRepository _repository;
+  late final MountainTrailGuideRepository _guideRepository;
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
 
@@ -47,6 +51,8 @@ class _MountainListPageState extends State<MountainListPage>
     super.initState();
     _selectedProvince = _normalizeProvinceFilter(widget.initialFilter);
     _repository = widget.repository ?? MountainCatalogRepository.instance;
+    _guideRepository =
+        widget.trailGuideRepository ?? MountainTrailGuideRepository.instance;
     _repository.addListener(_onRepoChanged);
     _searchController.addListener(_onSearchChanged);
     unawaited(_initData());
@@ -75,6 +81,9 @@ class _MountainListPageState extends State<MountainListPage>
   Future<void> _initData() async {
     final online = await _repository.isOnline();
     if (mounted) setState(() => _isOnline = online);
+    if (online) {
+      unawaited(_guideRepository.syncDelta());
+    }
     await _repository.loadPacks();
   }
 
@@ -183,7 +192,10 @@ class _MountainListPageState extends State<MountainListPage>
       onRefresh: () async {
         final online = await _repository.isOnline();
         if (mounted) setState(() => _isOnline = online);
-        await _repository.loadPacks(forceRefresh: true);
+        await Future.wait<void>(<Future<void>>[
+          _repository.loadPacks(forceRefresh: true),
+          if (online) _guideRepository.syncDelta(force: true),
+        ]);
       },
       child: CustomScrollView(
         controller: _scrollController,

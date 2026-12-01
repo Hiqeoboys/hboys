@@ -37,7 +37,7 @@ class RouteWeatherPage extends StatefulWidget {
   final RouteWeatherCache? cache;
   final DateTime? nowUtc;
 
-  static const Duration refreshInterval = Duration(hours: 6);
+  static const Duration refreshInterval = RouteWeatherForecast.cacheTtl;
 
   @override
   State<RouteWeatherPage> createState() => _RouteWeatherPageState();
@@ -54,6 +54,8 @@ class _RouteWeatherPageState extends State<RouteWeatherPage> {
     final name = widget.routeName.trim();
     return name.isEmpty ? 'Rute pendakian' : name;
   }
+
+  String get _cacheKey => widget.routeContext?.weatherCacheKey ?? _routeName;
 
   DateTime get _nowUtc => widget.nowUtc ?? DateTime.now().toUtc();
 
@@ -76,7 +78,10 @@ class _RouteWeatherPageState extends State<RouteWeatherPage> {
     });
     RouteWeatherForecast? cached;
     try {
-      cached = await _cache.read(_routeName);
+      cached = await _cache.read(_cacheKey);
+      if (cached == null && _cacheKey != _routeName) {
+        cached = await _cache.read(_routeName);
+      }
     } catch (_) {
       cached = null;
     }
@@ -98,21 +103,22 @@ class _RouteWeatherPageState extends State<RouteWeatherPage> {
     try {
       final repo = _repository;
       final nowLocal = _nowUtc.toLocal();
-      final fresh = repo is OpenMeteoRouteWeatherRepository &&
-              widget.routeContext != null
-          ? await repo.fetchForContext(
-              route: widget.routeContext!,
-              nowLocal: nowLocal,
-            )
-          : await repo.fetch(
-              routeName: _routeName,
-              nowLocal: nowLocal,
-            );
+      final fresh =
+          repo is OpenMeteoRouteWeatherRepository && widget.routeContext != null
+              ? await repo.fetchForContext(
+                  route: widget.routeContext!,
+                  nowLocal: nowLocal,
+                )
+              : await repo.fetch(
+                  routeName: _routeName,
+                  nowLocal: nowLocal,
+                );
       try {
         await _cache.write(fresh);
       } catch (_) {
         // Cache gagal ditulis; data tetap dipakai untuk sesi ini.
       }
+      PlusContentDependencies.notifyWeatherUpdated(fresh);
       if (!mounted) return;
       setState(() {
         _forecast = fresh;
@@ -172,6 +178,7 @@ class _RouteWeatherPageState extends State<RouteWeatherPage> {
                     forecast: forecast,
                     day: day,
                     dayIndex: _selectedDay,
+                    nowLocal: _nowUtc.toLocal(),
                   ),
           ),
           const SizedBox(height: HiqeoSpacing.lg),
@@ -330,7 +337,8 @@ class _RouteWeatherPageState extends State<RouteWeatherPage> {
       sourceText = 'Menampilkan perkiraan cuaca lokal. Cuaca gunung dapat '
           'berubah sewaktu-waktu.';
     }
-    final relativeAgo = formatRelativeUpdatedAgo(forecast.fetchedAtUtc, _nowUtc);
+    final relativeAgo =
+        formatRelativeUpdatedAgo(forecast.fetchedAtUtc, _nowUtc);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -353,9 +361,8 @@ class _RouteWeatherPageState extends State<RouteWeatherPage> {
             ),
             TextButton(
               key: const ValueKey<String>('weather-refresh-btn'),
-              onPressed: _loading
-                  ? null
-                  : () => unawaited(_load(forceRefresh: true)),
+              onPressed:
+                  _loading ? null : () => unawaited(_load(forceRefresh: true)),
               style: TextButton.styleFrom(
                 visualDensity: VisualDensity.compact,
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -424,27 +431,39 @@ class _DayContent extends StatelessWidget {
     required this.forecast,
     required this.day,
     required this.dayIndex,
+    required this.nowLocal,
   });
 
   final RouteWeatherForecast forecast;
   final RouteWeatherDay day;
   final int dayIndex;
+  final DateTime nowLocal;
 
   @override
   Widget build(BuildContext context) {
     final colors = HiqeoColors.of(context);
     final theme = Theme.of(context);
+    final currentSummary =
+        dayIndex == 0 ? forecast.currentSummaryAt(nowLocal) : null;
+    final upcoming24h = dayIndex == 0
+        ? forecast.upcoming24HoursAt(nowLocal)
+        : const <RouteWeatherHour>[];
+    final heroTempC =
+        currentSummary?.summitTemperatureC ?? day.peakTemperatureC;
+    final heroRainPct = currentSummary?.rainPercent ?? day.peakRainPercent;
+    final heroCondition = currentSummary?.condition ?? day.condition;
+    final basecampTemp =
+        currentSummary?.basecampTemperatureC ?? day.basecampTemperatureC;
+
     final alerts = evaluateWeatherSafetyWarnings(
       day,
-      currentSummitTempC: dayIndex == 0 ? forecast.currentSummitTempC : null,
-      currentWindKmh: dayIndex == 0 ? forecast.currentWindSpeedKmh : null,
+      currentSummitTempC: currentSummary?.summitTemperatureC,
+      currentWindKmh: currentSummary?.windSpeedKmh,
     );
-    final displayWind =
-        dayIndex == 0 ? (forecast.currentWindSpeedKmh ?? day.windSpeedKmh) : day.windSpeedKmh;
+    final displayWind = currentSummary?.windSpeedKmh ?? day.windSpeedKmh;
     final displayHumidity =
-        dayIndex == 0 ? (forecast.currentHumidityPercent ?? day.humidityPercent) : day.humidityPercent;
-    final displayUv =
-        dayIndex == 0 ? (forecast.currentUvIndex ?? day.uvIndexMax) : day.uvIndexMax;
+        currentSummary?.humidityPercent ?? day.humidityPercent;
+    final displayUv = currentSummary?.uvIndex ?? day.uvIndexMax;
     final hasMetrics = displayWind != null ||
         displayHumidity != null ||
         displayUv != null ||
@@ -490,14 +509,14 @@ class _DayContent extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: <Widget>[
                         DotMatrixText(
-                          '${day.peakTemperatureC.round()}',
+                          '${heroTempC.round()}',
                           dotSize: 3.4,
                           dotGap: 1.15,
                           letterSpacing: 3.0,
                           color: HiqeoGradientCard.foregroundColor,
                           inactiveDotColor: HiqeoGradientCard.foregroundColor
                               .withValues(alpha: 0.16),
-                          semanticLabel: formatTemperature(day.peakTemperatureC),
+                          semanticLabel: formatTemperature(heroTempC),
                         ),
                         const SizedBox(width: 6),
                         Padding(
@@ -515,7 +534,7 @@ class _DayContent extends StatelessWidget {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      day.condition.label,
+                      heroCondition.label,
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: HiqeoGradientCard.foregroundColor
                             .withValues(alpha: 0.88),
@@ -528,7 +547,7 @@ class _DayContent extends StatelessWidget {
               const SizedBox(width: 12),
               ClockwiseRadialTicks(
                 key: const ValueKey<String>('weather-rain-radial-ticks'),
-                progress: (day.peakRainPercent / 100.0).clamp(0.0, 1.0),
+                progress: (heroRainPct / 100.0).clamp(0.0, 1.0),
                 size: 104,
                 activeColor: HiqeoGradientCard.foregroundColor,
                 inactiveColor:
@@ -536,7 +555,7 @@ class _DayContent extends StatelessWidget {
                 strokeWidth: 2.0,
                 baseTickLength: 6.0,
                 maxAdditionalLength: 6.0,
-                semanticLabel: 'Peluang hujan ${day.peakRainPercent}%',
+                semanticLabel: 'Peluang hujan $heroRainPct%',
                 centerChild: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
@@ -547,7 +566,7 @@ class _DayContent extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${day.peakRainPercent}%',
+                      '$heroRainPct%',
                       style: theme.textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w800,
                         color: HiqeoGradientCard.foregroundColor,
@@ -567,7 +586,7 @@ class _DayContent extends StatelessWidget {
             ],
           ),
         ),
-        if (day.basecampTemperatureC != null) ...<Widget>[
+        if (basecampTemp != null) ...<Widget>[
           const SizedBox(height: HiqeoSpacing.md),
           PlusCard(
             child: Row(
@@ -578,9 +597,7 @@ class _DayContent extends StatelessWidget {
                     label: forecast.basecampElevationM != null
                         ? 'Basecamp (${forecast.basecampElevationM!.round()} mdpl)'
                         : 'Basecamp',
-                    temp: dayIndex == 0 && forecast.currentBasecampTempC != null
-                        ? forecast.currentBasecampTempC!
-                        : day.basecampTemperatureC!,
+                    temp: basecampTemp,
                   ),
                 ),
                 const SizedBox(width: HiqeoSpacing.sm),
@@ -590,9 +607,8 @@ class _DayContent extends StatelessWidget {
                     label: forecast.summitElevationM != null
                         ? 'Puncak (${forecast.summitElevationM!.round()} mdpl)'
                         : 'Puncak',
-                    temp: dayIndex == 0 && forecast.currentSummitTempC != null
-                        ? forecast.currentSummitTempC!
-                        : (day.minTemperatureC ?? day.peakTemperatureC),
+                    temp: currentSummary?.summitTemperatureC ??
+                        (day.minTemperatureC ?? day.peakTemperatureC),
                   ),
                 ),
               ],
@@ -636,7 +652,7 @@ class _DayContent extends StatelessWidget {
             ),
           ),
         ],
-        if (dayIndex == 0 && forecast.next24Hours.isNotEmpty) ...<Widget>[
+        if (dayIndex == 0 && upcoming24h.isNotEmpty) ...<Widget>[
           const SizedBox(height: HiqeoSpacing.md),
           PlusCard(
             key: const ValueKey<String>('weather-24h-card'),
@@ -652,10 +668,10 @@ class _DayContent extends StatelessWidget {
                   height: 92,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
-                    itemCount: forecast.next24Hours.length,
+                    itemCount: upcoming24h.length,
                     separatorBuilder: (_, __) => const SizedBox(width: 8),
                     itemBuilder: (context, idx) {
-                      final h = forecast.next24Hours[idx];
+                      final h = upcoming24h[idx];
                       return Container(
                         width: 68,
                         padding: const EdgeInsets.symmetric(
@@ -1027,8 +1043,9 @@ IconData _weatherIconForPost(RouteWeatherPost post, int? dayWeatherCode) {
       post.rainPercent >= 45 ? LucideIcons.cloud : LucideIcons.cloudSun,
     WeatherCondition.lightRain => LucideIcons.cloudDrizzle,
     WeatherCondition.rain => LucideIcons.cloudRain,
-    WeatherCondition.heavyRain =>
-      post.rainPercent >= 80 ? LucideIcons.cloudLightning : LucideIcons.cloudRain,
+    WeatherCondition.heavyRain => post.rainPercent >= 80
+        ? LucideIcons.cloudLightning
+        : LucideIcons.cloudRain,
   };
 }
 
@@ -1099,7 +1116,8 @@ class _PostRow extends StatelessWidget {
                   width: 34,
                   height: 34,
                   decoration: BoxDecoration(
-                    color: iconTint.withValues(alpha: prism.isDark ? 0.14 : 0.10),
+                    color:
+                        iconTint.withValues(alpha: prism.isDark ? 0.14 : 0.10),
                     borderRadius: BorderRadius.circular(11),
                   ),
                   child: Center(

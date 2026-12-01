@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/ui/prism/dot_matrix_text.dart';
 import '../../core/ui/prism/hiqeo_prism_theme.dart';
+import '../../core/utils/clock.dart';
 import '../map/data/mountain_catalog_repository.dart';
 import '../map/domain/mountain_pack.dart';
 import '../map/domain/mountain_pack_data.dart';
@@ -58,12 +59,14 @@ class HomeRouteWeatherCard extends StatefulWidget {
     this.initialSnapshots,
     this.disableNetworkFetch = false,
     this.random,
+    this.clock = const SystemClock(),
   });
 
   final bool isActive;
   final List<HomeMountainWeatherSnapshot>? initialSnapshots;
   final bool disableNetworkFetch;
   final math.Random? random;
+  final Clock clock;
 
   /// Mengacak indeks `[0..length-1]` memakai Fisher-Yates dan mencegah elemen
   /// pertama siklus baru sama dengan elemen terakhir siklus sebelumnya.
@@ -81,7 +84,9 @@ class HomeRouteWeatherCard extends StatefulWidget {
       deck[i] = deck[j];
       deck[j] = tmp;
     }
-    if (length > 1 && avoidFirstIndex != null && deck.first == avoidFirstIndex) {
+    if (length > 1 &&
+        avoidFirstIndex != null &&
+        deck.first == avoidFirstIndex) {
       final swapWith = deck[1];
       deck[1] = deck[0];
       deck[0] = swapWith;
@@ -105,6 +110,7 @@ class _HomeRouteWeatherCardState extends State<HomeRouteWeatherCard>
   int _deckCursor = 0;
 
   Timer? _holdTimer;
+  StreamSubscription<RouteWeatherForecast>? _weatherSub;
   final Set<Timer> _activeTimers = <Timer>{};
   final Set<Completer<RouteWeatherForecast?>> _pendingCompleters =
       <Completer<RouteWeatherForecast?>>{};
@@ -118,9 +124,7 @@ class _HomeRouteWeatherCardState extends State<HomeRouteWeatherCard>
   AppLifecycleState _lifecycleState = AppLifecycleState.resumed;
 
   int get _currentEntryIndex =>
-      (_deck.isNotEmpty && _deckCursor < _deck.length)
-          ? _deck[_deckCursor]
-          : 0;
+      (_deck.isNotEmpty && _deckCursor < _deck.length) ? _deck[_deckCursor] : 0;
 
   @override
   void initState() {
@@ -144,6 +148,8 @@ class _HomeRouteWeatherCardState extends State<HomeRouteWeatherCard>
 
     if (widget.initialSnapshots == null) {
       MountainCatalogRepository.instance.addListener(_onCatalogChanged);
+      _weatherSub =
+          PlusContentDependencies.weatherUpdates.listen(_onWeatherUpdated);
     }
     if (!widget.disableNetworkFetch && widget.initialSnapshots == null) {
       unawaited(_hydrateAroundCursor());
@@ -186,6 +192,7 @@ class _HomeRouteWeatherCardState extends State<HomeRouteWeatherCard>
     WidgetsBinding.instance.removeObserver(this);
     if (widget.initialSnapshots == null) {
       MountainCatalogRepository.instance.removeListener(_onCatalogChanged);
+      unawaited(_weatherSub?.cancel());
     }
     _holdTimer?.cancel();
     for (final t in _activeTimers.toList(growable: false)) {
@@ -200,6 +207,36 @@ class _HomeRouteWeatherCardState extends State<HomeRouteWeatherCard>
       ..removeStatusListener(_onTransitionStatus)
       ..dispose();
     super.dispose();
+  }
+
+  void _onWeatherUpdated(RouteWeatherForecast forecast) {
+    if (_disposed || !mounted || forecast.days.isEmpty) return;
+    final key = forecast.effectiveCacheKey;
+    final idx =
+        _entries.indexWhere((e) => e.routeContext?.weatherCacheKey == key);
+    if (idx < 0) return;
+    final item = _entries[idx];
+    final current = forecast.currentSummaryAt(widget.clock.nowUtc().toLocal());
+    final summitTemp = current.summitTemperatureC.round();
+    _hydratedIds.add(item.mountainId);
+    setState(() {
+      _entries[idx] = HomeMountainWeatherSnapshot(
+        mountainId: item.mountainId,
+        mountainName: item.mountainName,
+        shortLabel: item.shortLabel,
+        elevationM: item.elevationM,
+        temperatureC: summitTemp,
+        rainPercent: current.rainPercent,
+        condition: current.condition,
+        routeContext: item.routeContext,
+      );
+      if (idx == _currentEntryIndex) {
+        _toTemp = summitTemp.toDouble();
+        if (!_tempController.isAnimating) {
+          _fromTemp = _toTemp;
+        }
+      }
+    });
   }
 
   void _onCatalogChanged() {
@@ -411,15 +448,18 @@ class _HomeRouteWeatherCardState extends State<HomeRouteWeatherCard>
     try {
       final cache = PlusContentDependencies.weatherCache;
       final repo = OpenMeteoRouteWeatherRepository();
-      final nowLocal = DateTime.now();
+      final nowUtc = widget.clock.nowUtc();
+      final nowLocal = nowUtc.toLocal();
+      final cacheKey = routeCtx.weatherCacheKey;
 
       RouteWeatherForecast? forecast;
       try {
-        forecast = await cache.read(routeCtx.name);
+        forecast = await cache.read(cacheKey);
       } catch (_) {}
 
       final stale = forecast == null ||
-          nowLocal.toUtc().difference(forecast.fetchedAtUtc).inHours >= 3;
+          nowUtc.difference(forecast.fetchedAtUtc) >=
+              RouteWeatherForecast.cacheTtl;
       if (stale) {
         final completer = Completer<RouteWeatherForecast?>();
         _pendingCompleters.add(completer);
@@ -446,18 +486,17 @@ class _HomeRouteWeatherCardState extends State<HomeRouteWeatherCard>
         if (fresh != null) {
           forecast = fresh;
           unawaited(cache.write(fresh));
+          PlusContentDependencies.notifyWeatherUpdated(fresh);
         }
       }
 
       if (_disposed || !mounted || forecast == null || forecast.days.isEmpty) {
         return;
       }
-      final today = forecast.days.first;
-      final summitTemp =
-          (forecast.currentSummitTempC ?? today.peakTemperatureC).round();
-      final rainPct =
-          (forecast.currentRainPercent ?? today.peakRainPercent).clamp(0, 100);
-      final cond = forecast.currentCondition ?? today.condition;
+      final current = forecast.currentSummaryAt(nowLocal);
+      final summitTemp = current.summitTemperatureC.round();
+      final rainPct = current.rainPercent;
+      final cond = current.condition;
 
       _hydratedIds.add(mountainId);
       final targetIdx = _entries.indexWhere((e) => e.mountainId == mountainId);
@@ -476,6 +515,9 @@ class _HomeRouteWeatherCardState extends State<HomeRouteWeatherCard>
         );
         if (targetIdx == _currentEntryIndex) {
           _toTemp = summitTemp.toDouble();
+          if (!_tempController.isAnimating) {
+            _fromTemp = _toTemp;
+          }
         }
       });
     } finally {

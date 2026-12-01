@@ -356,12 +356,35 @@ class RouteWeatherDay {
   }
 }
 
+class RouteWeatherCurrentSummary {
+  const RouteWeatherCurrentSummary({
+    required this.summitTemperatureC,
+    required this.rainPercent,
+    required this.condition,
+    this.basecampTemperatureC,
+    this.windSpeedKmh,
+    this.humidityPercent,
+    this.uvIndex,
+    this.weatherCode,
+  });
+
+  final double summitTemperatureC;
+  final int rainPercent;
+  final WeatherCondition condition;
+  final double? basecampTemperatureC;
+  final double? windSpeedKmh;
+  final int? humidityPercent;
+  final double? uvIndex;
+  final int? weatherCode;
+}
+
 class RouteWeatherForecast {
   const RouteWeatherForecast({
     required this.routeName,
     required this.source,
     required this.fetchedAtUtc,
     required this.days,
+    this.cacheKey,
     this.basecampElevationM,
     this.summitElevationM,
     this.currentBasecampTempC,
@@ -374,7 +397,13 @@ class RouteWeatherForecast {
     this.next24Hours = const <RouteWeatherHour>[],
   });
 
+  static const Duration cacheTtl = Duration(hours: 3);
+
   final String routeName;
+
+  /// Kunci cache kanonis (berbasis `trail_id` atau koordinat+elevasi puncak)
+  /// agar kartu Beranda dan halaman Cuaca Rute membaca entri yang sama.
+  final String? cacheKey;
 
   /// [bmkgSource] untuk BMKG, [openMeteoSource] untuk Open-Meteo perangkat,
   /// atau label lain untuk data demo.
@@ -395,8 +424,88 @@ class RouteWeatherForecast {
   bool get isOfficial => source == bmkgSource;
   bool get isOpenMeteo => source == openMeteoSource;
 
+  String get effectiveCacheKey {
+    final key = cacheKey?.trim();
+    return (key != null && key.isNotEmpty) ? key : routeName;
+  }
+
+  /// Mengembalikan deret prakiraan 24 jam mulai dari jam [nowLocal].
+  List<RouteWeatherHour> upcoming24HoursAt(DateTime nowLocal) {
+    if (next24Hours.isEmpty) return const <RouteWeatherHour>[];
+    final nowHour = DateTime(
+      nowLocal.year,
+      nowLocal.month,
+      nowLocal.day,
+      nowLocal.hour,
+    );
+    final filtered = next24Hours
+        .where((h) => !h.timeLocal.isBefore(nowHour))
+        .toList(growable: false);
+    return filtered.isNotEmpty ? filtered : next24Hours;
+  }
+
+  /// Ringkasan cuaca puncak jam saat ini yang dipakai identik oleh kartu
+  /// Cuaca Rute di Beranda, Hero Card Cuaca Rute, dan kotak Puncak.
+  RouteWeatherCurrentSummary currentSummaryAt(DateTime nowLocal) {
+    final today = days.first;
+    final upcoming = upcoming24HoursAt(nowLocal);
+    RouteWeatherHour? matchedHour;
+    if (upcoming.isNotEmpty) {
+      for (final h in upcoming) {
+        if (h.timeLocal.year == nowLocal.year &&
+            h.timeLocal.month == nowLocal.month &&
+            h.timeLocal.day == nowLocal.day &&
+            h.timeLocal.hour == nowLocal.hour) {
+          matchedHour = h;
+          break;
+        }
+      }
+      matchedHour ??= upcoming.first;
+    }
+
+    final summitTemp =
+        matchedHour?.temperatureC ?? currentSummitTempC ?? today.peakTemperatureC;
+    final rainPct =
+        (matchedHour?.rainPercent ?? currentRainPercent ?? today.peakRainPercent)
+            .clamp(0, 100);
+    final condition =
+        matchedHour?.condition ?? currentCondition ?? today.condition;
+
+    double? basecampTemp = currentBasecampTempC ?? today.basecampTemperatureC;
+    if (matchedHour != null &&
+        currentSummitTempC != null &&
+        basecampElevationM != null &&
+        summitElevationM != null &&
+        (matchedHour.temperatureC - currentSummitTempC!).abs() > 0.25) {
+      basecampTemp = (adjustTempByLapseRate(
+                matchedHour.temperatureC,
+                refElevationM: summitElevationM!,
+                targetElevationM: basecampElevationM!,
+              ) *
+              10.0)
+          .round() /
+          10.0;
+    }
+
+    return RouteWeatherCurrentSummary(
+      summitTemperatureC: summitTemp,
+      rainPercent: rainPct,
+      condition: condition,
+      basecampTemperatureC: basecampTemp,
+      windSpeedKmh:
+          matchedHour?.windSpeedKmh ?? currentWindSpeedKmh ?? today.windSpeedKmh,
+      humidityPercent: matchedHour?.humidityPercent ??
+          currentHumidityPercent ??
+          today.humidityPercent,
+      uvIndex: matchedHour?.uvIndex ?? currentUvIndex ?? today.uvIndexMax,
+      weatherCode: matchedHour?.weatherCode ?? today.weatherCode,
+    );
+  }
+
   Map<String, Object?> toJson() => <String, Object?>{
         'routeName': routeName,
+        if (cacheKey != null && cacheKey!.trim().isNotEmpty)
+          'cacheKey': cacheKey,
         'source': source,
         'fetchedAtUtc': fetchedAtUtc.toIso8601String(),
         'days': <Object?>[for (final day in days) day.toJson()],
@@ -443,8 +552,12 @@ class RouteWeatherForecast {
         if (RouteWeatherHour.tryParse(item) case final hour?) hour,
     ];
     final currentCondName = json['currentCondition']?.toString();
+    final rawCacheKey = json['cacheKey']?.toString().trim();
     return RouteWeatherForecast(
       routeName: routeName,
+      cacheKey: (rawCacheKey != null && rawCacheKey.isNotEmpty)
+          ? rawCacheKey
+          : null,
       source: source,
       fetchedAtUtc: fetchedAt,
       days: List<RouteWeatherDay>.unmodifiable(days),

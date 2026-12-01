@@ -111,10 +111,24 @@ class MountainPackData {
     return null;
   }
 
+  static String _safeDecodeUri(String raw) {
+    if (!raw.contains('%')) return raw;
+    return raw.replaceAllMapped(RegExp(r'(?:%[0-9A-Fa-f]{2})+'), (match) {
+      final segment = match.group(0)!;
+      try {
+        return Uri.decodeFull(segment);
+      } on ArgumentError {
+        return segment;
+      } on FormatException {
+        return segment;
+      }
+    });
+  }
+
   /// Normalisasi kunci kanonis nama gunung (abaikan kapitalisasi, spasi ganda,
   /// tanda baca, serta awalan "Gunung ", "Gn. ", atau "Mt. ") untuk anti-duplikasi.
   static String canonicalMountainKey(String raw) {
-    var s = Uri.decodeFull(raw)
+    var s = _safeDecodeUri(raw)
         .toLowerCase()
         .replaceAll(RegExp(r'[-_—–.,/]+'), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
@@ -129,7 +143,7 @@ class MountainPackData {
   /// Normalisasi kunci kanonis nama jalur (abaikan awalan "Via "/"Jalur ",
   /// nama gunung yang mendahului, spasi ganda, dan kapitalisasi).
   static String canonicalTrailKey(String raw, {String? mountainKey}) {
-    var s = Uri.decodeFull(raw)
+    var s = _safeDecodeUri(raw)
         .toLowerCase()
         .replaceAll(RegExp(r'[-_—–.,/]+'), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
@@ -524,7 +538,7 @@ class MountainPackData {
     final gpxPaths = <String>[];
     final seenNormalized = <String>{};
     for (final rawPath in candidates) {
-      final decoded = Uri.decodeFull(rawPath).replaceAll('\\', '/');
+      final decoded = _safeDecodeUri(rawPath).replaceAll('\\', '/');
       final lower = decoded.toLowerCase();
       final inRoutesFolder =
           lower.startsWith('assets/gpx/') || lower.startsWith('assets/routes/');

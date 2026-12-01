@@ -150,11 +150,9 @@ class KartuData {
       final normalized = _normalizeLatLngs(
         <LatLng>[for (final p in points) p.position],
       );
-      if (normalized.length >= 2) {
-        route = normalized;
-      }
+      route = normalized;
     }
-    if (route == null &&
+    if ((route == null || route.length < 2) &&
         fallbackRoutePoints != null &&
         fallbackRoutePoints.length >= 2) {
       final normalized = _normalizeLatLngs(
@@ -210,16 +208,9 @@ class KartuData {
         : null;
     for (final point in points) {
       final alt = point.altitudeM;
-      if (alt == null || !alt.isFinite) continue;
+      if (alt == null || !alt.isFinite || alt <= 0) continue;
       if (maxAltitude == null || alt > maxAltitude) {
         maxAltitude = alt;
-      }
-    }
-    if (maxAltitude == null && altitudes.isNotEmpty) {
-      for (final entry in altitudes) {
-        if (maxAltitude == null || entry.altitude > maxAltitude) {
-          maxAltitude = entry.altitude;
-        }
       }
     }
 
@@ -305,7 +296,7 @@ class KartuData {
 
   String get maxElevationLabel {
     final ele = maxElevationM;
-    if (ele == null || !ele.isFinite || ele <= 0) return '—';
+    if (ele == null || !ele.isFinite || ele <= 0) return '–';
     return '${_groupThousands(ele.round())} mdpl';
   }
 

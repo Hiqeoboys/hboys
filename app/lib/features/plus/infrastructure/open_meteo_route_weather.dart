@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:geo_utils/geo_utils.dart';
 import 'package:http/http.dart' as http;
 
+import '../../map/data/mountain_catalog_repository.dart';
 import '../../map/domain/map_package.dart';
 import '../../map/domain/mountain_pack.dart';
 import '../../map/domain/mountain_pack_data.dart';
@@ -75,6 +76,7 @@ class OpenMeteoRouteWeatherRepository implements RouteWeatherRepository {
       }
       return parseOpenMeteoForecast(
         routeName: route.name,
+        cacheKey: route.weatherCacheKey,
         json: Map<String, dynamic>.from(decoded as Map),
         nowLocal: nowLocal,
         basecampElevationM: target.basecampElevationM,
@@ -116,9 +118,23 @@ class OpenMeteoRouteWeatherRepository implements RouteWeatherRepository {
   }
 
   Future<_ResolvedMountainTarget> _resolveTarget(PlusRouteContext route) async {
-    final packs = MountainPackData.createDefaultPacks();
+    List<MountainPack> packs = MountainCatalogRepository.instance.packs;
+    if (packs.isEmpty) {
+      try {
+        packs = await MountainPackData.loadHydratedPacks(bundle: _bundle);
+      } catch (_) {
+        packs = MountainPackData.createDefaultPacks();
+      }
+    }
+    if (packs.isEmpty) {
+      packs = MountainPackData.createDefaultPacks();
+    }
     final lowerName = route.name.trim().toLowerCase();
+    final canonicalName = lowerName.isNotEmpty
+        ? MountainPackData.canonicalMountainKey(lowerName)
+        : '';
     final idNeedle = route.mountainId?.trim().toLowerCase();
+    final trailNeedle = route.trailId?.trim().toLowerCase();
 
     MountainPack? matchedPack;
     for (final p in packs) {
@@ -126,9 +142,17 @@ class OpenMeteoRouteWeatherRepository implements RouteWeatherRepository {
         matchedPack = p;
         break;
       }
+      if (trailNeedle != null &&
+          trailNeedle.isNotEmpty &&
+          p.package.trails.any((t) => t.id.toLowerCase() == trailNeedle)) {
+        matchedPack = p;
+        break;
+      }
       if (lowerName.contains(p.name.toLowerCase()) ||
           p.name.toLowerCase().contains(lowerName) ||
-          lowerName.contains(p.id.toLowerCase())) {
+          lowerName.contains(p.id.toLowerCase()) ||
+          (canonicalName.isNotEmpty &&
+              MountainPackData.canonicalMountainKey(p.name) == canonicalName)) {
         matchedPack = p;
         break;
       }
@@ -229,6 +253,7 @@ class OpenMeteoRouteWeatherRepository implements RouteWeatherRepository {
     required double basecampElevationM,
     required double summitElevationM,
     required List<({String name, double elevationM})> posts,
+    String? cacheKey,
   }) {
     final modelElev = _asDouble(json['elevation']) ?? basecampElevationM;
     final currentMap = _asMap(json['current']);
@@ -244,10 +269,12 @@ class OpenMeteoRouteWeatherRepository implements RouteWeatherRepository {
     final hourlyUvs = _asDoubleList(hourlyMap?['uv_index']);
 
     final allHours = <RouteWeatherHour>[];
+    final rawHourlyTempsByTime = <DateTime, double>{};
     for (var i = 0; i < hourlyTimes.length; i++) {
       final parsedTime = DateTime.tryParse(hourlyTimes[i]);
       final rawTemp = i < hourlyTemps.length ? hourlyTemps[i] : null;
       if (parsedTime == null || rawTemp == null) continue;
+      rawHourlyTempsByTime[parsedTime] = rawTemp;
       final summitTemp = adjustTempByLapseRate(
         rawTemp,
         refElevationM: modelElev,
@@ -416,7 +443,11 @@ class OpenMeteoRouteWeatherRepository implements RouteWeatherRepository {
       );
     }
 
-    final rawCurrentTemp = _asDouble(currentMap?['temperature_2m']);
+    final currentHour = next24Hours.isNotEmpty ? next24Hours.first : null;
+    final currentHourRawTemp =
+        currentHour != null ? rawHourlyTempsByTime[currentHour.timeLocal] : null;
+    final rawCurrentTemp =
+        currentHourRawTemp ?? _asDouble(currentMap?['temperature_2m']);
     final currentBasecamp = rawCurrentTemp != null
         ? _round1(
             adjustTempByLapseRate(
@@ -426,28 +457,36 @@ class OpenMeteoRouteWeatherRepository implements RouteWeatherRepository {
             ),
           )
         : days.first.basecampTemperatureC;
-    final currentSummit = rawCurrentTemp != null
-        ? _round1(
-            adjustTempByLapseRate(
-              rawCurrentTemp,
-              refElevationM: modelElev,
-              targetElevationM: summitElevationM,
-            ),
-          )
-        : days.first.peakTemperatureC;
-    final currentWind =
-        _asDouble(currentMap?['wind_speed_10m']) ?? days.first.windSpeedKmh;
-    final currentHum = _asInt(currentMap?['relative_humidity_2m']) ??
+    final currentSummit = currentHour?.temperatureC ??
+        (rawCurrentTemp != null
+            ? _round1(
+                adjustTempByLapseRate(
+                  rawCurrentTemp,
+                  refElevationM: modelElev,
+                  targetElevationM: summitElevationM,
+                ),
+              )
+            : days.first.peakTemperatureC);
+    final currentWind = currentHour?.windSpeedKmh ??
+        _asDouble(currentMap?['wind_speed_10m']) ??
+        days.first.windSpeedKmh;
+    final currentHum = currentHour?.humidityPercent ??
+        _asInt(currentMap?['relative_humidity_2m']) ??
         days.first.humidityPercent;
-    final currentRain = _asInt(currentMap?['precipitation_probability']) ??
+    final currentRain = currentHour?.rainPercent ??
+        _asInt(currentMap?['precipitation_probability']) ??
         days.first.peakRainPercent;
-    final currentCode = _asInt(currentMap?['weather_code']);
-    final currentUv = next24Hours.isNotEmpty
-        ? next24Hours.first.uvIndex ?? days.first.uvIndexMax
-        : days.first.uvIndexMax;
+    final currentCode =
+        currentHour?.weatherCode ?? _asInt(currentMap?['weather_code']);
+    final currentUv = currentHour?.uvIndex ?? days.first.uvIndexMax;
+    final currentCondition = currentHour?.condition ??
+        (currentCode != null
+            ? WeatherConditionLabel.fromWmoCode(currentCode)
+            : days.first.condition);
 
     return RouteWeatherForecast(
       routeName: routeName,
+      cacheKey: cacheKey,
       source: openMeteoSource,
       fetchedAtUtc: nowLocal.toUtc(),
       days: List<RouteWeatherDay>.unmodifiable(days),
@@ -459,9 +498,7 @@ class OpenMeteoRouteWeatherRepository implements RouteWeatherRepository {
       currentWindSpeedKmh: currentWind != null ? _round1(currentWind) : null,
       currentHumidityPercent: currentHum?.clamp(0, 100),
       currentUvIndex: currentUv != null ? _round1(currentUv) : null,
-      currentCondition: currentCode != null
-          ? WeatherConditionLabel.fromWmoCode(currentCode)
-          : days.first.condition,
+      currentCondition: currentCondition,
       next24Hours: List<RouteWeatherHour>.unmodifiable(next24Hours),
     );
   }

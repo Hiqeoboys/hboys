@@ -21,6 +21,7 @@ import '../../infrastructure/power/power_profile_controller.dart';
 import '../../infrastructure/supabase/app_presence_service.dart';
 import '../../infrastructure/supabase/supabase_services.dart';
 import '../auth/application/account_controller.dart';
+import '../map/data/mountain_trail_guide_repository.dart';
 import '../notifications/data/user_notifications_service.dart';
 import '../plus/plus_dependencies.dart';
 import '../safety/application/emergency_contact_sync_service.dart';
@@ -98,6 +99,7 @@ class HiqeoShell extends StatefulWidget {
       unawaited(ChatMuteService.instance.loadAll());
       SosOfflineQueueService.instance.startConnectivityAutoSync();
       unawaited(SosOfflineQueueService.instance.flushPending());
+      unawaited(MountainTrailGuideRepository.instance.syncDelta());
       HikeSyncOutboxWorker.instance.startConnectivityAutoSync();
       unawaited(HikeSyncOutboxWorker.instance.syncBidirectional());
       unawaited(PlusDependencies.controller.refreshRemote());
@@ -252,6 +254,7 @@ class _HiqeoShellState extends State<HiqeoShell> with WidgetsBindingObserver {
     }
     if (state == AppLifecycleState.resumed) {
       unawaited(HikeSyncOutboxWorker.instance.flushPending());
+      unawaited(MountainTrailGuideRepository.instance.syncDelta());
       unawaited(TrackingController.instance.refreshPermissionsAndResume());
       unawaited(_reopenActiveHikeIfNeeded());
       if (_rtPaused) {

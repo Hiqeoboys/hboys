@@ -19,32 +19,52 @@ typedef TrailGuideRemoteFetcher = Future<MountainTrailGuide?> Function(
   String trailId,
 );
 
+typedef TrailGuideDeltaFetcher = Future<List<MountainTrailGuide>> Function(
+  DateTime? sinceUtc,
+);
+
 /// Repository informasi jalur gunung berbasis cache offline-first:
 /// memori reaktif -> SQLite (`cached_mountain_trail_guides`) -> Supabase.
 class MountainTrailGuideRepository {
   MountainTrailGuideRepository({
     AppDatabase? database,
     TrailGuideRemoteFetcher? remoteFetcher,
+    TrailGuideDeltaFetcher? deltaFetcher,
     Clock clock = const SystemClock(),
   })  : _injectedDb = database,
         _remoteFetcher = remoteFetcher ?? _defaultRemoteFetcher,
+        _deltaFetcher = deltaFetcher ?? _defaultDeltaFetcher,
         _clock = clock;
 
   static final MountainTrailGuideRepository instance =
       MountainTrailGuideRepository();
 
-  static const Duration _remoteTtl = Duration(hours: 18);
   static const Duration _unverifiedRemoteTtl = Duration(seconds: 45);
+  static const Duration _deltaThrottle = Duration(seconds: 45);
   static const String _syncedAtPrefKey = 'hiqeo_trail_guides_synced_at_v1';
+  static const String _deltaCursorPrefKey =
+      'hiqeo_trail_guides_delta_cursor_v1';
+  static const String _remoteSelectColumns =
+      'trail_id, mountain_name, route_name, gpx_filename, distance_km, '
+      'max_elevation_m, elevation_gain_m, estimated_ascent_minutes, '
+      'estimated_descent_minutes, waypoint_names, gpx_synced_at, '
+      'trail_status, trail_status_note, difficulty_level, beginner_friendly, '
+      'htm_estimate, htm_note, booking_type, booking_url, booking_label, '
+      'guide_policy, requirements, water_source_info, facilities_info, '
+      'safety_notes, verified_at, updated_at';
 
   final AppDatabase? _injectedDb;
   final TrailGuideRemoteFetcher _remoteFetcher;
+  final TrailGuideDeltaFetcher _deltaFetcher;
   final Clock _clock;
 
   final Map<String, MountainTrailGuide> _memory = <String, MountainTrailGuide>{};
   final Map<String, DateTime> _lastSyncedAtMemory = <String, DateTime>{};
   final Map<String, DateTime> _lastUnverifiedAttemptMemory =
       <String, DateTime>{};
+  DateTime? _deltaCursorUtc;
+  DateTime? _lastDeltaAttemptAtUtc;
+  Future<int>? _inFlightDeltaSync;
   final StreamController<MountainTrailGuide> _updatesController =
       StreamController<MountainTrailGuide>.broadcast();
   AppDatabase? _openedDb;
@@ -57,6 +77,9 @@ class MountainTrailGuideRepository {
     _memory.clear();
     _lastSyncedAtMemory.clear();
     _lastUnverifiedAttemptMemory.clear();
+    _deltaCursorUtc = null;
+    _lastDeltaAttemptAtUtc = null;
+    _inFlightDeltaSync = null;
   }
 
   static bool isCuratedGuide(MountainTrailGuide? guide) {
@@ -240,54 +263,73 @@ class MountainTrailGuideRepository {
     return _memory[clean];
   }
 
-  Future<bool> _isRemoteSyncFresh(
+  Future<bool> _isUnverifiedThrottleActive(
     String trailId,
     MountainTrailGuide? cached,
   ) async {
+    if (isCuratedGuide(cached)) return false;
     final nowUtc = _clock.nowUtc();
+    final lastUnverifiedAttempt = _lastUnverifiedAttemptMemory[trailId];
+    return lastUnverifiedAttempt != null &&
+        nowUtc.difference(lastUnverifiedAttempt).abs() < _unverifiedRemoteTtl;
+  }
 
-    // Data kosong atau belum terverifikasi admin tidak boleh dianggap cache segar
-    // berjam-jam: beri throttle pendek 45 detik saja agar segera terambil saat online.
-    if (!isCuratedGuide(cached)) {
-      final lastUnverifiedAttempt = _lastUnverifiedAttemptMemory[trailId];
-      if (lastUnverifiedAttempt != null &&
-          nowUtc.difference(lastUnverifiedAttempt).abs() <
-              _unverifiedRemoteTtl) {
-        return true;
+  Future<DateTime?> _resolveLastSyncedAtUtc() async {
+    DateTime? best = _deltaCursorUtc;
+    void consider(DateTime? candidate) {
+      if (candidate == null) return;
+      final utc = candidate.toUtc();
+      if (best == null || utc.isAfter(best!)) {
+        best = utc;
       }
-      return false;
     }
 
-    final memSync = _lastSyncedAtMemory[trailId];
-    if (memSync != null && nowUtc.difference(memSync).abs() < _remoteTtl) {
-      return true;
-    }
-    final dbCachedAt = cached?.cachedAtUtc;
-    if (cached != null &&
-        cached.isFromServer &&
-        dbCachedAt != null &&
-        nowUtc.difference(dbCachedAt).abs() < _remoteTtl) {
-      _lastSyncedAtMemory[trailId] = dbCachedAt;
-      return true;
-    }
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_syncedAtPrefKey);
-      if (raw != null && raw.isNotEmpty) {
-        final decoded = jsonDecode(raw);
-        if (decoded is Map) {
-          final ms = (decoded[trailId] as num?)?.toInt();
-          if (ms != null && ms > 0) {
-            final prefUtc = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
-            if (nowUtc.difference(prefUtc).abs() < _remoteTtl) {
-              _lastSyncedAtMemory[trailId] = prefUtc;
-              return true;
-            }
-          }
-        }
+      final rawPref = prefs.getString(_deltaCursorPrefKey);
+      if (rawPref != null && rawPref.isNotEmpty) {
+        consider(DateTime.tryParse(rawPref));
       }
     } catch (_) {}
-    return false;
+
+    final db = await _db();
+    if (db != null) {
+      try {
+        final rows = await db
+            .customSelect(
+              'SELECT updated_at FROM cached_mountain_trail_guides '
+              'WHERE is_from_server = 1 AND updated_at IS NOT NULL',
+            )
+            .get();
+        for (final row in rows) {
+          final raw = row.data['updated_at']?.toString();
+          if (raw != null && raw.isNotEmpty) {
+            consider(DateTime.tryParse(raw));
+          }
+        }
+      } catch (_) {}
+    }
+
+    for (final cached in _memory.values) {
+      if (cached.isFromServer) {
+        consider(cached.updatedAtUtc);
+      }
+    }
+
+    _deltaCursorUtc = best;
+    return best;
+  }
+
+  Future<void> _saveDeltaCursorUtc(DateTime cursorUtc) async {
+    final utc = cursorUtc.toUtc();
+    if (_deltaCursorUtc != null && !utc.isAfter(_deltaCursorUtc!)) {
+      return;
+    }
+    _deltaCursorUtc = utc;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_deltaCursorPrefKey, utc.toIso8601String());
+    } catch (_) {}
   }
 
   Future<void> _recordRemoteSync(String trailId) async {
@@ -313,10 +355,89 @@ class MountainTrailGuideRepository {
     } catch (_) {}
   }
 
+  /// Sinkronisasi delta ringan berbasis `updated_at > last_synced_at`.
+  /// Mengembalikan jumlah jalur yang diperbarui ke Drift & dipancarkan ke UI.
+  Future<int> syncDelta({bool force = false}) async {
+    if (!force && _inFlightDeltaSync != null) {
+      return _inFlightDeltaSync!;
+    }
+    if (force && _inFlightDeltaSync != null) {
+      await _inFlightDeltaSync;
+    }
+    final nowUtc = _clock.nowUtc();
+    if (!force &&
+        _lastDeltaAttemptAtUtc != null &&
+        nowUtc.difference(_lastDeltaAttemptAtUtc!).abs() < _deltaThrottle) {
+      return 0;
+    }
+    final future = _runDeltaSync();
+    _inFlightDeltaSync = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlightDeltaSync, future)) {
+        _inFlightDeltaSync = null;
+      }
+    }
+  }
+
+  Future<int> _runDeltaSync() async {
+    try {
+      final sinceUtc = await _resolveLastSyncedAtUtc();
+      final rows = await _deltaFetcher(sinceUtc);
+      final nowUtc = _clock.nowUtc();
+      _lastDeltaAttemptAtUtc = nowUtc;
+
+      var updatedCount = 0;
+      var maxUpdatedAt = sinceUtc;
+      for (final remote in rows) {
+        final id = remote.trailId.trim();
+        if (id.isEmpty) continue;
+        final existing = await getCached(id);
+        final fallback = existing ??
+            MountainTrailGuide(
+              trailId: id,
+              mountainName: remote.mountainName,
+              routeName: remote.routeName,
+              gpxFilename: remote.gpxFilename,
+            );
+        final merged = remote.mergeWithLocalGpx(fallback, cachedAtUtc: nowUtc);
+        await put(merged);
+        if (isCuratedGuide(merged)) {
+          _lastUnverifiedAttemptMemory.remove(id);
+          await _recordRemoteSync(id);
+        }
+        final rowUpdatedAt = remote.updatedAtUtc;
+        if (rowUpdatedAt != null &&
+            (maxUpdatedAt == null || rowUpdatedAt.isAfter(maxUpdatedAt))) {
+          maxUpdatedAt = rowUpdatedAt;
+        }
+        updatedCount++;
+      }
+      if (maxUpdatedAt != null &&
+          (sinceUtc == null || maxUpdatedAt.isAfter(sinceUtc))) {
+        await _saveDeltaCursorUtc(maxUpdatedAt);
+      }
+      return updatedCount;
+    } catch (error, stackTrace) {
+      if (!_isOfflineOrTimeoutError(error)) {
+        unawaited(
+          HiqeoMonitoring.captureException(
+            error,
+            stackTrace,
+            context: 'trail_guide.sync_delta',
+          ),
+        );
+      }
+      return 0;
+    }
+  }
+
   /// Memuat info jalur:
-  /// 1) coba ambil terbaru dari Supabase bila online & belum segar (data unverified/kosong memakai throttle pendek 45 detik);
-  /// 2) saat offline / gagal / cache terverifikasi masih segar, kembalikan cache lokal SQLite;
-  /// 3) memancarkan pembaruan lewat [updates] dan [onRevalidated] (SWR).
+  /// 1) kembalikan cache lokal SQLite seketika (offline-first);
+  /// 2) saat [forceRefresh] atau data belum terverifikasi, fetch 1 jalur langsung;
+  /// 3) saat online normal, jalankan incremental delta sync (`updated_at > last_synced_at`)
+  ///    dan pancarkan pembaruan via [updates] / [onRevalidated].
   Future<MountainTrailGuide> loadForTrail({
     required String trailId,
     required String mountainName,
@@ -338,9 +459,9 @@ class MountainTrailGuideRepository {
     );
 
     final cached = await getCached(localFallback.trailId);
-    final isFresh = !forceRefresh &&
+    final unverifiedThrottled = !forceRefresh &&
         allowRemote &&
-        await _isRemoteSyncFresh(localFallback.trailId, cached);
+        await _isUnverifiedThrottleActive(localFallback.trailId, cached);
 
     Future<MountainTrailGuide?> fetchAndPersistRemote() async {
       try {
@@ -352,6 +473,9 @@ class MountainTrailGuideRepository {
             cachedAtUtc: nowUtc,
           );
           await put(merged);
+          if (merged.updatedAtUtc != null) {
+            await _saveDeltaCursorUtc(merged.updatedAtUtc!);
+          }
           if (isCuratedGuide(merged)) {
             _lastUnverifiedAttemptMemory.remove(localFallback.trailId);
             await _recordRemoteSync(localFallback.trailId);
@@ -377,15 +501,19 @@ class MountainTrailGuideRepository {
       return null;
     }
 
-    if (allowRemote && !isFresh) {
-      // Data belum terverifikasi atau belum ada cache -> tunggu fetch langsung
-      // agar info kurasi admin terbaru langsung tampil seketika.
-      if (!isCuratedGuide(cached) || forceRefresh) {
+    if (allowRemote) {
+      if (forceRefresh || (!isCuratedGuide(cached) && !unverifiedThrottled)) {
         final fetched = await fetchAndPersistRemote();
         if (fetched != null) return fetched;
-      } else {
-        // Cache terverifikasi tersedia -> kembalikan segera lalu revalidasi diam-diam.
-        unawaited(fetchAndPersistRemote());
+      } else if (isCuratedGuide(cached)) {
+        unawaited(() async {
+          final beforeUpdatedAt = cached?.updatedAtUtc;
+          await syncDelta();
+          final after = _memory[localFallback.trailId];
+          if (after != null && after.updatedAtUtc != beforeUpdatedAt) {
+            onRevalidated?.call(after.mergeWithLocalGpx(localFallback));
+          }
+        }());
       }
     }
 
@@ -415,11 +543,31 @@ class MountainTrailGuideRepository {
 
     final row = await client
         .from('mountain_trail_guides')
-        .select()
+        .select(_remoteSelectColumns)
         .eq('trail_id', cleanId)
         .maybeSingle()
         .timeout(const Duration(seconds: 6));
     if (row == null) return null;
     return MountainTrailGuide.fromRemoteJson(Map<String, dynamic>.from(row));
+  }
+
+  static Future<List<MountainTrailGuide>> _defaultDeltaFetcher(
+    DateTime? sinceUtc,
+  ) async {
+    final client = SupabaseServices.clientOrNull;
+    if (client == null) return const <MountainTrailGuide>[];
+
+    var query =
+        client.from('mountain_trail_guides').select(_remoteSelectColumns);
+    if (sinceUtc != null) {
+      query = query.gt('updated_at', sinceUtc.toUtc().toIso8601String());
+    }
+    final rows = await query
+        .order('updated_at', ascending: true)
+        .timeout(const Duration(seconds: 6));
+    return <MountainTrailGuide>[
+      for (final row in rows)
+        MountainTrailGuide.fromRemoteJson(Map<String, dynamic>.from(row)),
+    ];
   }
 }

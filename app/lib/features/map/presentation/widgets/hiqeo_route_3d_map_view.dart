@@ -12,6 +12,7 @@ import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mbx;
 import '../../../../core/config/supabase_config.dart';
 import '../../../../core/ui/prism/mountain_terrain_3d_view.dart';
 import '../../../history/presentation/widgets/history_route_tile_preview.dart';
+import '../../../kartu/application/kartu_map_snapshot_service.dart';
 import '../../../kartu/domain/kartu_data.dart';
 import '../../domain/track_geojson.dart';
 
@@ -28,6 +29,7 @@ class HiqeoRoute3DMapView extends StatefulWidget {
     this.showEndpoints = true,
     this.interactive = true,
     this.showControls = true,
+    this.hideMapWatermark = false,
     this.initialSatellite = true,
     this.initialPitchDeg = 58.0,
     this.initialBearingDeg = -25.0,
@@ -40,6 +42,7 @@ class HiqeoRoute3DMapView extends StatefulWidget {
   final bool showEndpoints;
   final bool interactive;
   final bool showControls;
+  final bool hideMapWatermark;
   final bool initialSatellite;
   final double initialPitchDeg;
   final double initialBearingDeg;
@@ -55,6 +58,7 @@ class HiqeoRoute3DMapViewState extends State<HiqeoRoute3DMapView> {
   static const String _routeSourceId = 'hiqeo-route-3d-line-src';
   static const String _startSourceId = 'hiqeo-route-3d-start-src';
   static const String _endSourceId = 'hiqeo-route-3d-end-src';
+  static const double _watermarkBleedDp = 44.0;
 
   mbx.MapboxMap? _map;
   late bool _isSatellite;
@@ -89,15 +93,53 @@ class HiqeoRoute3DMapViewState extends State<HiqeoRoute3DMapView> {
     if (oldWidget.points != widget.points && _styleReady && _map != null) {
       unawaited(_syncRouteDataAndCamera());
     }
+    if (oldWidget.hideMapWatermark != widget.hideMapWatermark && _map != null) {
+      unawaited(_applyWatermarkSettings(_map!));
+    }
+  }
+
+  Future<void> _applyWatermarkSettings(mbx.MapboxMap map) async {
+    if (widget.hideMapWatermark) {
+      await Future.wait<void>(<Future<void>>[
+        map.logo
+            .updateSettings(mbx.LogoSettings(enabled: false))
+            .catchError((Object _) {}),
+        map.attribution
+            .updateSettings(
+              mbx.AttributionSettings(enabled: false, clickable: false),
+            )
+            .catchError((Object _) {}),
+      ]);
+    } else {
+      await Future.wait<void>(<Future<void>>[
+        map.logo
+            .updateSettings(mbx.LogoSettings(marginBottom: 8, marginLeft: 8))
+            .catchError((Object _) {}),
+        map.attribution
+            .updateSettings(
+              mbx.AttributionSettings(marginBottom: 8, marginLeft: 88),
+            )
+            .catchError((Object _) {}),
+      ]);
+    }
   }
 
   /// Mengambil snapshot langsung dari tampilan Mapbox 3D saat ini untuk ekspor PNG.
   Future<Uint8List?> captureSnapshot() async {
     final map = _map;
     if (map == null || !_styleReady) return null;
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
     try {
+      if (widget.hideMapWatermark) {
+        await _applyWatermarkSettings(map);
+      }
       final bytes = await map.snapshot().timeout(const Duration(seconds: 6));
-      return bytes.isEmpty ? null : bytes;
+      if (bytes.isEmpty) return null;
+      if (!widget.hideMapWatermark) return bytes;
+      return KartuMapSnapshotService.cropBottomMargin(
+        bytes,
+        cropBottomPx: (_watermarkBleedDp * dpr).round(),
+      );
     } catch (_) {
       return null;
     }
@@ -134,18 +176,7 @@ class HiqeoRoute3DMapViewState extends State<HiqeoRoute3DMapView> {
           .updateSettings(mbx.CompassSettings(enabled: false))
           .catchError((Object _) {}),
     );
-    unawaited(
-      map.logo
-          .updateSettings(mbx.LogoSettings(marginBottom: 8, marginLeft: 8))
-          .catchError((Object _) {}),
-    );
-    unawaited(
-      map.attribution
-          .updateSettings(
-            mbx.AttributionSettings(marginBottom: 8, marginLeft: 88),
-          )
-          .catchError((Object _) {}),
-    );
+    unawaited(_applyWatermarkSettings(map));
   }
 
   Future<void> _onStyleLoaded() async {
@@ -153,6 +184,7 @@ class HiqeoRoute3DMapViewState extends State<HiqeoRoute3DMapView> {
     if (map == null || !mounted || _layersAdded) return;
     _layersAdded = true;
     try {
+      await _applyWatermarkSettings(map);
       await _installTerrain(map);
       await _installRouteLayers(map);
       if (!mounted) return;
@@ -309,7 +341,12 @@ class HiqeoRoute3DMapViewState extends State<HiqeoRoute3DMapView> {
       );
       final camera = await map.cameraForCoordinateBounds(
         bounds,
-        mbx.MbxEdgeInsets(top: 32, left: 28, bottom: 32, right: 28),
+        mbx.MbxEdgeInsets(
+          top: 32,
+          left: 28,
+          bottom: widget.hideMapWatermark ? 96 : 32,
+          right: 28,
+        ),
         widget.initialBearingDeg,
         widget.initialPitchDeg,
         15.8,
@@ -444,24 +481,41 @@ class HiqeoRoute3DMapViewState extends State<HiqeoRoute3DMapView> {
     }
 
     mbx.MapboxOptions.setAccessToken(_token);
+    final mapWidget = mbx.MapWidget(
+      viewport: _initialViewport(),
+      styleUri: _isSatellite
+          ? mbx.MapboxStyles.SATELLITE_STREETS
+          : mbx.MapboxStyles.OUTDOORS,
+      textureView: true,
+      gestureRecognizers: widget.interactive
+          ? const <Factory<OneSequenceGestureRecognizer>>{
+              Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new),
+            }
+          : null,
+      onMapCreated: _onMapCreated,
+      onStyleLoadedListener: (_) => unawaited(_onStyleLoaded()),
+      onMapLoadErrorListener: (_) {},
+    );
     final Widget mapChild = Stack(
       fit: StackFit.expand,
       children: <Widget>[
-        mbx.MapWidget(
-          viewport: _initialViewport(),
-          styleUri: _isSatellite
-              ? mbx.MapboxStyles.SATELLITE_STREETS
-              : mbx.MapboxStyles.OUTDOORS,
-          textureView: true,
-          gestureRecognizers: widget.interactive
-              ? const <Factory<OneSequenceGestureRecognizer>>{
-                  Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new),
-                }
-              : null,
-          onMapCreated: _onMapCreated,
-          onStyleLoadedListener: (_) => unawaited(_onStyleLoaded()),
-          onMapLoadErrorListener: (_) {},
-        ),
+        if (widget.hideMapWatermark)
+          ClipRect(
+            child: Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  bottom: -_watermarkBleedDp,
+                  child: mapWidget,
+                ),
+              ],
+            ),
+          )
+        else
+          mapWidget,
         if (widget.showControls)
           Positioned(
             right: 10,

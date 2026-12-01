@@ -97,11 +97,11 @@ class KartuCard extends StatelessWidget {
       data.averagePaceLabel == '\u2014' ? '-' : data.averagePaceLabel;
 
   String get _cleanMaxEle =>
-      data.maxElevationLabel == '\u2014' ? '-' : data.maxElevationLabel;
+      data.maxElevationLabel == '\u2014' ? '–' : data.maxElevationLabel;
 
   String get _maxEleDigits {
     final ele = data.maxElevationM;
-    if (ele == null || !ele.isFinite || ele <= 0) return '0';
+    if (ele == null || !ele.isFinite || ele <= 0) return '–';
     return ele.round().toString();
   }
 

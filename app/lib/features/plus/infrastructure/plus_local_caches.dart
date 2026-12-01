@@ -33,7 +33,7 @@ class SharedPreferencesRouteWeatherCache implements RouteWeatherCache {
   Future<void> write(RouteWeatherForecast forecast) async {
     final preferences = await SharedPreferences.getInstance();
     await preferences.setString(
-      _key(forecast.routeName),
+      _key(forecast.effectiveCacheKey),
       jsonEncode(forecast.toJson()),
     );
   }
@@ -50,7 +50,7 @@ class InMemoryRouteWeatherCache implements RouteWeatherCache {
 
   @override
   Future<void> write(RouteWeatherForecast forecast) async {
-    entries[forecast.routeName] = forecast;
+    entries[forecast.effectiveCacheKey] = forecast;
     writes++;
   }
 }
