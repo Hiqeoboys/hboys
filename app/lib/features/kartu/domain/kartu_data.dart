@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart' show immutable;
 import 'package:geo_utils/geo_utils.dart';
 
+import '../../map/domain/mountain_pack.dart';
 import '../../map/domain/mountain_pack_data.dart';
 import '../../tracking/domain/track_point.dart';
 import '../../tracking/domain/tracking_session.dart';
@@ -55,6 +56,7 @@ class KartuData {
   final List<KartuGeoPoint> geoPoints;
 
   bool get isJogging => activityType == TrackingSession.activityJogging;
+  bool get hasAnyGeoLocation => geoPoints.isNotEmpty;
   bool get hasRealGeoPoints => geoPoints.length >= 2;
 
   /// Titik grafik elevasi dengan x 0..1 menurut jarak tempuh. Null bila titik
@@ -190,7 +192,15 @@ class KartuData {
                     altitudeM: p.ele,
                   ),
               ]
-            : const <KartuGeoPoint>[]);
+            : (points.length == 1
+                ? <KartuGeoPoint>[
+                    KartuGeoPoint(
+                      lat: points.first.lat,
+                      lon: points.first.lon,
+                      altitudeM: points.first.altitudeM,
+                    ),
+                  ]
+                : const <KartuGeoPoint>[]));
     final geoPoints = _downsampleGeoPoints(rawGeoPoints, maxCount: 250);
 
     double? maxAltitude = session.maxElevationM != null &&
@@ -477,10 +487,22 @@ class KartuData {
     TrackingSession session,
   ) async {
     try {
-      final packs = MountainPackData.createDefaultPacks();
+      List<MountainPack> packs;
+      try {
+        packs = await MountainPackData.loadHydratedPacks();
+      } catch (_) {
+        packs = MountainPackData.createDefaultPacks();
+      }
+      if (packs.isEmpty) {
+        packs = MountainPackData.createDefaultPacks();
+      }
       String? assetPath;
       final trailId = session.trailId?.trim().toLowerCase();
       final mountainName = session.mountainName?.trim().toLowerCase();
+      final canonicalMountain =
+          mountainName != null && mountainName.isNotEmpty
+              ? MountainPackData.canonicalMountainKey(mountainName)
+              : null;
       for (final pack in packs) {
         for (final trail in pack.package.trails) {
           if (trailId != null &&
@@ -493,7 +515,10 @@ class KartuData {
         if (assetPath != null) break;
         if (mountainName != null &&
             mountainName.isNotEmpty &&
-            pack.name.toLowerCase().contains(mountainName)) {
+            (pack.name.toLowerCase().contains(mountainName) ||
+                (canonicalMountain != null &&
+                    MountainPackData.canonicalMountainKey(pack.name) ==
+                        canonicalMountain))) {
           assetPath = pack.gpxAssetPath;
           break;
         }

@@ -12,19 +12,19 @@
             <text>Welirang Via Sumber Brantas</text>
         </link>
     </metadata>
-    <wpt lat="-7.746208915067811" lon="112.56944861288076">
-        <ele>2600.063956706835</ele>
-        <name>Pos 3</name>
+    <wpt lat="-7.754851" lon="112.550829">
+        <ele>2056</ele>
+        <name>Pos 1</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-7.749279" lon="112.561606">
-        <ele>2362.351289549636</ele>
+        <ele>2357</ele>
         <name>Pos 2</name>
         <sym>Campground</sym>
     </wpt>
-    <wpt lat="-7.754851" lon="112.550829">
-        <ele>2062.191089006141</ele>
-        <name>Pos 1</name>
+    <wpt lat="-7.746208915067811" lon="112.56944861288076">
+        <ele>2570</ele>
+        <name>Pos 3</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-7.733083" lon="112.575823">

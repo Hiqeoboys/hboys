@@ -180,7 +180,7 @@ class _KartuPageState extends State<KartuPage> {
         _loading = false;
         _data = data;
       });
-      if (data != null && data.hasRealGeoPoints) {
+      if (data != null && data.hasAnyGeoLocation) {
         unawaited(_prefetchThumbSnapshots(data));
       }
     } catch (_) {
@@ -219,7 +219,7 @@ class _KartuPageState extends State<KartuPage> {
 
   Future<void> _ensureFullSnapshot({required bool is3d}) async {
     final data = _data;
-    if (data == null || !data.hasRealGeoPoints) return;
+    if (data == null || !data.hasAnyGeoLocation) return;
     if (is3d && _map3dFullBytes != null) return;
     if (!is3d && _map2dFullBytes != null) return;
     final snap = await KartuMapSnapshotService.instance.getOrCreateSnapshot(
@@ -886,6 +886,7 @@ class _KartuPageState extends State<KartuPage> {
                           showEndpoints: !data.isJogging,
                           interactive: true,
                           showControls: false,
+                          initialSatellite: true,
                           fallbackMountainSeed:
                               (data.maxElevationM ?? 3145).round(),
                         ),

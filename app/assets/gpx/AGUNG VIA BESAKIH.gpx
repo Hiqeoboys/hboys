@@ -18,17 +18,17 @@
         <sym>Summit</sym>
     </wpt>
     <wpt lat="-8.346303" lon="115.482168">
-        <ele>2109.1863541744888</ele>
+        <ele>2110</ele>
         <name>Pos 3</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-8.34357" lon="115.486136">
-        <ele>2371.907950973581</ele>
+        <ele>2388</ele>
         <name>Pos 4</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-8.352863" lon="115.472385">
-        <ele>1542.8248282881686</ele>
+        <ele>1513</ele>
         <name>Pos 1</name>
         <sym>Campground</sym>
     </wpt>

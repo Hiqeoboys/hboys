@@ -13,27 +13,27 @@
         </link>
     </metadata>
     <wpt lat="-6.787244" lon="107.556708">
-        <ele>1395.615476510604</ele>
+        <ele>1618</ele>
         <name>Pos 1</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-6.785378" lon="107.556616">
-        <ele>1493.401059627803</ele>
+        <ele>1742</ele>
         <name>Pos 2</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-6.782566" lon="107.556305">
-        <ele>1647.9322358347772</ele>
+        <ele>1800</ele>
         <name>Pos 3</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-6.778993" lon="107.556846">
-        <ele>1802.4092991126843</ele>
+        <ele>1900</ele>
         <name>Pos 4</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-6.774103" lon="107.555644">
-        <ele>2050</ele>
+        <ele>2064</ele>
         <name>Puncak Burangrang</name>
         <sym>Summit</sym>
     </wpt>

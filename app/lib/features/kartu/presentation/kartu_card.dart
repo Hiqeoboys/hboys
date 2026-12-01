@@ -8,6 +8,7 @@ import '../../../core/brand/app_brand.dart';
 import '../../../core/ui/prism/dot_matrix_text.dart';
 import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../core/ui/prism/mountain_terrain_3d_view.dart';
+import '../../history/presentation/widgets/history_route_tile_preview.dart';
 import '../domain/kartu_data.dart';
 
 /// 10 preset kartu aktivitas (2 peta GPX + 8 gaya foto modern).
@@ -246,26 +247,37 @@ class KartuCard extends StatelessWidget {
   }
 
   Widget _buildMap2d() {
-    final mapLayer = mapSnapshotBytes != null
-        ? KeyedSubtree(
-            key: const ValueKey<String>('kartu-route'),
-            child: Image.memory(
-              mapSnapshotBytes!,
-              fit: BoxFit.cover,
-              gaplessPlayback: true,
-            ),
-          )
-        : ColoredBox(
-            color: const Color(0xFF0E1B1A),
-            child: CustomPaint(
-              key: const ValueKey<String>('kartu-route'),
-              painter: _RealGeo2DFallbackPainter(
-                route: data.route,
-                geoPoints: data.geoPoints,
-                showEndpoints: !data.isJogging,
-              ),
-            ),
-          );
+    final Widget mapLayer;
+    if (mapSnapshotBytes != null) {
+      mapLayer = KeyedSubtree(
+        key: const ValueKey<String>('kartu-route'),
+        child: Image.memory(
+          mapSnapshotBytes!,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+        ),
+      );
+    } else if (data.hasAnyGeoLocation) {
+      mapLayer = HistoryRouteTilePreview(
+        key: const ValueKey<String>('kartu-route'),
+        points: data.geoPoints,
+        isJogging: data.isJogging,
+        isSatellite: false,
+        showEndpoints: !data.isJogging,
+      );
+    } else {
+      mapLayer = ColoredBox(
+        color: const Color(0xFF0E1B1A),
+        child: CustomPaint(
+          key: const ValueKey<String>('kartu-route'),
+          painter: _RealGeo2DFallbackPainter(
+            route: data.route,
+            geoPoints: data.geoPoints,
+            showEndpoints: !data.isJogging,
+          ),
+        ),
+      );
+    }
 
     return _buildFullBleedMapOverlay(
       mapLayer: mapLayer,
@@ -286,6 +298,26 @@ class KartuCard extends StatelessWidget {
           mapSnapshotBytes!,
           fit: BoxFit.cover,
           gaplessPlayback: true,
+        ),
+      );
+    } else if (data.hasAnyGeoLocation) {
+      mapLayer = ClipRect(
+        key: const ValueKey<String>('kartu-route'),
+        child: ColoredBox(
+          color: const Color(0xFF0A1220),
+          child: Transform(
+            alignment: Alignment.center,
+            transform: Matrix4.identity()
+              ..setEntry(3, 2, 0.0012)
+              ..rotateX(-0.34)
+              ..multiply(Matrix4.diagonal3Values(1.22, 1.22, 1.0)),
+            child: HistoryRouteTilePreview(
+              points: data.geoPoints,
+              isJogging: data.isJogging,
+              isSatellite: true,
+              showEndpoints: !data.isJogging,
+            ),
+          ),
         ),
       );
     } else {

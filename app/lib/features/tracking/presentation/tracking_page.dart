@@ -168,9 +168,16 @@ class _TrackingPageState extends State<TrackingPage>
   }
 
   Future<void> _startActivity(String activityType) async {
-    final started = await _controller.start(activityType: activityType);
+    final started = await _controller.start(
+      activityType: activityType,
+      allowForegroundOnly: true,
+    );
     if (!mounted) return;
-    if (!started && !(_controller.permission?.readyForBackground ?? false)) {
+    final perm = _controller.permission;
+    final hasForegroundLocation = perm != null &&
+        perm.locationServiceEnabled &&
+        (perm.locationWhileInUse || perm.locationAlways);
+    if (!started && !hasForegroundLocation) {
       await _openOnboarding();
     }
   }
@@ -221,28 +228,47 @@ class _TrackingPageState extends State<TrackingPage>
       builder: (context, _) {
         final status = _controller.status;
         final permission = _controller.permission;
-        final permissionReady = permission?.readyForBackground ?? false;
+        final permissionReady = (permission != null &&
+                permission.locationServiceEnabled &&
+                (permission.locationWhileInUse || permission.locationAlways)) ||
+            _controller.simulationEnabled;
 
         TrackingStatus? liveStatus = status;
         final nowUtc = DateTime.now().toUtc();
-        if (status != null &&
-            (_controller.phase == TrackingPhase.recording ||
-                _controller.phase == TrackingPhase.paused)) {
-          final elapsedFromStart =
-              nowUtc.difference(status.startedAtUtc).inSeconds;
-          final elapsed = math.max(
-            status.elapsedSeconds,
-            math.max(_controller.liveElapsedSeconds, elapsedFromStart),
-          );
-          final moving = math.max(
-            status.movingSeconds,
-            _controller.liveMovingSeconds,
-          );
-          liveStatus = status.copyWith(
-            elapsedSeconds: elapsed,
-            movingSeconds: moving,
-            stepCount: _steps.sensorSteps ?? status.stepCount,
-          );
+        if (_controller.phase == TrackingPhase.recording ||
+            _controller.phase == TrackingPhase.paused ||
+            _controller.phase == TrackingPhase.preparing) {
+          if (status != null) {
+            final elapsed = math.max(
+              status.elapsedSeconds,
+              _controller.liveElapsedSeconds,
+            );
+            final moving = math.max(
+              status.movingSeconds,
+              _controller.liveMovingSeconds,
+            );
+            liveStatus = status.copyWith(
+              elapsedSeconds: elapsed,
+              movingSeconds: moving,
+              stepCount: _steps.sensorSteps ?? status.stepCount,
+            );
+          } else if (_controller.sessionStartedAtUtc != null) {
+            liveStatus = TrackingStatus(
+              sessionId: _controller.currentSessionId ?? 'pending',
+              sessionStatus: TrackingSessionStatus.active,
+              startedAtUtc: _controller.sessionStartedAtUtc!,
+              distanceM: 0,
+              movingSeconds: _controller.liveMovingSeconds,
+              elapsedSeconds: _controller.liveElapsedSeconds,
+              elevationGainM: 0,
+              elevationLossM: 0,
+              isMoving: false,
+              pointCount: 0,
+              profile: _power.profile,
+              isPaused: _controller.isPaused,
+              activityType: _controller.activeActivityType,
+            );
+          }
         }
 
         final isSessionActive = _controller.phase == TrackingPhase.recording ||
@@ -506,7 +532,7 @@ class _TrackingViewState extends State<TrackingView>
         ? status.verticalSpeedMph!.round().clamp(-3000, 3000).toString()
         : '0';
 
-    final timer = formatTimer(status?.movingSeconds ?? 0);
+    final timer = formatTimer(status?.elapsedSeconds ?? 0);
     final isJogging = _isJogging;
     final maxElevDigits = _maxElevationDigits(status);
     final distDotText = _distanceDotString(status, hasValidFix);

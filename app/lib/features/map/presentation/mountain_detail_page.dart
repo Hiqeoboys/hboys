@@ -50,6 +50,7 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
   late final MountainTrailGuideRepository _guideRepository;
 
   StreamSubscription<OfflineDownloadProgress>? _progressSub;
+  StreamSubscription<MountainTrailGuide>? _guideUpdatesSub;
   bool _isDownloading = false;
   bool _isPaused = false;
   double _progressFraction = 0.0;
@@ -85,6 +86,17 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
     _loadingTrailGuide = true;
 
     _repository.addListener(_onRepoChanged);
+    _guideUpdatesSub = _guideRepository.updates.listen((updated) {
+      if (!mounted) return;
+      final activeTrailId = _primaryTrail?.id;
+      if (activeTrailId != null && updated.trailId == activeTrailId) {
+        final fallback = _trailGuide ?? _buildGuideFallback(_primaryTrail);
+        setState(() {
+          _trailGuide = updated.mergeWithLocalGpx(fallback);
+          _loadingTrailGuide = false;
+        });
+      }
+    });
     _listenProgress();
     unawaited(_checkInitialStatus());
     unawaited(_loadTrailGuideFor(initialTrail));
@@ -105,6 +117,7 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
   @override
   void dispose() {
     _progressSub?.cancel();
+    _guideUpdatesSub?.cancel();
     _repository.removeListener(_onRepoChanged);
     super.dispose();
   }

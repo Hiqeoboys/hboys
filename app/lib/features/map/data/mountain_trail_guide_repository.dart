@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/monitoring/sentry_service.dart';
+import '../../../core/utils/clock.dart';
 import '../../../infrastructure/database/app_database.dart';
 import '../../../infrastructure/database/database_connection.dart';
 import '../../../infrastructure/supabase/supabase_services.dart';
@@ -24,27 +25,45 @@ class MountainTrailGuideRepository {
   MountainTrailGuideRepository({
     AppDatabase? database,
     TrailGuideRemoteFetcher? remoteFetcher,
+    Clock clock = const SystemClock(),
   })  : _injectedDb = database,
-        _remoteFetcher = remoteFetcher ?? _defaultRemoteFetcher;
+        _remoteFetcher = remoteFetcher ?? _defaultRemoteFetcher,
+        _clock = clock;
 
   static final MountainTrailGuideRepository instance =
       MountainTrailGuideRepository();
 
   static const Duration _remoteTtl = Duration(hours: 18);
+  static const Duration _unverifiedRemoteTtl = Duration(seconds: 45);
   static const String _syncedAtPrefKey = 'hiqeo_trail_guides_synced_at_v1';
 
   final AppDatabase? _injectedDb;
   final TrailGuideRemoteFetcher _remoteFetcher;
+  final Clock _clock;
 
   final Map<String, MountainTrailGuide> _memory = <String, MountainTrailGuide>{};
   final Map<String, DateTime> _lastSyncedAtMemory = <String, DateTime>{};
+  final Map<String, DateTime> _lastUnverifiedAttemptMemory =
+      <String, DateTime>{};
+  final StreamController<MountainTrailGuide> _updatesController =
+      StreamController<MountainTrailGuide>.broadcast();
   AppDatabase? _openedDb;
   Completer<AppDatabase?>? _openCompleter;
+
+  Stream<MountainTrailGuide> get updates => _updatesController.stream;
 
   @visibleForTesting
   void clearMemoryForTesting() {
     _memory.clear();
     _lastSyncedAtMemory.clear();
+    _lastUnverifiedAttemptMemory.clear();
+  }
+
+  static bool isCuratedGuide(MountainTrailGuide? guide) {
+    if (guide == null) return false;
+    return guide.verifiedAtUtc != null ||
+        guide.htmEstimate != null ||
+        guide.hasAdminCuration;
   }
 
   Future<AppDatabase?> _db() async {
@@ -104,11 +123,14 @@ class MountainTrailGuideRepository {
     final cleanId = guide.trailId.trim();
     if (cleanId.isEmpty) return;
     _memory[cleanId] = guide;
+    if (!_updatesController.isClosed) {
+      _updatesController.add(guide);
+    }
 
     final db = await _db();
     if (db == null) return;
     final cachedMs =
-        (guide.cachedAtUtc ?? DateTime.now().toUtc()).millisecondsSinceEpoch;
+        (guide.cachedAtUtc ?? _clock.nowUtc()).millisecondsSinceEpoch;
     try {
       await db.customInsert(
         '''
@@ -222,7 +244,20 @@ class MountainTrailGuideRepository {
     String trailId,
     MountainTrailGuide? cached,
   ) async {
-    final nowUtc = DateTime.now().toUtc();
+    final nowUtc = _clock.nowUtc();
+
+    // Data kosong atau belum terverifikasi admin tidak boleh dianggap cache segar
+    // berjam-jam: beri throttle pendek 45 detik saja agar segera terambil saat online.
+    if (!isCuratedGuide(cached)) {
+      final lastUnverifiedAttempt = _lastUnverifiedAttemptMemory[trailId];
+      if (lastUnverifiedAttempt != null &&
+          nowUtc.difference(lastUnverifiedAttempt).abs() <
+              _unverifiedRemoteTtl) {
+        return true;
+      }
+      return false;
+    }
+
     final memSync = _lastSyncedAtMemory[trailId];
     if (memSync != null && nowUtc.difference(memSync).abs() < _remoteTtl) {
       return true;
@@ -256,7 +291,7 @@ class MountainTrailGuideRepository {
   }
 
   Future<void> _recordRemoteSync(String trailId) async {
-    final nowUtc = DateTime.now().toUtc();
+    final nowUtc = _clock.nowUtc();
     _lastSyncedAtMemory[trailId] = nowUtc;
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -279,9 +314,9 @@ class MountainTrailGuideRepository {
   }
 
   /// Memuat info jalur:
-  /// 1) coba ambil terbaru dari Supabase bila online & melewati TTL 18 jam;
-  /// 2) saat offline / gagal / masih segar, kembalikan cache lokal SQLite;
-  /// 3) jika belum pernah ter-cache, kembalikan data otomatis dari GPX lokal.
+  /// 1) coba ambil terbaru dari Supabase bila online & belum segar (data unverified/kosong memakai throttle pendek 45 detik);
+  /// 2) saat offline / gagal / cache terverifikasi masih segar, kembalikan cache lokal SQLite;
+  /// 3) memancarkan pembaruan lewat [updates] dan [onRevalidated] (SWR).
   Future<MountainTrailGuide> loadForTrail({
     required String trailId,
     required String mountainName,
@@ -291,6 +326,7 @@ class MountainTrailGuideRepository {
     MapTrail? fallbackTrail,
     bool allowRemote = true,
     bool forceRefresh = false,
+    void Function(MountainTrailGuide fresh)? onRevalidated,
   }) async {
     final localFallback = MountainTrailGuide.fromLocalGpx(
       trailId: trailId,
@@ -306,15 +342,26 @@ class MountainTrailGuideRepository {
         allowRemote &&
         await _isRemoteSyncFresh(localFallback.trailId, cached);
 
-    if (allowRemote && !isFresh) {
+    Future<MountainTrailGuide?> fetchAndPersistRemote() async {
       try {
         final remote = await _remoteFetcher(localFallback.trailId);
-        await _recordRemoteSync(localFallback.trailId);
+        final nowUtc = _clock.nowUtc();
         if (remote != null && remote.trailId.isNotEmpty) {
-          final merged = remote.mergeWithLocalGpx(localFallback);
+          final merged = remote.mergeWithLocalGpx(
+            localFallback,
+            cachedAtUtc: nowUtc,
+          );
           await put(merged);
+          if (isCuratedGuide(merged)) {
+            _lastUnverifiedAttemptMemory.remove(localFallback.trailId);
+            await _recordRemoteSync(localFallback.trailId);
+          } else {
+            _lastUnverifiedAttemptMemory[localFallback.trailId] = nowUtc;
+          }
+          onRevalidated?.call(merged);
           return merged;
         }
+        _lastUnverifiedAttemptMemory[localFallback.trailId] = nowUtc;
       } catch (error, stackTrace) {
         if (!_isOfflineOrTimeoutError(error)) {
           unawaited(
@@ -326,6 +373,19 @@ class MountainTrailGuideRepository {
             ),
           );
         }
+      }
+      return null;
+    }
+
+    if (allowRemote && !isFresh) {
+      // Data belum terverifikasi atau belum ada cache -> tunggu fetch langsung
+      // agar info kurasi admin terbaru langsung tampil seketika.
+      if (!isCuratedGuide(cached) || forceRefresh) {
+        final fetched = await fetchAndPersistRemote();
+        if (fetched != null) return fetched;
+      } else {
+        // Cache terverifikasi tersedia -> kembalikan segera lalu revalidasi diam-diam.
+        unawaited(fetchAndPersistRemote());
       }
     }
 

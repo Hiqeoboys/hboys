@@ -13,7 +13,7 @@
         </link>
     </metadata>
     <wpt lat="-0.537909" lon="112.579244">
-        <ele>439.9649425882906</ele>
+        <ele>438</ele>
         <name>Korong HP</name>
         <sym>Information</sym>
     </wpt>
@@ -23,27 +23,27 @@
         <sym>Summit</sym>
     </wpt>
     <wpt lat="-0.647294" lon="112.656315">
-        <ele>1388.8625169467512</ele>
+        <ele>1350</ele>
         <name>Linang</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-0.620943" lon="112.645731">
-        <ele>1319.177346298471</ele>
+        <ele>1260</ele>
         <name>Hulu Jelundung</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-0.602377" lon="112.649949">
-        <ele>726.5433519668167</ele>
+        <ele>720</ele>
         <name>Hulu Rabang</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-0.560756" lon="112.622762">
-        <ele>666.2225872516942</ele>
+        <ele>640</ele>
         <name>Sungai Mangan</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-0.5526577635343699" lon="112.61098747176493">
-        <ele>665.4331226337836</ele>
+        <ele>640</ele>
         <name>Sungai Menyanoi</name>
         <sym>Campground</sym>
     </wpt>

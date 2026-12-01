@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show Color, Colors;
@@ -14,8 +15,8 @@ import '../../../core/config/supabase_config.dart';
 import '../../map/domain/track_geojson.dart';
 import '../domain/kartu_data.dart';
 
-/// Menghasilkan dan meng-cache snapshot peta nyata Mapbox (2D topografi & 3D DEM terrain)
-/// untuk preset `Peta 2D GPX` dan `Peta 3D GPX` dengan antrean berurutan agar aman di HP spek rendah.
+/// Menghasilkan dan meng-cache snapshot peta nyata Mapbox (2D topografi & 3D satelit/DEM)
+/// untuk preset `Peta 2D GPX` dan `Peta 3D GPX`.
 class KartuMapSnapshotService {
   KartuMapSnapshotService._();
 
@@ -43,8 +44,8 @@ class KartuMapSnapshotService {
     final first = points.first;
     final last = points.last;
     final safeSession = sessionId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    return 'snap_${safeSession}_${is3d ? '3d' : '2d'}_${isThumbnail ? 'sm' : 'lg'}_'
-        '${showEndpoints ? 1 : 0}_${points.length}_'
+    return 'snap_v2_${safeSession}_${is3d ? '3d' : '2d'}_'
+        '${isThumbnail ? 'sm' : 'lg'}_${showEndpoints ? 1 : 0}_${points.length}_'
         '${first.lat.toStringAsFixed(4)}_${first.lon.toStringAsFixed(4)}_'
         '${last.lat.toStringAsFixed(4)}_${last.lon.toStringAsFixed(4)}';
   }
@@ -57,7 +58,7 @@ class KartuMapSnapshotService {
     required bool isThumbnail,
     required bool showEndpoints,
   }) {
-    if (points.length < 2) return null;
+    if (points.isEmpty) return null;
     final key = _cacheKey(
       sessionId: sessionId,
       points: points,
@@ -76,7 +77,7 @@ class KartuMapSnapshotService {
     required bool isThumbnail,
     required bool showEndpoints,
   }) async {
-    if (points.length < 2) return null;
+    if (points.isEmpty) return null;
     final token = SupabaseConfig.mapboxAccessToken.trim();
     if (token.isEmpty) return null;
 
@@ -129,23 +130,44 @@ class KartuMapSnapshotService {
   }) async {
     Uint8List? bytes;
 
-    if (_supportsNativeSnapshotter) {
-      bytes = await _enqueueNativeSnapshot(
+    // Untuk thumbnail galeri & 2D: Static Images API cepat, stabil di GPU rendah,
+    // serta menampilkan peta geografis aktual + rute + marker awal/akhir.
+    if (!is3d || isThumbnail) {
+      bytes = await _fetchStaticImageFallback(
         token: token,
         points: points,
         is3d: is3d,
         isThumbnail: isThumbnail,
         showEndpoints: showEndpoints,
       );
+      if (bytes == null && _supportsNativeSnapshotter && points.length >= 2) {
+        bytes = await _enqueueNativeSnapshot(
+          token: token,
+          points: points,
+          is3d: is3d,
+          isThumbnail: isThumbnail,
+          showEndpoints: showEndpoints,
+        );
+      }
+    } else {
+      // Untuk 3D resolusi penuh: coba native DEM Snapshotter, lalu Static 3D Satelit.
+      if (_supportsNativeSnapshotter && points.length >= 2) {
+        bytes = await _enqueueNativeSnapshot(
+          token: token,
+          points: points,
+          is3d: true,
+          isThumbnail: false,
+          showEndpoints: showEndpoints,
+        );
+      }
+      bytes ??= await _fetchStaticImageFallback(
+        token: token,
+        points: points,
+        is3d: true,
+        isThumbnail: false,
+        showEndpoints: showEndpoints,
+      );
     }
-
-    // Fallback HTTP Static API bila offline/native Snapshotter belum siap saat online.
-    bytes ??= await _fetchStaticImageFallback(
-      token: token,
-      points: points,
-      is3d: is3d,
-      isThumbnail: isThumbnail,
-    );
 
     if (bytes != null && bytes.isNotEmpty) {
       _putMemory(key, bytes);
@@ -211,8 +233,10 @@ class KartuMapSnapshotService {
         },
       );
 
-      await snapshotter.setStyleURI(mbx.MapboxStyles.OUTDOORS);
-      await styleCompleter.future.timeout(const Duration(seconds: 7));
+      await snapshotter.setStyleURI(
+        is3d ? mbx.MapboxStyles.SATELLITE_STREETS : mbx.MapboxStyles.OUTDOORS,
+      );
+      await styleCompleter.future.timeout(const Duration(seconds: 5));
 
       if (is3d) {
         try {
@@ -227,12 +251,10 @@ class KartuMapSnapshotService {
           await snapshotter.setStyleTerrain(
             jsonEncode(<String, Object>{
               'source': 'hiqeo-snap-dem',
-              'exaggeration': 1.55,
+              'exaggeration': 1.65,
             }),
           );
-        } catch (_) {
-          // Abaikan bila offline tanpa DEM tiles terunduh; tetap render peta topografi & rute.
-        }
+        } catch (_) {}
       }
 
       final routeLatLngs =
@@ -310,11 +332,11 @@ class KartuMapSnapshotService {
           right: isThumbnail ? 28 : 44,
         ),
         bearing: is3d ? -25.0 : 0.0,
-        pitch: is3d ? 55.0 : 0.0,
+        pitch: is3d ? 58.0 : 0.0,
       );
       await snapshotter.setCamera(cam);
       final bytes = await snapshotter.start().timeout(
-        const Duration(seconds: 8),
+        const Duration(seconds: 6),
       );
       if (bytes == null || bytes.isEmpty) return null;
       return bytes;
@@ -350,25 +372,150 @@ class KartuMapSnapshotService {
     ];
   }
 
+  /// Membangun URL Mapbox Static Images API untuk peta 2D Outdoors & 3D Satelit
+  /// dengan overlay garis rute GPS, pin awal/akhir, dan framing koordinat aktual.
+  @visibleForTesting
+  static Uri? buildStaticMapUrl({
+    required String token,
+    required List<KartuGeoPoint> points,
+    required bool is3d,
+    required bool isThumbnail,
+    required bool showEndpoints,
+  }) {
+    final cleanToken = token.trim();
+    if (cleanToken.isEmpty || points.isEmpty) return null;
+
+    final valid = <KartuGeoPoint>[
+      for (final p in points)
+        if (p.lat.isFinite &&
+            p.lon.isFinite &&
+            p.lat.abs() <= 85.05 &&
+            p.lon.abs() <= 180.0)
+          p,
+    ];
+    if (valid.isEmpty) return null;
+
+    var minLat = valid.first.lat;
+    var maxLat = valid.first.lat;
+    var minLon = valid.first.lon;
+    var maxLon = valid.first.lon;
+    for (final p in valid.skip(1)) {
+      if (p.lat < minLat) minLat = p.lat;
+      if (p.lat > maxLat) maxLat = p.lat;
+      if (p.lon < minLon) minLon = p.lon;
+      if (p.lon > maxLon) maxLon = p.lon;
+    }
+
+    final centerLat = (minLat + maxLat) * 0.5;
+    final centerLon = (minLon + maxLon) * 0.5;
+    final tinySpan =
+        (maxLat - minLat).abs() < 0.00025 && (maxLon - minLon).abs() < 0.00025;
+
+    final styleId = is3d ? 'satellite-streets-v12' : 'outdoors-v12';
+    final colorHex = is3d ? '38bdf8' : '10b981';
+    final w = isThumbnail ? 320 : 640;
+    final h = isThumbnail ? 400 : 800;
+    final suffix = isThumbnail ? '' : '@2x';
+
+    final overlays = <String>[];
+    if (valid.length >= 2) {
+      var sampled = downsampleForUrl(valid, maxPoints: 50);
+      var encodedPoly = Uri.encodeComponent(encodePolyline(sampled));
+      if (encodedPoly.length > 2600) {
+        sampled = downsampleForUrl(valid, maxPoints: 28);
+        encodedPoly = Uri.encodeComponent(encodePolyline(sampled));
+      }
+      overlays.add('path-5+06101c-0.72($encodedPoly)');
+      overlays.add('path-3+$colorHex-0.98($encodedPoly)');
+      if (showEndpoints) {
+        overlays.add(
+          'pin-s+22c55e(${sampled.first.lon.toStringAsFixed(5)},${sampled.first.lat.toStringAsFixed(5)})',
+        );
+        overlays.add(
+          'pin-s+f97316(${sampled.last.lon.toStringAsFixed(5)},${sampled.last.lat.toStringAsFixed(5)})',
+        );
+      }
+    } else {
+      overlays.add(
+        'pin-s+22c55e(${valid.first.lon.toStringAsFixed(5)},${valid.first.lat.toStringAsFixed(5)})',
+      );
+    }
+
+    final overlayStr = overlays.join(',');
+    final padding = isThumbnail ? '42,26,72,26' : '84,48,140,48';
+
+    final String cameraSegment;
+    final String querySuffix;
+    if (is3d || tinySpan) {
+      final double zoom;
+      if (tinySpan) {
+        zoom = 15.0;
+      } else {
+        final rawZoom = _fitMercatorZoom(
+          minLat: minLat,
+          maxLat: maxLat,
+          minLon: minLon,
+          maxLon: maxLon,
+          widthPx: w * 0.68,
+          heightPx: h * 0.62,
+        );
+        zoom = (is3d ? rawZoom - 0.35 : rawZoom).clamp(10.0, 15.6);
+      }
+      final bearing = is3d ? '335' : '0';
+      final pitch = is3d ? '58' : '0';
+      cameraSegment =
+          '${centerLon.toStringAsFixed(5)},${centerLat.toStringAsFixed(5)},${zoom.toStringAsFixed(2)},$bearing,$pitch';
+      querySuffix = 'attribution=false&logo=false&access_token=$cleanToken';
+    } else {
+      cameraSegment = 'auto';
+      querySuffix =
+          'padding=$padding&attribution=false&logo=false&access_token=$cleanToken';
+    }
+
+    return Uri.parse(
+      'https://api.mapbox.com/styles/v1/mapbox/$styleId/static/'
+      '$overlayStr/$cameraSegment/${w}x$h$suffix?$querySuffix',
+    );
+  }
+
+  static double _fitMercatorZoom({
+    required double minLat,
+    required double maxLat,
+    required double minLon,
+    required double maxLon,
+    required double widthPx,
+    required double heightPx,
+  }) {
+    double worldX(double lon) => ((lon + 180.0) / 360.0) * 512.0;
+    double worldY(double lat) {
+      final sinLat = math.sin(lat * math.pi / 180.0).clamp(-0.9999, 0.9999);
+      return (0.5 - math.log((1.0 + sinLat) / (1.0 - sinLat)) / (4.0 * math.pi)) *
+          512.0;
+    }
+
+    final dx = math.max(1e-5, (worldX(maxLon) - worldX(minLon)).abs());
+    final dy = math.max(1e-5, (worldY(minLat) - worldY(maxLat)).abs());
+    final zoomX = math.log(widthPx / dx) / math.ln2;
+    final zoomY = math.log(heightPx / dy) / math.ln2;
+    return math.min(zoomX, zoomY).clamp(10.0, 16.0);
+  }
+
   Future<Uint8List?> _fetchStaticImageFallback({
     required String token,
     required List<KartuGeoPoint> points,
     required bool is3d,
     required bool isThumbnail,
+    required bool showEndpoints,
   }) async {
     try {
-      final sampled = _downsampleForUrl(points, maxPoints: 65);
-      final encodedPoly = Uri.encodeComponent(_encodePolyline(sampled));
-      final colorHex = is3d ? '38bdf8' : '10b981';
-      final w = isThumbnail ? 320 : 640;
-      final h = isThumbnail ? 400 : 800;
-      final suffix = isThumbnail ? '' : '@2x';
-      final padding = isThumbnail ? '42,26,72,26' : '84,48,140,48';
-      final url = Uri.parse(
-        'https://api.mapbox.com/styles/v1/mapbox/outdoors-v12/static/'
-        'path-4+$colorHex-0.95($encodedPoly)/auto/${w}x$h$suffix'
-        '?padding=$padding&attribution=false&logo=false&access_token=$token',
+      final url = buildStaticMapUrl(
+        token: token,
+        points: points,
+        is3d: is3d,
+        isThumbnail: isThumbnail,
+        showEndpoints: showEndpoints,
       );
+      if (url == null) return null;
       final res = await http.get(url).timeout(const Duration(seconds: 7));
       if (res.statusCode == 200 && res.bodyBytes.isNotEmpty) {
         return res.bodyBytes;
@@ -377,7 +524,8 @@ class KartuMapSnapshotService {
     return null;
   }
 
-  List<KartuGeoPoint> _downsampleForUrl(
+  @visibleForTesting
+  static List<KartuGeoPoint> downsampleForUrl(
     List<KartuGeoPoint> pts, {
     required int maxPoints,
   }) {
@@ -389,7 +537,8 @@ class KartuMapSnapshotService {
     ];
   }
 
-  String _encodePolyline(List<KartuGeoPoint> pts) {
+  @visibleForTesting
+  static String encodePolyline(List<KartuGeoPoint> pts) {
     final sb = StringBuffer();
     var prevLat = 0;
     var prevLon = 0;
@@ -404,7 +553,7 @@ class KartuMapSnapshotService {
     return sb.toString();
   }
 
-  void _writeEncodedValue(int value, StringBuffer sb) {
+  static void _writeEncodedValue(int value, StringBuffer sb) {
     var v = value < 0 ? ~(value << 1) : (value << 1);
     while (v >= 0x20) {
       sb.writeCharCode((0x20 | (v & 0x1f)) + 63);

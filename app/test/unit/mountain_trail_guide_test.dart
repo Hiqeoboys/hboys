@@ -20,7 +20,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   group('Pola 2 — Shared GPX Parser & Catalog Slug Parity', () {
     test(
-      'parses all 30 GPX files with distinct trail_ids, Naismith durations, and catalog parity',
+      'parses all 32 GPX files with distinct trail_ids, Naismith durations, and catalog parity',
       () {
         final gpxDir = Directory('assets/gpx');
         final files = gpxDir
@@ -30,7 +30,7 @@ void main() {
             .toList()
           ..sort((a, b) => a.path.compareTo(b.path));
 
-        expect(files.length, 30);
+        expect(files.length, 32);
 
         final parsedTrailIds = <String>{};
         for (final file in files) {
@@ -56,6 +56,12 @@ void main() {
           expect(dur.ascentMinutes, greaterThanOrEqualTo(30));
           expect(dur.descentMinutes, greaterThanOrEqualTo(20));
         }
+
+        expect(parsedTrailIds, contains('bukittunggul_pasir_angling'));
+        expect(parsedTrailIds, contains('puntang_sangar'));
+        expect(parsedTrailIds, contains('merbabu_thekelan'));
+        expect(parsedTrailIds, contains('pangrango_cibodas'));
+        expect(parsedTrailIds, contains('agung_besakih'));
 
         for (final pack in MountainPackData.createDefaultPacks()) {
           for (final trail in pack.package.trails) {

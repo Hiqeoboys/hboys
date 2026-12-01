@@ -8,13 +8,10 @@ import '../../features/tracking/domain/track_point.dart';
 import '../power/power_profile_manager.dart';
 import 'barometer_altitude.dart';
 
-/// Sumber GPS nyata. Android memakai foreground service dari
-/// flutter_foreground_task; iOS memakai background location mode.
-///
-/// Selama merekam, pengaturan lokasi selalu akurasi tertinggi dengan
-/// distanceFilter 0; hanya interval yang mengikuti profil daya (1 detik pada
-/// Normal/Hemat). Profil daya tidak lagi menurunkan akurasi GPS, supaya jarak
-/// dan pace tidak rusak saat baterai di bawah 40%.
+/// Sumber GPS nyata. Android menjalankan tracking runtime di isolate utama agar
+/// mendapat akses `FusedLocationProviderClient` (Google Play Services) sekaligus
+/// fallback otomatis ke `LocationManager` jika Play Services gagal; iOS memakai
+/// background location mode.
 class GeolocatorTrackingSource implements TrackingLocationSource {
   const GeolocatorTrackingSource();
 
@@ -32,40 +29,106 @@ class GeolocatorTrackingSource implements TrackingLocationSource {
     };
   }
 
+  LocationSettings _buildSettings(
+    PowerProfileConfig config, {
+    required bool forceLocationManager,
+  }) {
+    if (Platform.isAndroid) {
+      return AndroidSettings(
+        forceLocationManager: forceLocationManager,
+        accuracy: LocationAccuracy.bestForNavigation,
+        distanceFilter: 0,
+        intervalDuration: config.gpsInterval,
+      );
+    }
+    return AppleSettings(
+      accuracy: LocationAccuracy.bestForNavigation,
+      distanceFilter: 0,
+      activityType: ActivityType.fitness,
+      pauseLocationUpdatesAutomatically: false,
+      showBackgroundLocationIndicator: true,
+      allowBackgroundLocationUpdates: true,
+    );
+  }
+
   @override
   Stream<TrackPoint> positions(PowerProfileConfig config) {
-    final settings = Platform.isAndroid
-        // TaskHandler berjalan tanpa Activity; pemeriksaan setelan Google Play
-        // Services butuh Activity untuk dialog resolusi, sehingga stream langsung
-        // gagal dengan LocationServiceDisabledException. LocationManager tidak
-        // memerlukan Activity dan cukup memakai provider GPS.
-        ? AndroidSettings(
-            forceLocationManager: true,
-            accuracy: LocationAccuracy.bestForNavigation,
-            distanceFilter: 0,
-            intervalDuration: config.gpsInterval,
-          )
-        : AppleSettings(
-            accuracy: LocationAccuracy.bestForNavigation,
-            distanceFilter: 0,
-            activityType: ActivityType.fitness,
-            pauseLocationUpdatesAutomatically: false,
-            showBackgroundLocationIndicator: true,
-            allowBackgroundLocationUpdates: true,
-          );
-
     final barometer = BarometerAltitude();
     StreamSubscription<Position>? subscription;
+    var receivedLiveFix = false;
+    var fellBackToLocationManager = false;
     late final StreamController<TrackPoint> controller;
+
+    void emitPosition(Position position) {
+      if (controller.isClosed) return;
+      receivedLiveFix = true;
+      controller.add(_toTrackPoint(position, barometer));
+    }
+
+    void listenStream({required bool forceLocationManager}) {
+      subscription?.cancel();
+      final settings = _buildSettings(
+        config,
+        forceLocationManager: forceLocationManager,
+      );
+      subscription = Geolocator.getPositionStream(locationSettings: settings)
+          .listen(
+        emitPosition,
+        onError: (Object error, StackTrace stackTrace) {
+          if (Platform.isAndroid &&
+              !forceLocationManager &&
+              !fellBackToLocationManager &&
+              !controller.isClosed) {
+            fellBackToLocationManager = true;
+            listenStream(forceLocationManager: true);
+            return;
+          }
+          if (!controller.isClosed) {
+            controller.addError(error, stackTrace);
+          }
+        },
+        onDone: () {
+          if (!controller.isClosed) {
+            unawaited(controller.close());
+          }
+        },
+      );
+    }
+
+    Future<void> emitWarmStartFix() async {
+      try {
+        final last = await Geolocator.getLastKnownPosition(
+          forceAndroidLocationManager: false,
+        );
+        if (last != null && !receivedLiveFix && !controller.isClosed) {
+          final age = DateTime.now().toUtc().difference(last.timestamp.toUtc());
+          if (age.abs() <= const Duration(seconds: 20) &&
+              last.accuracy.isFinite &&
+              last.accuracy <= 35.0) {
+            emitPosition(last);
+          }
+        }
+      } catch (_) {}
+
+      if (receivedLiveFix || controller.isClosed) return;
+      try {
+        final current = await Geolocator.getCurrentPosition(
+          locationSettings: _buildSettings(
+            config,
+            forceLocationManager: false,
+          ),
+        ).timeout(const Duration(seconds: 6));
+        if (!receivedLiveFix && !controller.isClosed) {
+          emitPosition(current);
+        }
+      } catch (_) {}
+    }
+
     controller = StreamController<TrackPoint>(
       onListen: () {
         barometer.start();
-        subscription = Geolocator.getPositionStream(locationSettings: settings)
-            .listen(
-          (position) => controller.add(_toTrackPoint(position, barometer)),
-          onError: controller.addError,
-          onDone: () => unawaited(controller.close()),
-        );
+        listenStream(forceLocationManager: false);
+        unawaited(emitWarmStartFix());
       },
       onPause: () => subscription?.pause(),
       onResume: () => subscription?.resume(),

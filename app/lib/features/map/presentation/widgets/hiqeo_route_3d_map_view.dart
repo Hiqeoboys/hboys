@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -10,13 +11,15 @@ import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mbx;
 
 import '../../../../core/config/supabase_config.dart';
 import '../../../../core/ui/prism/mountain_terrain_3d_view.dart';
+import '../../../history/presentation/widgets/history_route_tile_preview.dart';
 import '../../../kartu/domain/kartu_data.dart';
 import '../../domain/track_geojson.dart';
 
 /// Widget Peta 3D DEM Terrain nyata berbasis Mapbox + jejak GPS pengguna.
 ///
-/// Mendukung miring 3D, rotasi 360 derajat, pemilihan Topo / Satelit, pengambilan
-/// snapshot untuk ekspor PNG, dan fallback offline berbasis elevasi koordinat asli.
+/// Mendukung miring 3D, rotasi 360 derajat, pemilihan Satelit / Topo, pengambilan
+/// snapshot untuk ekspor PNG, serta fallback tile satelit geografis miring saat
+/// offline (tanpa jatuh ke wireframe generik selama titik GPS tersedia).
 class HiqeoRoute3DMapView extends StatefulWidget {
   const HiqeoRoute3DMapView({
     super.key,
@@ -25,10 +28,11 @@ class HiqeoRoute3DMapView extends StatefulWidget {
     this.showEndpoints = true,
     this.interactive = true,
     this.showControls = true,
+    this.initialSatellite = true,
     this.initialPitchDeg = 58.0,
     this.initialBearingDeg = -25.0,
     this.fallbackMountainSeed = 3145,
-    this.routeColor = const Color(0xFF10B981),
+    this.routeColor = const Color(0xFF38BDF8),
   });
 
   final List<KartuGeoPoint> points;
@@ -36,6 +40,7 @@ class HiqeoRoute3DMapView extends StatefulWidget {
   final bool showEndpoints;
   final bool interactive;
   final bool showControls;
+  final bool initialSatellite;
   final double initialPitchDeg;
   final double initialBearingDeg;
   final int fallbackMountainSeed;
@@ -52,7 +57,7 @@ class HiqeoRoute3DMapViewState extends State<HiqeoRoute3DMapView> {
   static const String _endSourceId = 'hiqeo-route-3d-end-src';
 
   mbx.MapboxMap? _map;
-  bool _isSatellite = false;
+  late bool _isSatellite;
   bool _styleReady = false;
   bool _layersAdded = false;
   bool _mapFailed = false;
@@ -66,6 +71,17 @@ class HiqeoRoute3DMapViewState extends State<HiqeoRoute3DMapView> {
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS);
+
+  @override
+  void initState() {
+    super.initState();
+    _isSatellite = widget.initialSatellite;
+    if (_token.isNotEmpty) {
+      try {
+        mbx.MapboxOptions.setAccessToken(_token);
+      } catch (_) {}
+    }
+  }
 
   @override
   void didUpdateWidget(covariant HiqeoRoute3DMapView oldWidget) {
@@ -324,7 +340,64 @@ class HiqeoRoute3DMapViewState extends State<HiqeoRoute3DMapView> {
     } catch (_) {}
   }
 
+  mbx.CameraViewportState? _initialViewport() {
+    if (widget.points.isEmpty) return null;
+    var minLat = widget.points.first.lat;
+    var maxLat = widget.points.first.lat;
+    var minLon = widget.points.first.lon;
+    var maxLon = widget.points.first.lon;
+    for (final p in widget.points.skip(1)) {
+      if (p.lat < minLat) minLat = p.lat;
+      if (p.lat > maxLat) maxLat = p.lat;
+      if (p.lon < minLon) minLon = p.lon;
+      if (p.lon > maxLon) maxLon = p.lon;
+    }
+    final centerLat = (minLat + maxLat) * 0.5;
+    final centerLon = (minLon + maxLon) * 0.5;
+    final spanDeg = math.max((maxLat - minLat).abs(), (maxLon - minLon).abs());
+    final double zoom;
+    if (spanDeg < 0.002) {
+      zoom = 15.0;
+    } else {
+      zoom = (13.8 - math.log(spanDeg / 0.025) / math.ln2).clamp(10.5, 15.6);
+    }
+    return mbx.CameraViewportState(
+      center: mbx.Point(coordinates: mbx.Position(centerLon, centerLat)),
+      zoom: zoom,
+      bearing: widget.initialBearingDeg,
+      pitch: widget.initialPitchDeg,
+    );
+  }
+
   Widget _buildFallbackTerrain() {
+    if (widget.points.isNotEmpty) {
+      final view = ClipRect(
+        child: ColoredBox(
+          color: const Color(0xFF0A1220),
+          child: Transform(
+            alignment: Alignment.center,
+            transform: Matrix4.identity()
+              ..setEntry(3, 2, 0.0012)
+              ..rotateX(-0.34)
+              ..multiply(Matrix4.diagonal3Values(1.22, 1.22, 1.0)),
+            child: HistoryRouteTilePreview(
+              points: widget.points,
+              isSatellite: true,
+              showEndpoints: widget.showEndpoints,
+            ),
+          ),
+        ),
+      );
+      if (widget.height != null) {
+        return SizedBox(
+          height: widget.height,
+          width: double.infinity,
+          child: view,
+        );
+      }
+      return view;
+    }
+
     final terrainPts = widget.points.length >= 2
         ? TerrainRoutePoint.fromGeoCoordinates(
             widget.points
@@ -375,6 +448,7 @@ class HiqeoRoute3DMapViewState extends State<HiqeoRoute3DMapView> {
       fit: StackFit.expand,
       children: <Widget>[
         mbx.MapWidget(
+          viewport: _initialViewport(),
           styleUri: _isSatellite
               ? mbx.MapboxStyles.SATELLITE_STREETS
               : mbx.MapboxStyles.OUTDOORS,

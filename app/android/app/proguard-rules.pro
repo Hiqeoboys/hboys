@@ -64,9 +64,14 @@
 
 # Geolocator, Permission Handler, Google Sign-In, Camera, Pedometer, Compass, Plus plugins
 -keep class com.baseflow.geolocator.** { *; }
+-dontwarn com.baseflow.geolocator.**
 -keep class com.baseflow.permissionhandler.** { *; }
+-keep class com.google.android.gms.location.** { *; }
 -keep class com.google.android.gms.auth.** { *; }
 -dontwarn com.google.android.gms.auth.**
+-keep class eu.simonbinder.** { *; }
+-dontwarn eu.simonbinder.**
+-keep class androidx.core.app.JobIntentService { *; }
 -keep class io.flutter.plugins.camera.** { *; }
 -keep class androidx.camera.** { *; }
 -dontwarn androidx.camera.**

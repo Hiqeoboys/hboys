@@ -2784,7 +2784,7 @@ class _MapPageState extends State<MapPage>
   }
 
   Future<void> _startDescentMode() async {
-    await _lockInitialGpsFix();
+    unawaited(_lockInitialGpsFix());
     if (!mounted) return;
     final baseRoute = _ascentGpxRoute ?? _effectiveRoute;
     if (baseRoute == null || baseRoute.isEmpty) {
@@ -3210,12 +3210,7 @@ class _MapPageState extends State<MapPage>
     );
     if (!locationReady || !mounted) return;
 
-    if (isAutoStart) {
-      unawaited(_lockInitialGpsFix());
-    } else {
-      await _lockInitialGpsFix();
-      if (!mounted) return;
-    }
+    unawaited(_lockInitialGpsFix());
 
     try {
       if (_isDescentMode) {

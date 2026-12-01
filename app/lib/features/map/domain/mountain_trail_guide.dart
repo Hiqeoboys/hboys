@@ -463,7 +463,10 @@ class MountainTrailGuide {
 
   /// Melengkapi field GPX yang kosong dari data lokal sambil mempertahankan
   /// seluruh kurasi admin dan status sinkronisasi server.
-  MountainTrailGuide mergeWithLocalGpx(MountainTrailGuide localFallback) {
+  MountainTrailGuide mergeWithLocalGpx(
+    MountainTrailGuide localFallback, {
+    DateTime? cachedAtUtc,
+  }) {
     return MountainTrailGuide(
       trailId: trailId.isNotEmpty ? trailId : localFallback.trailId,
       mountainName: mountainName.isNotEmpty
@@ -499,7 +502,7 @@ class MountainTrailGuide {
       safetyNotes: safetyNotes,
       verifiedAtUtc: verifiedAtUtc,
       updatedAtUtc: updatedAtUtc,
-      cachedAtUtc: cachedAtUtc,
+      cachedAtUtc: cachedAtUtc ?? this.cachedAtUtc,
       isFromServer: isFromServer,
     );
   }

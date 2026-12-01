@@ -64,7 +64,7 @@ class TrackingController extends ChangeNotifier {
   TrackingBackend? _realBackend;
   TrackingBackend? _simulationBackend;
   StreamSubscription<TrackingEvent>? _events;
-  final Clock _clock = const SystemClock();
+  Clock _clock = const SystemClock();
 
   bool _simulationEnabled = false;
   String _simulationRouteAsset = GpxLoader.defaultGpxAssetPath;
@@ -81,9 +81,17 @@ class TrackingController extends ChangeNotifier {
   final ValueNotifier<int> liveElapsedSecondsNotifier = ValueNotifier<int>(0);
   Timer? _liveClockTimer;
   String? _timerSessionId;
+  DateTime? _sessionStartedAtUtc;
+  DateTime? _pausedAtUtc;
+  int _accumulatedPausedSeconds = 0;
+  bool _manualStopInProgress = false;
 
   int get liveMovingSeconds => liveMovingSecondsNotifier.value;
   int get liveElapsedSeconds => liveElapsedSecondsNotifier.value;
+  DateTime? get sessionStartedAtUtc =>
+      _status?.startedAtUtc ?? _sessionStartedAtUtc;
+  Duration get elapsedDuration =>
+      Duration(seconds: liveElapsedSecondsNotifier.value);
   String? get activeMountainId => _activeMountainId;
   String? get activeMountainName => _activeMountainName;
   String? get activeTrailName => _activeTrailName;
@@ -156,6 +164,8 @@ class TrackingController extends ChangeNotifier {
     }
     if (_backend is IosLocalTrackingBackend) {
       (_backend as IosLocalTrackingBackend).clearCurrentPoints();
+    } else if (_backend is AndroidForegroundTrackingBackend) {
+      (_backend as AndroidForegroundTrackingBackend).clearCurrentPoints();
     }
     notifyListeners();
   }
@@ -217,10 +227,14 @@ class TrackingController extends ChangeNotifier {
       lap('db_open+permission');
 
       final backend = Platform.isAndroid
-          ? AndroidForegroundTrackingBackend(databasePath: file.path)
+          ? AndroidForegroundTrackingBackend(
+              repository: repository,
+              clock: _clock,
+              databasePath: file.path,
+            )
           : IosLocalTrackingBackend(
               repository: repository,
-              clock: const SystemClock(),
+              clock: _clock,
             );
       _realBackend = backend;
       _backend = backend;
@@ -260,6 +274,7 @@ class TrackingController extends ChangeNotifier {
         await backend.requestStatus();
       } else if (active != null) {
         _activeActivityType = active.activityType;
+        _sessionStartedAtUtc = active.startedAtUtc;
         _recoveryPending = true;
         final canResumeForeground = _permission!.locationServiceEnabled &&
             (_permission!.locationWhileInUse || _permission!.locationAlways);
@@ -306,6 +321,41 @@ class TrackingController extends ChangeNotifier {
   bool get hasCustomStartOverride => startOverride != null;
 
   @visibleForTesting
+  Future<void> configureForTesting({
+    TrackingBackend? backend,
+    TrackingRepository? repository,
+    Clock? clock,
+  }) async {
+    _liveClockTimer?.cancel();
+    _liveClockTimer = null;
+    if (clock != null) _clock = clock;
+    if (repository != null) _repository = repository;
+    if (backend != null) {
+      await _switchActiveBackend(backend);
+      _realBackend = backend;
+    }
+    _phase = TrackingPhase.idle;
+    _status = null;
+    _sessionStartedAtUtc = null;
+    _pausedAtUtc = null;
+    _accumulatedPausedSeconds = 0;
+    _timerSessionId = null;
+    _manualStopInProgress = false;
+    liveMovingSecondsNotifier.value = 0;
+    liveElapsedSecondsNotifier.value = 0;
+    _initialized = true;
+  }
+
+  @visibleForTesting
+  Future<bool> startBackendDirectForTesting({
+    String activityType = TrackingSession.activityHiking,
+  }) =>
+      _startBackend(activityType: activityType, allowForegroundOnly: true);
+
+  @visibleForTesting
+  void tickLiveClockForTesting() => _onLiveClockTick(forceUpdateElapsed: true);
+
+  @visibleForTesting
   void setRecordingForTesting({
     bool recording = true,
     TrackingStatus? status,
@@ -316,6 +366,10 @@ class TrackingController extends ChangeNotifier {
     _activeActivityType =
         status?.activityType ?? TrackingSession.activityHiking;
     _timerSessionId = status?.sessionId;
+    _sessionStartedAtUtc =
+        recording ? (status?.startedAtUtc ?? _clock.nowUtc()) : null;
+    _pausedAtUtc = null;
+    _accumulatedPausedSeconds = 0;
     liveMovingSecondsNotifier.value = status?.movingSeconds ?? 0;
     liveElapsedSecondsNotifier.value = status?.elapsedSeconds ?? 0;
     if (recording && startLiveClock) {
@@ -538,12 +592,19 @@ class TrackingController extends ChangeNotifier {
       activityType ?? _activeActivityType,
     );
     _activeActivityType = resolvedType;
+    _manualStopInProgress = false;
     _error = null;
     _phase = TrackingPhase.preparing;
     if (!auto) {
+      _status = null;
       _timerSessionId = null;
+      _sessionStartedAtUtc = _clock.nowUtc();
+      _pausedAtUtc = null;
+      _accumulatedPausedSeconds = 0;
       liveMovingSecondsNotifier.value = 0;
       liveElapsedSecondsNotifier.value = 0;
+    } else {
+      _sessionStartedAtUtc ??= _clock.nowUtc();
     }
     _syncLiveClockTimer();
     notifyListeners();
@@ -552,10 +613,15 @@ class TrackingController extends ChangeNotifier {
         activityType: resolvedType,
         allowForegroundOnly: allowForegroundOnly,
       );
+      if (_phase == TrackingPhase.preparing) {
+        _phase = TrackingPhase.recording;
+      }
       _recoveryPending = false;
       if (auto) {
         _notice = 'Melanjutkan sesi yang belum selesai...';
       }
+      _syncLiveClockTimer();
+      notifyListeners();
       return true;
     } catch (error, stackTrace) {
       if (kDebugMode) {
@@ -570,6 +636,9 @@ class TrackingController extends ChangeNotifier {
         ),
       );
       _phase = TrackingPhase.error;
+      _sessionStartedAtUtc = null;
+      _pausedAtUtc = null;
+      _accumulatedPausedSeconds = 0;
       _syncLiveClockTimer();
       _error = 'Rekaman belum bisa dimulai. Pastikan GPS aktif lalu coba lagi.';
       notifyListeners();
@@ -579,12 +648,19 @@ class TrackingController extends ChangeNotifier {
 
   Future<void> pause() async {
     final backend = _backend;
-    if (backend == null || _phase != TrackingPhase.recording) return;
+    if (backend == null ||
+        (_phase != TrackingPhase.recording &&
+            _phase != TrackingPhase.preparing)) {
+      return;
+    }
     try {
       await backend.pause();
-      if (_phase == TrackingPhase.recording) {
+      if (_phase == TrackingPhase.recording ||
+          _phase == TrackingPhase.preparing) {
         _phase = TrackingPhase.paused;
       }
+      _pausedAtUtc ??= _clock.nowUtc();
+      _onLiveClockTick(forceUpdateElapsed: true);
       _syncLiveClockTimer();
     } catch (error, stackTrace) {
       if (kDebugMode) {
@@ -610,6 +686,13 @@ class TrackingController extends ChangeNotifier {
       if (_phase == TrackingPhase.paused) {
         _phase = TrackingPhase.recording;
       }
+      final pausedAt = _pausedAtUtc;
+      if (pausedAt != null) {
+        _accumulatedPausedSeconds +=
+            math.max(0, _clock.nowUtc().difference(pausedAt).inSeconds);
+        _pausedAtUtc = null;
+      }
+      _onLiveClockTick(forceUpdateElapsed: true);
       _syncLiveClockTimer();
     } catch (error, stackTrace) {
       if (kDebugMode) {
@@ -627,8 +710,13 @@ class TrackingController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<({String? mountainId, String? mountainName, String? trailId, String? trailName})>
-      _resolveMountainContext({
+  Future<
+      ({
+        String? mountainId,
+        String? mountainName,
+        String? trailId,
+        String? trailName
+      })> _resolveMountainContext({
     required bool isJogging,
     String? mountainId,
     String? mountainName,
@@ -791,6 +879,11 @@ class TrackingController extends ChangeNotifier {
     final backend = _backend;
     if (backend == null) return;
     if (_phase == TrackingPhase.stopping) return;
+    _manualStopInProgress = true;
+    final finalElapsedSeconds = math.max(
+      liveElapsedSecondsNotifier.value,
+      _computeWallClockElapsedSeconds(),
+    );
     _phase = TrackingPhase.stopping;
     _syncLiveClockTimer();
     notifyListeners();
@@ -863,6 +956,10 @@ class TrackingController extends ChangeNotifier {
       }
 
       _phase = TrackingPhase.finished;
+      _sessionStartedAtUtc = null;
+      _pausedAtUtc = null;
+      _accumulatedPausedSeconds = 0;
+      _syncLiveClockTimer();
       final notes = <String>[
         if (result.warning != null) result.warning!,
         if (closedOrphan)
@@ -874,11 +971,13 @@ class TrackingController extends ChangeNotifier {
         _status = _status!.copyWith(
           sessionStatus: TrackingSessionStatus.completed,
           movingSeconds: finalMovingSeconds,
+          elapsedSeconds: finalElapsedSeconds,
           isMoving: false,
           isPaused: false,
         );
       }
       liveMovingSecondsNotifier.value = finalMovingSeconds;
+      liveElapsedSecondsNotifier.value = finalElapsedSeconds;
       if (!isJogging) {
         await _resetPrepareHikeAfterStop();
       }
@@ -901,6 +1000,10 @@ class TrackingController extends ChangeNotifier {
       );
       _phase = TrackingPhase.error;
       _error = 'Rekaman belum bisa dihentikan dengan aman. Coba lagi.';
+    } finally {
+      scheduleMicrotask(() {
+        _manualStopInProgress = false;
+      });
     }
     notifyListeners();
   }
@@ -1122,6 +1225,9 @@ class TrackingController extends ChangeNotifier {
     } else if (_initialized && _error != null) {
       _error = null;
     }
+    if (isRecording && !isPaused) {
+      _onLiveClockTick(forceUpdateElapsed: true);
+    }
     if (!running && _phase == TrackingPhase.recording) {
       final active = await _repository?.findActiveSession();
       if (active == null) {
@@ -1166,8 +1272,26 @@ class TrackingController extends ChangeNotifier {
     return opened;
   }
 
+  int _computeWallClockElapsedSeconds() {
+    final startedAt = _status?.startedAtUtc ?? _sessionStartedAtUtc;
+    if (startedAt == null) return 0;
+    final nowUtc = _clock.nowUtc();
+    final activePauseSec = _pausedAtUtc != null
+        ? math.max(0, nowUtc.difference(_pausedAtUtc!).inSeconds)
+        : 0;
+    return math.max(
+      0,
+      nowUtc.difference(startedAt).inSeconds -
+          _accumulatedPausedSeconds -
+          activePauseSec,
+    );
+  }
+
   void _syncLiveClockTimer() {
-    final active = isRecording && !isPaused;
+    final active = (_phase == TrackingPhase.recording ||
+            _phase == TrackingPhase.preparing) &&
+        !isPaused &&
+        (_status != null || _sessionStartedAtUtc != null);
     if (active && _liveClockTimer == null) {
       _liveClockTimer = Timer.periodic(
         const Duration(seconds: 1),
@@ -1179,22 +1303,25 @@ class TrackingController extends ChangeNotifier {
     }
   }
 
-  void _onLiveClockTick() {
-    if (!isRecording || isPaused) {
-      _syncLiveClockTimer();
-      return;
+  void _onLiveClockTick({bool forceUpdateElapsed = false}) {
+    if (!(_phase == TrackingPhase.recording ||
+            _phase == TrackingPhase.preparing) ||
+        isPaused) {
+      if (!forceUpdateElapsed) {
+        _syncLiveClockTimer();
+        return;
+      }
     }
     final status = _status;
-    if (status == null) return;
-    final nowUtc = _clock.nowUtc();
-    final elapsedFromClock = nowUtc.difference(status.startedAtUtc).inSeconds;
     final nextElapsed = math.max(
-      status.elapsedSeconds,
-      math.max(liveElapsedSecondsNotifier.value, elapsedFromClock),
+      status?.elapsedSeconds ?? 0,
+      _computeWallClockElapsedSeconds(),
     );
     if (nextElapsed != liveElapsedSecondsNotifier.value) {
       liveElapsedSecondsNotifier.value = nextElapsed;
     }
+    if (status == null || isPaused) return;
+    final nowUtc = _clock.nowUtc();
     final fixAt = status.lastValidFixAtUtc;
     final stale =
         fixAt != null && nowUtc.difference(fixAt) > const Duration(seconds: 10);
@@ -1215,16 +1342,34 @@ class TrackingController extends ChangeNotifier {
         _status = status;
         final completed =
             status.sessionStatus == TrackingSessionStatus.completed;
-        _phase = completed
+        final nextPhase = completed
             ? TrackingPhase.finished
             : (status.isPaused
                 ? TrackingPhase.paused
                 : TrackingPhase.recording);
+        if (nextPhase == TrackingPhase.paused &&
+            _phase != TrackingPhase.paused) {
+          _pausedAtUtc ??= _clock.nowUtc();
+        } else if (nextPhase == TrackingPhase.recording &&
+            _phase == TrackingPhase.paused &&
+            _pausedAtUtc != null) {
+          _accumulatedPausedSeconds +=
+              math.max(0, _clock.nowUtc().difference(_pausedAtUtc!).inSeconds);
+          _pausedAtUtc = null;
+        }
+        _phase = nextPhase;
         _error = null;
         if (_timerSessionId != status.sessionId) {
           _timerSessionId = status.sessionId;
-          liveMovingSecondsNotifier.value = status.movingSeconds;
-          liveElapsedSecondsNotifier.value = status.elapsedSeconds;
+          _sessionStartedAtUtc ??= status.startedAtUtc;
+          liveMovingSecondsNotifier.value = math.max(
+            liveMovingSecondsNotifier.value,
+            status.movingSeconds,
+          );
+          liveElapsedSecondsNotifier.value = math.max(
+            liveElapsedSecondsNotifier.value,
+            math.max(status.elapsedSeconds, _computeWallClockElapsedSeconds()),
+          );
         } else {
           final currentMoving = liveMovingSecondsNotifier.value;
           final nextMoving = status.movingSeconds >= currentMoving
@@ -1234,8 +1379,8 @@ class TrackingController extends ChangeNotifier {
             liveMovingSecondsNotifier.value = nextMoving;
           }
           final nextElapsed = math.max(
-            status.elapsedSeconds,
-            _clock.nowUtc().difference(status.startedAtUtc).inSeconds,
+            liveElapsedSecondsNotifier.value,
+            math.max(status.elapsedSeconds, _computeWallClockElapsedSeconds()),
           );
           if (nextElapsed != liveElapsedSecondsNotifier.value) {
             liveElapsedSecondsNotifier.value = nextElapsed;
@@ -1253,18 +1398,29 @@ class TrackingController extends ChangeNotifier {
           );
         }
         if (completed) {
+          _sessionStartedAtUtc = null;
+          _pausedAtUtc = null;
+          _accumulatedPausedSeconds = 0;
           DriftTrackingRepository.notifyExternalChange();
         }
       case TrackingStoppedEvent(:final status, :final warning):
-        final wasStopping = _phase == TrackingPhase.stopping;
+        final wasStopping = _manualStopInProgress ||
+            _phase == TrackingPhase.stopping ||
+            _phase == TrackingPhase.finished;
         if (status != null) {
           _status = status;
           if (status.movingSeconds > liveMovingSecondsNotifier.value) {
             liveMovingSecondsNotifier.value = status.movingSeconds;
           }
+          if (status.elapsedSeconds > liveElapsedSecondsNotifier.value) {
+            liveElapsedSecondsNotifier.value = status.elapsedSeconds;
+          }
         }
         _error = null;
         _phase = TrackingPhase.finished;
+        _sessionStartedAtUtc = null;
+        _pausedAtUtc = null;
+        _accumulatedPausedSeconds = 0;
         _notice = warning;
         _syncLiveClockTimer();
         if (!wasStopping) {
@@ -1320,7 +1476,8 @@ class TrackingController extends ChangeNotifier {
         trailName: mountainContext.trailName,
         trailId: mountainContext.trailId,
         activityType: resolvedActivity,
-        movingSecondsOverride: movingSeconds > 0 ? movingSeconds : status?.movingSeconds,
+        movingSecondsOverride:
+            movingSeconds > 0 ? movingSeconds : status?.movingSeconds,
         caloriesKcal: telemetry.caloriesKcal,
         steps: telemetry.steps,
       );
@@ -1351,6 +1508,9 @@ class TrackingController extends ChangeNotifier {
     _activeActivityType = TrackingSession.activityHiking;
     _recoveryPending = false;
     _timerSessionId = null;
+    _sessionStartedAtUtc = null;
+    _pausedAtUtc = null;
+    _accumulatedPausedSeconds = 0;
     liveMovingSecondsNotifier.value = 0;
     liveElapsedSecondsNotifier.value = 0;
     _syncLiveClockTimer();

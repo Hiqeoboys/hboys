@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:geo_utils/geo_utils.dart';
 
@@ -36,12 +38,12 @@ enum FixRejectReason {
 class GpsFilter {
   GpsFilter({
     this.maxAccuracyM = 20.0,
-    this.poorSignalAccuracyM = 25.0,
+    this.poorSignalAccuracyM = 35.0,
     this.warmupDuration = const Duration(seconds: 20),
     this.maxSpeedMps = 12.0,
     this.minJumpMeters = 20.0,
     this.maxConsecutiveJumpRejects = 5,
-    this.minMoveM = 2.5,
+    this.minMoveM = 2.0,
     this.movingSpeedMps = 0.45,
     this.speedEmaAlpha = 0.45,
     this.rejectMocked = !kDebugMode,
@@ -68,6 +70,7 @@ class GpsFilter {
   TrackPoint? _last;
   DateTime? _firstFixAt;
   DateTime? _lastSeenAt;
+  DateTime? _lastStationaryAt;
   int _jumpRejects = 0;
   int _accuracyRejects = 0;
   double? _smoothedSpeedMps;
@@ -91,7 +94,7 @@ class GpsFilter {
     }
     _lastSeenAt = p.timestampUtc;
 
-    final allowPoorFallback = inWarmup || _accuracyRejects >= 3;
+    final allowPoorFallback = inWarmup || _accuracyRejects >= 2;
     final accuracyLimit = allowPoorFallback ? poorSignalAccuracyM : maxAccuracyM;
     if (!p.accuracyM.isFinite || p.accuracyM < 0 || p.accuracyM > accuracyLimit) {
       _accuracyRejects++;
@@ -113,13 +116,29 @@ class GpsFilter {
         return FixRejectReason.jump;
       }
 
+      // Gunakan jeda sejak fix diam terakhir agar pengguna yang berhenti lalu
+      // mulai berjalan/jogging kembali langsung terbaca kecepatannya.
+      final stationaryAt = _lastStationaryAt;
+      final moveDt = stationaryAt != null && p.timestampUtc.isAfter(stationaryAt)
+          ? math.max(
+              1.0,
+              p.timestampUtc.difference(stationaryAt).inMilliseconds / 1000.0,
+            )
+          : dt;
+      final moveImplicitSpeed = math.max(implicitSpeed, d / moveDt);
+
       final hasSensorSpeed =
           p.speedMps != null && p.speedMps!.isFinite && p.speedMps! >= 0;
-      final rawSpeed = hasSensorSpeed
-          ? ((p.speedMps! == 0 && d < 4.0)
-              ? 0.0
-              : 0.5 * p.speedMps! + 0.5 * implicitSpeed)
-          : implicitSpeed;
+      final double rawSpeed;
+      if (!hasSensorSpeed) {
+        rawSpeed = moveImplicitSpeed;
+      } else if (p.speedMps! == 0) {
+        // Android sering melaporkan speed 0.0 pada langkah awal jalan santai;
+        // jangan memotong kecepatan implisit menjadi separuhnya bila sudah pindah >= minMoveM.
+        rawSpeed = d < minMoveM ? 0.0 : moveImplicitSpeed;
+      } else {
+        rawSpeed = 0.5 * p.speedMps! + 0.5 * moveImplicitSpeed;
+      }
 
       final prevEma = _smoothedSpeedMps;
       if (prevEma == null ||
@@ -132,6 +151,9 @@ class GpsFilter {
       }
 
       if (d < minMoveM || _smoothedSpeedMps! < movingSpeedMps) {
+        if (d < minMoveM) {
+          _lastStationaryAt = p.timestampUtc;
+        }
         if (d < minMoveM && rawSpeed < movingSpeedMps) {
           _smoothedSpeedMps = _smoothedSpeedMps! * (1.0 - speedEmaAlpha);
         }
@@ -142,6 +164,7 @@ class GpsFilter {
     }
 
     _jumpRejects = 0;
+    _lastStationaryAt = null;
     _last = p;
     return null;
   }
@@ -153,6 +176,7 @@ class GpsFilter {
     _last = null;
     _firstFixAt = null;
     _lastSeenAt = null;
+    _lastStationaryAt = null;
     _jumpRejects = 0;
     _accuracyRejects = 0;
     _smoothedSpeedMps = null;

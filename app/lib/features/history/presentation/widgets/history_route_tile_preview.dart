@@ -12,22 +12,26 @@ import '../../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../../infrastructure/network/hiqeo_http_overrides.dart';
 import '../../../kartu/domain/kartu_data.dart';
 
-/// Pure-Flutter, non-WebGL map preview widget for History Detail.
+/// Pure-Flutter, non-WebGL map preview widget for History Detail & Kartu.
 ///
-/// Renders cached Esri World Topo tiles matching the session's bounding box
-/// with a vector `CustomPainter` GPS route line (Start & Finish points),
-/// falling back cleanly to a styled topographic canvas when offline. Zero
-/// WebGL/WebView usage inside scrollable lists eliminates frame flicker.
+/// Renders cached Esri World Topo or World Imagery (satellite) tiles matching
+/// the session's bounding box with a vector `CustomPainter` GPS route line
+/// (Start & Finish points), falling back cleanly when offline. Zero WebGL/WebView
+/// usage eliminates frame flicker.
 class HistoryRouteTilePreview extends StatefulWidget {
   const HistoryRouteTilePreview({
     super.key,
     required this.points,
     this.isJogging = false,
+    this.isSatellite = false,
+    this.showEndpoints = true,
     this.onOfflineChanged,
   });
 
   final List<KartuGeoPoint> points;
   final bool isJogging;
+  final bool isSatellite;
+  final bool showEndpoints;
   final ValueChanged<bool>? onOfflineChanged;
 
   @override
@@ -54,7 +58,8 @@ class _HistoryRouteTilePreviewState extends State<HistoryRouteTilePreview> {
   @override
   void didUpdateWidget(covariant HistoryRouteTilePreview oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.points != widget.points) {
+    if (oldWidget.points != widget.points ||
+        oldWidget.isSatellite != widget.isSatellite) {
       _loadEpoch++;
       _tiles.clear();
       _reportedOffline = false;
@@ -123,6 +128,7 @@ class _HistoryRouteTilePreviewState extends State<HistoryRouteTilePreview> {
             points: pts,
             width: width,
             height: height,
+            isSatellite: widget.isSatellite,
           );
           _ensureTilesLoaded(viewport);
 
@@ -162,10 +168,12 @@ class _HistoryRouteTilePreviewState extends State<HistoryRouteTilePreview> {
             ],
           );
 
-          if (isDark && tileWidgets.isNotEmpty) {
+          if ((isDark || widget.isSatellite) && tileWidgets.isNotEmpty) {
             tileLayer = ColorFiltered(
-              colorFilter: const ColorFilter.mode(
-                Color(0x4509101E),
+              colorFilter: ColorFilter.mode(
+                widget.isSatellite
+                    ? const Color(0x3606101C)
+                    : const Color(0x4509101E),
                 BlendMode.darken,
               ),
               child: tileLayer,
@@ -182,6 +190,8 @@ class _HistoryRouteTilePreviewState extends State<HistoryRouteTilePreview> {
                     viewport: viewport,
                     points: pts,
                     isJogging: widget.isJogging,
+                    isSatellite: widget.isSatellite,
+                    showEndpoints: widget.showEndpoints,
                   ),
                 ),
               ),
@@ -194,16 +204,18 @@ class _HistoryRouteTilePreviewState extends State<HistoryRouteTilePreview> {
 }
 
 class _TileCoord {
-  const _TileCoord(this.z, this.x, this.y);
+  const _TileCoord(this.z, this.x, this.y, {this.isSatellite = false});
 
   final int z;
   final int x;
   final int y;
+  final bool isSatellite;
 
-  String get cacheKey => '${z}_${x}_$y';
+  String get cacheKey => '${isSatellite ? 'sat' : 'topo'}_${z}_${x}_$y';
 
-  String get url =>
-      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/$z/$y/$x';
+  String get url => isSatellite
+      ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x'
+      : 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/$z/$y/$x';
 }
 
 class _MercatorViewport {
@@ -239,9 +251,17 @@ class _MercatorViewport {
     required List<KartuGeoPoint> points,
     required double width,
     required double height,
+    bool isSatellite = false,
   }) {
     if (points.isEmpty) {
-      return _forCenter(lat: -7.540, lon: 110.445, zoom: 13, width: width, height: height);
+      return _forCenter(
+        lat: -7.540,
+        lon: 110.445,
+        zoom: 13,
+        width: width,
+        height: height,
+        isSatellite: isSatellite,
+      );
     }
 
     var minLat = points.first.lat;
@@ -262,9 +282,10 @@ class _MercatorViewport {
       return _forCenter(
         lat: centerLat,
         lon: centerLon,
-        zoom: 14,
+        zoom: 15,
         width: width,
         height: height,
+        isSatellite: isSatellite,
       );
     }
 
@@ -286,6 +307,7 @@ class _MercatorViewport {
       zoom: bestZoom,
       width: width,
       height: height,
+      isSatellite: isSatellite,
     );
   }
 
@@ -295,6 +317,7 @@ class _MercatorViewport {
     required int zoom,
     required double width,
     required double height,
+    bool isSatellite = false,
   }) {
     final cx = _worldX(lon, zoom);
     final cy = _worldY(lat, zoom);
@@ -309,7 +332,7 @@ class _MercatorViewport {
     final list = <_TileCoord>[];
     for (var ty = minTy; ty <= maxTy; ty++) {
       for (var tx = minTx; tx <= maxTx; tx++) {
-        list.add(_TileCoord(zoom, tx, ty));
+        list.add(_TileCoord(zoom, tx, ty, isSatellite: isSatellite));
       }
     }
     return _MercatorViewport(
@@ -354,11 +377,15 @@ class _HistoryRouteOverlayPainter extends CustomPainter {
     required this.viewport,
     required this.points,
     required this.isJogging,
+    this.isSatellite = false,
+    this.showEndpoints = true,
   });
 
   final _MercatorViewport viewport;
   final List<KartuGeoPoint> points;
   final bool isJogging;
+  final bool isSatellite;
+  final bool showEndpoints;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -372,12 +399,14 @@ class _HistoryRouteOverlayPainter extends CustomPainter {
       path.lineTo(p.dx, p.dy);
     }
 
-    final coreColor =
-        isJogging ? const Color(0xFF10B981) : const Color(0xFFF97316);
-    final glowColor =
-        isJogging ? const Color(0xFF34D399) : const Color(0xFFFB923C);
+    final coreColor = isSatellite
+        ? const Color(0xFF38BDF8)
+        : (isJogging ? const Color(0xFF10B981) : const Color(0xFFF97316));
+    final glowColor = isSatellite
+        ? const Color(0xFF7DD3FC)
+        : (isJogging ? const Color(0xFF34D399) : const Color(0xFFFB923C));
     final endColor =
-        isJogging ? const Color(0xFF38BDF8) : const Color(0xFFF59E0B);
+        isJogging ? const Color(0xFF38BDF8) : const Color(0xFFF97316);
 
     if (points.length >= 2) {
       canvas.drawPath(
@@ -427,9 +456,11 @@ class _HistoryRouteOverlayPainter extends CustomPainter {
       );
     }
 
-    drawMarker(first, const Color(0xFF22C55E));
-    if (points.length >= 2) {
-      drawMarker(viewport.project(points.last), endColor);
+    if (showEndpoints || points.length == 1) {
+      drawMarker(first, const Color(0xFF22C55E));
+      if (points.length >= 2) {
+        drawMarker(viewport.project(points.last), endColor);
+      }
     }
   }
 
@@ -437,6 +468,8 @@ class _HistoryRouteOverlayPainter extends CustomPainter {
   bool shouldRepaint(_HistoryRouteOverlayPainter oldDelegate) =>
       oldDelegate.points != points ||
       oldDelegate.isJogging != isJogging ||
+      oldDelegate.isSatellite != isSatellite ||
+      oldDelegate.showEndpoints != showEndpoints ||
       oldDelegate.viewport.zoom != viewport.zoom ||
       oldDelegate.viewport.originX != viewport.originX ||
       oldDelegate.viewport.originY != viewport.originY;
