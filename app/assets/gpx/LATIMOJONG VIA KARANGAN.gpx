@@ -13,40 +13,37 @@
         </link>
     </metadata>
     <wpt lat="-3.41422" lon="119.998029">
-        <ele>1750.4962161964152</ele>
+        <ele>1750</ele>
         <name>Pos 1</name>
         <sym>Campground</sym>
     </wpt>
-    <wpt lat="0" lon="0">
-        <ele>0</ele>
-    </wpt>
     <wpt lat="-3.410111" lon="120.00705">
-        <ele>1857.0445674681457</ele>
-        <name>Pos 3</name>
+        <ele>1864</ele>
+        <name>Pos 2</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-3.407528" lon="120.007729">
-        <ele>2043.4105510109412</ele>
+        <ele>2020</ele>
         <name>Pos 3</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-3.405091" lon="120.011882">
-        <ele>2285.0103348226367</ele>
-        <name>Pos 3</name>
+        <ele>2250</ele>
+        <name>Pos 4</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-3.401332" lon="120.018916">
-        <ele>2605.045534318626</ele>
+        <ele>2600</ele>
         <name>Pos 5</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-3.399547" lon="120.023247">
-        <ele>2824.092200943882</ele>
+        <ele>2835</ele>
         <name>Pos 6</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-3.395004" lon="120.027352">
-        <ele>3185.925418658346</ele>
+        <ele>3200</ele>
         <name>Pos 7</name>
         <sym>Campground</sym>
     </wpt>

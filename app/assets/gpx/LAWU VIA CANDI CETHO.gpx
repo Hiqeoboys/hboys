@@ -13,27 +13,27 @@
         </link>
     </metadata>
     <wpt lat="-7.607493" lon="111.195935">
-        <ele>2861.7554866487008</ele>
+        <ele>2870</ele>
         <name>Pos 5</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-7.606306" lon="111.184244">
-        <ele>2553.970590568901</ele>
+        <ele>2525</ele>
         <name>Pos 4</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-7.603241129959869" lon="111.17833808533317">
-        <ele>2244.9634710448395</ele>
+        <ele>2263</ele>
         <name>Pos 3</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-7.600129" lon="111.172532">
-        <ele>1926.6171332218219</ele>
+        <ele>1944</ele>
         <name>Pos 2</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-7.597854" lon="111.167048">
-        <ele>1696.950792016962</ele>
+        <ele>1724</ele>
         <name>Pos 1</name>
         <sym>Campground</sym>
     </wpt>
@@ -48,17 +48,17 @@
         <sym>Summit</sym>
     </wpt>
     <wpt lat="-7.612265" lon="111.197741">
-        <ele>2941.681326019112</ele>
+        <ele>2948</ele>
         <name>Gupakan Menjangan</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-7.622467" lon="111.195986">
-        <ele>3115.17439864489</ele>
+        <ele>3120</ele>
         <name>Pasar Dieng</name>
     </wpt>
     <wpt lat="-7.624956" lon="111.196844">
-        <ele>3138.0277138820384</ele>
-        <name>Hargo Dalem</name>
+        <ele>3140</ele>
+        <name>Argo Dalem</name>
         <sym>Information</sym>
     </wpt>
     <trk>

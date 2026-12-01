@@ -13,7 +13,7 @@
         </link>
     </metadata>
     <wpt lat="-7.103125" lon="107.638134">
-        <ele>1508.728761862684</ele>
+        <ele>1505</ele>
         <name>Pos 3</name>
         <sym>Campground</sym>
     </wpt>
@@ -23,17 +23,17 @@
         <sym>Summit</sym>
     </wpt>
     <wpt lat="-7.110455" lon="107.630546">
-        <ele>1878.0080162631664</ele>
+        <ele>1873</ele>
         <name>Puncak Pasirkuda</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-7.105747" lon="107.636258">
-        <ele>1663.7478088987793</ele>
+        <ele>1690</ele>
         <name>Puncak Sangar</name>
         <sym>Summit</sym>
     </wpt>
     <wpt lat="-7.109392" lon="107.633305">
-        <ele>1701.9020350742528</ele>
+        <ele>1722</ele>
         <name>Batu Susun</name>
         <sym>Summit</sym>
     </wpt>
@@ -48,12 +48,12 @@
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-7.117094" lon="107.623443">
-        <ele>2123.1170587613005</ele>
+        <ele>2149</ele>
         <name>Puncak Pedang</name>
         <sym>Summit</sym>
     </wpt>
     <wpt lat="-7.113086" lon="107.628493">
-        <ele>1954.7411058633616</ele>
+        <ele>1998</ele>
         <name>Puncak Reregan</name>
         <sym>Summit</sym>
     </wpt>

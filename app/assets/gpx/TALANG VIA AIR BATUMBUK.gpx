@@ -13,12 +13,12 @@
         </link>
     </metadata>
     <wpt lat="-0.986645" lon="100.680492">
-        <ele>2207.2455618099807</ele>
+        <ele>2207</ele>
         <name>Campsite</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-1.013252" lon="100.678415">
-        <ele>1522.8071131252227</ele>
+        <ele>1522</ele>
         <name>Pesanggrahan</name>
         <sym>Campground</sym>
     </wpt>

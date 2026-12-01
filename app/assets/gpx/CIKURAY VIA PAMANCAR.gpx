@@ -18,32 +18,32 @@
         <sym>Summit</sym>
     </wpt>
     <wpt lat="-7.314879" lon="107.874535">
-        <ele>1952.54308893581</ele>
+        <ele>1950</ele>
         <name>Pos 2</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-7.319883" lon="107.870436">
-        <ele>2270.288084346943</ele>
+        <ele>2275</ele>
         <name>Pos 3</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-7.320436" lon="107.869857">
-        <ele>2311.6349353622536</ele>
+        <ele>2310</ele>
         <name>Pos 4</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-7.321264" lon="107.86801">
-        <ele>2420.887075317294</ele>
+        <ele>2420</ele>
         <name>Pos 5</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-7.322106" lon="107.866535">
-        <ele>2505.998493837218</ele>
+        <ele>2530</ele>
         <name>Pos 6</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-7.321405" lon="107.861826">
-        <ele>2731.120119676698</ele>
+        <ele>2750</ele>
         <name>Pos 7</name>
         <sym>Campground</sym>
     </wpt>

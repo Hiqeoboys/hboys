@@ -13,27 +13,27 @@
         </link>
     </metadata>
     <wpt lat="-7.651148899403623" lon="111.19507730966922">
-        <ele>2192.6544148947014</ele>
+        <ele>2197</ele>
         <name>Pos 1</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-7.640618416862736" lon="111.19522081875192">
-        <ele>2580.711683594389</ele>
+        <ele>2568</ele>
         <name>Pos 2</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-7.63713" lon="111.194789">
-        <ele>2788.1051836585984</ele>
+        <ele>2795</ele>
         <name>Pos 3</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-7.633586" lon="111.195469">
-        <ele>3053.1969906882396</ele>
+        <ele>3061</ele>
         <name>Pos 4</name>
         <sym>Campground</sym>
     </wpt>
     <wpt lat="-7.632541" lon="111.196204">
-        <ele>3116.212312574943</ele>
+        <ele>3125</ele>
         <name>Pos 5</name>
         <sym>Campground</sym>
     </wpt>
