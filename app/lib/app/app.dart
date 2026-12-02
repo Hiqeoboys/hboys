@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import '../bootstrap.dart';
 import '../core/brand/app_brand.dart';
@@ -8,7 +11,10 @@ import '../design/theme_mode_controller.dart';
 import '../features/plus/application/plus_controller.dart';
 import '../features/plus/application/plus_scope.dart';
 import '../features/plus/plus_dependencies.dart';
+import '../features/tracking/application/active_hike_session_store.dart';
+import '../features/tracking/application/tracking_controller.dart';
 import '../infrastructure/notifications/push_notification_overlay.dart';
+import '../infrastructure/tracking/android_foreground_tracking_backend.dart';
 import 'router.dart';
 
 class NamaApp extends StatelessWidget {
@@ -47,13 +53,97 @@ class NamaApp extends StatelessWidget {
           // termasuk Peta yang peta terangnya diredam di mode malam.
           builder: (context, child) => HiqeoSystemUiRegion(
             brightness: Theme.of(context).brightness,
-            child: PushNotificationOverlayHost(
+            child: _ActiveHikeLifecycleHost(
               router: hiqeoRouter,
-              child: child ?? const SizedBox.shrink(),
+              child: PushNotificationOverlayHost(
+                router: hiqeoRouter,
+                child: child ?? const SizedBox.shrink(),
+              ),
             ),
           ),
         ),
       ),
     );
   }
+}
+
+/// Menangani warm resume dari background serta ketukan notifikasi foreground
+/// di luar siklus HiqeoShell (termasuk saat user berada di Beranda/Lacak).
+class _ActiveHikeLifecycleHost extends StatefulWidget {
+  const _ActiveHikeLifecycleHost({
+    required this.router,
+    required this.child,
+  });
+
+  final GoRouter router;
+  final Widget child;
+
+  @override
+  State<_ActiveHikeLifecycleHost> createState() =>
+      _ActiveHikeLifecycleHostState();
+}
+
+class _ActiveHikeLifecycleHostState extends State<_ActiveHikeLifecycleHost>
+    with WidgetsBindingObserver {
+  StreamSubscription<void>? _notifTapSub;
+  bool _wasBackgrounded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    TrackingNotificationBridge.instance.initialize();
+    _notifTapSub = TrackingNotificationBridge.instance.taps.listen((_) {
+      unawaited(_handleForegroundNotificationTap());
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _wasBackgrounded = true;
+      return;
+    }
+    if (state == AppLifecycleState.resumed && _wasBackgrounded) {
+      _wasBackgrounded = false;
+      ActiveHikeSessionStore.instance.clearUserLeftMapFlag();
+      unawaited(
+        reopenActiveHikeMap(
+          widget.router,
+          onSyncActiveRoute: TrackingController.instance.setActiveRoute,
+          forceIgnoreLeftFlag: true,
+        ),
+      );
+    }
+  }
+
+  Future<void> _handleForegroundNotificationTap() async {
+    if (!mounted) return;
+    ActiveHikeSessionStore.instance.clearUserLeftMapFlag();
+    final openedHike = await reopenActiveHikeMap(
+      widget.router,
+      onSyncActiveRoute: TrackingController.instance.setActiveRoute,
+      forceIgnoreLeftFlag: true,
+    );
+    if (openedHike || !mounted) return;
+    final tracking = TrackingController.instance;
+    if ((tracking.isRecording || tracking.isPaused) &&
+        tracking.isJoggingSession) {
+      final path = widget.router.routeInformationProvider.value.uri.path;
+      if (path != '/lacak/jogging') {
+        unawaited(widget.router.push('/lacak/jogging'));
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_notifTapSub?.cancel());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

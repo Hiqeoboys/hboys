@@ -55,12 +55,30 @@ workflows:
         script: |
           export SENTRY_DISABLE_AUTO_UPLOAD=true
           export SENTRY_ALLOW_FAILURE=true
-          ARGS="--release --no-codesign"
-          [ -n "$SUPABASE_URL" ] && ARGS="$ARGS --dart-define=SUPABASE_URL=$SUPABASE_URL"
-          [ -n "$SUPABASE_ANON_KEY" ] && ARGS="$ARGS --dart-define=SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"
-          [ -n "$MAPBOX_ACCESS_TOKEN" ] && ARGS="$ARGS --dart-define=MAPBOX_ACCESS_TOKEN=$MAPBOX_ACCESS_TOKEN"
-          [ -n "$SENTRY_DSN" ] && ARGS="$ARGS --dart-define=SENTRY_DSN=$SENTRY_DSN"
-          flutter build ios $ARGS
+          read_env_val() {
+            [ -f ".env" ] || return 0
+            (grep -E "^[[:space:]]*$1=" .env || true) | tail -n 1 | cut -d '=' -f 2- | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"
+          }
+          EFFECTIVE_SUPABASE_URL="${SUPABASE_URL:-$(read_env_val SUPABASE_URL)}"
+          EFFECTIVE_SUPABASE_ANON_KEY="${SUPABASE_ANON_KEY:-$(read_env_val SUPABASE_ANON_KEY)}"
+          EFFECTIVE_MAPBOX_ACCESS_TOKEN="${MAPBOX_ACCESS_TOKEN:-$(read_env_val MAPBOX_ACCESS_TOKEN)}"
+          EFFECTIVE_SENTRY_DSN="${SENTRY_DSN:-$(read_env_val SENTRY_DSN)}"
+          EFFECTIVE_GOOGLE_WEB_CLIENT_ID="${GOOGLE_WEB_CLIENT_ID:-$(read_env_val GOOGLE_WEB_CLIENT_ID)}"
+          EFFECTIVE_GOOGLE_IOS_CLIENT_ID="${GOOGLE_IOS_CLIENT_ID:-$(read_env_val GOOGLE_IOS_CLIENT_ID)}"
+          if [ -z "$EFFECTIVE_GOOGLE_IOS_CLIENT_ID" ] && [ -f "ios/Runner/GoogleService-Info.plist" ]; then
+            EFFECTIVE_GOOGLE_IOS_CLIENT_ID="$(/usr/libexec/PlistBuddy -c 'Print :CLIENT_ID' ios/Runner/GoogleService-Info.plist 2>/dev/null || true)"
+          fi
+          if [ -z "$EFFECTIVE_GOOGLE_IOS_CLIENT_ID" ]; then
+            echo "PERINGATAN: GOOGLE_IOS_CLIENT_ID kosong; login Google di iOS akan menolak dengan pesan ramah."
+          fi
+          set -- --release --no-codesign
+          if [ -n "$EFFECTIVE_SUPABASE_URL" ]; then set -- "$@" "--dart-define=SUPABASE_URL=$EFFECTIVE_SUPABASE_URL"; fi
+          if [ -n "$EFFECTIVE_SUPABASE_ANON_KEY" ]; then set -- "$@" "--dart-define=SUPABASE_ANON_KEY=$EFFECTIVE_SUPABASE_ANON_KEY"; fi
+          if [ -n "$EFFECTIVE_MAPBOX_ACCESS_TOKEN" ]; then set -- "$@" "--dart-define=MAPBOX_ACCESS_TOKEN=$EFFECTIVE_MAPBOX_ACCESS_TOKEN"; fi
+          if [ -n "$EFFECTIVE_SENTRY_DSN" ]; then set -- "$@" "--dart-define=SENTRY_DSN=$EFFECTIVE_SENTRY_DSN"; fi
+          if [ -n "$EFFECTIVE_GOOGLE_WEB_CLIENT_ID" ]; then set -- "$@" "--dart-define=GOOGLE_WEB_CLIENT_ID=$EFFECTIVE_GOOGLE_WEB_CLIENT_ID"; fi
+          if [ -n "$EFFECTIVE_GOOGLE_IOS_CLIENT_ID" ]; then set -- "$@" "--dart-define=GOOGLE_IOS_CLIENT_ID=$EFFECTIVE_GOOGLE_IOS_CLIENT_ID"; fi
+          flutter build ios "$@"
 
       - name: Kemas Runner.app menjadi Hiqeo-unsigned.ipa
         script: |

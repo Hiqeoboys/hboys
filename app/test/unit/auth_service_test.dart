@@ -1,6 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:nama_app/features/auth/domain/auth_service.dart'
+    show AccountException;
 import 'package:nama_app/services/auth_service.dart';
 
 void main() {
@@ -68,6 +72,70 @@ void main() {
       final mapped = service.mapGooglePlatformException(testUserError);
       expect(mapped.code, 'GOOGLE_TEST_USER_REQUIRED');
       expect(mapped.message, contains('Test User'));
+    });
+
+    test('Error konfigurasi GIDClientID iOS memetakan ke GOOGLE_IOS_CONFIG_ERROR', () {
+      final iosConfigError = PlatformException(
+        code: 'google_sign_in',
+        message: 'No active configuration. Make sure GIDClientID is set in Info.plist.',
+      );
+      final mapped = service.mapGooglePlatformException(iosConfigError);
+      expect(mapped.code, 'GOOGLE_IOS_CONFIG_ERROR');
+      expect(mapped.message, contains('Client ID'));
+    });
+  });
+
+  group('AuthService - Guard & Konfigurasi Google Sign-In iOS', () {
+    test('signInWithGoogle & switchGoogleAccount di iOS tanpa GOOGLE_IOS_CLIENT_ID melempar pesan ramah', () async {
+      final iosMissingService = AuthService(
+        isIosOverride: true,
+        iosClientIdOverride: '',
+      );
+
+      await expectLater(
+        iosMissingService.signInWithGoogle(),
+        throwsA(
+          isA<AccountException>()
+              .having((e) => e.code, 'code', 'GOOGLE_IOS_CLIENT_ID_MISSING')
+              .having((e) => e.message, 'message', contains('GOOGLE_IOS_CLIENT_ID')),
+        ),
+      );
+
+      await expectLater(
+        iosMissingService.switchGoogleAccount(),
+        throwsA(
+          isA<AccountException>()
+              .having((e) => e.code, 'code', 'GOOGLE_IOS_CLIENT_ID_MISSING')
+              .having((e) => e.message, 'message', contains('GOOGLE_IOS_CLIENT_ID')),
+        ),
+      );
+    });
+
+    test('Info.plist, project.pbxproj, AppDelegate.swift, dan codemagic.yaml konsisten untuk Google Sign-In iOS', () {
+      final infoPlist = File('ios/Runner/Info.plist').readAsStringSync();
+      expect(infoPlist, contains('<key>GIDClientID</key>'));
+      expect(infoPlist, contains('<key>GIDServerClientID</key>'));
+      expect(
+        infoPlist,
+        contains(
+          'com.googleusercontent.apps.447033994713-53d9qm954mguc9p54g7is2a9h0q6339q',
+        ),
+      );
+
+      final pbxproj =
+          File('ios/Runner.xcodeproj/project.pbxproj').readAsStringSync();
+      expect(pbxproj, contains('GoogleService-Info.plist in Resources'));
+
+      final appCodemagic = File('codemagic.yaml').readAsStringSync();
+      final rootCodemagic = File('../codemagic.yaml').readAsStringSync();
+      for (final yaml in <String>[appCodemagic, rootCodemagic]) {
+        expect(yaml, contains('--dart-define=GOOGLE_IOS_CLIENT_ID='));
+        expect(yaml, contains('--dart-define=GOOGLE_WEB_CLIENT_ID='));
+      }
+
+      final appDelegate = File('ios/Runner/AppDelegate.swift').readAsStringSync();
+      expect(appDelegate, isNot(contains('open url:')));
+      expect(appDelegate, isNot(contains('openURL')));
     });
   });
 }

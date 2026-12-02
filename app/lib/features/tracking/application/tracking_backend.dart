@@ -16,6 +16,7 @@ class TrackingTaskProtocol {
   static const updateType = 'update';
   static const stoppedType = 'stopped';
   static const errorType = 'error';
+  static const notificationPressedType = 'notification_pressed';
 }
 
 sealed class TrackingEvent {

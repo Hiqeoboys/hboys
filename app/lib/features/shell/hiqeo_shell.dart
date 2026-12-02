@@ -14,7 +14,6 @@ import '../../design/tokens.dart';
 import '../../design/widgets/hiqeo_nav_bar.dart';
 import '../../design/widgets/line_icons.dart';
 import '../../design/widgets/nav_bar_visibility.dart';
-import '../../infrastructure/auth/active_account_scope.dart';
 import '../../infrastructure/notifications/fcm_notification_service.dart';
 import '../../infrastructure/notifications/push_notification_overlay.dart';
 import '../../infrastructure/power/power_profile_controller.dart';
@@ -275,43 +274,15 @@ class _HiqeoShellState extends State<HiqeoShell> with WidgetsBindingObserver {
   }
 
   Future<void> _reopenActiveHikeIfNeeded() async {
-    if (!mounted ||
-        _reopeningActiveHike ||
-        ActiveHikeSessionStore.instance.userLeftMapInCurrentRun) {
-      return;
-    }
+    if (!mounted || _reopeningActiveHike) return;
     final router = GoRouter.maybeOf(context);
     if (router == null) return;
-    final currentPath = router.routeInformationProvider.value.uri.path;
-    if (currentPath == '/peta/jalur') return;
-
     _reopeningActiveHike = true;
     try {
-      final activeHike = await ActiveHikeSessionStore.instance.load(
-        expectedOwnerUserId: ActiveAccountScope.currentUserId(),
+      await reopenActiveHikeMap(
+        router,
+        onSyncActiveRoute: TrackingController.instance.setActiveRoute,
       );
-      if (activeHike == null || !activeHike.isActiveHike || !mounted) return;
-      final target = await resolveActiveHikeTarget(activeHike);
-      if (!mounted) return;
-      if (activeHike.mode == ActiveHikeMode.ascent) {
-        TrackingController.instance.setActiveRoute(
-          mountainId: target?.package.id ?? activeHike.mountainId,
-          mountainName: target?.package.name ?? activeHike.mountainName,
-          trailName: target?.trail?.name ?? activeHike.trailName,
-          trailId: target?.trail?.id ?? activeHike.routeId,
-        );
-      }
-      router.go(
-        '/peta/jalur',
-        extra: <String, dynamic>{
-          'package': target?.package,
-          'trail': target?.trail,
-          'allowStartAscent': activeHike.allowStartAscent,
-          'restoredActiveHike': activeHike,
-          'initialDescentMode': activeHike.mode == ActiveHikeMode.descent,
-        },
-      );
-    } catch (_) {
     } finally {
       _reopeningActiveHike = false;
     }

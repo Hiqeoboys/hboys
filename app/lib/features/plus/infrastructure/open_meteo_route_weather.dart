@@ -212,7 +212,10 @@ class OpenMeteoRouteWeatherRepository implements RouteWeatherRepository {
         }
         if (loaded.waypoints.isNotEmpty) {
           posts.add((name: 'Basecamp', elevationM: basecampElev));
-          for (final wp in loaded.waypoints) {
+          double? summitWptEle;
+          int? summitPostIndex;
+          for (var i = 0; i < loaded.waypoints.length; i++) {
+            final wp = loaded.waypoints[i];
             final ele = wp.elevationM ??
                 (basecampElev +
                     (summitElev - basecampElev) *
@@ -221,6 +224,24 @@ class OpenMeteoRouteWeatherRepository implements RouteWeatherRepository {
                                 .clamp(0.0, 1.0)
                             : 0.5));
             posts.add((name: wp.name, elevationM: ele));
+            final lower = wp.name.trim().toLowerCase();
+            if ((lower.contains('puncak') || lower.contains('summit')) &&
+                wp.elevationM != null &&
+                wp.elevationM!.isFinite) {
+              if (summitWptEle == null || wp.elevationM! >= summitWptEle) {
+                summitWptEle = wp.elevationM!;
+                summitPostIndex = posts.length - 1;
+              }
+            }
+          }
+          if (summitWptEle != null && summitWptEle > summitElev) {
+            summitElev = summitWptEle;
+          }
+          if (summitPostIndex != null && summitPostIndex < posts.length) {
+            posts[summitPostIndex] = (
+              name: posts[summitPostIndex].name,
+              elevationM: summitElev,
+            );
           }
         }
       } catch (_) {
@@ -409,8 +430,7 @@ class OpenMeteoRouteWeatherRepository implements RouteWeatherRepository {
                 targetElevationM: posts[pIdx].elevationM,
               ),
             ),
-            rainPercent:
-                (rainPct + (pIdx == posts.length - 1 ? 5 : 0)).clamp(0, 100),
+            rainPercent: rainPct.clamp(0, 100),
             condition: condition,
             weatherCode: code,
           ),
@@ -424,6 +444,7 @@ class OpenMeteoRouteWeatherRepository implements RouteWeatherRepository {
           condition: condition,
           hours: List<RouteWeatherHour>.unmodifiable(effectiveChartHours),
           posts: List<RouteWeatherPost>.unmodifiable(dayPosts),
+          dayHours: List<RouteWeatherHour>.unmodifiable(dayHoursFull),
           basecampTemperatureC: _round1(basecampMax),
           minTemperatureC: _round1(summitMin),
           maxTemperatureC: _round1(summitMax),

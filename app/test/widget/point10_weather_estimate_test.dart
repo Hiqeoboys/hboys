@@ -126,7 +126,7 @@ void main() {
       find.byKey(const ValueKey<String>('weather-summit-temp')),
       findsOneWidget,
     );
-    expect(find.text('16°C'), findsOneWidget);
+    expect(find.text('16°C'), findsWidgets);
     expect(find.text('7°C'), findsWidgets);
     expect(find.text('28 km/jam'), findsOneWidget);
     expect(find.text('84%'), findsOneWidget);

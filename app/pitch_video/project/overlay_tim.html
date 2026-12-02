@@ -1,0 +1,201 @@
+<!doctype html>
+<html
+  lang="id"
+  data-composition-variables='[
+    {"id":"chromaKey","type":"boolean","label":"Latar Hijau Chroma","default":false},
+    {"id":"role1","type":"string","label":"Peran Anggota 1","default":"Teknisi Lapangan"},
+    {"id":"role2","type":"string","label":"Peran Anggota 2","default":"Teknisi Aplikasi"}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <title>Hiqeo Scene 05D Overlay Tim</title>
+    <link rel="stylesheet" href="assets/shared/styles.css" />
+    <style>
+      html,
+      body,
+      #root,
+      #stage {
+        background: transparent !important;
+      }
+
+      body.chroma-mode,
+      body.chroma-mode #root,
+      body.chroma-mode #stage {
+        background: #00ff00 !important;
+      }
+
+      /* Posisi lower-third aman di y = 1235..1470px (jauh di atas batas 1540px Shorts/Reels) */
+      #tim-card {
+        position: absolute;
+        left: 68px;
+        right: 68px;
+        top: 1245px;
+        padding: 28px 34px;
+        border-radius: 26px;
+        background: rgba(9, 13, 22, 0.94);
+        border: 1.5px solid rgba(255, 255, 255, 0.18);
+        border-left: 10px solid #F97316;
+        box-shadow: 0 22px 54px rgba(0, 0, 0, 0.55);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 24px;
+        overflow: hidden;
+        opacity: 0;
+      }
+
+      .tim-left {
+        display: flex;
+        align-items: center;
+        gap: 24px;
+      }
+
+      .tim-info {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .tim-name {
+        font-size: 42px;
+        font-weight: 800;
+        letter-spacing: -0.025em;
+        line-height: 1.08;
+        color: #F5F7FA;
+      }
+
+      .tim-role {
+        align-self: flex-start;
+        padding: 7px 18px;
+        border-radius: 999px;
+        background: rgba(249, 115, 22, 0.16);
+        border: 1px solid rgba(249, 115, 22, 0.65);
+        font-size: 22px;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        color: #FB923C;
+      }
+
+      #tim-sweep {
+        position: absolute;
+        inset: -30%;
+        width: 45%;
+        background: linear-gradient(108deg, transparent 0%, rgba(255, 255, 255, 0.18) 50%, transparent 100%);
+        transform: translateX(-180%) rotate(14deg);
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="overlay_tim"
+      data-start="0"
+      data-duration="25"
+      data-width="1080"
+      data-height="1920"
+      data-fps="30"
+      data-no-timeline
+    >
+      <div id="stage" class="stage-portrait">
+        <div id="tim-card">
+          <div id="tim-sweep"></div>
+          <div class="tim-left">
+            <div id="tim-dm-idx"></div>
+            <div class="tim-info">
+              <div id="tim-name" class="tim-name">Moch Faris Alfarezal</div>
+              <div id="tim-role" class="tim-role">Teknisi Lapangan</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module">
+      import {
+        applyOverlayMode,
+        easeInOutCubic,
+        easeOutCubic,
+        easeOutQuart,
+        getConfig,
+        lerp,
+        registerReady,
+        seg,
+      } from './assets/shared/config.js';
+      import { renderDotMatrixSVG } from './assets/shared/dot_matrix.js';
+
+      const cfg = getConfig();
+      applyOverlayMode(cfg);
+      if (cfg.chromaKey === true || cfg.chromaKey === 'true') {
+        document.body.classList.add('chroma-mode');
+      }
+
+      const cardEl = document.getElementById('tim-card');
+      const sweepEl = document.getElementById('tim-sweep');
+      const idxEl = document.getElementById('tim-dm-idx');
+      const nameEl = document.getElementById('tim-name');
+      const roleEl = document.getElementById('tim-role');
+
+      const MEMBERS = [
+        { idx: '01', name: 'Moch Faris Alfarezal', role: cfg.role1 || 'Teknisi Lapangan' },
+        { idx: '02', name: 'Ihpad Najarudin Sopwan', role: cfg.role2 || 'Teknisi Aplikasi' },
+      ];
+
+      let lastMember = -1;
+      function setMember(i) {
+        if (i === lastMember) return;
+        lastMember = i;
+        const m = MEMBERS[i];
+        idxEl.innerHTML = renderDotMatrixSVG(m.idx, {
+          dotSize: 5.5,
+          dotGap: 1.8,
+          letterSpacing: 4.5,
+          color: '#F97316',
+        });
+        nameEl.textContent = m.name;
+        roleEl.textContent = m.role;
+      }
+      setMember(0);
+
+      function renderAt(timeSec) {
+        const t = Math.max(0, Math.min(25.0, Number(timeSec) || 0));
+
+        // Slot 1: 0.70..11.90s | Jeda bersih: 11.90..13.10s | Slot 2: 13.10..24.30s | Buffer akhir: 24.30..25.00s
+        let vis = 0;
+        let slideX = 0;
+        let sweepU = 0;
+
+        if (t >= 0.70 && t < 12.10) {
+          setMember(0);
+          const inP = easeOutQuart(seg(t, 0.70, 1.35));
+          const outP = 1 - easeInOutCubic(seg(t, 11.35, 11.90));
+          vis = inP * outP;
+          slideX = lerp(-44, 0, inP) + lerp(0, 32, 1 - outP);
+          sweepU = seg(t, 1.25, 2.35);
+        } else if (t >= 13.10 && t < 24.40) {
+          setMember(1);
+          const inP = easeOutQuart(seg(t, 13.10, 13.75));
+          const outP = 1 - easeInOutCubic(seg(t, 23.75, 24.30));
+          vis = inP * outP;
+          slideX = lerp(-44, 0, inP) + lerp(0, 32, 1 - outP);
+          sweepU = seg(t, 13.65, 14.75);
+        }
+
+        cardEl.style.opacity = String(vis);
+        cardEl.style.transform = `translateX(${slideX.toFixed(1)}px)`;
+        sweepEl.style.transform = `translateX(${lerp(-180, 290, sweepU).toFixed(1)}%) rotate(14deg)`;
+      }
+
+      window.addEventListener('hf-seek', (ev) => {
+        const t = ev?.detail?.time ?? 0;
+        renderAt(t);
+      });
+
+      registerReady('overlay_tim').then(() => {
+        renderAt(0);
+      });
+    </script>
+  </body>
+</html>

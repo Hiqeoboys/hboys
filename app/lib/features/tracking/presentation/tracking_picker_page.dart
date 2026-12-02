@@ -103,14 +103,14 @@ class TrackingPickerPage extends StatelessWidget {
                   AnimatedBuilder(
                     animation: Listenable.merge(<Listenable>[
                       controller,
-                      controller.liveElapsedSecondsNotifier,
+                      controller.liveMovingSecondsNotifier,
                     ]),
                     builder: (context, _) {
                       final isActive =
                           controller.isRecording || controller.isPaused;
                       if (!isActive) return const SizedBox.shrink();
                       final isJogging = controller.isJoggingSession;
-                      final timer = formatTimer(controller.liveElapsedSeconds);
+                      final timer = formatTimer(controller.liveMovingSeconds);
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 16),
                         child: HiqeoTelemetrySurface(

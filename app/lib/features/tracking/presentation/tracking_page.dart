@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/ui/prism/dot_matrix_text.dart';
@@ -19,6 +20,7 @@ import '../../../infrastructure/power/power_profile_controller.dart';
 import '../../../infrastructure/power/power_profile_manager.dart';
 import '../../onboarding/permission_onboarding_page.dart';
 import '../../onboarding/permission_service.dart';
+import '../../preparation/presentation/siap_naik_page.dart';
 import '../../profile/application/body_metrics_store.dart';
 import '../../trails/data/gpx_loader.dart';
 import '../application/tracking_controller.dart';
@@ -182,7 +184,33 @@ class _TrackingPageState extends State<TrackingPage>
     }
   }
 
-  Future<void> _start() => _startActivity(widget.initialActivityType);
+  Future<void> _start() async {
+    if (widget.initialActivityType == TrackingSession.activityHiking &&
+        !_controller.isRecording &&
+        !_controller.isPaused) {
+      final router = GoRouter.maybeOf(context);
+      if (router != null) {
+        unawaited(router.push('/siap-naik'));
+        return;
+      }
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const SiapNaikPage()),
+      );
+      return;
+    }
+    await _startActivity(widget.initialActivityType);
+  }
+
+  Future<void> _cancelJoggingGpsSearch() async {
+    await _controller.cancelPendingSession();
+    if (!mounted) return;
+    final nav = Navigator.of(context);
+    if (nav.canPop()) {
+      await nav.maybePop();
+    } else {
+      GoRouter.maybeOf(context)?.go('/lacak');
+    }
+  }
 
   Future<void> _finish() async {
     final isJogging = _controller.isJoggingSession;
@@ -309,6 +337,7 @@ class _TrackingPageState extends State<TrackingPage>
           onPause: () => unawaited(_controller.pause()),
           onResume: () => unawaited(_controller.resume()),
           onFinish: () => unawaited(_finish()),
+          onCancelGpsSearch: () => unawaited(_cancelJoggingGpsSearch()),
           onOpenPermissions: () => unawaited(_openOnboarding()),
           onRequestStepPermission: () => unawaited(_requestStepPermission()),
         );
@@ -352,6 +381,7 @@ class TrackingView extends StatefulWidget {
     this.onPause,
     this.onResume,
     this.onFinish,
+    this.onCancelGpsSearch,
     this.onOpenPermissions,
     this.onRetryInitialize,
     this.onRequestStepPermission,
@@ -389,6 +419,7 @@ class TrackingView extends StatefulWidget {
   final VoidCallback? onPause;
   final VoidCallback? onResume;
   final VoidCallback? onFinish;
+  final VoidCallback? onCancelGpsSearch;
   final VoidCallback? onOpenPermissions;
   final VoidCallback? onRetryInitialize;
   final VoidCallback? onRequestStepPermission;
@@ -428,7 +459,7 @@ class _TrackingViewState extends State<TrackingView>
   void didUpdateWidget(covariant TrackingView oldWidget) {
     super.didUpdateWidget(oldWidget);
     final nextTarget = _computeNormalizedGauge();
-    if ((nextTarget - _gaugeTarget).abs() > 0.01) {
+    if ((nextTarget - _gaugeTarget).abs() > 0.001) {
       _isRisingTrend = nextTarget >= _gaugeTarget;
       _gaugeStart = _gaugeValueNotifier.value;
       _gaugeTarget = nextTarget;
@@ -532,8 +563,9 @@ class _TrackingViewState extends State<TrackingView>
         ? status.verticalSpeedMph!.round().clamp(-3000, 3000).toString()
         : '0';
 
-    final timer = formatTimer(status?.elapsedSeconds ?? 0);
+    final timer = formatTimer(status?.movingSeconds ?? 0);
     final isJogging = _isJogging;
+    final showJoggingGpsOverlay = isJogging && recording && !hasValidFix;
     final maxElevDigits = _maxElevationDigits(status);
     final distDotText = _distanceDotString(status, hasValidFix);
 
@@ -818,7 +850,63 @@ class _TrackingViewState extends State<TrackingView>
                             ? 'Pengukur ritme pace $pace per kilometer'
                             : 'Pengukur kecepatan vertikal $vertical meter per jam',
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 6),
+                      SizedBox(
+                        key: const ValueKey<String>(
+                          'tracking-gauge-indicator-track',
+                        ),
+                        height: 22,
+                        width: double.infinity,
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            const dotSize = 20.0;
+                            final width = constraints.maxWidth;
+                            final centerX =
+                                LivePaceTickGauge.activeIndicatorCenterX(
+                              normalizedValue: _gaugeTarget,
+                              width: width,
+                            );
+                            final left = (centerX - dotSize / 2.0)
+                                .clamp(
+                                  0.0,
+                                  math.max(0.0, width - dotSize),
+                                )
+                                .toDouble();
+                            return Stack(
+                              clipBehavior: Clip.none,
+                              children: <Widget>[
+                                AnimatedPositioned(
+                                  key: const ValueKey<String>(
+                                    'tracking-gauge-active-indicator',
+                                  ),
+                                  duration: const Duration(milliseconds: 280),
+                                  curve: Curves.easeOutCubic,
+                                  left: left,
+                                  top: 1,
+                                  child: Container(
+                                    width: dotSize,
+                                    height: dotSize,
+                                    decoration: const BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: Color(0xFF10B981),
+                                    ),
+                                    child: Center(
+                                      child: Icon(
+                                        _isRisingTrend
+                                            ? LucideIcons.arrowUp
+                                            : LucideIcons.arrowDown,
+                                        size: 12,
+                                        color: const Color(0xFF052E16),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 4),
                       Builder(
                         builder: (context) {
                           final scale = _computeGaugeScale();
@@ -834,23 +922,6 @@ class _TrackingViewState extends State<TrackingView>
                                   fontSize: 12,
                                   fontWeight: FontWeight.w500,
                                   color: prism.textSecondary,
-                                ),
-                              ),
-                              Container(
-                                width: 24,
-                                height: 24,
-                                decoration: const BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: Color(0xFF10B981),
-                                ),
-                                child: Center(
-                                  child: Icon(
-                                    _isRisingTrend
-                                        ? LucideIcons.arrowUp
-                                        : LucideIcons.arrowDown,
-                                    size: 13,
-                                    color: const Color(0xFF052E16),
-                                  ),
                                 ),
                               ),
                               Text(
@@ -985,19 +1056,106 @@ class _TrackingViewState extends State<TrackingView>
       ),
     );
 
-    return Scaffold(
-      extendBody: true,
-      extendBodyBehindAppBar: true,
-      backgroundColor: hasBackdrop ? Colors.transparent : prism.canvasColor,
-      body: hasBackdrop
-          ? mainBody
-          : Stack(
-              fit: StackFit.expand,
-              children: <Widget>[
-                const Positioned.fill(child: HiqeoMicroDotGrid()),
-                mainBody,
-              ],
-            ),
+    void handleOverlayBack() {
+      unawaited(HapticFeedback.lightImpact());
+      final cancel = widget.onCancelGpsSearch;
+      if (cancel != null) {
+        cancel();
+      } else {
+        Navigator.of(context).maybePop();
+      }
+    }
+
+    final safeTop = MediaQuery.paddingOf(context).top;
+
+    return PopScope(
+      canPop: !showJoggingGpsOverlay,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && showJoggingGpsOverlay) {
+          handleOverlayBack();
+        }
+      },
+      child: Scaffold(
+        extendBody: true,
+        extendBodyBehindAppBar: true,
+        backgroundColor: hasBackdrop ? Colors.transparent : prism.canvasColor,
+        body: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            if (!hasBackdrop) const Positioned.fill(child: HiqeoMicroDotGrid()),
+            mainBody,
+            if (showJoggingGpsOverlay) ...<Widget>[
+              const Positioned.fill(
+                child: ModalBarrier(
+                  key: ValueKey<String>('tracking-jogging-gps-barrier'),
+                  dismissible: false,
+                  color: Color(0xC2080B12),
+                ),
+              ),
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 28),
+                      child: HiqeoTelemetrySurface(
+                        key: const ValueKey<String>(
+                          'tracking-jogging-gps-overlay',
+                        ),
+                        borderRadius: 26,
+                        padding: const EdgeInsets.fromLTRB(24, 24, 24, 22),
+                        backgroundColor: const Color(0xEE111622),
+                        borderColor: Colors.white.withValues(alpha: 0.14),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            const SizedBox(
+                              width: 38,
+                              height: 38,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 3.0,
+                                color: Color(0xFF10B981),
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            const Text(
+                              'Mencari sinyal GPS...',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Tunggu hingga lokasi GPS terkunci sebelum '
+                              'jogging dimulai.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 13,
+                                height: 1.4,
+                                color: Colors.white.withValues(alpha: 0.78),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: safeTop + 10,
+                left: 20,
+                child: HiqeoBackButton(
+                  key: const ValueKey<String>('tracking-gps-overlay-back'),
+                  onTap: handleOverlayBack,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

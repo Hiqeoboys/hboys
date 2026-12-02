@@ -1,0 +1,445 @@
+@font-face {
+  font-family: 'PlusJakartaSans';
+  src: url('../fonts/PlusJakartaSans-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: 'PlusJakartaSans';
+  src: url('../fonts/PlusJakartaSans-Medium.ttf') format('truetype');
+  font-weight: 500;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: 'PlusJakartaSans';
+  src: url('../fonts/PlusJakartaSans-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: 'PlusJakartaSans';
+  src: url('../fonts/PlusJakartaSans-ExtraBold.ttf') format('truetype');
+  font-weight: 800;
+  font-style: normal;
+}
+
+:root {
+  --obsidian-base: #080B12;
+  --surface-card: rgba(22, 27, 39, 0.78);
+  --surface-solid: #161B27;
+  --surface-guide: #111622;
+  --glass-map: rgba(16, 22, 34, 0.90);
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --specular-top: rgba(255, 255, 255, 0.22);
+  --hairline: rgba(255, 255, 255, 0.08);
+  --text-primary: #EEF2F7;
+  --text-app-primary: #F5F7FA;
+  --text-secondary: #94A3B8;
+  --text-app-secondary: #9BA6B8;
+  --safety-orange: #F97316;
+  --emerald: #10B981;
+  --emerald-bright: #4ADE80;
+  --emerald-dot: #22C55E;
+  --amber: #F59E0B;
+  --amber-text: #FBBF24;
+  --crimson: #EF4444;
+  --crimson-text: #F87171;
+  --teal: #2DD4BF;
+  --sky: #38BDF8;
+  --alpine-frost: #F5F7FA;
+  --cta-bg: #F4F1EA;
+  --cta-fg: #121622;
+  --stage-scale: 1;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--obsidian-base);
+  font-family: 'PlusJakartaSans', sans-serif;
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+#root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--obsidian-base);
+}
+
+/* Kanvas logis 1920x1080 yang skalanya otomatis menyesuaikan 720p preview & 1080p final */
+#stage {
+  position: relative;
+  width: 1920px;
+  height: 1080px;
+  transform: scale(var(--stage-scale, 1));
+  transform-origin: top left;
+  background: var(--obsidian-base);
+  overflow: hidden;
+}
+
+/* Lapisan HiqeoMicroDotGrid (spacing 18px, dot 0.85px) */
+.micro-dot-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(circle, rgba(245, 247, 250, 0.11) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+/* Ambient subtle alpine glow (non-intrusive, strictly obsidian + subtle emerald/slate depth) */
+.stage-ambient {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(880px 640px at 78% 48%, rgba(16, 185, 129, 0.08), transparent 68%),
+    radial-gradient(640px 520px at 18% 22%, rgba(56, 189, 248, 0.05), transparent 70%);
+}
+
+.contour-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 1920px;
+  height: 1080px;
+  pointer-events: none;
+}
+
+/* Zona aman teks 5% => margin horizontal 120px (6.25%), vertikal 72px (6.67%) */
+.stage-safe {
+  position: relative;
+  width: 1920px;
+  height: 1080px;
+  padding: 72px 120px;
+}
+
+.is-clean .stage-text-only {
+  display: none !important;
+}
+
+/* Header kecil persistent di sudut kiri atas (opsional per scene) */
+.stage-brand-badge {
+  position: absolute;
+  left: 120px;
+  top: 72px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  z-index: 20;
+}
+
+.stage-brand-badge img {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+}
+
+.stage-brand-badge .brand-wordmark {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--alpine-frost);
+}
+
+/* Blok narasi kiri panggung (x: 120..1080) */
+.stage-copy-col {
+  position: absolute;
+  left: 120px;
+  top: 230px;
+  width: 900px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  z-index: 15;
+}
+
+.eyebrow-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  align-self: flex-start;
+  padding: 9px 18px;
+  border-radius: 999px;
+  background: rgba(22, 27, 39, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--alpine-frost);
+}
+
+.eyebrow-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--emerald);
+}
+
+.eyebrow-dot.orange {
+  background: var(--safety-orange);
+}
+
+.stage-headline {
+  font-size: 58px;
+  font-weight: 800;
+  line-height: 1.13;
+  letter-spacing: -0.03em;
+  color: var(--text-primary);
+}
+
+.stage-subtext {
+  font-size: 24px;
+  font-weight: 400;
+  line-height: 1.48;
+  color: var(--text-secondary);
+  max-width: 780px;
+}
+
+/* Sasis Mockup HP Tunggal Konsisten (kanan: x=1260, y=122) */
+.phone-anchor {
+  position: absolute;
+  left: 1260px;
+  top: 122px;
+  width: 396px;
+  height: 836px;
+  z-index: 25;
+  transform-origin: center center;
+}
+
+.phone-chassis {
+  position: relative;
+  width: 396px;
+  height: 836px;
+  padding: 13px;
+  border-radius: 52px;
+  background: linear-gradient(155deg, #273043 0%, #111622 48%, #090C14 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.18);
+  box-shadow:
+    0 36px 90px rgba(0, 0, 0, 0.72),
+    0 0 0 1px rgba(0, 0, 0, 0.8),
+    inset 0 1px 1px rgba(255, 255, 255, 0.22);
+}
+
+.phone-screen {
+  position: relative;
+  width: 370px;
+  height: 810px;
+  border-radius: 40px;
+  background: var(--obsidian-base);
+  overflow: hidden;
+  color: var(--text-app-primary);
+}
+
+.phone-dot-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(circle, rgba(245, 247, 250, 0.10) 0.85px, transparent 0.85px);
+  background-size: 16px 16px;
+  z-index: 1;
+}
+
+/* Status bar & Dynamic Island */
+.phone-statusbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 44px;
+  padding: 12px 22px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  color: #F5F7FA;
+  z-index: 50;
+  pointer-events: none;
+}
+
+.phone-island {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 104px;
+  height: 26px;
+  border-radius: 14px;
+  background: #020306;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  z-index: 55;
+}
+
+.phone-home-bar {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 122px;
+  height: 4.5px;
+  border-radius: 999px;
+  background: rgba(245, 247, 250, 0.34);
+  z-index: 60;
+  pointer-events: none;
+}
+
+/* Kartu & Tombol Asli Hiqeo di dalam HP */
+.hiqeo-telemetry-card {
+  background: rgba(22, 27, 39, 0.82);
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.hiqeo-guide-card {
+  background: #111622;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+
+.hiqeo-gradient-mist {
+  background:
+    radial-gradient(circle at 82% 14%, rgba(116, 168, 196, 0.42), transparent 58%),
+    radial-gradient(circle at 85% 88%, rgba(181, 107, 69, 0.30), transparent 56%),
+    linear-gradient(150deg, #1C2E42 0%, #131D2D 45%, #0A0F1A 100%);
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.hiqeo-gradient-dawn {
+  background:
+    radial-gradient(circle at 18% 12%, rgba(240, 223, 158, 0.36), transparent 54%),
+    radial-gradient(circle at 82% 20%, rgba(229, 139, 157, 0.30), transparent 52%),
+    linear-gradient(155deg, #27376E 0%, #152958 55%, #0A1124 100%);
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.map-glass-panel {
+  background: linear-gradient(150deg, rgba(28, 36, 52, 0.92), rgba(16, 22, 34, 0.94));
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+}
+
+.map-glass-circle {
+  width: 42px;
+  height: 42px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(145deg, rgba(28, 36, 52, 0.92), rgba(16, 22, 34, 0.92));
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #FFFFFF;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.42);
+}
+
+.map-glass-circle.active {
+  background: linear-gradient(145deg, rgba(44, 58, 82, 0.96), rgba(24, 34, 51, 0.96));
+  border-color: rgba(255, 255, 255, 0.72);
+}
+
+.map-glass-circle.active-orange {
+  background: linear-gradient(145deg, #FB923C, #EA580C);
+  border-color: #FED7AA;
+  color: #FFFFFF;
+  box-shadow: 0 0 18px rgba(249, 115, 22, 0.55);
+}
+
+/* Kursor sentuh simulasi interaksi */
+.touch-cursor {
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.92);
+  background: rgba(249, 115, 22, 0.28);
+  box-shadow: 0 0 18px rgba(249, 115, 22, 0.55);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(1);
+  z-index: 80;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Portrait 9:16 Stage & Reels/TikTok/Shorts Safe Zones (y: 264..1520, x: 72..1008) */
+#stage.stage-portrait {
+  width: 1080px;
+  height: 1920px;
+}
+
+.safe-top-zone {
+  position: absolute;
+  top: 264px;
+  left: 72px;
+  right: 72px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  z-index: 28;
+  pointer-events: none;
+}
+
+.disclosure-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(12, 16, 26, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #CBD5E1;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.disclosure-pill.light {
+  background: rgba(255, 255, 255, 0.86);
+  border-color: rgba(15, 23, 42, 0.14);
+  color: #1E293B;
+}
+
+.attribution-badge {
+  position: absolute;
+  left: 72px;
+  bottom: 404px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(8, 11, 18, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(245, 247, 250, 0.85);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  z-index: 32;
+  pointer-events: none;
+}
+
+.attribution-badge.light {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #334155;
+}

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -46,6 +48,7 @@ class _SwipeToStartSliderState extends State<SwipeToStartSlider>
   final ValueNotifier<double> _progress = ValueNotifier<double>(0.0);
   late final AnimationController _springController;
   Animation<double>? _springAnim;
+  Timer? _resetTimer;
   bool _completed = false;
 
   static const double _triggerThreshold = 0.84;
@@ -75,6 +78,7 @@ class _SwipeToStartSliderState extends State<SwipeToStartSlider>
 
   @override
   void dispose() {
+    _resetTimer?.cancel();
     _springController.dispose();
     _progress.dispose();
     super.dispose();
@@ -108,7 +112,8 @@ class _SwipeToStartSliderState extends State<SwipeToStartSlider>
     _setProgress(1.0);
     HapticFeedback.mediumImpact();
     widget.onCompleted();
-    Future<void>.delayed(const Duration(milliseconds: 360), () {
+    _resetTimer?.cancel();
+    _resetTimer = Timer(const Duration(milliseconds: 360), () {
       if (!mounted) return;
       _completed = false;
       if (widget.resetAfterComplete) {

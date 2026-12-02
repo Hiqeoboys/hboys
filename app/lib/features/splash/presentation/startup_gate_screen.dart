@@ -21,6 +21,7 @@ import '../../../infrastructure/cache/offline_account_cache.dart';
 import '../../../infrastructure/notifications/push_notification_overlay.dart';
 import '../../../infrastructure/notifications/push_notification_service.dart';
 import '../../../infrastructure/supabase/supabase_services.dart';
+import '../../../infrastructure/tracking/android_foreground_tracking_backend.dart';
 import '../../../infrastructure/tracking/tracking_foreground_service.dart';
 import '../../home/beranda_page.dart';
 import '../../map/data/mountain_catalog_repository.dart';
@@ -31,6 +32,7 @@ import '../../shell/hiqeo_shell.dart';
 import '../../social/data/chat_mute_service.dart';
 import '../../tracking/application/active_hike_session_store.dart';
 import '../../tracking/application/tracking_controller.dart';
+import '../../tracking/domain/tracking_session.dart';
 
 /// Lapisan 3 startup lokal-first: latar Obsidian `#080B12` dan posisi logo identik
 /// dengan Native Android/iOS Splash agar serah-terima OS -> Flutter menyatu tanpa kilatan.
@@ -134,14 +136,48 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
     final hasLocalSession = SupabaseServices.hasLocalSession;
     ActiveHikeSession? restoredActiveHike;
     ({MountainMapPackage package, MapTrail? trail})? restoredTarget;
+    var tappedTrackingNotification = false;
     if (customInit == null && widget.onReady == null) {
+      try {
+        tappedTrackingNotification = await TrackingNotificationBridge.instance
+            .consumePendingColdStartTap();
+      } catch (_) {}
       try {
         restoredActiveHike = await ActiveHikeSessionStore.instance.load(
           expectedOwnerUserId: ActiveAccountScope.currentUserId(),
         );
+        if (restoredActiveHike == null &&
+            (TrackingController.instance.isRecording ||
+                TrackingController.instance.isPaused) &&
+            !TrackingController.instance.isJoggingSession) {
+          final activeDb =
+              await TrackingController.instance.repository?.findActiveSession();
+          final ctrl = TrackingController.instance;
+          final mId = ctrl.activeMountainId ?? activeDb?.mountainId ?? '';
+          final mName =
+              ctrl.activeMountainName ?? activeDb?.mountainName ?? '';
+          if (mId.isNotEmpty || mName.isNotEmpty) {
+            restoredActiveHike = ActiveHikeSession(
+              isActiveHike: true,
+              mountainId: mId.isNotEmpty ? mId : mName.toLowerCase(),
+              mountainName: mName.isNotEmpty ? mName : mId,
+              routeId: ctrl.activeTrailId ?? activeDb?.trailId,
+              trailName: ctrl.activeTrailName ?? activeDb?.trailName,
+              mode: ActiveHikeMode.ascent,
+              startedAtUtc: activeDb?.startedAtUtc ??
+                  ctrl.sessionStartedAtUtc ??
+                  DateTime.now().toUtc(),
+              isRecording: true,
+              allowStartAscent: true,
+              ownerUserId:
+                  activeDb?.ownerUserId ?? ActiveAccountScope.currentUserId(),
+              sessionId: activeDb?.id ?? ctrl.currentSessionId,
+            );
+          }
+        }
         if (restoredActiveHike != null && restoredActiveHike.isActiveHike) {
           restoredTarget = await resolveActiveHikeTarget(restoredActiveHike)
-              .timeout(const Duration(seconds: 3));
+              .timeout(const Duration(seconds: 5));
         }
       } catch (_) {}
       if (!mounted) return;
@@ -151,9 +187,11 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
     if (onReady != null) {
       onReady();
     } else if (restoredActiveHike != null && restoredActiveHike.isActiveHike) {
+      ActiveHikeSessionStore.instance.clearUserLeftMapFlag();
       if (restoredActiveHike.mode == ActiveHikeMode.ascent) {
         TrackingController.instance.setActiveRoute(
-          mountainId: restoredTarget?.package.id ?? restoredActiveHike.mountainId,
+          mountainId:
+              restoredTarget?.package.id ?? restoredActiveHike.mountainId,
           mountainName:
               restoredTarget?.package.name ?? restoredActiveHike.mountainName,
           trailName: restoredTarget?.trail?.name ?? restoredActiveHike.trailName,
@@ -169,10 +207,21 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
           'restoredActiveHike': restoredActiveHike,
           'initialDescentMode':
               restoredActiveHike.mode == ActiveHikeMode.descent,
+          'initialDirection': restoredActiveHike.mode,
         },
       );
     } else {
       context.go('/beranda');
+      if (tappedTrackingNotification &&
+          (TrackingController.instance.isRecording ||
+              TrackingController.instance.isPaused) &&
+          TrackingController.instance.activeActivityType ==
+              TrackingSession.activityJogging) {
+        final router = GoRouter.of(context);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          unawaited(router.push('/lacak/jogging'));
+        });
+      }
       final initialPush =
           PushNotificationService.instance.takePendingInitialTap();
       if (initialPush != null) {

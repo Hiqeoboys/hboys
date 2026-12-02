@@ -5,6 +5,8 @@
 /// offline di gunung.
 library;
 
+import 'plus_format.dart';
+
 enum WeatherCondition { clear, partlyCloudy, lightRain, rain, heavyRain }
 
 extension WeatherConditionLabel on WeatherCondition {
@@ -158,7 +160,7 @@ List<RouteWeatherAlert> evaluateWeatherSafetyWarnings(
         id: 'uv',
         title: 'Paparan UV tinggi',
         message:
-            'Indeks UV maks ${day.uvIndexMax!.round()}. Gunakan tabir surya, '
+            'Indeks UV maks ${formatUvIndex(day.uvIndexMax!)}. Gunakan tabir surya, '
             'topi, dan kacamata hitam di area terbuka.',
         severity: WeatherAlertSeverity.medium,
       ),
@@ -272,6 +274,7 @@ class RouteWeatherDay {
     required this.condition,
     required this.hours,
     required this.posts,
+    this.dayHours = const <RouteWeatherHour>[],
     this.basecampTemperatureC,
     this.minTemperatureC,
     this.maxTemperatureC,
@@ -289,6 +292,7 @@ class RouteWeatherDay {
   final WeatherCondition condition;
   final List<RouteWeatherHour> hours;
   final List<RouteWeatherPost> posts;
+  final List<RouteWeatherHour> dayHours;
   final double? basecampTemperatureC;
   final double? minTemperatureC;
   final double? maxTemperatureC;
@@ -306,6 +310,8 @@ class RouteWeatherDay {
         'condition': condition.name,
         'hours': <Object?>[for (final hour in hours) hour.toJson()],
         'posts': <Object?>[for (final post in posts) post.toJson()],
+        if (dayHours.isNotEmpty)
+          'dayHours': <Object?>[for (final hour in dayHours) hour.toJson()],
         if (basecampTemperatureC != null)
           'basecampTemperatureC': basecampTemperatureC,
         if (minTemperatureC != null) 'minTemperatureC': minTemperatureC,
@@ -335,6 +341,11 @@ class RouteWeatherDay {
           in json['posts'] is List ? json['posts'] as List : const [])
         if (RouteWeatherPost.tryParse(item) case final post?) post,
     ];
+    final dayHours = <RouteWeatherHour>[
+      for (final item
+          in json['dayHours'] is List ? json['dayHours'] as List : const [])
+        if (RouteWeatherHour.tryParse(item) case final hour?) hour,
+    ];
     if (hours.isEmpty || posts.isEmpty) return null;
     return RouteWeatherDay(
       dateLocal: date,
@@ -343,6 +354,7 @@ class RouteWeatherDay {
       condition: WeatherConditionLabel.fromName(json['condition']?.toString()),
       hours: List<RouteWeatherHour>.unmodifiable(hours),
       posts: List<RouteWeatherPost>.unmodifiable(posts),
+      dayHours: List<RouteWeatherHour>.unmodifiable(dayHours),
       basecampTemperatureC: _toDouble(json['basecampTemperatureC']),
       minTemperatureC: _toDouble(json['minTemperatureC']),
       maxTemperatureC: _toDouble(json['maxTemperatureC']),
@@ -500,6 +512,53 @@ class RouteWeatherForecast {
       uvIndex: matchedHour?.uvIndex ?? currentUvIndex ?? today.uvIndexMax,
       weatherCode: matchedHour?.weatherCode ?? today.weatherCode,
     );
+  }
+
+  /// Menghasilkan daftar pos untuk hari terpilih agar suhu & peluang hujan
+  /// per pos selalu konsisten secara logis dengan Hero Card & prakiraan jam.
+  List<RouteWeatherPost> postsForDay({
+    required int dayIndex,
+    required DateTime nowLocal,
+  }) {
+    if (dayIndex < 0 || dayIndex >= days.length) {
+      return const <RouteWeatherPost>[];
+    }
+    final day = days[dayIndex];
+    if (dayIndex > 0) return day.posts;
+    final hasHourly = next24Hours.isNotEmpty ||
+        currentSummitTempC != null ||
+        currentRainPercent != null;
+    if (!hasHourly) return day.posts;
+
+    final summary = currentSummaryAt(nowLocal);
+    return List<RouteWeatherPost>.unmodifiable(<RouteWeatherPost>[
+      for (var i = 0; i < day.posts.length; i++)
+        () {
+          final post = day.posts[i];
+          final double tempC;
+          if (post.altitudeM != null && summitElevationM != null) {
+            tempC = (adjustTempByLapseRate(
+                      summary.summitTemperatureC,
+                      refElevationM: summitElevationM!,
+                      targetElevationM: post.altitudeM!,
+                    ) *
+                    10.0)
+                .round() /
+                10.0;
+          } else {
+            tempC = post.temperatureC +
+                (summary.summitTemperatureC - day.peakTemperatureC);
+          }
+          return RouteWeatherPost(
+            name: post.name,
+            altitudeM: post.altitudeM,
+            temperatureC: tempC,
+            rainPercent: summary.rainPercent,
+            condition: summary.condition,
+            weatherCode: summary.weatherCode ?? post.weatherCode,
+          );
+        }(),
+    ]);
   }
 
   Map<String, Object?> toJson() => <String, Object?>{

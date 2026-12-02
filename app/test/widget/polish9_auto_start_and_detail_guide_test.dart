@@ -148,9 +148,18 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.drag(
-        find.byKey(const ValueKey<String>('siap-naik-mulai')),
-        const Offset(340, 0),
+      final sliderFinder = find.byKey(const ValueKey<String>('siap-naik-mulai'));
+      await tester.scrollUntilVisible(
+        sliderFinder,
+        250.0,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(sliderFinder);
+      await tester.pumpAndSettle();
+      await tester.drag(sliderFinder, const Offset(340, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey<String>('siap-naik-packing-continue')),
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 450));

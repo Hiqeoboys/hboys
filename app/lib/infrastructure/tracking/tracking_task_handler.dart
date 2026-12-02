@@ -29,5 +29,13 @@ class TrackingTaskHandler extends TaskHandler {
   }
 
   @override
+  void onNotificationPressed() {
+    FlutterForegroundTask.launchApp();
+    FlutterForegroundTask.sendDataToMain(<String, Object?>{
+      'type': TrackingTaskProtocol.notificationPressedType,
+    });
+  }
+
+  @override
   Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {}
 }

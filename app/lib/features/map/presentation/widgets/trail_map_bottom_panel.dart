@@ -17,11 +17,26 @@ class NextPostProgress {
     required this.nextPostName,
     required this.percent,
     required this.fraction,
+    this.currentWaypointIndex = 0,
   });
 
   final String nextPostName;
   final int percent;
   final double fraction;
+  final int currentWaypointIndex;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NextPostProgress &&
+          other.nextPostName == nextPostName &&
+          other.percent == percent &&
+          other.currentWaypointIndex == currentWaypointIndex &&
+          (other.fraction - fraction).abs() < 1e-4;
+
+  @override
+  int get hashCode =>
+      Object.hash(nextPostName, percent, currentWaypointIndex, fraction.toStringAsFixed(3));
 }
 
 /// Menghitung nama pos tujuan berikutnya serta persentase jarak (0..100%)
@@ -38,6 +53,7 @@ NextPostProgress computeNextPostProgress({
       nextPostName: fallbackName,
       percent: 0,
       fraction: 0.0,
+      currentWaypointIndex: 0,
     );
   }
 
@@ -56,6 +72,7 @@ NextPostProgress computeNextPostProgress({
       nextPostName: firstWptName ?? fallbackName,
       percent: 0,
       fraction: 0.0,
+      currentWaypointIndex: 0,
     );
   }
 
@@ -69,7 +86,8 @@ NextPostProgress computeNextPostProgress({
   );
 
   var prevDistM = 0.0;
-  for (final cp in checkpoints) {
+  for (var idx = 0; idx < checkpoints.length; idx++) {
+    final cp = checkpoints[idx];
     if (cp.distanceM > userDistM + 15.0) {
       final span = cp.distanceM - prevDistM;
       final frac =
@@ -78,6 +96,7 @@ NextPostProgress computeNextPostProgress({
         nextPostName: cp.name,
         percent: (frac * 100).round().clamp(0, 100),
         fraction: frac,
+        currentWaypointIndex: idx,
       );
     }
     prevDistM = cp.distanceM;
@@ -88,6 +107,7 @@ NextPostProgress computeNextPostProgress({
     nextPostName: lastCp.name,
     percent: 100,
     fraction: 1.0,
+    currentWaypointIndex: checkpoints.isEmpty ? 0 : checkpoints.length - 1,
   );
 }
 

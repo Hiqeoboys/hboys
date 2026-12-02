@@ -1,0 +1,986 @@
+<!doctype html>
+<html
+  lang="id"
+  data-composition-variables='[
+    {"id":"brandName","type":"string","label":"Nama Brand","default":"Hiqeo"},
+    {"id":"tagline","type":"string","label":"Tagline","default":"Sinyal boleh hilang. Arah jangan."},
+    {"id":"showTextOverlay","type":"boolean","label":"Tampilkan Teks Overlay","default":true}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <title>Hiqeo Scene 02 Portrait Rute Jalur</title>
+    <link rel="stylesheet" href="assets/shared/styles.css" />
+    <style>
+      #webgl-scene {
+        position: absolute;
+        inset: 0;
+        width: 1080px;
+        height: 1920px;
+        display: block;
+        z-index: 1;
+      }
+
+      #frost-grid {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background-image: radial-gradient(circle, rgba(17, 24, 39, 0.08) 1.1px, transparent 1.1px);
+        background-size: 20px 20px;
+        opacity: 0;
+        z-index: 3;
+      }
+
+      #crimson-vignette {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: radial-gradient(
+          ellipse at center,
+          rgba(8, 11, 18, 0) 44%,
+          rgba(185, 28, 28, 0.34) 78%,
+          rgba(127, 29, 29, 0.72) 100%
+        );
+        opacity: 0;
+        z-index: 6;
+      }
+
+      #dof-blur-veil {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        backdrop-filter: blur(4px);
+        -webkit-backdrop-filter: blur(4px);
+        background: rgba(6, 9, 17, 0.24);
+        opacity: 0;
+        z-index: 8;
+      }
+
+      #flare-veil {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        opacity: 0;
+        z-index: 12;
+      }
+
+      #whip-veil {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: linear-gradient(180deg, rgba(8, 11, 18, 0) 0%, rgba(249, 115, 22, 0.20) 50%, rgba(8, 11, 18, 0) 100%);
+        opacity: 0;
+        z-index: 14;
+      }
+
+      #film-grain {
+        position: absolute;
+        inset: 0;
+        width: 1080px;
+        height: 1920px;
+        opacity: 0.048;
+        mix-blend-mode: overlay;
+        pointer-events: none;
+        z-index: 18;
+      }
+
+      /* Shot 1 HUD Portrait Safe Top (y >= 264, x: 72..1008) dengan gaya dot-matrix */
+      #shot1-hud {
+        opacity: 0;
+        gap: 14px;
+      }
+
+      .hud-top-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .hud-kicker {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 17px;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: #CBD5E1;
+      }
+
+      .hud-dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 99px;
+        background: #F97316;
+        box-shadow: 0 0 12px #F97316;
+      }
+
+      .hud-route {
+        font-size: 44px;
+        font-weight: 800;
+        letter-spacing: -0.025em;
+        line-height: 1.1;
+        color: #F5F7FA;
+      }
+
+      .hud-cards-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 14px;
+        margin-top: 4px;
+      }
+
+      .hud-dm-card {
+        padding: 16px 20px;
+        border-radius: 22px;
+        background: rgba(14, 20, 32, 0.82);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .hud-dm-label {
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+        color: #94A3B8;
+      }
+
+      .hud-dm-val-row {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+      }
+
+      .hud-dm-unit {
+        font-size: 18px;
+        font-weight: 700;
+        color: #94A3B8;
+      }
+
+      /* Shot 2 Kinetic Slam: TERSESAT? */
+      #shot2-kinetic {
+        position: absolute;
+        left: 72px;
+        right: 72px;
+        top: 390px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        gap: 22px;
+        z-index: 28;
+        pointer-events: none;
+        opacity: 0;
+      }
+
+      .slam-word {
+        font-size: 128px;
+        font-weight: 800;
+        letter-spacing: -0.04em;
+        line-height: 0.96;
+        color: #F5F7FA;
+        text-shadow: 0 20px 60px rgba(0, 0, 0, 0.88);
+      }
+
+      .slam-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        padding: 13px 26px;
+        border-radius: 999px;
+        background: rgba(12, 16, 26, 0.92);
+        border: 1.5px solid rgba(249, 115, 22, 0.72);
+        font-size: 21px;
+        font-weight: 700;
+        letter-spacing: 0.07em;
+        color: #FED7AA;
+      }
+
+      /* Shot 3 Phone Macro Header + Scrim agar teks tidak bertumpukan dengan peta */
+      #shot3-scrim {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 0;
+        height: 495px;
+        background: linear-gradient(180deg, rgba(6, 9, 17, 0.94) 0%, rgba(6, 9, 17, 0.80) 64%, rgba(6, 9, 17, 0.0) 100%);
+        pointer-events: none;
+        z-index: 26;
+        opacity: 0;
+      }
+
+      #shot3-head {
+        opacity: 0;
+        gap: 10px;
+      }
+
+      .s3-title {
+        font-size: 46px;
+        font-weight: 800;
+        letter-spacing: -0.03em;
+        line-height: 1.12;
+        color: #F5F7FA;
+        text-shadow: 0 8px 26px rgba(6, 9, 17, 0.95);
+      }
+
+      /* Shot 4 confirmation frost badge (safe top) */
+      #shot4-badge-wrap {
+        position: absolute;
+        left: 72px;
+        right: 72px;
+        top: 274px;
+        display: flex;
+        justify-content: flex-start;
+        z-index: 28;
+        pointer-events: none;
+        opacity: 0;
+      }
+
+      .shot4-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        padding: 15px 26px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.92);
+        border: 1px solid rgba(15, 23, 42, 0.14);
+        box-shadow: 0 14px 36px rgba(15, 23, 42, 0.14);
+        color: #080B12;
+        font-size: 22px;
+        font-weight: 800;
+      }
+
+      /* Shot 5 Kinetic Typography (top safe area, HP 3D melayang di tengah-bawah) */
+      #shot5-kinetic {
+        position: absolute;
+        left: 72px;
+        right: 72px;
+        top: 268px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        z-index: 30;
+        pointer-events: none;
+        opacity: 0;
+      }
+
+      .k5-line {
+        display: flex;
+        align-items: baseline;
+        gap: 18px;
+        overflow: hidden;
+        padding-bottom: 18px;
+      }
+
+      .k5-word {
+        display: inline-block;
+        font-size: 72px;
+        font-weight: 800;
+        letter-spacing: -0.035em;
+        line-height: 1.05;
+        color: #0B1220;
+        text-shadow: 0 4px 20px rgba(238, 242, 247, 0.92);
+      }
+
+      .k5-hero {
+        display: inline-block;
+        font-size: 112px;
+        font-weight: 800;
+        letter-spacing: -0.04em;
+        line-height: 1.1;
+        color: #EA580C;
+        text-shadow: 0 6px 24px rgba(238, 242, 247, 0.92);
+      }
+
+      .k5-rule {
+        width: 0px;
+        height: 6px;
+        border-radius: 999px;
+        background: #F97316;
+        margin-top: 2px;
+      }
+
+      .k5-caption {
+        margin-top: 10px;
+        font-size: 18px;
+        font-weight: 700;
+        color: #1E293B;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="scene02_rute"
+      data-start="0"
+      data-duration="17"
+      data-width="1080"
+      data-height="1920"
+      data-fps="30"
+      data-no-timeline
+    >
+      <div id="stage" class="stage-portrait">
+        <canvas id="webgl-scene" width="1080" height="1920"></canvas>
+        <div id="frost-grid"></div>
+        <div id="crimson-vignette"></div>
+        <div id="dof-blur-veil"></div>
+        <div id="flare-veil"></div>
+        <div id="whip-veil"></div>
+        <canvas id="film-grain" width="90" height="160"></canvas>
+
+        <!-- Shot 1 Telemetry Overlay (Portrait Top Safe Area + Dot Matrix) -->
+        <div id="shot1-hud" class="safe-top-zone stage-text-only">
+          <div class="hud-top-row">
+            <div class="hud-kicker">
+              <span class="hud-dot"></span>
+              <span>RUTE JALUR · OFFLINE</span>
+            </div>
+            <span class="disclosure-pill">Ilustrasi</span>
+          </div>
+          <div class="hud-route">Merbabu · Via Suwanting</div>
+          <div class="hud-cards-row">
+            <div class="hud-dm-card">
+              <span class="hud-dm-label">Elevasi</span>
+              <div class="hud-dm-val-row">
+                <div id="hud-elev-dm"></div>
+                <span class="hud-dm-unit">mdpl</span>
+              </div>
+            </div>
+            <div class="hud-dm-card">
+              <span class="hud-dm-label">Waktu Bergerak</span>
+              <div class="hud-dm-val-row">
+                <div id="hud-time-dm"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Shot 2 Kinetic Slam -->
+        <div id="shot2-kinetic" class="stage-text-only">
+          <div id="slam-word" class="slam-word">
+            TERSESAT<span style="color:#F97316">?</span>
+          </div>
+          <div id="slam-badge" class="slam-badge tabular-nums">
+            <span style="width:10px;height:10px;border-radius:99px;background:#F97316"></span>
+            <span>KELUAR JALUR · 68 M · ILUSTRASI</span>
+          </div>
+        </div>
+
+        <!-- Shot 3 Top Safe Header -->
+        <div id="shot3-scrim" class="stage-text-only"></div>
+        <div id="shot3-head" class="safe-top-zone stage-text-only">
+          <span class="disclosure-pill">Ilustrasi fitur</span>
+          <div class="s3-title">Satu ketukan<br />kembali ke jalur.</div>
+        </div>
+
+        <!-- Shot 4 Tropical Daylight Reconnect Pill -->
+        <div id="shot4-badge-wrap" class="stage-text-only">
+          <div class="shot4-badge">
+            <span style="width:12px;height:12px;border-radius:99px;background:#10B981"></span>
+            <span>Kembali di jalur · Ilustrasi</span>
+          </div>
+        </div>
+
+        <!-- Shot 5 Kinetic Typography (<= 5 kata total, Top Safe Area) -->
+        <div id="shot5-kinetic" class="stage-text-only">
+          <div class="k5-line">
+            <span id="k5-satu" class="k5-word">Satu</span>
+            <span id="k5-ketukan" class="k5-word">ketukan.</span>
+          </div>
+          <div class="k5-line">
+            <span id="k5-pulang" class="k5-hero">Pulang.</span>
+          </div>
+          <div id="k5-rule" class="k5-rule"></div>
+          <div id="k5-cap" class="k5-caption">Merbabu · Ilustrasi fitur</div>
+        </div>
+
+        <!-- Atribusi Mapbox wajib terlihat di dalam area aman -->
+        <div id="mapbox-attrib" class="attribution-badge">© Mapbox</div>
+      </div>
+    </div>
+
+    <script type="module">
+      import * as THREE from './assets/vendor/three/three.module.js';
+      import {
+        applyOverlayMode,
+        clamp01,
+        easeInOutCubic,
+        easeInOutQuad,
+        easeInOutQuart,
+        easeOutBack,
+        easeOutCubic,
+        easeOutQuart,
+        formatIntId,
+        getConfig,
+        getStageScale,
+        lerp,
+        registerReady,
+        seg,
+      } from './assets/shared/config.js';
+      import { renderDotMatrixSVG } from './assets/shared/dot_matrix.js';
+      import {
+        createBurgundyPhone3D,
+        createMerbabuTerrain,
+        createPhoneLightingRig,
+        createShaderTrail,
+        createTrailParticles,
+        drawCleanPhoneScreen,
+        gpxToWorldXZ,
+        hashFloat,
+        updateFilmGrain,
+      } from './assets/shared/cinematic_3d.js';
+
+      const cfg = getConfig();
+      applyOverlayMode(cfg);
+
+      const scale = getStageScale();
+      const canvas = document.getElementById('webgl-scene');
+      const W = Math.round(1080 * scale);
+      const H = Math.round(1920 * scale);
+      canvas.width = W;
+      canvas.height = H;
+
+      const renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        preserveDrawingBuffer: true,
+        powerPreference: 'high-performance',
+      });
+      renderer.setPixelRatio(1);
+      renderer.setSize(W, H, false);
+      renderer.setClearColor(0x060911, 1);
+
+      const scene = new THREE.Scene();
+      const bgObsidian = new THREE.Color(0x060911);
+      const bgFrost = new THREE.Color(0xeef2f7);
+      const bgTemp = new THREE.Color();
+      scene.background = bgObsidian.clone();
+
+      const camera = new THREE.PerspectiveCamera(42, 1080 / 1920, 0.1, 140);
+      createPhoneLightingRig(scene);
+
+      // Elemen DOM
+      const frostGridEl = document.getElementById('frost-grid');
+      const crimsonEl = document.getElementById('crimson-vignette');
+      const dofVeilEl = document.getElementById('dof-blur-veil');
+      const flareEl = document.getElementById('flare-veil');
+      const whipEl = document.getElementById('whip-veil');
+      const grainCanvas = document.getElementById('film-grain');
+      const attribEl = document.getElementById('mapbox-attrib');
+
+      const shot1HudEl = document.getElementById('shot1-hud');
+      const elevDmEl = document.getElementById('hud-elev-dm');
+      const timeDmEl = document.getElementById('hud-time-dm');
+      const shot2El = document.getElementById('shot2-kinetic');
+      const slamWordEl = document.getElementById('slam-word');
+      const slamBadgeEl = document.getElementById('slam-badge');
+      const shot3ScrimEl = document.getElementById('shot3-scrim');
+      const shot3HeadEl = document.getElementById('shot3-head');
+      const shot4WrapEl = document.getElementById('shot4-badge-wrap');
+
+      const shot5El = document.getElementById('shot5-kinetic');
+      const k5Satu = document.getElementById('k5-satu');
+      const k5Ketukan = document.getElementById('k5-ketukan');
+      const k5Pulang = document.getElementById('k5-pulang');
+      const k5Rule = document.getElementById('k5-rule');
+      const k5Cap = document.getElementById('k5-cap');
+
+      let lastElevStr = '';
+      function setHudElev(val) {
+        const s = formatIntId(val);
+        if (s !== lastElevStr) {
+          lastElevStr = s;
+          elevDmEl.innerHTML = renderDotMatrixSVG(s, {
+            dotSize: 3.0,
+            dotGap: 1.0,
+            letterSpacing: 2.5,
+            color: '#F5F7FA',
+          });
+        }
+      }
+
+      let lastTimeStr = '';
+      function setHudClock(secVal) {
+        const sTotal = Math.round(secVal);
+        const h = String(Math.floor(sTotal / 3600)).padStart(2, '0');
+        const m = String(Math.floor((sTotal % 3600) / 60)).padStart(2, '0');
+        const s = String(sTotal % 60).padStart(2, '0');
+        const str = `${h}:${m}:${s}`;
+        if (str !== lastTimeStr) {
+          lastTimeStr = str;
+          timeDmEl.innerHTML = renderDotMatrixSVG(str, {
+            dotSize: 2.8,
+            dotGap: 0.9,
+            letterSpacing: 2.2,
+            color: '#4ADE80',
+          });
+        }
+      }
+      setHudElev(1680);
+      setHudClock(6138);
+
+      // Helper load Image promise
+      function loadImage(src) {
+        return new Promise((resolve) => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = () => resolve(null);
+          img.src = src;
+        });
+      }
+
+      let merbabuData = null;
+      let demGrid = null;
+      let satImg = null;
+      let phoneSatImg = null;
+      let hasMapbox = false;
+
+      let terrain = null;
+      let mainTrail = null;
+      let offTrail = null;
+      let backTrail = null;
+      let mainParticles = null;
+      let backParticles = null;
+      let phone3D = null;
+      let hikerGroup = null;
+      let hikerCoreMat = null;
+      let hikerRingMat = null;
+
+      let pos2World = new THREE.Vector3();
+      let lostWorld = new THREE.Vector3();
+      let peakWorld = new THREE.Vector3();
+      let offCurve = null;
+      let backCurve = null;
+      let pos2Frac = 0.446;
+
+      function buildSceneObjects() {
+        let satTex = null;
+        if (satImg) {
+          satTex = new THREE.Texture(satImg);
+          satTex.colorSpace = THREE.SRGBColorSpace;
+          satTex.minFilter = THREE.LinearMipmapLinearFilter;
+          satTex.magFilter = THREE.LinearFilter;
+          satTex.anisotropy = 8;
+          satTex.needsUpdate = true;
+        }
+
+        hasMapbox = Boolean(demGrid && demGrid.hasMapbox);
+        if (!hasMapbox) {
+          attribEl.style.display = 'none';
+        }
+
+        terrain = createMerbabuTerrain(merbabuData, { demGrid, satTexture: satTex, worldSize: 14.0 });
+        scene.add(terrain.mesh);
+
+        const pos2Stop = merbabuData.stops.find((s) => s.name === 'Pos 2') || merbabuData.stops[2];
+        pos2Frac = pos2Stop.frac;
+
+        const mainPts3D = [];
+        for (let i = 0; i < merbabuData.points.length; i += 2) {
+          const xz = gpxToWorldXZ(merbabuData.points[i], 14.0);
+          mainPts3D.push(new THREE.Vector3(xz.x, terrain.heightAt(xz.x, xz.z) + 0.045, xz.z));
+        }
+        const lastPt = gpxToWorldXZ(merbabuData.points[merbabuData.points.length - 1], 14.0);
+        peakWorld.set(lastPt.x, terrain.heightAt(lastPt.x, lastPt.z) + 0.05, lastPt.z);
+        mainPts3D.push(peakWorld.clone());
+
+        mainTrail = createShaderTrail(mainPts3D, {
+          radius: 0.044,
+          baseColor: 0x10b981,
+          tipColor: 0xfef3c7,
+        });
+        scene.add(mainTrail.mesh);
+
+        const p2xz = gpxToWorldXZ(pos2Stop, 14.0);
+        pos2World.set(p2xz.x, terrain.heightAt(p2xz.x, p2xz.z) + 0.05, p2xz.z);
+
+        // Penyimpangan keluar jalur yang tajam dan terukur ke jurang sebelah
+        const offPts = [
+          pos2World.clone(),
+          new THREE.Vector3(pos2World.x - 0.34, terrain.heightAt(pos2World.x - 0.34, pos2World.z - 0.14) + 0.04, pos2World.z - 0.14),
+          new THREE.Vector3(pos2World.x - 0.72, terrain.heightAt(pos2World.x - 0.72, pos2World.z - 0.48) + 0.04, pos2World.z - 0.48),
+          new THREE.Vector3(pos2World.x - 1.15, terrain.heightAt(pos2World.x - 1.15, pos2World.z - 0.78) + 0.04, pos2World.z - 0.78),
+        ];
+        lostWorld.copy(offPts[offPts.length - 1]);
+
+        offTrail = createShaderTrail(offPts, {
+          radius: 0.030,
+          baseColor: 0xef4444,
+          tipColor: 0xfca5a5,
+        });
+        offCurve = offTrail.curve;
+        scene.add(offTrail.mesh);
+
+        const backPts = [...offPts].reverse();
+        backTrail = createShaderTrail(backPts, {
+          radius: 0.048,
+          baseColor: 0xf97316,
+          tipColor: 0xfef08a,
+        });
+        backCurve = backTrail.curve;
+        scene.add(backTrail.mesh);
+
+        mainParticles = createTrailParticles(mainTrail.curve, 200, 7711);
+        backParticles = createTrailParticles(backCurve, 150, 9913);
+        scene.add(mainParticles.points);
+        scene.add(backParticles.points);
+
+        // Beacon pendaki kecil & tajam (tanpa blob lebar)
+        hikerGroup = new THREE.Group();
+        hikerCoreMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+        hikerRingMat = new THREE.MeshBasicMaterial({
+          color: 0xf97316,
+          transparent: true,
+          opacity: 0.55,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        hikerGroup.add(new THREE.Mesh(new THREE.SphereGeometry(0.040, 16, 16), hikerCoreMat));
+        const pulseRing = new THREE.Mesh(new THREE.RingGeometry(0.068, 0.088, 28), hikerRingMat);
+        pulseRing.rotation.x = -Math.PI / 2;
+        hikerGroup.add(pulseRing);
+        scene.add(hikerGroup);
+
+        // Model HP 3D Burgundy (tanpa logo Apple)
+        phone3D = createBurgundyPhone3D();
+        phone3D.group.visible = false;
+        scene.add(phone3D.group);
+
+        return renderer.compileAsync(scene, camera);
+      }
+
+      const dataPromise = Promise.all([
+        fetch('assets/data/merbabu_suwanting.json').then((r) => r.json()),
+        fetch('assets/data/merbabu_dem_grid.json')
+          .then((r) => r.json())
+          .catch(() => ({ hasMapbox: false })),
+        loadImage('assets/data/merbabu_sat.jpg'),
+        loadImage('assets/footage/fitur2_peta_satelit.png'),
+      ]).then(([mData, dGrid, sImg, pSat]) => {
+        merbabuData = mData;
+        demGrid = dGrid;
+        satImg = sImg;
+        phoneSatImg = pSat;
+        return buildSceneObjects();
+      });
+
+      const tmpLook = new THREE.Vector3();
+      const camForward = new THREE.Vector3();
+      const camRight = new THREE.Vector3();
+      const camUp = new THREE.Vector3();
+
+      function renderAt(timeSec) {
+        const t = Math.max(0, Math.min(17.0, Number(timeSec) || 0));
+        if (!terrain) return;
+
+        const frameIdx = Math.round(t * 30);
+        updateFilmGrain(grainCanvas, frameIdx);
+
+        // Transisi Obsidian (0) -> Siang Tropis Merbabu / Alpine Frost horizon (1) di 12.25s..13.55s
+        const worldLight = easeInOutCubic(seg(t, 12.25, 13.55));
+        terrain.uniforms.uWorldLight.value = worldLight;
+        mainTrail.uniforms.uWorldLight.value = worldLight;
+        offTrail.uniforms.uWorldLight.value = worldLight;
+        backTrail.uniforms.uWorldLight.value = worldLight;
+
+        bgTemp.lerpColors(bgObsidian, bgFrost, worldLight);
+        scene.background.copy(bgTemp);
+        renderer.setClearColor(bgTemp, 1);
+        frostGridEl.style.opacity = String(worldLight * 0.72);
+
+        // Shockwave konfirmasi dari Pos 2
+        const shockP = seg(t, 12.35, 14.10);
+        terrain.uniforms.uShockOrigin.value.copy(pos2World);
+        terrain.uniforms.uShockRadius.value = shockP > 0 && shockP < 1 ? easeOutCubic(shockP) * 11.5 : -1.0;
+
+        // Progres jalur: langsung aktif dari 0.14 pada frame 0 supaya 0-3s padat & berenergi!
+        const drawMainP = easeOutCubic(seg(t, 0.0, 3.80));
+        const activeMainU = lerp(0.14, pos2Frac, drawMainP);
+        const fullTrailP = t >= 12.40 ? lerp(pos2Frac, 0.94, easeOutCubic(seg(t, 12.40, 16.5))) : activeMainU;
+        mainTrail.uniforms.uProgress.value = fullTrailP;
+        mainTrail.uniforms.uPulsePhase.value = t * 0.58;
+        mainTrail.uniforms.uBaseColor.value.setHex(t >= 12.40 ? 0x10b981 : t < 3.9 ? 0xf97316 : 0x10b981);
+
+        const offP = easeInOutCubic(seg(t, 3.80, 5.45));
+        offTrail.uniforms.uProgress.value = offP;
+        offTrail.uniforms.uOpacity.value = t >= 3.80 ? (t >= 12.4 ? 0.25 : 0.96) : 0;
+
+        const backLightP = easeOutCubic(seg(t, 10.65, 11.75));
+        const backFlyP = easeInOutCubic(seg(t, 10.85, 12.45));
+        backTrail.uniforms.uProgress.value = backLightP;
+        backTrail.uniforms.uOpacity.value = t >= 10.60 ? (t >= 14.2 ? 0.35 : 1.0) : 0;
+        backTrail.uniforms.uPulsePhase.value = t * 0.90;
+
+        // Beacon pendaki kecil & presisi
+        let beaconPos = new THREE.Vector3();
+        if (t < 3.85) {
+          beaconPos.copy(mainTrail.curve.getPointAt(activeMainU));
+        } else if (t < 10.85) {
+          beaconPos.copy(offCurve.getPointAt(clamp01(offP)));
+        } else if (t < 12.45) {
+          beaconPos.copy(backCurve.getPointAt(clamp01(backFlyP)));
+        } else {
+          const forwardAfter = lerp(pos2Frac, pos2Frac + 0.16, easeOutCubic(seg(t, 12.45, 16.8)));
+          beaconPos.copy(mainTrail.curve.getPointAt(clamp01(forwardAfter)));
+        }
+        hikerGroup.position.set(beaconPos.x, beaconPos.y + 0.04, beaconPos.z);
+        const pulseScale = 1 + 0.22 * Math.sin(t * 7.8);
+        hikerGroup.scale.setScalar(t >= 7.35 && t <= 10.85 ? 0.001 : pulseScale);
+        const isLostState = t >= 4.0 && t < 12.4;
+        hikerRingMat.color.setHex(t >= 12.4 ? 0x4ade80 : isLostState ? 0xef4444 : 0xf97316);
+
+        // Beacon diperkecil dan dipertajam di shot 2
+        terrain.uniforms.uBeaconPos.value.copy(beaconPos);
+        terrain.uniforms.uBeaconColor.value.setHex(t >= 12.4 ? 0x10b981 : isLostState ? 0xef4444 : 0xf97316);
+        terrain.uniforms.uBeaconRadius.value = isLostState ? 0.62 : t < 3.9 ? 1.05 : 1.35;
+        terrain.uniforms.uBeaconStrength.value = t >= 7.35 && t <= 10.85 ? 0.18 : isLostState ? 0.48 : 0.72;
+
+        mainParticles.update(t, fullTrailP, t >= 7.35 && t <= 10.85 ? 0 : 0.78);
+        backParticles.update(t, backLightP, t >= 10.75 && t <= 14.2 ? 0.92 : 0);
+
+        // =============================================================
+        // KOREOGRAFI KAMERA 5 SHOT (PORTRAIT 9:16)
+        // =============================================================
+        phone3D.group.visible = false;
+        phone3D.group.scale.setScalar(1.0);
+        terrain.mesh.visible = true;
+        mainTrail.mesh.visible = true;
+        offTrail.mesh.visible = true;
+        backTrail.mesh.visible = true;
+
+        if (t < 3.80) {
+          // SHOT 1 (0.00 - 3.80s): Low aerial chase mendaki punggungan Merbabu yang penuh detail
+          const p = easeInOutQuad(seg(t, 0.0, 3.80));
+          const chasePt = mainTrail.curve.getPointAt(clamp01(lerp(0.08, pos2Frac * 0.92, p)));
+          const lookAheadPt = mainTrail.curve.getPointAt(clamp01(lerp(0.24, pos2Frac + 0.08, p)));
+
+          camera.position.set(
+            chasePt.x - lerp(2.15, 1.35, p),
+            chasePt.y + lerp(2.55, 1.85, p),
+            chasePt.z + lerp(3.45, 2.55, p)
+          );
+          tmpLook.set(lookAheadPt.x, lookAheadPt.y + 0.28, lookAheadPt.z);
+          camera.lookAt(tmpLook);
+
+          setHudElev(lerp(1680, 2142, drawMainP));
+          setHudClock(lerp(6138, 6142, p));
+        } else if (t < 7.40) {
+          // SHOT 2 (3.80 - 7.40s): Dive tight ke penyimpangan merah -> tremor kamera "TERSESAT?"
+          const p = easeOutCubic(seg(t, 3.80, 6.70));
+          const driftP = easeInOutCubic(seg(t, 5.20, 7.40));
+          const startCam = mainTrail.curve.getPointAt(clamp01(pos2Frac * 0.92));
+
+          const baseCamX = lerp(startCam.x - 1.35, beaconPos.x - 0.95, p);
+          const baseCamY = lerp(startCam.y + 1.85, beaconPos.y + 1.35, p) + driftP * 0.25;
+          const baseCamZ = lerp(startCam.z + 2.55, beaconPos.z + 1.75, p);
+
+          const shakeAmp = easeOutCubic(seg(t, 5.18, 5.65)) * 0.042;
+          const sx = (hashFloat(frameIdx * 1.31) - 0.5) * shakeAmp;
+          const sy = (hashFloat(frameIdx * 2.17 + 9) - 0.5) * shakeAmp;
+          camera.position.set(baseCamX + sx, baseCamY + sy, baseCamZ);
+          camera.lookAt(beaconPos.x, beaconPos.y + 0.25, beaconPos.z);
+        } else if (t < 10.80) {
+          // SHOT 3 (7.40 - 10.80s): Spin Burgundy Phone (sekilas plateau 3 lensa) -> Macro "Kembali ke Jalur"
+          terrain.mesh.visible = false;
+          mainTrail.mesh.visible = false;
+          offTrail.mesh.visible = false;
+          backTrail.mesh.visible = false;
+
+          const spinP = easeOutQuart(seg(t, 7.40, 8.28));
+          const macroP = easeInOutCubic(seg(t, 8.20, 9.20));
+          const zoomThruP = easeInOutQuart(seg(t, 9.90, 10.80));
+
+          const pressIn = easeOutCubic(seg(t, 9.08, 9.26));
+          const pressRelease = easeOutCubic(seg(t, 9.26, 9.52));
+          const pressAmount = pressIn * (1 - pressRelease * 0.75);
+          const rippleProgress = seg(t, 9.22, 10.60);
+
+          drawCleanPhoneScreen(phone3D.screenCtx, phoneSatImg, {
+            statusScrim: 'gradient',
+            dimMap: 0.35,
+            backtrackCard: {
+              mode: 'offtrail',
+              pressAmount,
+              rippleProgress,
+            },
+          });
+          phone3D.screenTex.needsUpdate = true;
+
+          phone3D.group.visible = true;
+          phone3D.group.scale.setScalar(1.0);
+          const recoilZ = -0.05 * pressAmount;
+          phone3D.group.position.set(0, 7.22, recoilZ);
+
+          // Mulai dari belakang-kiri (-2.48 rad) menampakkan warna Burgundy & 3 lensa lalu memutar ke depan
+          phone3D.group.rotation.set(
+            lerp(0.16, 0.04, macroP) - 0.03 * pressAmount,
+            lerp(-2.48, -0.14, spinP) + macroP * 0.06,
+            lerp(-0.08, 0.0, spinP)
+          );
+          phone3D.rimMat.opacity = 0.08 + 0.10 * easeOutCubic(seg(t, 9.20, 9.80));
+
+          const camDist = lerp(4.05, 2.72, macroP) - zoomThruP * 1.65;
+          const targetY = lerp(7.62, 6.72, macroP);
+          camera.position.set(lerp(-0.35, 0.06, spinP) * (1 - zoomThruP * 0.5), targetY, camDist);
+          camera.lookAt(0.0, targetY, 0.0);
+        } else if (t < 14.20) {
+          // SHOT 4 (10.80 - 14.20s): Aerial chase menyusuri jalur balik -> Merbabu hijau tropis terang
+          const flyP = easeInOutCubic(seg(t, 10.80, 12.65));
+          const settleP = easeOutCubic(seg(t, 12.65, 14.20));
+          const followPt = backCurve.getPointAt(clamp01(flyP));
+          const aheadPt = backCurve.getPointAt(clamp01(flyP + 0.14));
+
+          camera.position.set(
+            lerp(followPt.x - 1.15, pos2World.x + 1.65, settleP),
+            lerp(followPt.y + 1.15, pos2World.y + 2.55, settleP),
+            lerp(followPt.z + 1.85, pos2World.z + 3.85, settleP)
+          );
+          camera.lookAt(
+            lerp(aheadPt.x, pos2World.x + 0.4, settleP),
+            lerp(aheadPt.y + 0.18, pos2World.y + 0.55, settleP),
+            lerp(aheadPt.z, pos2World.z - 0.4, settleP)
+          );
+        } else {
+          // SHOT 5 (14.20 - 17.00s): Portrait Payoff — Teks di atas, HP 3D Burgundy di tengah-bawah, lereng hijau Merbabu di latar
+          const p5 = easeInOutQuad(seg(t, 14.20, 17.00));
+          const orbitAng = lerp(0.54, 0.18, p5);
+          const camRad = lerp(7.2, 6.4, p5);
+          camera.position.set(
+            pos2World.x + Math.sin(orbitAng) * camRad,
+            pos2World.y + lerp(2.95, 2.55, p5),
+            pos2World.z + Math.cos(orbitAng) * camRad
+          );
+          camera.lookAt(pos2World.x + 0.25, pos2World.y + 0.65, pos2World.z - 0.55);
+          camera.updateMatrixWorld();
+
+          drawCleanPhoneScreen(phone3D.screenCtx, phoneSatImg, {
+            statusScrim: 'gradient',
+            dimMap: 0.22,
+            backtrackCard: {
+              mode: 'returned',
+              pressAmount: 0,
+              rippleProgress: 0,
+            },
+          });
+          phone3D.screenTex.needsUpdate = true;
+
+          phone3D.group.visible = true;
+          phone3D.group.scale.setScalar(0.58);
+          phone3D.rimMat.opacity = 0.0;
+          camera.matrixWorld.extractBasis(camRight, camUp, camForward);
+          const enterPhone5 = easeOutQuart(seg(t, 14.20, 14.95));
+          const floatY = Math.sin(p5 * Math.PI * 1.4) * 0.03;
+
+          phone3D.group.position
+            .copy(camera.position)
+            .addScaledVector(camForward, -3.85)
+            .addScaledVector(camRight, lerp(0.45, 0.02, enterPhone5))
+            .addScaledVector(camUp, lerp(-0.55, -0.18, enterPhone5) + floatY);
+
+          phone3D.group.quaternion.copy(camera.quaternion);
+          phone3D.group.rotateY(lerp(0.32, 0.14, p5));
+          phone3D.group.rotateX(lerp(-0.08, -0.02, p5));
+        }
+
+        renderer.render(scene, camera);
+
+        // =============================================================
+        // OVERLAY SAFE ZONE, KINETIC TYPOGRAPHY & ATRIBUSI
+        // =============================================================
+        if (hasMapbox) {
+          const terrainShown = t < 7.40 || t >= 10.80;
+          attribEl.style.opacity = terrainShown ? '1' : '0';
+          attribEl.classList.toggle('light', worldLight > 0.55);
+        }
+
+        const crimIn = easeOutCubic(seg(t, 4.95, 5.65));
+        const crimOut = 1 - easeOutCubic(seg(t, 7.10, 7.45));
+        crimsonEl.style.opacity = String(crimIn * crimOut);
+
+        const dofIn = easeOutCubic(seg(t, 5.25, 5.65));
+        const dofOut = 1 - easeOutCubic(seg(t, 7.10, 7.45));
+        dofVeilEl.style.opacity = String(dofIn * dofOut);
+
+        const whipP = seg(t, 7.22, 7.66);
+        whipEl.style.opacity = whipP > 0 && whipP < 1 ? String(Math.sin(whipP * Math.PI) * 0.78) : '0';
+        whipEl.style.transform = `translateY(${lerp(-900, 900, whipP).toFixed(1)}px)`;
+
+        // Flare rendah agar tidak membuat teks tombol kabur
+        const orangeFlare = seg(t, 9.95, 11.10);
+        const frostFlash = seg(t, 12.25, 13.10);
+        if (orangeFlare > 0 && orangeFlare < 1) {
+          const fOp = Math.sin(orangeFlare * Math.PI);
+          flareEl.style.opacity = String(fOp * 0.36);
+          flareEl.style.background = `radial-gradient(circle at center, rgba(254, 240, 138, ${fOp * 0.65}) 0%, rgba(249, 115, 22, ${fOp * 0.45}) 42%, rgba(8, 11, 18, 0) 78%)`;
+        } else if (frostFlash > 0 && frostFlash < 1) {
+          const lOp = Math.sin(frostFlash * Math.PI);
+          flareEl.style.opacity = String(lOp * 0.38);
+          flareEl.style.background = `radial-gradient(circle at center, rgba(255, 255, 255, ${lOp * 0.8}) 0%, rgba(167, 243, 208, ${lOp * 0.38}) 48%, rgba(238, 242, 247, 0) 80%)`;
+        } else {
+          flareEl.style.opacity = '0';
+        }
+
+        // Shot 1 HUD (0.00s..3.75s)
+        const hud1In = t < 0.02 ? 0.92 : 0.92 + 0.08 * easeOutCubic(seg(t, 0.0, 0.45));
+        const hud1Out = 1 - easeOutCubic(seg(t, 3.35, 3.80));
+        shot1HudEl.style.opacity = String(hud1In * hud1Out);
+        shot1HudEl.style.transform = `translateY(${lerp(8, 0, easeOutCubic(seg(t, 0.0, 0.5))).toFixed(1)}px)`;
+
+        // Shot 2 TERSESAT? (5.38s..7.35s)
+        const slamIn = easeOutQuart(seg(t, 5.38, 5.68));
+        const slamOut = 1 - easeOutCubic(seg(t, 7.05, 7.40));
+        const badgeIn = easeOutCubic(seg(t, 5.65, 6.00));
+        shot2El.style.opacity = String(slamIn * slamOut);
+        slamWordEl.style.transform = `scale(${lerp(1.32, 1.0, slamIn).toFixed(4)})`;
+        slamBadgeEl.style.opacity = String(badgeIn);
+        slamBadgeEl.style.transform = `translateY(${lerp(18, 0, badgeIn).toFixed(1)}px)`;
+
+        // Shot 3 Header (7.55s..10.50s)
+        const s3In = easeOutCubic(seg(t, 7.55, 8.05));
+        const s3Out = 1 - easeOutCubic(seg(t, 10.15, 10.60));
+        const s3Op = s3In * s3Out;
+        shot3ScrimEl.style.opacity = String(s3Op * easeOutCubic(seg(t, 8.20, 8.90)));
+        shot3HeadEl.style.opacity = String(s3Op);
+        shot3HeadEl.style.transform = `translateY(${lerp(18, 0, s3In).toFixed(1)}px)`;
+
+        // Shot 4 Pill (12.60s..14.15s)
+        const s4In = easeOutBack(seg(t, 12.60, 13.05), 1.3);
+        const s4Out = 1 - easeOutCubic(seg(t, 13.85, 14.20));
+        shot4WrapEl.style.opacity = String(clamp01(s4In) * s4Out);
+        shot4WrapEl.style.transform = `translateY(${lerp(20, 0, clamp01(s4In)).toFixed(1)}px)`;
+
+        // Shot 5 Kinetic Typography (Top Safe)
+        shot5El.style.opacity = t >= 14.25 ? '1' : '0';
+        const w1 = easeOutQuart(seg(t, 14.35, 14.68));
+        const w2 = easeOutQuart(seg(t, 14.65, 14.98));
+        const w3 = easeOutBack(seg(t, 15.15, 15.55), 1.25);
+        const rIn = easeOutQuart(seg(t, 15.38, 15.88));
+        const capIn = easeOutCubic(seg(t, 15.52, 16.00));
+
+        k5Satu.style.opacity = String(w1);
+        k5Satu.style.transform = `translateY(${lerp(48, 0, w1).toFixed(1)}px)`;
+        k5Ketukan.style.opacity = String(w2);
+        k5Ketukan.style.transform = `translateY(${lerp(48, 0, w2).toFixed(1)}px)`;
+        k5Pulang.style.opacity = String(clamp01(w3));
+        k5Pulang.style.transform = `translateY(${lerp(60, 0, clamp01(w3)).toFixed(1)}px) scale(${lerp(0.92, 1.0, clamp01(w3)).toFixed(4)})`;
+        k5Rule.style.width = `${(110 * rIn).toFixed(1)}px`;
+        k5Cap.style.opacity = String(capIn);
+      }
+
+      window.addEventListener('hf-seek', (ev) => {
+        const t = ev?.detail?.time ?? 0;
+        renderAt(t);
+      });
+
+      registerReady('scene02_rute', [dataPromise]).then(() => {
+        renderAt(0);
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,925 @@
+<!doctype html>
+<html
+  lang="id"
+  data-composition-variables='[
+    {"id":"brandName","type":"string","label":"Nama Brand","default":"Hiqeo"},
+    {"id":"showTextOverlay","type":"boolean","label":"Tampilkan Teks Overlay","default":true}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <title>Hiqeo Scene 04 Portrait Info Gunung</title>
+    <link rel="stylesheet" href="assets/shared/styles.css" />
+    <style>
+      #webgl-scene {
+        position: absolute;
+        inset: 0;
+        width: 1080px;
+        height: 1920px;
+        display: block;
+        z-index: 1;
+      }
+
+      #frost-dots {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background-image: radial-gradient(circle, rgba(15, 23, 42, 0.08) 1.1px, transparent 1.1px);
+        background-size: 20px 20px;
+        opacity: 0;
+        z-index: 3;
+      }
+
+      #sweep-veil {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: linear-gradient(125deg, #070a12 0%, rgba(255, 255, 255, 0.96) 50%, #eef2f7 100%);
+        opacity: 0;
+        z-index: 42;
+      }
+
+      #film-grain {
+        position: absolute;
+        inset: 0;
+        width: 1080px;
+        height: 1920px;
+        opacity: 0.036;
+        mix-blend-mode: overlay;
+        pointer-events: none;
+        z-index: 18;
+      }
+
+      /* Safe Top Header Zone (y: 258..430, x: 68..1012) */
+      #s4-header {
+        top: 258px;
+        left: 68px;
+        right: 68px;
+        gap: 10px;
+      }
+
+      .s4-top-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .s4-kicker {
+        font-size: 20px;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: #475569;
+      }
+
+      .s4-headline {
+        font-size: 56px;
+        font-weight: 800;
+        letter-spacing: -0.03em;
+        line-height: 1.08;
+        color: #0B1220;
+      }
+
+      .s4-line {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+        overflow: hidden;
+        padding-bottom: 4px;
+      }
+
+      .s4-word {
+        display: inline-block;
+      }
+
+      /* 4A: Pin cuaca mini di samping + HUD dot-matrix di bawah kartu (bebas tumpuk!) */
+      #cuaca-pins-layer {
+        position: absolute;
+        left: 68px;
+        right: 68px;
+        top: 470px;
+        height: 1040px;
+        pointer-events: none;
+        z-index: 26;
+        opacity: 0;
+      }
+
+      .weather-pin-card {
+        position: absolute;
+        padding: 12px 18px;
+        border-radius: 18px;
+        background: rgba(11, 16, 28, 0.92);
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        box-shadow: 0 14px 36px rgba(15, 23, 42, 0.22);
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        color: #F5F7FA;
+      }
+
+      .wp-dot {
+        width: 12px;
+        height: 12px;
+        border-radius: 99px;
+        background: #38BDF8;
+        box-shadow: 0 0 12px #38BDF8;
+      }
+
+      .wp-name {
+        font-size: 18px;
+        font-weight: 700;
+        color: #E2E8F0;
+      }
+
+      .wp-temp {
+        font-size: 18px;
+        font-weight: 800;
+        color: #F97316;
+      }
+
+      /* Top: 880 inside 470px layer => y = 1350..1492px, bersih di bawah cardCuaca (y<=1305) & <1540px! */
+      #cuaca-dm-bar {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 880px;
+        padding: 18px 24px;
+        border-radius: 24px;
+        background: rgba(11, 16, 28, 0.94);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        box-shadow: 0 18px 44px rgba(15, 23, 42, 0.22);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .dm-metric {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .dm-lbl {
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #94A3B8;
+      }
+
+      /* 4B: Hero Estimasi Waktu Overlay (card di atas y=475..1210, slider di y=1260..1505) */
+      #estimasi-layer {
+        position: absolute;
+        left: 68px;
+        right: 68px;
+        top: 470px;
+        height: 1050px;
+        pointer-events: none;
+        z-index: 27;
+        opacity: 0;
+      }
+
+      #slider-console {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 790px;
+        padding: 20px 24px;
+        border-radius: 26px;
+        background: rgba(11, 16, 28, 0.95);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        box-shadow: 0 20px 52px rgba(15, 23, 42, 0.25);
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .est-hero-row {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 14px;
+      }
+
+      .est-sliders-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr 1fr;
+        gap: 12px;
+      }
+
+      .slider-box {
+        padding: 10px 14px;
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.10);
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .slider-title {
+        font-size: 13px;
+        font-weight: 700;
+        color: #94A3B8;
+        text-transform: uppercase;
+      }
+
+      .slider-val {
+        font-size: 18px;
+        font-weight: 800;
+        color: #F5F7FA;
+      }
+
+      .slider-track {
+        height: 5px;
+        border-radius: 99px;
+        background: rgba(255, 255, 255, 0.14);
+        position: relative;
+      }
+
+      .slider-fill {
+        height: 100%;
+        border-radius: 99px;
+        background: #F97316;
+      }
+
+      /* 4B Timeline Pos Vertikal (bersisian rapi dengan cardEstimasi) */
+      #itinerary-col {
+        position: absolute;
+        left: 0;
+        top: 68px;
+        width: 390px;
+        padding: 22px 22px;
+        border-radius: 26px;
+        background: rgba(11, 16, 28, 0.94);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        box-shadow: 0 20px 50px rgba(15, 23, 42, 0.24);
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        opacity: 0;
+      }
+
+      .itin-list {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+        padding-left: 28px;
+      }
+
+      .itin-rail {
+        position: absolute;
+        left: 9px;
+        top: 10px;
+        bottom: 10px;
+        width: 3px;
+        background: rgba(148, 163, 184, 0.28);
+      }
+
+      .itin-item {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        opacity: 0.35;
+      }
+
+      .itin-item.lit {
+        opacity: 1;
+      }
+
+      .itin-dot {
+        position: absolute;
+        left: -25px;
+        width: 14px;
+        height: 14px;
+        border-radius: 99px;
+        background: #475569;
+        border: 2px solid #0B101C;
+      }
+
+      .itin-item.lit .itin-dot {
+        background: #F97316;
+        box-shadow: 0 0 14px #F97316;
+      }
+
+      .itin-pos {
+        font-size: 20px;
+        font-weight: 700;
+        color: #F5F7FA;
+      }
+
+      .itin-eta {
+        font-size: 20px;
+        font-weight: 800;
+        color: #4ADE80;
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* 4C Stamp Pill bersih di atas bezel HP, hilang sebelum penutup */
+      #s4c-stamp-pill {
+        position: absolute;
+        left: 68px;
+        top: 374px;
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        padding: 9px 17px;
+        border-radius: 999px;
+        background: rgba(11, 16, 28, 0.94);
+        border: 1.5px solid #4ADE80;
+        box-shadow: 0 12px 30px rgba(15, 23, 42, 0.24);
+        z-index: 29;
+        pointer-events: none;
+        opacity: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="scene04_info"
+      data-start="0"
+      data-duration="26"
+      data-width="1080"
+      data-height="1920"
+      data-fps="30"
+      data-no-timeline
+    >
+      <div id="stage" class="stage-portrait">
+        <canvas id="webgl-scene" width="1080" height="1920"></canvas>
+        <div id="frost-dots"></div>
+        <canvas id="film-grain" width="90" height="160"></canvas>
+        <div id="sweep-veil"></div>
+
+        <!-- Safe Top Header -->
+        <div id="s4-header" class="safe-top-zone stage-text-only">
+          <div class="s4-top-row">
+            <div id="s4-kicker" class="s4-kicker">FITUR 03 · CUACA RUTE</div>
+            <span id="s4-disclosure" class="disclosure-pill light">Tampilan aplikasi · Ilustrasi</span>
+          </div>
+          <div class="s4-headline">
+            <div class="s4-line">
+              <span id="s4-w1" class="s4-word">Cuaca tiap jalur.</span>
+              <span id="s4-w2" class="s4-word" style="color:#EA580C">Langsung.</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4A Layer: 3 Weather Pins + Dot Matrix Count-up di bawah kartu -->
+        <div id="cuaca-pins-layer" class="stage-text-only">
+          <div id="wp-1" class="weather-pin-card" style="left:0px;top:90px">
+            <span class="wp-dot"></span>
+            <div>
+              <div class="wp-name">Basecamp</div>
+              <div class="wp-temp">17°C · Cerah</div>
+            </div>
+          </div>
+          <div id="wp-2" class="weather-pin-card" style="right:0px;top:270px">
+            <span class="wp-dot" style="background:#FBBF24;box-shadow:0 0 12px #FBBF24"></span>
+            <div>
+              <div class="wp-name">Pos 2 (2.142 m)</div>
+              <div class="wp-temp">11°C · Kabut</div>
+            </div>
+          </div>
+          <div id="wp-3" class="weather-pin-card" style="left:0px;top:450px">
+            <span class="wp-dot" style="background:#F97316;box-shadow:0 0 12px #F97316"></span>
+            <div>
+              <div class="wp-name">Puncak (3.130 m)</div>
+              <div class="wp-temp">6°C · Berawan</div>
+            </div>
+          </div>
+
+          <div id="cuaca-dm-bar">
+            <div class="dm-metric">
+              <span class="dm-lbl">Suhu Puncak · Ilustrasi</span>
+              <div id="dm-temp" style="display:flex;align-items:baseline;gap:8px"></div>
+            </div>
+            <div class="dm-metric">
+              <span class="dm-lbl">Angin</span>
+              <div id="dm-wind" style="display:flex;align-items:baseline;gap:8px"></div>
+            </div>
+            <span class="disclosure-pill" style="font-size:16px">Konsep fitur · Ilustrasi</span>
+          </div>
+        </div>
+
+        <!-- 4B Layer: Estimasi Sliders + Dot Matrix + Itinerary Line -->
+        <div id="estimasi-layer" class="stage-text-only">
+          <div id="itinerary-col">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+              <span style="font-size:15px;font-weight:800;letter-spacing:0.1em;color:#94A3B8">ESTIMASI PER POS</span>
+              <span style="font-size:14px;font-weight:700;color:#FBBF24">Konsep fitur</span>
+            </div>
+            <div id="itin-list" class="itin-list">
+              <div class="itin-rail"></div>
+              <div class="itin-item" data-idx="0"><span class="itin-dot"></span><span class="itin-pos">Basecamp</span><span class="itin-eta" id="eta-0">06:00</span></div>
+              <div class="itin-item" data-idx="1"><span class="itin-dot"></span><span class="itin-pos">Pos 1</span><span class="itin-eta" id="eta-1">07:18</span></div>
+              <div class="itin-item" data-idx="2"><span class="itin-dot"></span><span class="itin-pos">Pos 2</span><span class="itin-eta" id="eta-2">08:45</span></div>
+              <div class="itin-item" data-idx="3"><span class="itin-dot"></span><span class="itin-pos">Pos Mata Air</span><span class="itin-eta" id="eta-3">10:02</span></div>
+              <div class="itin-item" data-idx="4"><span class="itin-dot"></span><span class="itin-pos">Puncak</span><span class="itin-eta" id="eta-4">11:17</span></div>
+            </div>
+          </div>
+
+          <div id="slider-console">
+            <div class="est-hero-row">
+              <div>
+                <div class="dm-lbl">Total Pulang-Pergi · Ilustrasi</div>
+                <div id="dm-est-total" style="margin-top:6px;display:flex;align-items:baseline;gap:10px"></div>
+              </div>
+              <div style="text-align:right">
+                <div class="dm-lbl">Tiba Puncak</div>
+                <div id="est-summit-clock" style="font-size:32px;font-weight:800;color:#4ADE80;font-variant-numeric:tabular-nums">08.32</div>
+              </div>
+            </div>
+            <div class="est-sliders-grid">
+              <div class="slider-box">
+                <span class="slider-title">Kecepatan tim</span>
+                <span id="sl-pace-val" class="slider-val">Normal</span>
+                <div class="slider-track"><div id="sl-pace-bar" class="slider-fill" style="width:52%"></div></div>
+              </div>
+              <div class="slider-box">
+                <span class="slider-title">Beban carrier</span>
+                <span id="sl-load-val" class="slider-val">Sedang</span>
+                <div class="slider-track"><div id="sl-load-bar" class="slider-fill" style="width:55%"></div></div>
+              </div>
+              <div class="slider-box">
+                <span class="slider-title">Jam mulai</span>
+                <span id="sl-start-val" class="slider-val">03.15</span>
+                <div class="slider-track"><div id="sl-start-bar" class="slider-fill" style="width:32%"></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4C Stamp Pill (di atas bezel HP, lenyap bersih sebelum akhir scene) -->
+        <div id="s4c-stamp-pill" class="stage-text-only">
+          <span style="font-size:18px;font-weight:800;letter-spacing:0.08em;color:#4ADE80">JALUR DIBUKA</span>
+          <span style="color:#475569">|</span>
+          <span style="font-size:18px;font-weight:700;color:#FBBF24">Tingkat: Mahir</span>
+          <span style="color:#475569">|</span>
+          <span style="font-size:16px;font-weight:700;color:#CBD5E1">Via Suwanting · Ilustrasi</span>
+        </div>
+      </div>
+    </div>
+
+    <script type="module">
+      import * as THREE from './assets/vendor/three/three.module.js';
+      import {
+        applyOverlayMode,
+        clamp01,
+        easeInOutCubic,
+        easeInOutQuad,
+        easeOutBack,
+        easeOutCubic,
+        easeOutQuart,
+        getConfig,
+        getStageScale,
+        lerp,
+        registerReady,
+        seg,
+      } from './assets/shared/config.js';
+      import { renderDotMatrixSVG } from './assets/shared/dot_matrix.js';
+      import {
+        createBurgundyPhone3D,
+        createPhoneLightingRig,
+        drawCleanPhoneScreen,
+        updateFilmGrain,
+      } from './assets/shared/cinematic_3d.js';
+
+      const cfg = getConfig();
+      applyOverlayMode(cfg);
+
+      const scale = getStageScale();
+      const canvas = document.getElementById('webgl-scene');
+      const W = Math.round(1080 * scale);
+      const H = Math.round(1920 * scale);
+      canvas.width = W;
+      canvas.height = H;
+
+      const renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        preserveDrawingBuffer: true,
+        powerPreference: 'high-performance',
+      });
+      renderer.setPixelRatio(1);
+      renderer.setSize(W, H, false);
+      renderer.setClearColor(0x070a12, 1);
+
+      const scene = new THREE.Scene();
+      const bgObsidian = new THREE.Color(0x070a12);
+      const bgFrost = new THREE.Color(0xeef2f7);
+      const bgTemp = new THREE.Color();
+      scene.background = bgObsidian.clone();
+
+      const camera = new THREE.PerspectiveCamera(40, 1080 / 1920, 0.1, 100);
+      createPhoneLightingRig(scene);
+      scene.add(new THREE.AmbientLight(0xffffff, 0.45));
+
+      // Helper bentuk kartu kaca 3D rounded sesuai rasio gambar asli
+      function makeRoundedCardShape(w, h, r) {
+        const s = new THREE.Shape();
+        const x = -w / 2;
+        const y = -h / 2;
+        s.moveTo(x + r, y);
+        s.lineTo(x + w - r, y);
+        s.quadraticCurveTo(x + w, y, x + w, y + r);
+        s.lineTo(x + w, y + h - r);
+        s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        s.lineTo(x + r, y + h);
+        s.quadraticCurveTo(x, y + h, x, y + h - r);
+        s.lineTo(x, y + r);
+        s.quadraticCurveTo(x, y, x + r, y);
+        return s;
+      }
+
+      function buildGlassFeatureCard(texImg, widthW = 0.78) {
+        const group = new THREE.Group();
+        const aspect = texImg && texImg.height > 0 ? texImg.height / texImg.width : 1.85;
+        const h = widthW * aspect;
+        const r = 0.068;
+
+        const geo = new THREE.ShapeGeometry(makeRoundedCardShape(widthW, h, r), 18);
+        const pos = geo.attributes.position;
+        const uv = geo.attributes.uv;
+        for (let i = 0; i < pos.count; i++) {
+          uv.setXY(i, (pos.getX(i) + widthW * 0.5) / widthW, (pos.getY(i) + h * 0.5) / h);
+        }
+        uv.needsUpdate = true;
+
+        const tex = new THREE.Texture(texImg);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.anisotropy = 8;
+        tex.needsUpdate = true;
+
+        const frontMat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 1 });
+        const frontMesh = new THREE.Mesh(geo, frontMat);
+        // backGeo bevel front extends to z = +0.018; place UI texture cleanly in front at +0.024
+        frontMesh.position.z = 0.024;
+        group.add(frontMesh);
+
+        // Rangka bingkai kaca metalik tipis
+        const backGeo = new THREE.ExtrudeGeometry(makeRoundedCardShape(widthW + 0.032, h + 0.032, r + 0.012), {
+          depth: 0.024,
+          bevelEnabled: true,
+          bevelThickness: 0.008,
+          bevelSize: 0.008,
+          bevelSegments: 3,
+          curveSegments: 14,
+        });
+        backGeo.translate(0, 0, -0.014);
+        const rimMat = new THREE.MeshStandardMaterial({
+          color: 0x475569,
+          metalness: 0.75,
+          roughness: 0.24,
+          transparent: true,
+          opacity: 1,
+        });
+        const frameMesh = new THREE.Mesh(backGeo, rimMat);
+        group.add(frameMesh);
+
+        return { group, frontMat, rimMat };
+      }
+
+      // Lapisan awan 3D halus untuk Beat 4A
+      function makeCloudTex() {
+        const c = document.createElement('canvas');
+        c.width = 256;
+        c.height = 128;
+        const ctx = c.getContext('2d');
+        const g = ctx.createRadialGradient(128, 64, 12, 128, 64, 118);
+        g.addColorStop(0.0, 'rgba(255, 255, 255, 0.85)');
+        g.addColorStop(0.55, 'rgba(226, 232, 240, 0.42)');
+        g.addColorStop(1.0, 'rgba(238, 242, 247, 0.0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 256, 128);
+        const tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        return tex;
+      }
+      const cloudTex = makeCloudTex();
+      const clouds = [];
+      for (let i = 0; i < 6; i++) {
+        const mat = new THREE.MeshBasicMaterial({
+          map: cloudTex,
+          transparent: true,
+          opacity: 0.0,
+          depthWrite: false,
+        });
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.5), mat);
+        mesh.position.set((i % 2 === 0 ? -1.1 : 1.1) + (i - 2.5) * 0.25, -0.75 + (i % 3) * 0.42, -1.2 - i * 0.45);
+        clouds.push({ mesh, mat, baseX: mesh.position.x });
+        scene.add(mesh);
+      }
+
+      const phone3D = createBurgundyPhone3D();
+      phone3D.group.visible = false;
+      scene.add(phone3D.group);
+
+      let cardCuaca = null;
+      let cardEstimasi = null;
+      let cardInfo = null;
+      let imgInfo = null;
+
+      function loadImage(src) {
+        return new Promise((resolve) => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = () => resolve(null);
+          img.src = src;
+        });
+      }
+
+      const setupPromise = Promise.all([
+        loadImage('assets/footage/fitur3_cuaca.png'),
+        loadImage('assets/footage/fitur3_estimasi.png'),
+        loadImage('assets/footage/fitur3_info.png'),
+      ]).then(([imgC, imgE, imgI]) => {
+        imgInfo = imgI;
+        cardCuaca = buildGlassFeatureCard(imgC, 0.72);
+        cardEstimasi = buildGlassFeatureCard(imgE, 0.80);
+        cardInfo = buildGlassFeatureCard(imgI, 0.76);
+        cardCuaca.group.visible = false;
+        cardEstimasi.group.visible = false;
+        cardInfo.group.visible = false;
+        scene.add(cardCuaca.group, cardEstimasi.group, cardInfo.group);
+        return renderer.compileAsync(scene, camera);
+      });
+
+      // DOM elements
+      const frostDotsEl = document.getElementById('frost-dots');
+      const sweepVeilEl = document.getElementById('sweep-veil');
+      const grainCanvas = document.getElementById('film-grain');
+      const s4Kicker = document.getElementById('s4-kicker');
+      const s4W1 = document.getElementById('s4-w1');
+      const s4W2 = document.getElementById('s4-w2');
+
+      const cuacaLayer = document.getElementById('cuaca-pins-layer');
+      const wpEls = [document.getElementById('wp-1'), document.getElementById('wp-2'), document.getElementById('wp-3')];
+      const dmTempEl = document.getElementById('dm-temp');
+      const dmWindEl = document.getElementById('dm-wind');
+
+      const estLayer = document.getElementById('estimasi-layer');
+      const itinColEl = document.getElementById('itinerary-col');
+      const itinItems = Array.from(document.querySelectorAll('.itin-item'));
+      const etaEls = [0, 1, 2, 3, 4].map((i) => document.getElementById(`eta-${i}`));
+      const dmEstTotalEl = document.getElementById('dm-est-total');
+      const estSummitClock = document.getElementById('est-summit-clock');
+      const slPaceVal = document.getElementById('sl-pace-val');
+      const slPaceBar = document.getElementById('sl-pace-bar');
+      const slLoadVal = document.getElementById('sl-load-val');
+      const slLoadBar = document.getElementById('sl-load-bar');
+      const slStartVal = document.getElementById('sl-start-val');
+      const slStartBar = document.getElementById('sl-start-bar');
+
+      const stampPill4C = document.getElementById('s4c-stamp-pill');
+
+      let lastTemp = '';
+      let lastWind = '';
+      function setWeatherDM(tempVal, windVal) {
+        const ts = `${Math.round(tempVal)}°C`;
+        const ws = `${Math.round(windVal)}`;
+        if (ts !== lastTemp) {
+          lastTemp = ts;
+          dmTempEl.innerHTML = renderDotMatrixSVG(ts, { dotSize: 3.4, dotGap: 1.1, letterSpacing: 2.6, color: '#F97316' });
+        }
+        if (ws !== lastWind) {
+          lastWind = ws;
+          dmWindEl.innerHTML =
+            renderDotMatrixSVG(ws, { dotSize: 3.4, dotGap: 1.1, letterSpacing: 2.6, color: '#38BDF8' }) +
+            '<span style="font-size:15px;font-weight:700;color:#94A3B8">km/jam</span>';
+        }
+      }
+      setWeatherDM(17, 1);
+
+      let lastEstStr = '';
+      function setEstTotalDM(totalMin) {
+        const h = Math.floor(totalMin / 60);
+        const m = String(Math.round(totalMin % 60)).padStart(2, '0');
+        const str = `${h}:${m}`;
+        if (str !== lastEstStr) {
+          lastEstStr = str;
+          dmEstTotalEl.innerHTML =
+            renderDotMatrixSVG(str, { dotSize: 4.2, dotGap: 1.3, letterSpacing: 3.2, color: '#F97316' }) +
+            '<span style="font-size:18px;font-weight:700;color:#94A3B8">jam</span>';
+        }
+      }
+      setEstTotalDM(594);
+
+      function fmtClockDot(min) {
+        const r = Math.round(min) % 1440;
+        const hh = String(Math.floor(r / 60)).padStart(2, '0');
+        const mm = String(r % 60).padStart(2, '0');
+        return `${hh}.${mm}`;
+      }
+
+      let lastBeat = -1;
+
+      function renderAt(timeSec) {
+        const t = Math.max(0, Math.min(26.0, Number(timeSec) || 0));
+        if (!cardCuaca) return;
+
+        const frameIdx = Math.round(t * 30);
+        updateFilmGrain(grainCanvas, frameIdx);
+
+        // Masuk dari zoom gelap Scene 3 -> sapuan cahaya ke Alpine Frost (0.00..0.90s)
+        const frostMix = easeInOutCubic(seg(t, 0.15, 0.90));
+        bgTemp.lerpColors(bgObsidian, bgFrost, frostMix);
+        scene.background.copy(bgTemp);
+        renderer.setClearColor(bgTemp, 1);
+        frostDotsEl.style.opacity = String(frostMix * 0.85);
+
+        const sweepP = seg(t, 0.10, 0.85);
+        sweepVeilEl.style.opacity = sweepP > 0 && sweepP < 1 ? String(Math.sin(sweepP * Math.PI) * 0.82) : '0';
+
+        // Lapisan awan 3D aktif di 4A (0.6..8.1s)
+        const cloudOp = (t < 8.1 ? easeOutCubic(seg(t, 0.5, 1.3)) * (1 - easeOutCubic(seg(t, 7.6, 8.2))) : 0) * 0.72;
+        for (let i = 0; i < clouds.length; i++) {
+          clouds[i].mesh.position.x = clouds[i].baseX + Math.sin(t * 0.45 + i) * 0.32;
+          clouds[i].mat.opacity = cloudOp;
+        }
+
+        cardCuaca.group.visible = false;
+        cardEstimasi.group.visible = false;
+        cardInfo.group.visible = false;
+        phone3D.group.visible = false;
+
+        if (t < 8.00) {
+          // BEAT 4A (0.00 - 8.00s): CUACA (fitur3_cuaca.png) bebas tumpuk dengan bar bawah
+          const p = easeInOutQuad(seg(t, 0.25, 8.00));
+          const focusDown = easeInOutCubic(seg(t, 4.10, 7.85));
+
+          cardCuaca.group.visible = true;
+          cardCuaca.group.position.set(lerp(0.0, 0.03, p), lerp(0.08, 0.11, focusDown), lerp(-0.30, 0.0, seg(t, 0.0, 0.9)));
+          cardCuaca.group.rotation.set(lerp(0.04, -0.02, p), lerp(-0.16, 0.12, p), 0);
+
+          camera.position.set(lerp(-0.18, 0.15, p), lerp(0.06, 0.02, focusDown), lerp(4.28, 4.18, focusDown));
+          camera.lookAt(0, 0.0, 0);
+        } else if (t < 18.00) {
+          // BEAT 4B (8.00 - 18.00s): ESTIMASI WAKTU (fitur3_estimasi.png + Sliders + Itinerary Vertikal tanpa kepotong)
+          const enterP = easeOutCubic(seg(t, 8.00, 8.75));
+          const itinPhase = easeInOutCubic(seg(t, 13.45, 14.35));
+          const holdItin = easeInOutQuad(seg(t, 14.35, 17.85));
+
+          cardEstimasi.group.visible = true;
+          cardEstimasi.group.scale.setScalar(lerp(1.0, 0.86, itinPhase));
+          cardEstimasi.group.position.set(
+            lerp(0.0, 0.28, itinPhase),
+            lerp(0.18, 0.06, itinPhase),
+            lerp(-0.22, 0.0, enterP)
+          );
+          cardEstimasi.group.rotation.set(0.02, lerp(0.16, -0.18, itinPhase) - holdItin * 0.04, 0);
+
+          camera.position.set(lerp(0.12, -0.06, itinPhase), lerp(0.04, -0.02, holdItin), lerp(4.18, 4.22, itinPhase));
+          camera.lookAt(0, 0.0, 0);
+        } else {
+          // BEAT 4C (18.00 - 26.00s): KESIAPAN dalam HP Burgundy (~65% lebar) -> zoom ke HTM, Tiket & Status jalur -> selesai bersih tanpa bar abu-abu
+          const flipP = easeOutQuart(seg(t, 18.00, 19.35));
+          const zoomIn = easeInOutCubic(seg(t, 19.45, 20.65));
+          const zoomOut = easeInOutCubic(seg(t, 23.00, 24.30));
+          const holdEnd = seg(t, 24.30, 26.00);
+          const zoomAmt = clamp01(zoomIn - zoomOut);
+
+          phone3D.group.visible = true;
+          phone3D.group.scale.setScalar(0.78);
+          phone3D.group.position.set(0, -0.27, 0);
+          phone3D.group.rotation.set(
+            0.03,
+            lerp(-Math.PI, 0.10, flipP) - lerp(0, 0.16, seg(t, 19.35, 26.00)),
+            0
+          );
+          phone3D.rimMat.opacity = 0.04;
+
+          drawCleanPhoneScreen(phone3D.screenCtx, imgInfo, {
+            statusScrim: 'solid',
+            topPad: 108,
+            screenZoom: lerp(1.0, 1.15, zoomAmt),
+            focusU: 0.48,
+            focusV: 0.22,
+          });
+          phone3D.screenTex.needsUpdate = true;
+
+          const camDist = lerp(3.45, 3.24, zoomAmt) + holdEnd * 0.12;
+          camera.position.set(lerp(-0.14, 0.14, seg(t, 19.35, 26.00)), lerp(0.06, -0.02, zoomAmt), camDist);
+          camera.lookAt(0, 0.02, 0);
+        }
+
+        renderer.render(scene, camera);
+
+        // =============================================================
+        // OVERLAY HEADER SAFE ZONE & WIDGET INTERAKTIF
+        // =============================================================
+        const beat = t < 8.0 ? 0 : t < 18.0 ? 1 : 2;
+        if (beat !== lastBeat) {
+          lastBeat = beat;
+          if (beat === 0) {
+            s4Kicker.textContent = 'FITUR 03 · CUACA RUTE';
+            s4W1.textContent = 'Cuaca tiap jalur.';
+            s4W2.textContent = 'Langsung.';
+          } else if (beat === 1) {
+            s4Kicker.textContent = 'FITUR 03 · ESTIMASI WAKTU';
+            s4W1.textContent = 'Atur bebanmu.';
+            s4W2.textContent = 'Tahu kapan tiba.';
+          } else {
+            s4Kicker.textContent = 'FITUR 03 · KESIAPAN';
+            s4W1.textContent = 'Siap sebelum';
+            s4W2.textContent = 'berangkat.';
+          }
+        }
+        const bStart = beat === 0 ? 0.85 : beat === 1 ? 8.15 : 18.15;
+        const w1p = easeOutQuart(seg(t, bStart, bStart + 0.45));
+        const w2p = easeOutQuart(seg(t, bStart + 0.35, bStart + 0.80));
+        s4W1.style.opacity = String(w1p);
+        s4W1.style.transform = `translateY(${lerp(26, 0, w1p).toFixed(1)}px)`;
+        s4W2.style.opacity = String(w2p);
+        s4W2.style.transform = `translateY(${lerp(26, 0, w2p).toFixed(1)}px)`;
+
+        // 4A Layer
+        const cIn = easeOutCubic(seg(t, 0.90, 1.35));
+        const cOut = 1 - easeOutCubic(seg(t, 7.60, 8.00));
+        cuacaLayer.style.opacity = t < 8.0 ? String(cIn * cOut) : '0';
+        const pinTimes = [1.80, 2.55, 3.30];
+        for (let i = 0; i < 3; i++) {
+          const pp = easeOutBack(seg(t, pinTimes[i], pinTimes[i] + 0.45), 1.2);
+          wpEls[i].style.opacity = String(clamp01(pp));
+          wpEls[i].style.transform = `translateY(${lerp(16, 0, clamp01(pp)).toFixed(1)}px)`;
+        }
+        if (t >= 0.8 && t <= 8.1) {
+          const tempCount = lerp(17, 6, easeInOutCubic(seg(t, 1.80, 4.20)));
+          const windCount = lerp(12, 1, easeInOutCubic(seg(t, 4.30, 5.40)));
+          setWeatherDM(tempCount, windCount);
+        }
+
+        // 4B Layer (Sliders + Rolling Dot Matrix + Itinerary Line)
+        const eIn = easeOutCubic(seg(t, 8.15, 8.65));
+        const eOut = 1 - easeOutCubic(seg(t, 17.55, 18.00));
+        estLayer.style.opacity = t >= 8.0 && t < 18.0 ? String(eIn * eOut) : '0';
+
+        const slFade = 1 - easeOutCubic(seg(t, 13.35, 13.85));
+        document.getElementById('slider-console').style.opacity = String(slFade);
+
+        // Geser state slider dari Cepat+Ringan (432m) -> Normal+Sedang (594m = 9:54 jam sesuai screenshot!) -> Santai+Berat (800m)
+        const mix12 = easeInOutCubic(seg(t, 10.10, 11.15));
+        const mix23 = easeInOutCubic(seg(t, 11.80, 12.95));
+        const totalMin = lerp(lerp(432, 594, mix12), 800, mix23);
+        const startMin = lerp(lerp(360, 195, mix12), 360, mix23); // 06:00 -> 03:15 -> 06:00
+        const ascentMin = lerp(lerp(235, 317, mix12), 465, mix23);
+        setEstTotalDM(totalMin);
+        estSummitClock.textContent = fmtClockDot(startMin + ascentMin);
+        slStartVal.textContent = fmtClockDot(startMin);
+
+        if (t < 10.65) {
+          slPaceVal.textContent = 'Cepat';
+          slLoadVal.textContent = 'Ringan (< 8 kg)';
+          slPaceBar.style.width = '82%';
+          slLoadBar.style.width = '28%';
+          slStartBar.style.width = '58%';
+        } else if (t < 12.35) {
+          slPaceVal.textContent = 'Normal';
+          slLoadVal.textContent = 'Sedang';
+          slPaceBar.style.width = '54%';
+          slLoadBar.style.width = '54%';
+          slStartBar.style.width = '32%';
+        } else {
+          slPaceVal.textContent = 'Santai';
+          slLoadVal.textContent = 'Berat (> 14 kg)';
+          slPaceBar.style.width = '28%';
+          slLoadBar.style.width = '86%';
+          slStartBar.style.width = '58%';
+        }
+
+        // Timeline vertikal per pos (13.65..17.75s)
+        const itIn = easeOutCubic(seg(t, 13.65, 14.15));
+        itinColEl.style.opacity = String(itIn);
+        itinColEl.style.transform = `translateX(${lerp(-36, 0, itIn).toFixed(1)}px)`;
+
+        const posFracs = [0, 0.25, 0.52, 0.78, 1.0];
+        for (let i = 0; i < 5; i++) {
+          const lit = t >= 14.15 + i * 0.65;
+          itinItems[i].classList.toggle('lit', lit);
+          etaEls[i].textContent = fmtClockDot(startMin + ascentMin * posFracs[i]);
+        }
+
+        // 4C Stamp Pill (20.20..23.30s -> selesai bersih tanpa menimpa penutup 24..26s)
+        const spIn = easeOutBack(seg(t, 20.20, 20.55), 1.3);
+        const spOut = 1 - easeOutCubic(seg(t, 23.00, 23.35));
+        stampPill4C.style.opacity = t >= 20.15 && t <= 23.40 ? String(clamp01(spIn) * spOut) : '0';
+        stampPill4C.style.transform = `scale(${lerp(0.92, 1.0, clamp01(spIn)).toFixed(4)})`;
+      }
+
+      window.addEventListener('hf-seek', (ev) => {
+        const t = ev?.detail?.time ?? 0;
+        renderAt(t);
+      });
+
+      registerReady('scene04_info', [setupPromise]).then(() => {
+        renderAt(0);
+      });
+    </script>
+  </body>
+</html>

@@ -1,6 +1,8 @@
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../features/map/application/offline_map_service.dart';
+import '../../features/map/application/offline_pack_service.dart';
 import '../../features/map/domain/map_package.dart';
 
 class MapboxOfflineMapService implements OfflineMapService {
@@ -13,23 +15,25 @@ class MapboxOfflineMapService implements OfflineMapService {
   Future<OfflineManager> _manager() =>
       _managerFuture ??= OfflineManager.create();
 
-  Future<TileStore> _store() =>
-      _tileStoreFuture ??= TileStore.createDefault();
+  Future<TileStore> _store() => _tileStoreFuture ??= TileStore.createDefault();
 
-  TilesetDescriptorOptions _descriptor(MountainMapPackage package) =>
-      TilesetDescriptorOptions(
-        styleURI: styleUri,
-        minZoom: package.offline.minZoom,
-        maxZoom: package.offline.maxZoom,
-      );
+  List<String> get _styleUrisToDownload => <String>{
+        styleUri,
+        ...OfflinePackService.offlineStyleUris,
+      }.toList(growable: false);
 
   TileRegionLoadOptions _loadOptions(MountainMapPackage package) =>
       TileRegionLoadOptions(
         geometry: package.offline.bounds.toGeoJsonPolygon(),
-        descriptorsOptions: [_descriptor(package)],
+        descriptorsOptions: OfflinePackService.buildOfflineTilesetDescriptors(
+          minZoom: package.offline.minZoom,
+          maxZoom: package.offline.maxZoom,
+        ),
         metadata: {
           'pack_id': package.id,
           'version': package.version,
+          'offline_modes_version':
+              OfflinePackService.currentOfflineModesVersion,
           'data_date': package.dataDateUtc.toIso8601String(),
           'min_zoom': package.offline.minZoom,
           'max_zoom': package.offline.maxZoom,
@@ -122,42 +126,44 @@ class MapboxOfflineMapService implements OfflineMapService {
     final manager = await _manager();
     final store = await _store();
 
-    var styleErrors = 0;
-    final stylePack = await manager.loadStylePack(
-      styleUri,
-      StylePackLoadOptions(
-        glyphsRasterizationMode:
-            GlyphsRasterizationMode.IDEOGRAPHS_RASTERIZED_LOCALLY,
-        metadata: {'app': 'nama_app'},
-        acceptExpired: false,
-      ),
-      (progress) {
-        styleErrors = progress.erroredResourceCount;
-        onProgress(OfflineProgress(
-          phase: OfflinePhase.stylePack,
-          completedResources: progress.completedResourceCount,
-          requiredResources: progress.requiredResourceCount,
-          completedBytes: progress.completedResourceSize,
-          erroredResources: progress.erroredResourceCount,
-        ));
-      },
-    );
-    onProgress(OfflineProgress(
-      phase: OfflinePhase.stylePack,
-      completedResources: stylePack.completedResourceCount,
-      requiredResources: stylePack.requiredResourceCount,
-      completedBytes: stylePack.completedResourceSize,
-      erroredResources: styleErrors,
-    ));
-    if (styleErrors > 0 ||
-        (stylePack.requiredResourceCount > 0 &&
-            stylePack.completedResourceCount <
-                stylePack.requiredResourceCount)) {
-      throw StateError(
-        'Style pack belum lengkap '
-        '(${stylePack.completedResourceCount}/${stylePack.requiredResourceCount}, '
-        '$styleErrors gagal).',
+    for (final uri in _styleUrisToDownload) {
+      var styleErrors = 0;
+      final stylePack = await manager.loadStylePack(
+        uri,
+        StylePackLoadOptions(
+          glyphsRasterizationMode:
+              GlyphsRasterizationMode.IDEOGRAPHS_RASTERIZED_LOCALLY,
+          metadata: {'app': 'nama_app', 'style_uri': uri},
+          acceptExpired: false,
+        ),
+        (progress) {
+          styleErrors = progress.erroredResourceCount;
+          onProgress(OfflineProgress(
+            phase: OfflinePhase.stylePack,
+            completedResources: progress.completedResourceCount,
+            requiredResources: progress.requiredResourceCount,
+            completedBytes: progress.completedResourceSize,
+            erroredResources: progress.erroredResourceCount,
+          ));
+        },
       );
+      onProgress(OfflineProgress(
+        phase: OfflinePhase.stylePack,
+        completedResources: stylePack.completedResourceCount,
+        requiredResources: stylePack.requiredResourceCount,
+        completedBytes: stylePack.completedResourceSize,
+        erroredResources: styleErrors,
+      ));
+      if (styleErrors > 0 ||
+          (stylePack.requiredResourceCount > 0 &&
+              stylePack.completedResourceCount <
+                  stylePack.requiredResourceCount)) {
+        throw StateError(
+          'Style pack ($uri) belum lengkap '
+          '(${stylePack.completedResourceCount}/${stylePack.requiredResourceCount}, '
+          '$styleErrors gagal).',
+        );
+      }
     }
 
     var tileErrors = 0;
@@ -191,5 +197,13 @@ class MapboxOfflineMapService implements OfflineMapService {
         '$tileErrors gagal).',
       );
     }
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(
+        '${OfflinePackService.keyModesVersionPrefix}${package.id}',
+        OfflinePackService.currentOfflineModesVersion,
+      );
+    } catch (_) {}
   }
 }

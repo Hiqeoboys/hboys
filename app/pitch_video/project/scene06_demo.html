@@ -1,0 +1,391 @@
+<!doctype html>
+<html
+  lang="id"
+  data-composition-variables='[
+    {"id":"brandName","type":"string","label":"Nama Brand","default":"Hiqeo"},
+    {"id":"showTextOverlay","type":"boolean","label":"Tampilkan Teks Overlay","default":true}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <title>Hiqeo Scene 06 Portrait Demo Nyata</title>
+    <link rel="stylesheet" href="assets/shared/styles.css" />
+    <style>
+      #webgl-scene {
+        position: absolute;
+        inset: 0;
+        width: 1080px;
+        height: 1920px;
+        display: block;
+        z-index: 1;
+      }
+
+      #dot-backdrop {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background-image: radial-gradient(circle, rgba(245, 247, 250, 0.08) 1px, transparent 1px);
+        background-size: 20px 20px;
+        z-index: 3;
+      }
+
+      #film-grain {
+        position: absolute;
+        inset: 0;
+        width: 1080px;
+        height: 1920px;
+        opacity: 0.042;
+        mix-blend-mode: overlay;
+        pointer-events: none;
+        z-index: 16;
+      }
+
+      #transition-curtain {
+        position: absolute;
+        inset: 0;
+        background: #070A12;
+        pointer-events: none;
+        z-index: 45;
+        opacity: 1;
+      }
+
+      /* Safe Top Header Zone (y: 256..405px, x: 68..1012px; bebas bentrok di atas HP) */
+      #s6-header {
+        top: 256px;
+        left: 68px;
+        right: 68px;
+        gap: 10px;
+      }
+
+      .s6-top-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .s6-kicker {
+        font-size: 20px;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: #94A3B8;
+      }
+
+      .s6-headline {
+        font-size: 58px;
+        font-weight: 800;
+        letter-spacing: -0.03em;
+        line-height: 1.06;
+        color: #F5F7FA;
+      }
+
+      .s6-line {
+        display: flex;
+        align-items: baseline;
+        gap: 14px;
+        overflow: hidden;
+        padding-bottom: 4px;
+      }
+
+      .s6-word {
+        display: inline-block;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="scene06_demo"
+      data-start="0"
+      data-duration="25"
+      data-width="1080"
+      data-height="1920"
+      data-fps="30"
+      data-no-timeline
+    >
+      <div id="stage" class="stage-portrait">
+        <canvas id="webgl-scene" width="1080" height="1920"></canvas>
+        <div id="dot-backdrop"></div>
+        <canvas id="film-grain" width="90" height="160"></canvas>
+        <div id="transition-curtain"></div>
+
+        <!-- Label permanen "Tampilan aplikasi" & judul singkat bebas tumpuk di zona aman -->
+        <div id="s6-header" class="safe-top-zone">
+          <div class="s6-top-row">
+            <span id="s6-kicker" class="s6-kicker stage-text-only">DEMO APLIKASI</span>
+            <span class="disclosure-pill" style="font-size:18px">Tampilan aplikasi</span>
+          </div>
+          <div class="s6-headline stage-text-only">
+            <div class="s6-line">
+              <span id="s6-w1" class="s6-word">Alur nyata.</span>
+              <span id="s6-w2" class="s6-word" style="color:#F97316">Sudah berjalan.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module">
+      import * as THREE from './assets/vendor/three/three.module.js';
+      import {
+        applyOverlayMode,
+        clamp01,
+        easeInOutCubic,
+        easeInOutQuad,
+        easeOutCubic,
+        easeOutQuart,
+        getConfig,
+        getStageScale,
+        lerp,
+        registerReady,
+        seg,
+      } from './assets/shared/config.js';
+      import {
+        createBurgundyPhone3D,
+        createPhoneLightingRig,
+        drawCleanPhoneScreen,
+        updateFilmGrain,
+      } from './assets/shared/cinematic_3d.js';
+
+      // Template drop-in: ganti peta3dFrames / trackingRef ke frame fitur_demo_alur_frames
+      // setelah rekaman alur final selesai dikurasi.
+      const DEMO_SOURCE_CONFIG = {
+        mode: 'template_peta3d_plus_tracking',
+        futureDropInClip: 'assets/footage/fitur_demo_alur.mp4',
+      };
+
+      const cfg = getConfig();
+      applyOverlayMode(cfg);
+
+      const scale = getStageScale();
+      const canvas = document.getElementById('webgl-scene');
+      const W = Math.round(1080 * scale);
+      const H = Math.round(1920 * scale);
+      canvas.width = W;
+      canvas.height = H;
+
+      const renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        preserveDrawingBuffer: true,
+        powerPreference: 'high-performance',
+      });
+      renderer.setPixelRatio(1);
+      renderer.setSize(W, H, false);
+      renderer.setClearColor(0x070a12, 1);
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x070a12);
+
+      const camera = new THREE.PerspectiveCamera(40, 1080 / 1920, 0.1, 100);
+      createPhoneLightingRig(scene);
+
+      // Cincin radar tipis di latar belakang
+      const bgRingsGroup = new THREE.Group();
+      const ringMats = [];
+      for (let i = 0; i < 7; i++) {
+        const radius = 1.7 + i * 0.48;
+        const geo = new THREE.RingGeometry(radius, radius + 0.011, 72);
+        const mat = new THREE.MeshBasicMaterial({
+          color: i % 3 === 0 ? 0xf97316 : 0x64748b,
+          transparent: true,
+          opacity: i % 3 === 0 ? 0.18 : 0.10,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        const ring = new THREE.Mesh(geo, mat);
+        ring.position.set(0, -0.25 + i * 0.05, -2.0 - i * 0.45);
+        ring.rotation.x = 0.28;
+        ringMats.push({ mesh: ring, baseZ: ring.position.z });
+        bgRingsGroup.add(ring);
+      }
+      scene.add(bgRingsGroup);
+
+      const phone3D = createBurgundyPhone3D();
+      scene.add(phone3D.group);
+
+      const grainCanvas = document.getElementById('film-grain');
+      const curtainEl = document.getElementById('transition-curtain');
+      const s6KickerEl = document.getElementById('s6-kicker');
+      const s6W1 = document.getElementById('s6-w1');
+      const s6W2 = document.getElementById('s6-w2');
+
+      let imgTrack = null;
+      const frames3d = [];
+
+      function loadImage(src) {
+        return new Promise((resolve) => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = () => resolve(null);
+          img.src = src;
+        });
+      }
+
+      const assetsPromise = fetch('assets/data/footage_manifest.json')
+        .then((r) => r.json())
+        .then(async (manifest) => {
+          const pTrack = loadImage(manifest.trackingRef || 'assets/footage/fitur1_tracking_ref.png');
+          const count = manifest?.peta3dFrames?.count || 0;
+          const dir = manifest?.peta3dFrames?.dir || 'assets/footage/peta_3d_frames';
+          const framePromises = [];
+          for (let i = 1; i <= count; i++) {
+            const name = `f_${String(i).padStart(4, '0')}.jpg`;
+            framePromises.push(loadImage(`${dir}/${name}`));
+          }
+          const [rTrack, ...loaded] = await Promise.all([pTrack, ...framePromises]);
+          imgTrack = rTrack;
+          for (const fr of loaded) {
+            if (fr) frames3d.push(fr);
+          }
+          return DEMO_SOURCE_CONFIG.mode;
+        });
+
+      // Speed-ramped pemetaan waktu -> index frame fitur2_peta_3d (0..16.5s)
+      function pickDemoFrame(t) {
+        if (frames3d.length === 0) return imgTrack;
+        let idx = 0;
+        if (t < 3.60) {
+          idx = Math.round(lerp(0, 32, seg(t, 0.0, 3.60)));
+        } else if (t < 6.40) {
+          // Speed ramp 2.5x melewati bagian transisi lambat
+          idx = Math.round(lerp(32, 98, easeInOutQuad(seg(t, 3.60, 6.40))));
+        } else if (t < 10.00) {
+          // Gerak lambat membaca topografi puncak
+          idx = Math.round(lerp(98, 120, seg(t, 6.40, 10.00)));
+        } else {
+          idx = Math.round(lerp(120, Math.min(149, frames3d.length - 1), seg(t, 10.00, 16.50)));
+        }
+        return frames3d[Math.max(0, Math.min(frames3d.length - 1, idx))] || imgTrack;
+      }
+
+      function computeTouch(t, events) {
+        for (const ev of events) {
+          if (t >= ev.at - 0.15 && t <= ev.at + 0.90) {
+            const pressIn = easeOutCubic(seg(t, ev.at - 0.15, ev.at + 0.05));
+            const pressOut = 1 - easeOutCubic(seg(t, ev.at + 0.08, ev.at + 0.35));
+            return {
+              u: ev.u,
+              v: ev.v,
+              press: clamp01(pressIn * pressOut),
+              ripple: seg(t, ev.at, ev.at + 0.85),
+            };
+          }
+        }
+        return null;
+      }
+
+      const TOUCH_EVENTS = [
+        { at: 2.60, u: 0.76, v: 0.15 }, // ketuk ikon kontrol
+        { at: 11.40, u: 0.57, v: 0.47 }, // ketuk area Pos Mata Air
+        { at: 13.80, u: 0.70, v: 0.40 }, // sorot Puncak Triangulasi
+        { at: 20.40, u: 0.78, v: 0.83 }, // ketuk area tombol Jeda tracking
+      ];
+
+      let lastBeat = -1;
+
+      function renderAt(timeSec) {
+        const t = Math.max(0, Math.min(25.0, Number(timeSec) || 0));
+        if (!imgTrack) return;
+
+        const frameIdx = Math.round(t * 30);
+        updateFilmGrain(grainCanvas, frameIdx);
+
+        // Buffer transisi 0.5 dtk di awal & akhir
+        const fadeIn = 1 - easeOutCubic(seg(t, 0.0, 0.50));
+        const fadeOut = easeInOutCubic(seg(t, 24.50, 25.00));
+        curtainEl.style.opacity = String(Math.max(fadeIn, fadeOut));
+
+        for (let i = 0; i < ringMats.length; i++) {
+          const item = ringMats[i];
+          item.mesh.rotation.z = t * (i % 2 === 0 ? 0.04 : -0.03) + i * 0.45;
+          item.mesh.position.z = item.baseZ + Math.sin(t * 0.55 + i) * 0.10;
+        }
+
+        // HP burgundy mengisi +-74% tinggi frame, kamera sangat lambat, zero overlap
+        phone3D.group.scale.setScalar(0.82);
+        phone3D.group.position.set(0, -0.27, 0);
+        phone3D.rimMat.opacity = 0.11;
+
+        const slowDrift = seg(t, 0.0, 25.0);
+        phone3D.group.rotation.set(
+          0.025 + Math.sin(t * 0.35) * 0.015,
+          lerp(0.08, -0.08, easeInOutQuad(slowDrift)),
+          Math.cos(t * 0.25) * 0.012
+        );
+        camera.position.set(
+          lerp(-0.14, 0.14, easeInOutQuad(slowDrift)),
+          0.01 + Math.sin(t * 0.3) * 0.02,
+          lerp(3.72, 3.64, Math.sin(slowDrift * Math.PI))
+        );
+        camera.lookAt(0, 0.0, 0);
+
+        const touch = computeTouch(t, TOUCH_EVENTS);
+
+        if (t < 16.50) {
+          // Segmen Peta 3D offline + zoom fokus ke area penting & sentuhan
+          const vidImg = pickDemoFrame(t);
+          const zoomA = easeInOutCubic(seg(t, 9.80, 11.20)) * (1 - easeInOutCubic(seg(t, 13.80, 15.20)));
+          drawCleanPhoneScreen(phone3D.screenCtx, vidImg, {
+            statusScrim: 'gradient',
+            screenZoom: lerp(1.0, 1.24, zoomA),
+            focusU: 0.60,
+            focusV: 0.44,
+            touchIndicator: touch,
+          });
+        } else {
+          // Transisi mulus ke layar tracking nyata (fitur1_tracking_ref.png) + zoom ke metrik dot-matrix
+          const zoomB = easeInOutCubic(seg(t, 18.00, 19.60)) * (1 - easeInOutCubic(seg(t, 22.00, 23.60)));
+          drawCleanPhoneScreen(phone3D.screenCtx, imgTrack, {
+            statusScrim: 'solid',
+            topPad: 96,
+            screenZoom: lerp(1.0, 1.20, zoomB),
+            focusU: 0.50,
+            focusV: 0.28,
+            touchIndicator: touch,
+          });
+        }
+        phone3D.screenTex.needsUpdate = true;
+
+        renderer.render(scene, camera);
+
+        // Minimal HUD copy (zona aman atas y=256..405)
+        const beat = t < 8.50 ? 0 : t < 16.50 ? 1 : 2;
+        if (beat !== lastBeat) {
+          lastBeat = beat;
+          if (beat === 0) {
+            s6KickerEl.textContent = 'DEMO APLIKASI';
+            s6W1.textContent = 'Alur nyata.';
+            s6W2.textContent = 'Sudah berjalan.';
+          } else if (beat === 1) {
+            s6KickerEl.textContent = 'PETA OFFLINE 3D';
+            s6W1.textContent = 'Kontur medan.';
+            s6W2.textContent = 'Tanpa internet.';
+          } else {
+            s6KickerEl.textContent = 'PELACAKAN AKTIF';
+            s6W1.textContent = 'Rekam jejak.';
+            s6W2.textContent = 'Secara langsung.';
+          }
+        }
+        const bStart = beat === 0 ? 0.50 : beat === 1 ? 8.55 : 16.55;
+        const p1 = easeOutQuart(seg(t, bStart, bStart + 0.42));
+        const p2 = easeOutQuart(seg(t, bStart + 0.25, bStart + 0.68));
+        s6W1.style.opacity = String(p1);
+        s6W1.style.transform = `translateY(${lerp(22, 0, p1).toFixed(1)}px)`;
+        s6W2.style.opacity = String(p2);
+        s6W2.style.transform = `translateY(${lerp(22, 0, p2).toFixed(1)}px)`;
+      }
+
+      window.addEventListener('hf-seek', (ev) => {
+        const t = ev?.detail?.time ?? 0;
+        renderAt(t);
+      });
+
+      registerReady('scene06_demo', [assetsPromise]).then(() => {
+        renderAt(0);
+      });
+    </script>
+  </body>
+</html>

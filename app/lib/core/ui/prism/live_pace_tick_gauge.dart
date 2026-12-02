@@ -19,6 +19,34 @@ class LivePaceTickGauge extends StatefulWidget {
 
   static const int tickCount = 25;
 
+  /// Indeks garis vertikal terakhir yang aktif/terwarna untuk [normalizedValue].
+  static int lastActiveTickIndex(double normalizedValue) {
+    final norm = normalizedValue.clamp(0.0, 1.0);
+    final focusIdx = norm * (tickCount - 1);
+    return (focusIdx + 0.5).floor().clamp(0, tickCount - 1);
+  }
+
+  /// Posisi horizontal X dari tengah garis ke-[tickIndex] pada lebar [width].
+  static double tickCenterX({
+    required int tickIndex,
+    required double width,
+  }) {
+    if (width <= 4.0 || tickCount <= 1) return width / 2.0;
+    final clamped = tickIndex.clamp(0, tickCount - 1);
+    final stepX = (width - 4.0) / (tickCount - 1);
+    return 2.0 + clamped * stepX;
+  }
+
+  /// Posisi horizontal X tepat di bawah bar aktif terakhir pada lebar [width].
+  static double activeIndicatorCenterX({
+    required double normalizedValue,
+    required double width,
+  }) =>
+      tickCenterX(
+        tickIndex: lastActiveTickIndex(normalizedValue),
+        width: width,
+      );
+
   final ValueListenable<double> valueListenable;
   final double minValue;
   final double maxValue;

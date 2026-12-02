@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui show Size;
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderProxyBox;
@@ -47,8 +49,10 @@ import '../../trails/domain/track_route.dart';
 import '../application/map_track_source.dart';
 import '../application/offline_download_controller.dart';
 import '../application/offline_map_service.dart';
+import '../application/offline_pack_service.dart';
 import '../data/mountain_catalog_repository.dart';
 import '../domain/map_package.dart';
+import '../domain/mountain_pack.dart';
 import '../domain/mountain_pack_data.dart';
 import '../domain/track_geojson.dart';
 import 'offline_sheet.dart';
@@ -56,7 +60,6 @@ import 'widgets/directions_panel.dart';
 import 'widgets/map_compass_card.dart';
 import 'widgets/map_liquid_glass.dart';
 import 'widgets/trail_map_bottom_panel.dart';
-import 'widgets/trail_maplibre_3d_view.dart';
 
 /// Konfigurasi titik awal tracking untuk pembaruan berikutnya.
 const bool kRequireStartPointToTrack = false;
@@ -401,6 +404,11 @@ class _MapPageState extends State<MapPage>
   static const Color _gpxStartMarkerColor = Color(0xFF22C55E);
   static const Color _gpxEndMarkerColor = Color(0xFFEF4444);
   static const Color _gpxWaypointMarkerColor = Color(0xFFF59E0B);
+  static const String _demSourceId = 'hiqeo-mapbox-dem';
+  static const String _mapboxTerrainDemUrl =
+      'mapbox://mapbox.mapbox-terrain-dem-v1';
+  static const double _terrain3dPitchDeg = 60.0;
+  static const double _terrain3dExaggeration = 1.5;
 
   late final OfflineDownloadController _offlineController;
 
@@ -484,8 +492,7 @@ class _MapPageState extends State<MapPage>
   bool _isSatelliteStyle = false;
   bool _is3dMode = false;
   bool _toggling3dMode = false;
-  final TrailMapLibre3DController _trail3dController =
-      TrailMapLibre3DController();
+  bool _shownLegacyOfflineNotice = false;
   double? _last2dCenterLat;
   double? _last2dCenterLon;
   double? _last2dZoom;
@@ -660,13 +667,36 @@ class _MapPageState extends State<MapPage>
     );
     unawaited(_refreshTrack());
     _entranceController.forward();
+    final restored = widget.restoredActiveHike;
+    if (restored != null && restored.isActiveHike) {
+      final storedProgress = restored.toStoredProgress();
+      if (storedProgress != null) {
+        _nextPostProgressNotifier.value = storedProgress;
+        ActiveHikeProgressTracker.instance.progressNotifier.value ??=
+            storedProgress;
+      }
+      unawaited(
+        ActiveHikeProgressTracker.instance.ensureRouteLoadedForSession(
+          restored,
+        ),
+      );
+      if (restored.mode == ActiveHikeMode.descent) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            unawaited(TrackingController.instance.startDescentKeepAlive(restored));
+          }
+        });
+      }
+    }
     if (widget.autoStartTracking && !_isDescentMode) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_attemptAutoStartTracking());
       });
-    } else if (widget.restoredActiveHike != null &&
-        widget.restoredActiveHike!.mode == ActiveHikeMode.ascent &&
+    } else if (restored != null &&
+        restored.mode == ActiveHikeMode.ascent &&
         !TrackingController.instance.isRecording) {
+      _autoStartingTracking = true;
+      _panelTrackingController.value = 0.0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           unawaited(
@@ -811,15 +841,48 @@ class _MapPageState extends State<MapPage>
     if (_userPointNotifier.value != pt) {
       _userPointNotifier.value = pt;
     }
-    final active = _isTrackingActive || _isDescentMode;
-    _nextPostProgressNotifier.value = active
-        ? computeNextPostProgress(
-            route: _effectiveRoute,
+    final active = _isTrackingActive || _isDescentMode || _autoStartingTracking;
+    if (!active) {
+      _nextPostProgressNotifier.value = null;
+      return;
+    }
+    final route = _effectiveRoute;
+    final ascentRoute = _ascentGpxRoute ?? route;
+    NextPostProgress? next;
+    if (route != null && route.points.length >= 2 && ascentRoute != null) {
+      if (ActiveHikeSessionStore.instance.cached?.isActiveHike == true) {
+        ActiveHikeProgressTracker.instance.attachRoute(
+          ascentRoute: ascentRoute,
+          isDescentMode: _isDescentMode,
+          userPosition: pt?.position,
+        );
+        next = ActiveHikeProgressTracker.instance.progressNotifier.value;
+        unawaited(
+          TrackingController.instance.syncHikingNotificationNow(
+            isDescentMode: _isDescentMode,
+          ),
+        );
+      } else {
+        next = computeNextPostProgress(
+          route: route,
+          userPosition: pt?.position,
+          isDescentMode: _isDescentMode,
+          ascentWaypoints: _ascentGpxRoute?.waypoints,
+        );
+      }
+    } else {
+      next = ActiveHikeProgressTracker.instance.progressNotifier.value ??
+          widget.restoredActiveHike?.toStoredProgress() ??
+          computeNextPostProgress(
+            route: route,
             userPosition: pt?.position,
             isDescentMode: _isDescentMode,
             ascentWaypoints: _ascentGpxRoute?.waypoints,
-          )
-        : null;
+          );
+    }
+    if (_nextPostProgressNotifier.value != next) {
+      _nextPostProgressNotifier.value = next;
+    }
   }
 
   void _syncRouteDerivedState() {
@@ -881,7 +944,6 @@ class _MapPageState extends State<MapPage>
     _userPointNotifier.dispose();
     _nextPostProgressNotifier.dispose();
     _selectedWaypointNotifier.dispose();
-    unawaited(_trail3dController.destroyMap());
     _offlineController.dispose();
     _entranceController.dispose();
     _panelTrackingController.dispose();
@@ -1067,9 +1129,6 @@ class _MapPageState extends State<MapPage>
 
   Future<void> _pushGpxRouteData() async {
     _syncRouteDerivedState();
-    if (_is3dMode) {
-      unawaited(_trail3dController.updateTrail(_gpxRoute, fitBounds: false));
-    }
     final routeSource = _gpxRouteSource;
     final startSource = _gpxStartSource;
     final endSource = _gpxEndSource;
@@ -1122,9 +1181,6 @@ class _MapPageState extends State<MapPage>
   Future<void> _pushTrackData() async {
     final trackSig =
         '${_trackPoints.length}:${_latestPoint?.timestampUtc.microsecondsSinceEpoch ?? 0}';
-    if (_is3dMode) {
-      unawaited(_trail3dController.updateRecordedTrack(_trackPoints));
-    }
     final source = _trackSource;
     if (source == null || _lastPushedTrackSignature == trackSig) return;
     _lastPushedTrackSignature = trackSig;
@@ -1150,9 +1206,6 @@ class _MapPageState extends State<MapPage>
     }
     _lastPushedPositionSignature = sig;
     _lastPushedPositionAt = now;
-    if (_is3dMode) {
-      unawaited(_trail3dController.updateUserLocation(pt));
-    }
     final source = _positionSource;
     if (source == null) return;
     try {
@@ -1175,7 +1228,7 @@ class _MapPageState extends State<MapPage>
         center: Point(coordinates: Position(snap.lon, snap.lat)),
         zoom: snap.zoom,
         bearing: snap.bearing,
-        pitch: 0.0,
+        pitch: _is3dMode ? _terrain3dPitchDeg : 0.0,
       );
 
   void _onMapCreated(MapboxMap map) {
@@ -1235,7 +1288,7 @@ class _MapPageState extends State<MapPage>
           center: Point(coordinates: Position(snap.lon, snap.lat)),
           zoom: snap.zoom,
           bearing: snap.bearing,
-          pitch: 0.0,
+          pitch: _is3dMode ? _terrain3dPitchDeg : 0.0,
         ),
       );
     } catch (_) {}
@@ -1255,9 +1308,9 @@ class _MapPageState extends State<MapPage>
     _pendingRestore2dCamera = null;
     await _applyCameraSnapshotNow(map, restore);
 
-    // Pastikan kamera 2D tidak tertimpa kamera bawaan style setelah layout native selesai.
+    // Pastikan kamera 2D/3D tidak tertimpa kamera bawaan style setelah layout native selesai.
     Future<void>.delayed(const Duration(milliseconds: 180), () async {
-      if (!mounted || _is3dMode || _userPannedMap || _map != map) return;
+      if (!mounted || _userPannedMap || _map != map) return;
       try {
         final current = await map.getCameraState();
         final lat = current.center.coordinates.lat.toDouble();
@@ -1270,7 +1323,7 @@ class _MapPageState extends State<MapPage>
                   LatLng(restore.lat, restore.lon),
                 ) >
                 50000.0;
-        if (drifted && mounted && !_is3dMode && !_userPannedMap) {
+        if (drifted && mounted && !_userPannedMap) {
           await _applyCameraSnapshotNow(map, restore);
         }
       } catch (_) {}
@@ -1278,7 +1331,7 @@ class _MapPageState extends State<MapPage>
   }
 
   void _onCameraChanged(CameraChangedEventData event) {
-    if (_is3dMode || !_cameraInitialized) return;
+    if (!_cameraInitialized) return;
     final cam = event.cameraState;
     final lat = cam.center.coordinates.lat.toDouble();
     final lon = cam.center.coordinates.lng.toDouble();
@@ -1342,7 +1395,7 @@ class _MapPageState extends State<MapPage>
   }
 
   void _handleTapAtLatLng(LatLng tapPoint) {
-    if (!mounted || _is3dMode || _routeWaypointItems.isEmpty) return;
+    if (!mounted || _routeWaypointItems.isEmpty) return;
     final hit = findTappedWaypoint(
       tapPoint: tapPoint,
       waypoints: _routeWaypointItems,
@@ -1436,6 +1489,9 @@ class _MapPageState extends State<MapPage>
         _styleReady = true;
       });
       await _installWaypointLayers(map);
+      if (_is3dMode) {
+        await _apply3dTerrain(map, enabled: true);
+      }
       if (_directionsOpen) {
         unawaited(_updateGuidanceMapLayers(_guidanceService.currentState));
       }
@@ -1755,7 +1811,7 @@ class _MapPageState extends State<MapPage>
         ),
         MbxEdgeInsets(top: 160, left: 40, bottom: 240, right: 40),
         0,
-        0,
+        _is3dMode ? _terrain3dPitchDeg : 0,
         package.offline.maxZoom.toDouble(),
         null,
       );
@@ -1770,7 +1826,7 @@ class _MapPageState extends State<MapPage>
             ),
             zoom: 13.5,
             bearing: 0.0,
-            pitch: 0.0,
+            pitch: _is3dMode ? _terrain3dPitchDeg : 0.0,
           ),
         );
       }
@@ -1795,7 +1851,7 @@ class _MapPageState extends State<MapPage>
         ),
         MbxEdgeInsets(top: 230, left: 44, bottom: bottomPad, right: 44),
         0,
-        0,
+        _is3dMode ? _terrain3dPitchDeg : 0,
         16.0,
         null,
       );
@@ -1810,7 +1866,7 @@ class _MapPageState extends State<MapPage>
             ),
             zoom: 13.5,
             bearing: 0.0,
-            pitch: 0.0,
+            pitch: _is3dMode ? _terrain3dPitchDeg : 0.0,
           ),
         );
       }
@@ -1828,7 +1884,7 @@ class _MapPageState extends State<MapPage>
         center: Point(coordinates: Position(point.lon, point.lat)),
         zoom: zoom,
         bearing: 0,
-        pitch: 0,
+        pitch: _is3dMode ? _terrain3dPitchDeg : 0,
       ));
     } catch (error) {
       _reportMapIssue('Gagal memusatkan peta: $error');
@@ -1900,10 +1956,6 @@ class _MapPageState extends State<MapPage>
   }
 
   Future<void> _updateGuidanceMapLayers(GuidanceState state) async {
-    if (_is3dMode) {
-      unawaited(_trail3dController.updateGuidance(state, _userPoint));
-      return;
-    }
     final map = _map;
     if (map == null || !_styleReady) return;
     final colors = HiqeoColors.of(context);
@@ -1969,11 +2021,6 @@ class _MapPageState extends State<MapPage>
   }
 
   Future<void> _frameGuidanceTarget({bool force = false}) async {
-    if (_is3dMode) {
-      if (_userPannedMap && !force) return;
-      await _trail3dController.flyToUser(_userPoint);
-      return;
-    }
     final map = _map;
     if (map == null || !_styleReady) return;
     if (_userPannedMap && !force) return;
@@ -2176,19 +2223,18 @@ class _MapPageState extends State<MapPage>
     }
   }
 
-  /// Mereset arah peta (bearing & pitch) kembali menghadap utara (0°).
+  /// Mereset arah peta kembali menghadap utara (0°) sambil mempertahankan mode 2D/3D.
   Future<void> _resetBearingToNorth() async {
     widget.onCompassReset?.call();
     _mapBearingDeg.value = 0.0;
-    if (_is3dMode) {
-      await _trail3dController.resetNorth();
-      return;
-    }
     final map = _map;
     if (map == null) return;
     try {
       await map.flyTo(
-        CameraOptions(bearing: 0.0, pitch: 0.0),
+        CameraOptions(
+          bearing: 0.0,
+          pitch: _is3dMode ? _terrain3dPitchDeg : 0.0,
+        ),
         MapAnimationOptions(duration: 400),
       );
     } catch (error) {
@@ -2196,25 +2242,111 @@ class _MapPageState extends State<MapPage>
     }
   }
 
-  /// Mengganti gaya peta Default <-> Satelit dan memasang ulang layer GPX.
+  Future<void> _apply3dTerrain(
+    MapboxMap map, {
+    required bool enabled,
+  }) async {
+    try {
+      if (enabled) {
+        final exists = await map.styleSourceExists(_demSourceId);
+        if (!exists) {
+          await map.addSource(
+            RasterDemSource(
+              id: _demSourceId,
+              url: _mapboxTerrainDemUrl,
+              tileSize: 512.0,
+              maxzoom: 14.0,
+            ),
+          );
+        }
+        await map.setStyleTerrain(
+          jsonEncode(<String, Object?>{
+            'source': _demSourceId,
+            'exaggeration': _terrain3dExaggeration,
+          }),
+        );
+      } else {
+        await map.removeStyleTerrain();
+      }
+    } catch (error) {
+      _reportMapIssue('Penyesuaian terrain 3D gagal: $error');
+    }
+  }
+
+  Future<void> _warnIfLegacyOfflinePackMissingModes({
+    required String featureLabel,
+  }) async {
+    if (_shownLegacyOfflineNotice || !mounted) return;
+    final packId = _selectedPackage?.id;
+    if (packId == null || packId.isEmpty) return;
+    try {
+      final conn = await Connectivity().checkConnectivity();
+      final isOffline =
+          conn.isEmpty || conn.every((r) => r == ConnectivityResult.none);
+      if (!isOffline) return;
+      final status = await OfflinePackService.instance.getStatus(packId);
+      if (status != MountainDownloadStatus.downloaded) return;
+      final hasModes =
+          await OfflinePackService.instance.hasFullOfflineModes(packId);
+      if (hasModes || !mounted) return;
+      _shownLegacyOfflineNotice = true;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 5),
+          content: Text(
+            'Paket peta lama belum menyimpan $featureLabel offline. Unduh ulang '
+            'paket gunung ini 1 kali saat online agar semua mode 2D/3D dan '
+            'satelit tersedia offline.',
+          ),
+        ),
+      );
+    } catch (_) {}
+  }
+
+  /// Mengganti gaya peta Default <-> Satelit secara 100% offline-ready di 2D maupun 3D.
   Future<void> _toggleMapStyle() async {
     unawaited(HapticFeedback.selectionClick());
     final nextSatellite = !_isSatelliteStyle;
     setState(() => _isSatelliteStyle = nextSatellite);
-    if (_is3dMode) {
-      await _trail3dController.setStyle(satellite: nextSatellite);
-      return;
+    if (nextSatellite) {
+      unawaited(
+        _warnIfLegacyOfflinePackMissingModes(featureLabel: 'peta satelit'),
+      );
     }
     final map = _map;
     if (map == null) return;
-    if (_last2dCenterLat != null && _last2dCenterLon != null) {
+    MapCameraSnapshot? liveSnapshot;
+    try {
+      final cam = await map
+          .getCameraState()
+          .timeout(const Duration(milliseconds: 350));
+      final lat = cam.center.coordinates.lat.toDouble();
+      final lon = cam.center.coordinates.lng.toDouble();
+      if (lat.isFinite &&
+          lon.isFinite &&
+          lat.abs() <= 90.0 &&
+          lon.abs() <= 180.0 &&
+          !(lat == 0.0 && lon == 0.0)) {
+        liveSnapshot = MapCameraSnapshot(
+          lat: lat,
+          lon: lon,
+          zoom: cam.zoom,
+          bearing: cam.bearing,
+        );
+      }
+    } catch (_) {}
+    final saved = liveSnapshot ??
+        ((_last2dCenterLat != null && _last2dCenterLon != null)
+            ? MapCameraSnapshot(
+                lat: _last2dCenterLat!,
+                lon: _last2dCenterLon!,
+                zoom: _last2dZoom ?? 13.5,
+                bearing: _last2dBearing ?? _mapBearingDeg.value,
+              )
+            : null);
+    if (saved != null) {
       _pendingRestore2dCamera = resolveReturn2dCamera(
-        saved2dCamera: MapCameraSnapshot(
-          lat: _last2dCenterLat!,
-          lon: _last2dCenterLon!,
-          zoom: _last2dZoom ?? 13.5,
-          bearing: _last2dBearing ?? _mapBearingDeg.value,
-        ),
+        saved2dCamera: saved,
         routeBounds: _effectiveRoute?.bounds,
         packageBounds: _selectedPackage?.offline.bounds,
       );
@@ -2222,6 +2354,15 @@ class _MapPageState extends State<MapPage>
     _layersInstalled = false;
     _styleReady = false;
     _cameraInitialized = false;
+    _gpxRouteSource = null;
+    _gpxStartSource = null;
+    _gpxEndSource = null;
+    _gpxWaypointsSource = null;
+    _trackSource = null;
+    _positionSource = null;
+    _guidanceTrailSource = null;
+    _guidanceStraightSource = null;
+    _guidanceTargetSource = null;
     _lastPushedRouteSignature = null;
     _lastPushedTrackSignature = null;
     _lastPushedPositionSignature = null;
@@ -2235,127 +2376,33 @@ class _MapPageState extends State<MapPage>
     }
   }
 
-  /// Mengganti tampilan peta 2D (Mapbox offline) <-> 3D nyata (MapLibre GL JS + AWS Terrarium).
+  /// Mengganti mode tampilan 2D <-> 3D langsung pada MapWidget native Mapbox
+  /// sehingga perpindahan 2D/3D dan Default/Satelit berjalan 100% offline.
   Future<void> _toggle3dMode() async {
     if (_toggling3dMode) return;
     _toggling3dMode = true;
     try {
       unawaited(HapticFeedback.selectionClick());
       final next3d = !_is3dMode;
-      if (next3d) {
-        final map = _map;
-        MapCameraSnapshot? live2d;
-        if (map != null) {
-          try {
-            final cam = await map
-                .getCameraState()
-                .timeout(const Duration(milliseconds: 350));
-            final lat = cam.center.coordinates.lat.toDouble();
-            final lon = cam.center.coordinates.lng.toDouble();
-            if (lat.isFinite &&
-                lon.isFinite &&
-                lat.abs() <= 90.0 &&
-                lon.abs() <= 180.0 &&
-                !(lat == 0.0 && lon == 0.0)) {
-              live2d = MapCameraSnapshot(
-                lat: lat,
-                lon: lon,
-                zoom: cam.zoom,
-                bearing: cam.bearing,
-              );
-            }
-          } catch (_) {}
-        }
-        final saved2d = live2d ??
-            ((_last2dCenterLat != null && _last2dCenterLon != null)
-                ? MapCameraSnapshot(
-                    lat: _last2dCenterLat!,
-                    lon: _last2dCenterLon!,
-                    zoom: _last2dZoom ?? 13.5,
-                    bearing: _last2dBearing ?? _mapBearingDeg.value,
-                  )
-                : null);
-        final validated3dInit = resolveReturn2dCamera(
-          saved2dCamera: saved2d,
-          routeBounds: _effectiveRoute?.bounds,
-          packageBounds: _selectedPackage?.offline.bounds,
-        );
-        _last2dCenterLat = validated3dInit.lat;
-        _last2dCenterLon = validated3dInit.lon;
-        _last2dZoom = validated3dInit.zoom;
-        _last2dBearing = validated3dInit.bearing;
-        _mapBearingDeg.value = _normalizeMapBearing(validated3dInit.bearing);
-
-        _pendingRestore2dCamera = null;
-        _map = null;
-        _gpxRouteSource = null;
-        _gpxStartSource = null;
-        _gpxEndSource = null;
-        _gpxWaypointsSource = null;
-        _trackSource = null;
-        _positionSource = null;
-        _guidanceTrailSource = null;
-        _guidanceStraightSource = null;
-        _guidanceTargetSource = null;
-        _layersInstalled = false;
-        _styleReady = false;
-        _lastPushedRouteSignature = null;
-        _lastPushedTrackSignature = null;
-        _lastPushedPositionSignature = null;
-        _selectedWaypointNotifier.value = null;
-        _trail3dOfflineNotifier.value = false;
-        if (!mounted) return;
-        setState(() {
-          _is3dMode = true;
-        });
-        return;
-      }
-
-      final cam3d = await _trail3dController.readCameraState();
-      final threeDCamera = cam3d != null
-          ? MapCameraSnapshot(
-              lat: cam3d.lat,
-              lon: cam3d.lng,
-              zoom: cam3d.zoom,
-              bearing: cam3d.bearing,
-            )
-          : null;
-      final saved2dCamera =
-          (_last2dCenterLat != null && _last2dCenterLon != null)
-              ? MapCameraSnapshot(
-                  lat: _last2dCenterLat!,
-                  lon: _last2dCenterLon!,
-                  zoom: _last2dZoom ?? 13.5,
-                  bearing: _last2dBearing ?? _mapBearingDeg.value,
-                )
-              : null;
-      final restore = resolveReturn2dCamera(
-        threeDCamera: threeDCamera,
-        saved2dCamera: saved2dCamera,
-        routeBounds: _effectiveRoute?.bounds,
-        packageBounds: _selectedPackage?.offline.bounds,
-      );
-
-      _pendingRestore2dCamera = restore;
-      _last2dCenterLat = restore.lat;
-      _last2dCenterLon = restore.lon;
-      _last2dZoom = restore.zoom;
-      _last2dBearing = restore.bearing;
-      _mapBearingDeg.value = _normalizeMapBearing(restore.bearing);
-      _map2dInitialViewport = _viewportFromSnapshot(restore);
-
-      await _trail3dController.destroyMap();
-      if (!mounted) return;
-      _lastPushedRouteSignature = null;
-      _lastPushedTrackSignature = null;
-      _lastPushedPositionSignature = null;
-      _trail3dOfflineNotifier.value = false;
       setState(() {
-        _is3dMode = false;
-        _cameraInitialized = false;
-        _layersInstalled = false;
-        _styleReady = false;
+        _is3dMode = next3d;
+        _trail3dOfflineNotifier.value = false;
       });
+      if (next3d) {
+        unawaited(
+          _warnIfLegacyOfflinePackMissingModes(featureLabel: 'terrain 3D'),
+        );
+      }
+      final map = _map;
+      if (map != null && _styleReady) {
+        await _apply3dTerrain(map, enabled: next3d);
+        try {
+          await map.flyTo(
+            CameraOptions(pitch: next3d ? _terrain3dPitchDeg : 0.0),
+            MapAnimationOptions(duration: 450),
+          );
+        } catch (_) {}
+      }
     } finally {
       _toggling3dMode = false;
     }
@@ -2468,6 +2515,16 @@ class _MapPageState extends State<MapPage>
     );
   }
 
+  void _popOrHome() {
+    if (!mounted) return;
+    final nav = Navigator.of(context);
+    if (nav.canPop()) {
+      nav.pop();
+    } else {
+      GoRouter.maybeOf(context)?.go('/beranda');
+    }
+  }
+
   Future<bool> _handleBack() async {
     if (_isTrackingActive) {
       final choice = await showDialog<String>(
@@ -2538,14 +2595,12 @@ class _MapPageState extends State<MapPage>
         ActiveHikeSessionStore.instance.markUserLeftMapInCurrentRun();
         NavBarVisibilityController.instance.setMapTrackingActive(false);
       }
-      if (mounted) {
-        Navigator.of(context).pop();
-      }
+      _popOrHome();
       return false;
     }
 
     if (_isDescentMode) {
-      final stopDescent = await showDialog<bool>(
+      final choice = await showDialog<String>(
         context: context,
         builder: (dialogContext) {
           final colors = HiqeoColors.of(dialogContext);
@@ -2555,7 +2610,7 @@ class _MapPageState extends State<MapPage>
               borderRadius: BorderRadius.circular(20),
             ),
             title: Text(
-              'Hentikan mode turun?',
+              'Mode turun sedang aktif',
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.bold,
@@ -2563,7 +2618,7 @@ class _MapPageState extends State<MapPage>
               ),
             ),
             content: Text(
-              'Navigasi jalur turun sedang aktif. Pilih Hentikan untuk kembali ke pratinjau jalur atau keluar dari peta.',
+              'Navigasi jalur turun sedang berjalan. Pilih kelanjutan mode turun:',
               style: TextStyle(
                 fontSize: 14,
                 color: colors.textSecondary,
@@ -2571,28 +2626,41 @@ class _MapPageState extends State<MapPage>
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: const Text('Tetap turun'),
+                onPressed: () => Navigator.of(dialogContext).pop('stay'),
+                child: Text(
+                  'Tetap turun',
+                  style: TextStyle(
+                    color: colors.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop('leave'),
+                child: Text(
+                  'Keluar dari peta',
+                  style: TextStyle(color: colors.textPrimary),
+                ),
               ),
               FilledButton(
-                onPressed: () => Navigator.of(dialogContext).pop(true),
+                onPressed: () => Navigator.of(dialogContext).pop('stop'),
                 child: const Text('Hentikan'),
               ),
             ],
           );
         },
       );
-      if (stopDescent != true || !mounted) return false;
-      await _stopDescentMode();
-      if (mounted) {
-        Navigator.of(context).maybePop();
+      if (choice == 'stay' || choice == null || !mounted) return false;
+      if (choice == 'stop') {
+        await _stopDescentMode();
+      } else {
+        ActiveHikeSessionStore.instance.markUserLeftMapInCurrentRun();
       }
+      _popOrHome();
       return false;
     }
 
-    if (mounted) {
-      Navigator.of(context).maybePop();
-    }
+    _popOrHome();
     return true;
   }
 
@@ -2757,30 +2825,35 @@ class _MapPageState extends State<MapPage>
     }
   }
 
-  Future<void> _persistActiveHikeSession({
+  Future<ActiveHikeSession?> _persistActiveHikeSession({
     required ActiveHikeMode mode,
     required bool isRecording,
   }) async {
     final pkg = _selectedPackage;
-    if (pkg == null) return;
+    if (pkg == null) return null;
     final trail = _selectedTrail;
-    await ActiveHikeSessionStore.instance.save(
-      ActiveHikeSession(
-        isActiveHike: true,
-        mountainId: pkg.id,
-        mountainName: pkg.name,
-        routeId: trail?.id,
-        trailName: trail?.name,
-        gpxAssetPath: trail?.gpxAssetPath ?? pkg.gpxAssetPath,
-        mode: mode,
-        startedAtUtc: TrackingController.instance.status?.startedAtUtc ??
-            DateTime.now().toUtc(),
-        isRecording: isRecording,
-        allowStartAscent: widget.allowStartAscent,
-        ownerUserId: ActiveAccountScope.currentUserId(),
-        sessionId: TrackingController.instance.currentSessionId,
-      ),
+    final prog = _nextPostProgressNotifier.value ??
+        ActiveHikeProgressTracker.instance.progressNotifier.value;
+    final session = ActiveHikeSession(
+      isActiveHike: true,
+      mountainId: pkg.id,
+      mountainName: pkg.name,
+      routeId: trail?.id,
+      trailName: trail?.name,
+      gpxAssetPath: trail?.gpxAssetPath ?? pkg.gpxAssetPath,
+      mode: mode,
+      startedAtUtc: TrackingController.instance.status?.startedAtUtc ??
+          DateTime.now().toUtc(),
+      isRecording: isRecording,
+      allowStartAscent: widget.allowStartAscent,
+      ownerUserId: ActiveAccountScope.currentUserId(),
+      sessionId: TrackingController.instance.currentSessionId,
+      currentWaypointIndex: prog?.currentWaypointIndex ?? 0,
+      nextWaypointName: prog?.nextPostName,
+      progressToNextPercent: prog?.percent ?? 0,
     );
+    await ActiveHikeSessionStore.instance.save(session);
+    return session;
   }
 
   Future<void> _startDescentMode() async {
@@ -2801,12 +2874,19 @@ class _MapPageState extends State<MapPage>
     _gpxRoute = reversed;
     _syncRouteDerivedState();
     setState(() {});
-    unawaited(
-      _persistActiveHikeSession(
-        mode: ActiveHikeMode.descent,
-        isRecording: false,
-      ),
+    final savedSession = await _persistActiveHikeSession(
+      mode: ActiveHikeMode.descent,
+      isRecording: false,
     );
+    ActiveHikeProgressTracker.instance.attachRoute(
+      ascentRoute: baseRoute,
+      isDescentMode: true,
+      userPosition: _userPoint?.position,
+      sessionOverride: savedSession,
+    );
+    if (savedSession != null) {
+      unawaited(TrackingController.instance.startDescentKeepAlive(savedSession));
+    }
     await _pushGpxRouteData();
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -2827,6 +2907,7 @@ class _MapPageState extends State<MapPage>
     }
     _syncRouteDerivedState();
     setState(() {});
+    await TrackingController.instance.stopDescentKeepAlive();
     await ActiveHikeSessionStore.instance.clear();
     if (_directionsOpen) {
       _closeDirections();
@@ -2879,9 +2960,6 @@ class _MapPageState extends State<MapPage>
         _gpxRoute = _isDescentMode ? route.reversed() : route;
         _syncRouteDerivedState();
         await _pushGpxRouteData();
-        if (_is3dMode) {
-          unawaited(_trail3dController.updateTrail(_gpxRoute, fitBounds: true));
-        }
       }
     }
   }
@@ -2914,7 +2992,7 @@ class _MapPageState extends State<MapPage>
           right: 32,
         ),
         null,
-        null,
+        _is3dMode ? _terrain3dPitchDeg : null,
         null,
         null,
       );
@@ -2925,13 +3003,6 @@ class _MapPageState extends State<MapPage>
   Future<void> _recenterPosition() async {
     widget.onRecenterPressed?.call();
     final userPt = _userPoint;
-    if (_is3dMode) {
-      await _trail3dController.flyToUser(userPt);
-      if (mounted) {
-        _userPannedMap = false;
-      }
-      return;
-    }
     final map = _map;
     if (map != null && userPt != null) {
       try {
@@ -2939,6 +3010,7 @@ class _MapPageState extends State<MapPage>
           CameraOptions(
             center: Point(coordinates: Position(userPt.lon, userPt.lat)),
             zoom: 14.5,
+            pitch: _is3dMode ? _terrain3dPitchDeg : 0.0,
           ),
           MapAnimationOptions(duration: 500),
         );
@@ -3258,10 +3330,20 @@ class _MapPageState extends State<MapPage>
         return;
       }
 
-      await _persistActiveHikeSession(
+      final saved = await _persistActiveHikeSession(
         mode: ActiveHikeMode.ascent,
         isRecording: true,
       );
+      final ascentRoute = _ascentGpxRoute ?? _effectiveRoute;
+      if (ascentRoute != null && ascentRoute.points.length >= 2) {
+        ActiveHikeProgressTracker.instance.attachRoute(
+          ascentRoute: ascentRoute,
+          isDescentMode: false,
+          userPosition: _userPoint?.position,
+          sessionOverride: saved,
+        );
+      }
+      _syncLocationDerivedNotifiers();
 
       _syncMapTrackingNavVisibility();
       if (_panelTrackingController.status != AnimationStatus.reverse &&
@@ -3770,48 +3852,6 @@ class _MapPageState extends State<MapPage>
   }
 
   Widget _buildMap() {
-    if (_is3dMode) {
-      final seed = (_selectedTrail?.maxElevationM ??
-              _selectedPackage?.elevationM?.toDouble() ??
-              3145.0)
-          .round();
-      return Listener(
-        onPointerDown: (_) {
-          _bottomPanelKey.currentState?.closeSelection();
-        },
-        child: TrailMapLibre3DView(
-          key: const ValueKey<String>('map-3d-maplibre-view'),
-          controller: _trail3dController,
-          route: _effectiveRoute,
-          recordedTrack: _trackPoints,
-          userPoint: _userPoint,
-          isSatellite: _isSatelliteStyle,
-          initialBearingDeg: _mapBearingDeg.value,
-          initialCenterLat: _last2dCenterLat,
-          initialCenterLon: _last2dCenterLon,
-          initialZoom: _last2dZoom,
-          guidanceState: _directionsOpen ? _guidanceService.currentState : null,
-          fallbackMountainSeed: seed,
-          onBearingChanged: (deg) {
-            final next = _normalizeMapBearing(deg);
-            if ((next - _mapBearingDeg.value).abs() >= 0.25) {
-              _mapBearingDeg.value = next;
-            }
-          },
-          onUserPan: () {
-            if (mounted) {
-              _userPannedMap = true;
-            }
-          },
-          onOfflineChanged: (offline) {
-            if (mounted && _trail3dOfflineNotifier.value != offline) {
-              _trail3dOfflineNotifier.value = offline;
-            }
-          },
-        ),
-      );
-    }
-
     return Listener(
       onPointerDown: (_) {
         _bottomPanelKey.currentState?.closeSelection();

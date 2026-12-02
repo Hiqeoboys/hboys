@@ -47,6 +47,16 @@ String groupDigits(int value) {
 String formatDecimal(double value, {int digits = 1}) =>
     value.toStringAsFixed(digits).replaceAll('.', ',');
 
+/// Memformat indeks UV penuh 1 angka desimal memakai koma Indonesia
+/// (`0,0`, `9,9`, `10,0`, `10,1`, `11,5`) tanpa memotong digit puluhan.
+String formatUvIndex(double value) {
+  if (!value.isFinite || value <= 0) return '0,0';
+  final tenths = (value * 10.0).round();
+  final whole = tenths ~/ 10;
+  final frac = tenths % 10;
+  return '$whole,$frac';
+}
+
 String formatKm(double meters) {
   final km = meters / 1000;
   return '${formatDecimal(km, digits: km >= 100 ? 0 : 1)} km';

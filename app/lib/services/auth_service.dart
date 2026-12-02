@@ -19,23 +19,43 @@ class AuthService {
   AuthService({
     SupabaseClient? client,
     GoogleSignIn? googleSignIn,
+    bool? isIosOverride,
+    String? iosClientIdOverride,
   })  : _client = client,
-        _googleSignIn = googleSignIn;
+        _googleSignIn = googleSignIn,
+        _isIosOverride = isIosOverride,
+        _iosClientIdOverride = iosClientIdOverride;
 
   static final AuthService instance = AuthService();
 
   final SupabaseClient? _client;
   GoogleSignIn? _googleSignIn;
+  final bool? _isIosOverride;
+  final String? _iosClientIdOverride;
 
   SupabaseClient get _effectiveClient => _client ?? Supabase.instance.client;
 
+  bool get _isIos => _isIosOverride ?? (!kIsWeb && Platform.isIOS);
+
+  String get _resolvedIosClientId =>
+      (_iosClientIdOverride ?? SupabaseConfig.googleIosClientId).trim();
+
+  void _ensureIosClientIdConfigured() {
+    if (!_isIos || _googleSignIn != null) return;
+    if (_resolvedIosClientId.isEmpty) {
+      throw const AccountException(
+        'GOOGLE_IOS_CLIENT_ID_MISSING',
+        'Login Google di iOS belum aktif karena konfigurasi GOOGLE_IOS_CLIENT_ID belum tersedia di build ini. Silakan perbarui aplikasi atau hubungi dukungan Hiqeo.',
+      );
+    }
+  }
+
   GoogleSignIn get _effectiveGoogleSignIn {
-    return _googleSignIn ??= GoogleSignIn(
-      clientId: !kIsWeb &&
-              Platform.isIOS &&
-              SupabaseConfig.googleIosClientId.isNotEmpty
-          ? SupabaseConfig.googleIosClientId
-          : null,
+    final existing = _googleSignIn;
+    if (existing != null) return existing;
+    final iosClientId = _isIos ? _resolvedIosClientId : '';
+    return _googleSignIn = GoogleSignIn(
+      clientId: _isIos && iosClientId.isNotEmpty ? iosClientId : null,
       serverClientId: SupabaseConfig.googleWebClientId.isNotEmpty
           ? SupabaseConfig.googleWebClientId
           : SupabaseConfig.defaultGoogleWebClientId,
@@ -60,6 +80,7 @@ class AuthService {
   /// Masuk dengan akun Google secara native (Android & iOS).
   Future<AuthResponse> signInWithGoogle() async {
     try {
+      _ensureIosClientIdConfigured();
       final googleSignIn = _effectiveGoogleSignIn;
       final googleUser = await googleSignIn.signIn();
       if (googleUser == null) {
@@ -176,6 +197,7 @@ class AuthService {
   /// Memaksa Google Sign-In menampilkan pemilih akun dengan memutus sesi
   /// lokal terlebih dahulu, lalu memulai alur masuk baru.
   Future<AuthResponse> switchGoogleAccount() async {
+    _ensureIosClientIdConfigured();
     try {
       await _effectiveGoogleSignIn.disconnect();
     } catch (_) {
@@ -193,10 +215,12 @@ class AuthService {
   Future<void> signOut() async {
     try {
       await _effectiveClient.auth.signOut();
-      try {
-        await _effectiveGoogleSignIn.signOut();
-      } catch (_) {
-        // Abaikan bila sesi GoogleSignIn lokal tidak ada
+      if (_googleSignIn != null || !_isIos || _resolvedIosClientId.isNotEmpty) {
+        try {
+          await _effectiveGoogleSignIn.signOut();
+        } catch (_) {
+          // Abaikan bila sesi GoogleSignIn lokal tidak ada
+        }
       }
     } on AuthException catch (error, stackTrace) {
       unawaited(
@@ -248,6 +272,14 @@ class AuthService {
       return const AccountException(
         'GOOGLE_TEST_USER_REQUIRED',
         'Akun Google ini belum terdaftar sebagai Test User di Google Cloud Console (status aplikasi masih Testing). Tambahkan email Anda di OAuth Consent Screen > Test Users',
+      );
+    }
+    if (details.contains('gidclientid') ||
+        details.contains('no active configuration') ||
+        details.contains('url schemes')) {
+      return const AccountException(
+        'GOOGLE_IOS_CONFIG_ERROR',
+        'Konfigurasi Google Sign-In iOS belum cocok (Client ID / URL Scheme). Perbarui aplikasi atau hubungi dukungan Hiqeo.',
       );
     }
     return AccountException(

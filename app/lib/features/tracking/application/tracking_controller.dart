@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:geo_utils/geo_utils.dart';
 
 import '../../../core/monitoring/sentry_service.dart';
 import '../../../core/utils/clock.dart';
@@ -13,6 +14,7 @@ import '../../../infrastructure/database/database_connection.dart';
 import '../../../infrastructure/database/repositories/drift_tracking_repository.dart';
 import '../../../infrastructure/location/location_source.dart';
 import '../../../infrastructure/location/pedometer_step_counter.dart';
+import '../../../infrastructure/location/shared_location_service.dart';
 import '../../../infrastructure/supabase/app_presence_service.dart';
 import '../../map/domain/mountain_pack_data.dart';
 import '../../preparation/application/packing_list_store.dart';
@@ -85,6 +87,8 @@ class TrackingController extends ChangeNotifier {
   DateTime? _pausedAtUtc;
   int _accumulatedPausedSeconds = 0;
   bool _manualStopInProgress = false;
+  LocationLease? _descentLease;
+  bool _descentKeepAliveActive = false;
 
   int get liveMovingSeconds => liveMovingSecondsNotifier.value;
   int get liveElapsedSeconds => liveElapsedSecondsNotifier.value;
@@ -243,24 +247,33 @@ class TrackingController extends ChangeNotifier {
 
       final active = await repository.findActiveSession();
       lap('active_session');
-      if (_activeMountainName == null && _activeMountainId == null) {
-        try {
-          final activeHike = await ActiveHikeSessionStore.instance.load();
-          if (activeHike != null && activeHike.isActiveHike) {
-            if (activeHike.mountainId.trim().isNotEmpty) {
-              _activeMountainId = activeHike.mountainId.trim();
-            }
-            if (activeHike.mountainName.trim().isNotEmpty) {
-              _activeMountainName = activeHike.mountainName.trim();
-            }
-            if (activeHike.trailName?.trim().isNotEmpty == true) {
-              _activeTrailName = activeHike.trailName!.trim();
-            }
-            if (activeHike.routeId?.trim().isNotEmpty == true) {
-              _activeTrailId = activeHike.routeId!.trim();
-            }
+      ActiveHikeSession? restoredHike;
+      try {
+        restoredHike = await ActiveHikeSessionStore.instance.load(
+          expectedOwnerUserId: ActiveAccountScope.currentUserId(),
+        );
+        restoredHike ??= await ActiveHikeSessionStore.instance.load();
+      } catch (_) {}
+      if (restoredHike != null && restoredHike.isActiveHike) {
+        if (_activeMountainName == null && _activeMountainId == null) {
+          if (restoredHike.mountainId.trim().isNotEmpty) {
+            _activeMountainId = restoredHike.mountainId.trim();
           }
-        } catch (_) {}
+          if (restoredHike.mountainName.trim().isNotEmpty) {
+            _activeMountainName = restoredHike.mountainName.trim();
+          }
+          if (restoredHike.trailName?.trim().isNotEmpty == true) {
+            _activeTrailName = restoredHike.trailName!.trim();
+          }
+          if (restoredHike.routeId?.trim().isNotEmpty == true) {
+            _activeTrailId = restoredHike.routeId!.trim();
+          }
+        }
+        unawaited(
+          ActiveHikeProgressTracker.instance.ensureRouteLoadedForSession(
+            restoredHike,
+          ),
+        );
       }
       var running = false;
       try {
@@ -291,6 +304,11 @@ class TrackingController extends ChangeNotifier {
         }
       } else {
         _phase = TrackingPhase.idle;
+        if (restoredHike != null &&
+            restoredHike.isActiveHike &&
+            restoredHike.mode == ActiveHikeMode.descent) {
+          unawaited(startDescentKeepAlive(restoredHike));
+        }
       }
       _error = null;
       _initialized = true;
@@ -1325,7 +1343,7 @@ class TrackingController extends ChangeNotifier {
     final fixAt = status.lastValidFixAtUtc;
     final stale =
         fixAt != null && nowUtc.difference(fixAt) > const Duration(seconds: 10);
-    if (status.isMoving && !stale) {
+    if (status.hasValidFix && status.isMoving && !stale) {
       final nextMoving = math.max(
         liveMovingSecondsNotifier.value + 1,
         status.movingSeconds,
@@ -1334,6 +1352,128 @@ class TrackingController extends ChangeNotifier {
         liveMovingSecondsNotifier.value = nextMoving;
       }
     }
+  }
+
+  /// Menjalankan pembaruan progres pos & notifikasi foreground secara ringan
+  /// saat mode turun aktif tanpa menulis sesi ke riwayat pendakian.
+  Future<void> startDescentKeepAlive(ActiveHikeSession session) async {
+    if (!session.isActiveHike || session.mode != ActiveHikeMode.descent) {
+      return;
+    }
+    await ActiveHikeProgressTracker.instance.ensureRouteLoadedForSession(
+      session,
+    );
+    final loc = SharedLocationService.instance;
+    final pos = (loc.freshPoint ?? loc.lastValidPoint)?.position;
+    ActiveHikeProgressTracker.instance.updateFromPosition(
+      pos,
+      sessionOverride: session,
+    );
+    if (!_descentKeepAliveActive) {
+      _descentKeepAliveActive = true;
+      _descentLease ??= loc.acquire();
+      loc.addListener(_onDescentLocationTick);
+    }
+    final backend = _backend;
+    if (backend is AndroidForegroundTrackingBackend) {
+      await backend.startDescentNotification(session);
+    }
+  }
+
+  Future<void> stopDescentKeepAlive() async {
+    if (_descentKeepAliveActive) {
+      _descentKeepAliveActive = false;
+      SharedLocationService.instance.removeListener(_onDescentLocationTick);
+    }
+    _descentLease?.release();
+    _descentLease = null;
+    final backend = _backend;
+    if (backend is AndroidForegroundTrackingBackend) {
+      await backend.stopDescentNotification();
+    }
+  }
+
+  void _onDescentLocationTick() {
+    if (!_descentKeepAliveActive) return;
+    final session = ActiveHikeSessionStore.instance.cached;
+    if (session == null ||
+        !session.isActiveHike ||
+        session.mode != ActiveHikeMode.descent) {
+      unawaited(stopDescentKeepAlive());
+      return;
+    }
+    final loc = SharedLocationService.instance;
+    final pos = (loc.freshPoint ?? loc.lastValidPoint)?.position;
+    ActiveHikeProgressTracker.instance.updateFromPosition(
+      pos,
+      sessionOverride: session,
+    );
+    unawaited(syncHikingNotificationNow(isDescentMode: true));
+  }
+
+  Future<void> syncHikingNotificationNow({bool isDescentMode = false}) async {
+    final backend = _backend;
+    if (backend is AndroidForegroundTrackingBackend) {
+      await backend.syncHikingNotificationNow(isDescentMode: isDescentMode);
+    }
+  }
+
+  /// Membatalkan sesi yang masih menunggu kunci GPS awal tanpa menyisakan
+  /// entri kosong di Riwayat.
+  Future<void> cancelPendingSession() async {
+    final backend = _backend;
+    if (backend == null) return;
+    if (_phase == TrackingPhase.stopping || !isRecording) return;
+    _manualStopInProgress = true;
+    _phase = TrackingPhase.stopping;
+    _syncLiveClockTimer();
+    notifyListeners();
+    try {
+      final repo = _repository;
+      final activeBeforeStop = await repo?.findActiveSession();
+      final sessionId = _status?.sessionId ?? activeBeforeStop?.id;
+      final pointCount = _status?.pointCount ?? 0;
+      await backend.stop();
+      if (repo != null && sessionId != null && pointCount == 0) {
+        await repo.deleteSession(sessionId);
+      }
+      _status = null;
+      _timerSessionId = null;
+      _sessionStartedAtUtc = null;
+      _pausedAtUtc = null;
+      _accumulatedPausedSeconds = 0;
+      liveMovingSecondsNotifier.value = 0;
+      liveElapsedSecondsNotifier.value = 0;
+      _error = null;
+      _notice = null;
+      _phase = TrackingPhase.idle;
+      _syncLiveClockTimer();
+    } catch (_) {
+      _phase = TrackingPhase.idle;
+    } finally {
+      scheduleMicrotask(() {
+        _manualStopInProgress = false;
+      });
+      notifyListeners();
+    }
+  }
+
+  Future<void> _syncActiveHikeBackgroundProgress(LatLng? position) async {
+    final session = ActiveHikeSessionStore.instance.cached ??
+        await ActiveHikeSessionStore.instance.load(
+          expectedOwnerUserId: ActiveAccountScope.currentUserId(),
+        );
+    if (session == null || !session.isActiveHike) return;
+    await ActiveHikeProgressTracker.instance.ensureRouteLoadedForSession(
+      session,
+    );
+    ActiveHikeProgressTracker.instance.updateFromPosition(
+      position,
+      sessionOverride: session,
+    );
+    await syncHikingNotificationNow(
+      isDescentMode: session.mode == ActiveHikeMode.descent,
+    );
   }
 
   void _onEvent(TrackingEvent event) {
@@ -1387,6 +1527,15 @@ class TrackingController extends ChangeNotifier {
           }
         }
         _syncLiveClockTimer();
+        if (!status.isJogging &&
+            status.lastValidPoint != null &&
+            ActiveHikeSessionStore.instance.cached?.isActiveHike == true) {
+          unawaited(
+            _syncActiveHikeBackgroundProgress(
+              status.lastValidPoint!.position,
+            ),
+          );
+        }
         if (!simulationEnabled && status.lastValidPoint != null) {
           final pt = status.lastValidPoint!;
           unawaited(

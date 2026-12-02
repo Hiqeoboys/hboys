@@ -34,8 +34,10 @@ GoRouter _router(Widget page) {
     routes: <RouteBase>[
       GoRoute(path: '/siap-naik', builder: (_, __) => page),
       GoRoute(path: '/peta', builder: (_, __) => destination('Tujuan Peta')),
-      GoRoute(path: '/peta/jalur', builder: (_, __) => destination('Tujuan Jalur')),
-      GoRoute(path: '/profil', builder: (_, __) => destination('Tujuan Profil')),
+      GoRoute(
+          path: '/peta/jalur', builder: (_, __) => destination('Tujuan Jalur')),
+      GoRoute(
+          path: '/profil', builder: (_, __) => destination('Tujuan Profil')),
     ],
   );
 }
@@ -108,7 +110,18 @@ void main() {
     );
     await _pump(tester, _page(store: store));
 
-    await tester.tap(find.byKey(const ValueKey<String>('siap-naik-mulai')));
+    final sliderFinder = find.byKey(const ValueKey<String>('siap-naik-mulai'));
+    await tester.scrollUntilVisible(
+      sliderFinder,
+      250.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(sliderFinder);
+    await tester.pumpAndSettle();
+    await tester.drag(sliderFinder, const Offset(340, 0));
+    await tester.pumpAndSettle();
+    await tester
+        .tap(find.byKey(const ValueKey<String>('siap-naik-packing-continue')));
     await tester.pumpAndSettle();
     expect(find.text('Tujuan Peta'), findsOneWidget);
   });
@@ -133,7 +146,18 @@ void main() {
       ),
     );
 
-    await tester.tap(find.byKey(const ValueKey<String>('siap-naik-mulai')));
+    final sliderFinder = find.byKey(const ValueKey<String>('siap-naik-mulai'));
+    await tester.scrollUntilVisible(
+      sliderFinder,
+      250.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(sliderFinder);
+    await tester.pumpAndSettle();
+    await tester.drag(sliderFinder, const Offset(340, 0));
+    await tester.pumpAndSettle();
+    await tester
+        .tap(find.byKey(const ValueKey<String>('siap-naik-packing-continue')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Izin lokasi belum lengkap.'), findsOneWidget);

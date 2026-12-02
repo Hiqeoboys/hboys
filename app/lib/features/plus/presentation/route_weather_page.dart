@@ -447,7 +447,11 @@ class _DayContent extends StatelessWidget {
         dayIndex == 0 ? forecast.currentSummaryAt(nowLocal) : null;
     final upcoming24h = dayIndex == 0
         ? forecast.upcoming24HoursAt(nowLocal)
-        : const <RouteWeatherHour>[];
+        : day.dayHours;
+    final displayPosts = forecast.postsForDay(
+      dayIndex: dayIndex,
+      nowLocal: nowLocal,
+    );
     final heroTempC =
         currentSummary?.summitTemperatureC ?? day.peakTemperatureC;
     final heroRainPct = currentSummary?.rainPercent ?? day.peakRainPercent;
@@ -607,8 +611,7 @@ class _DayContent extends StatelessWidget {
                     label: forecast.summitElevationM != null
                         ? 'Puncak (${forecast.summitElevationM!.round()} mdpl)'
                         : 'Puncak',
-                    temp: currentSummary?.summitTemperatureC ??
-                        (day.minTemperatureC ?? day.peakTemperatureC),
+                    temp: heroTempC,
                   ),
                 ),
               ],
@@ -635,8 +638,18 @@ class _DayContent extends StatelessWidget {
                   ),
                 if (displayUv != null)
                   _MetricTile(
+                    key: const ValueKey<String>('weather-metric-uv'),
                     label: 'Indeks UV',
-                    value: formatDecimal(displayUv),
+                    value: formatUvIndex(displayUv),
+                  ),
+                if (dayIndex == 0 &&
+                    day.uvIndexMax != null &&
+                    (displayUv == null ||
+                        (day.uvIndexMax! - displayUv).abs() >= 0.5))
+                  _MetricTile(
+                    key: const ValueKey<String>('weather-metric-uv-max'),
+                    label: 'UV maks hari ini',
+                    value: formatUvIndex(day.uvIndexMax!),
                   ),
                 if (day.sunriseLocal != null)
                   _MetricTile(
@@ -652,7 +665,7 @@ class _DayContent extends StatelessWidget {
             ),
           ),
         ],
-        if (dayIndex == 0 && upcoming24h.isNotEmpty) ...<Widget>[
+        if (upcoming24h.isNotEmpty) ...<Widget>[
           const SizedBox(height: HiqeoSpacing.md),
           PlusCard(
             key: const ValueKey<String>('weather-24h-card'),
@@ -660,7 +673,9 @@ class _DayContent extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  'Prakiraan 24 jam ke depan',
+                  dayIndex == 0
+                      ? 'Prakiraan 24 jam ke depan'
+                      : 'Prakiraan 24 jam (${formatDayShort(day.dateLocal)})',
                   style: theme.textTheme.titleMedium,
                 ),
                 const SizedBox(height: HiqeoSpacing.sm),
@@ -781,11 +796,11 @@ class _DayContent extends StatelessWidget {
                   style: theme.textTheme.titleMedium,
                 ),
               ),
-              for (var i = 0; i < day.posts.length; i++) ...<Widget>[
+              for (var i = 0; i < displayPosts.length; i++) ...<Widget>[
                 if (i > 0) Divider(color: colors.hairline, height: 1),
                 _PostRow(
-                  post: day.posts[i],
-                  dayWeatherCode: day.weatherCode,
+                  post: displayPosts[i],
+                  dayWeatherCode: currentSummary?.weatherCode ?? day.weatherCode,
                 ),
               ],
               const SizedBox(height: HiqeoSpacing.sm),
@@ -836,7 +851,11 @@ class _ElevationTempChip extends StatelessWidget {
 }
 
 class _MetricTile extends StatelessWidget {
-  const _MetricTile({required this.label, required this.value});
+  const _MetricTile({
+    super.key,
+    required this.label,
+    required this.value,
+  });
 
   final String label;
   final String value;
@@ -852,15 +871,24 @@ class _MetricTile extends StatelessWidget {
         children: <Widget>[
           Text(
             label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodySmall?.copyWith(
               color: colors.textSecondary,
             ),
           ),
           const SizedBox(height: 2),
-          Text(
-            value,
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w700,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              maxLines: 1,
+              softWrap: false,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+              ),
             ),
           ),
         ],
@@ -1087,7 +1115,6 @@ class _PostRow extends StatelessWidget {
       child: Row(
         children: <Widget>[
           Expanded(
-            flex: 5,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
@@ -1107,8 +1134,9 @@ class _PostRow extends StatelessWidget {
               ],
             ),
           ),
+          const SizedBox(width: 8),
           SizedBox(
-            width: 44,
+            width: 38,
             child: Center(
               child: ExcludeSemantics(
                 child: Container(
@@ -1131,22 +1159,32 @@ class _PostRow extends StatelessWidget {
               ),
             ),
           ),
-          Expanded(
-            flex: 4,
+          const SizedBox(width: 10),
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 112, maxWidth: 164),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: <Widget>[
                 Text(
                   formatTemperature(post.temperatureC),
+                  maxLines: 1,
+                  softWrap: false,
                   style: theme.textTheme.titleMedium,
                 ),
-                Text(
-                  '${post.condition.label} · ${post.rainPercent}%',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.end,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: colors.textSecondary,
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    '${post.condition.label} · ${post.rainPercent}%',
+                    maxLines: 1,
+                    softWrap: false,
+                    textAlign: TextAlign.end,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.textSecondary,
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
+                    ),
                   ),
                 ),
               ],

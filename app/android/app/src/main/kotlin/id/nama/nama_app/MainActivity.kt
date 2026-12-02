@@ -31,6 +31,8 @@ import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private var pendingContactResult: MethodChannel.Result? = null
+    private var trackingNotificationChannel: MethodChannel? = null
+    private var pendingTrackingNotificationTap: Boolean = false
     private var powerSaveReceiver: BroadcastReceiver? = null
     private var savedMusicVolume: Int? = null
     private var rearFlashCameraId: String? = null
@@ -39,6 +41,20 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val REQ_PICK_CONTACT = 4107
+        private const val TRACKING_NOTIFICATION_CHANNEL = "id.nama.nama_app/tracking_notification"
+        private const val INTENT_EXTRA_DATA = "intentData"
+        private const val INTENT_VALUE_NOTIFICATION_PRESSED = "onNotificationPressed"
+    }
+
+    private fun isTrackingNotificationIntent(intent: Intent?): Boolean {
+        if (intent == null) return false
+        return intent.getStringExtra(INTENT_EXTRA_DATA) == INTENT_VALUE_NOTIFICATION_PRESSED
+    }
+
+    private fun consumeIntentNotificationExtra(intent: Intent?): Boolean {
+        if (!isTrackingNotificationIntent(intent)) return false
+        intent?.removeExtra(INTENT_EXTRA_DATA)
+        return true
     }
 
     private fun readOsPowerSaveMode(): Boolean {
@@ -271,6 +287,39 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        val notifChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            TRACKING_NOTIFICATION_CHANNEL,
+        )
+        trackingNotificationChannel = notifChannel
+        notifChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "consumePendingTap" -> {
+                    val pending = pendingTrackingNotificationTap
+                    pendingTrackingNotificationTap = false
+                    result.success(pending)
+                }
+                else -> result.notImplemented()
+            }
+        }
+        if (consumeIntentNotificationExtra(intent)) {
+            pendingTrackingNotificationTap = true
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (consumeIntentNotificationExtra(intent)) {
+            val channel = trackingNotificationChannel
+            if (channel != null) {
+                mainHandler.post {
+                    channel.invokeMethod("onNotificationTapped", null)
+                }
+            } else {
+                pendingTrackingNotificationTap = true
+            }
+        }
     }
 
     @Deprecated("Dipakai untuk kompatibilitas FlutterActivity")

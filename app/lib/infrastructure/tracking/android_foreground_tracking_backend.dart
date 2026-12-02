@@ -1,15 +1,19 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 
 import '../../core/utils/clock.dart';
+import '../../features/map/presentation/widgets/trail_map_bottom_panel.dart';
+import '../../features/tracking/application/active_hike_session_store.dart';
 import '../../features/tracking/application/recording_session.dart';
 import '../../features/tracking/application/tracking_backend.dart';
 import '../../features/tracking/application/tracking_runtime.dart';
 import '../../features/tracking/application/tracking_status.dart';
 import '../../features/tracking/domain/tracking_repository.dart';
 import '../../features/tracking/domain/tracking_session.dart';
+import '../../features/tracking/presentation/tracking_view_data.dart';
 import '../auth/active_account_scope.dart';
 import '../location/location_source.dart';
 import '../power/device_battery_reader.dart';
@@ -28,6 +32,146 @@ typedef ForegroundServiceUpdateFn = Future<void> Function({
 });
 
 typedef ForegroundServiceStopFn = Future<void> Function();
+
+/// Pasangan judul + isi notifikasi foreground Android.
+class TrackingNotificationContent {
+  const TrackingNotificationContent({
+    required this.title,
+    required this.text,
+  });
+
+  final String title;
+  final String text;
+}
+
+String _formatJoggingNotificationDuration(int seconds) {
+  final safe = seconds < 0 ? 0 : seconds;
+  final h = safe ~/ 3600;
+  final m = (safe % 3600) ~/ 60;
+  final s = safe % 60;
+  if (h > 0) {
+    return '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  }
+  return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+}
+
+/// Menyusun konten notifikasi foreground terpisah secara ketat antara mode
+/// Hiking (gunung, jalur, naik/turun, dan persenan menuju pos berikutnya) dan
+/// mode Jogging (waktu bergerak, jarak, dan pace).
+TrackingNotificationContent buildTrackingNotificationContent({
+  required String activityType,
+  TrackingStatus? status,
+  ActiveHikeSession? activeHike,
+  NextPostProgress? progress,
+  bool isDescentMode = false,
+  bool isPaused = false,
+  String? mountainNameOverride,
+  String? trailNameOverride,
+}) {
+  final effectiveDescent =
+      isDescentMode || activeHike?.mode == ActiveHikeMode.descent;
+  final isJogging = !effectiveDescent &&
+      TrackingSession.normalizeActivityType(activityType) ==
+          TrackingSession.activityJogging;
+
+  if (isJogging) {
+    final title = isPaused ? 'Jogging dijeda' : 'Merekam jogging';
+    final seconds = status?.movingSeconds ?? 0;
+    final durText = _formatJoggingNotificationDuration(seconds);
+    final distMeters = (status?.distanceM ?? 0.0).clamp(0.0, 9999000.0);
+    final distKm =
+        '${(distMeters / 1000.0).toStringAsFixed(2).replaceAll('.', ',')} km';
+    final avgPace = (seconds > 0 && distMeters >= 10.0)
+        ? (seconds / (distMeters / 1000.0))
+        : null;
+    final rawPace = status?.paceSecPerKm ?? avgPace;
+    final paceFormatted = formatPaceValue(rawPace);
+    final paceText =
+        paceFormatted == '\u2014' ? 'Pace --:--/km' : 'Pace $paceFormatted/km';
+    final core = 'Waktu $durText · $distKm · $paceText';
+    return TrackingNotificationContent(
+      title: title,
+      text: isPaused ? 'Jeda · $core' : core,
+    );
+  }
+
+  final mountain =
+      (mountainNameOverride ?? activeHike?.mountainName)?.trim() ?? '';
+  final trail = (trailNameOverride ?? activeHike?.trailName)?.trim() ?? '';
+  final directionTag = effectiveDescent ? 'Turun' : 'Naik';
+  final String routeTitle;
+  if (mountain.isNotEmpty && trail.isNotEmpty) {
+    routeTitle = '$mountain · $trail · $directionTag';
+  } else if (mountain.isNotEmpty) {
+    routeTitle = '$mountain · $directionTag';
+  } else if (trail.isNotEmpty) {
+    routeTitle = '$trail · $directionTag';
+  } else {
+    routeTitle = effectiveDescent ? 'Pendakian · Turun' : 'Pendakian · Naik';
+  }
+
+  final storedProgress = progress ?? activeHike?.toStoredProgress();
+  final pct = (storedProgress?.percent ?? 0).clamp(0, 100);
+  final nextPostRaw = storedProgress?.nextPostName.trim() ?? '';
+  final targetName = nextPostRaw.isNotEmpty
+      ? nextPostRaw
+      : (effectiveDescent ? 'Basecamp' : 'Puncak');
+  final text = isPaused
+      ? 'Jeda · $pct% menuju $targetName'
+      : '$pct% menuju $targetName';
+
+  return TrackingNotificationContent(title: routeTitle, text: text);
+}
+
+/// Jembatan ketukan notifikasi foreground Android (baik saat cold start via intent
+/// [MainActivity] maupun saat aplikasi sudah berjalan via [TrackingTaskHandler]).
+class TrackingNotificationBridge {
+  TrackingNotificationBridge._();
+
+  static final TrackingNotificationBridge instance =
+      TrackingNotificationBridge._();
+
+  static const MethodChannel _channel =
+      MethodChannel('id.nama.nama_app/tracking_notification');
+
+  final StreamController<void> _taps = StreamController<void>.broadcast();
+  bool _initialized = false;
+  bool _pendingTap = false;
+
+  Stream<void> get taps => _taps.stream;
+
+  void initialize() {
+    if (_initialized || !Platform.isAndroid) return;
+    _initialized = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onNotificationTapped') {
+        emitTap();
+      }
+    });
+  }
+
+  void emitTap() {
+    _pendingTap = true;
+    if (!_taps.isClosed) {
+      _taps.add(null);
+    }
+  }
+
+  Future<bool> consumePendingColdStartTap() async {
+    var pressed = _pendingTap;
+    _pendingTap = false;
+    if (!Platform.isAndroid) return pressed;
+    initialize();
+    try {
+      final nativePending =
+          await _channel.invokeMethod<bool>('consumePendingTap');
+      if (nativePending == true) {
+        pressed = true;
+      }
+    } catch (_) {}
+    return pressed;
+  }
+}
 
 /// Backend pelacakan Android yang menjalankan [TrackingRuntime] di proses utama
 /// dengan satu koneksi SQLite & `FusedLocationProviderClient`, sembari menyalakan
@@ -55,6 +199,7 @@ class AndroidForegroundTrackingBackend implements TrackingBackend {
     if (_startForegroundServiceOverride == null && Platform.isAndroid) {
       try {
         TrackingForegroundService.initialize();
+        TrackingNotificationBridge.instance.initialize();
         FlutterForegroundTask.addTaskDataCallback(_onTaskData);
         _callbackRegistered = true;
       } catch (_) {}
@@ -79,6 +224,8 @@ class AndroidForegroundTrackingBackend implements TrackingBackend {
   bool _foregroundServiceActive = false;
   bool _callbackRegistered = false;
   DateTime? _lastNotificationAt;
+  String? _lastNotificationTitle;
+  String? _lastNotificationText;
 
   @override
   Stream<TrackingEvent> get events => _events.stream;
@@ -107,6 +254,8 @@ class AndroidForegroundTrackingBackend implements TrackingBackend {
     );
 
     _startedEmitted = false;
+    _lastNotificationTitle = null;
+    _lastNotificationText = null;
     final runtime = TrackingRuntime(
       recording: recording,
       location: _locationSource,
@@ -136,39 +285,71 @@ class AndroidForegroundTrackingBackend implements TrackingBackend {
     unawaited(_updateForegroundNotification(status, force: started));
   }
 
-  Future<void> _startForegroundKeepAlive(String activityType) async {
-    final title = activityType == TrackingSession.activityJogging
-        ? 'Merekam jogging'
-        : 'Merekam pendakian';
-    const text = 'Perekaman GPS aktif';
+  TrackingNotificationContent _resolveContent({
+    required String activityType,
+    TrackingStatus? status,
+    bool isPaused = false,
+    bool isDescentMode = false,
+  }) {
+    final activeHike = ActiveHikeSessionStore.instance.cached;
+    final liveProgress = ActiveHikeProgressTracker.instance.progressNotifier.value;
+    return buildTrackingNotificationContent(
+      activityType: activityType,
+      status: status,
+      activeHike: activeHike,
+      progress: liveProgress,
+      isDescentMode: isDescentMode,
+      isPaused: isPaused,
+    );
+  }
+
+  Future<void> _startForegroundKeepAlive(
+    String activityType, {
+    bool isDescentMode = false,
+  }) async {
+    final content = _resolveContent(
+      activityType: activityType,
+      status: _lastStatus,
+      isPaused: _lastStatus?.isPaused ?? false,
+      isDescentMode: isDescentMode,
+    );
+    _lastNotificationTitle = content.title;
+    _lastNotificationText = content.text;
     try {
       final overrideStart = _startForegroundServiceOverride;
       if (overrideStart != null) {
         _foregroundServiceActive = await overrideStart(
           activityType: activityType,
-          title: title,
-          text: text,
+          title: content.title,
+          text: content.text,
         );
         return;
       }
       if (!Platform.isAndroid) return;
       if (await FlutterForegroundTask.isRunningService) {
         _foregroundServiceActive = true;
+        await FlutterForegroundTask.updateService(
+          notificationTitle: content.title,
+          notificationText: content.text,
+        );
         return;
       }
+      final buttons = activityType == TrackingSession.activityJogging
+          ? const <NotificationButton>[
+              NotificationButton(id: 'stop', text: 'Hentikan'),
+            ]
+          : const <NotificationButton>[];
       final result = await FlutterForegroundTask.startService(
         serviceId: 4101,
         serviceTypes: const <ForegroundServiceTypes>[
           ForegroundServiceTypes.location,
         ],
-        notificationTitle: title,
-        notificationText: text,
+        notificationTitle: content.title,
+        notificationText: content.text,
         notificationIcon: const NotificationIcon(
           metaDataName: 'com.pravera.flutter_foreground_task.notification_icon',
         ),
-        notificationButtons: const <NotificationButton>[
-          NotificationButton(id: 'stop', text: 'Hentikan'),
-        ],
+        notificationButtons: buttons,
         callback: trackingTaskCallback,
       );
       _foregroundServiceActive = result is! ServiceRequestFailure;
@@ -177,49 +358,92 @@ class AndroidForegroundTrackingBackend implements TrackingBackend {
     }
   }
 
+  Future<void> _pushNotificationContent(
+    TrackingNotificationContent content, {
+    bool force = false,
+  }) async {
+    if (!_foregroundServiceActive) return;
+    final contentChanged = _lastNotificationTitle != content.title ||
+        _lastNotificationText != content.text;
+    final now = _clock.nowUtc();
+    final last = _lastNotificationAt;
+    if (!force &&
+        !contentChanged &&
+        last != null &&
+        now.difference(last) < const Duration(seconds: 5)) {
+      return;
+    }
+    _lastNotificationAt = now;
+    _lastNotificationTitle = content.title;
+    _lastNotificationText = content.text;
+
+    try {
+      final overrideUpdate = _updateForegroundServiceOverride;
+      if (overrideUpdate != null) {
+        await overrideUpdate(title: content.title, text: content.text);
+        return;
+      }
+      if (!Platform.isAndroid) return;
+      await FlutterForegroundTask.updateService(
+        notificationTitle: content.title,
+        notificationText: content.text,
+      );
+    } catch (_) {}
+  }
+
   Future<void> _updateForegroundNotification(
     TrackingStatus status, {
     bool force = false,
   }) async {
     if (!_foregroundServiceActive) return;
-    final now = _clock.nowUtc();
-    final last = _lastNotificationAt;
-    if (!force &&
-        last != null &&
-        now.difference(last) < const Duration(seconds: 15)) {
+    final content = _resolveContent(
+      activityType: status.activityType,
+      status: status,
+      isPaused: status.isPaused,
+    );
+    await _pushNotificationContent(content, force: force);
+  }
+
+  /// Memperbarui notifikasi foreground pendakian/turun segera saat progres
+  /// pos dihitung ulang agar angkanya identik 100% dengan halaman Peta.
+  Future<void> syncHikingNotificationNow({bool isDescentMode = false}) async {
+    if (!_foregroundServiceActive) return;
+    final status = _lastStatus;
+    final activityType =
+        status?.activityType ?? TrackingSession.activityHiking;
+    final content = _resolveContent(
+      activityType: activityType,
+      status: status,
+      isPaused: status?.isPaused ?? false,
+      isDescentMode: isDescentMode,
+    );
+    await _pushNotificationContent(content, force: true);
+  }
+
+  Future<void> startDescentNotification(ActiveHikeSession session) async {
+    await _startForegroundKeepAlive(
+      TrackingSession.activityHiking,
+      isDescentMode: true,
+    );
+  }
+
+  Future<void> updateDescentNotification(ActiveHikeSession session) async {
+    if (!_foregroundServiceActive) {
+      await startDescentNotification(session);
       return;
     }
-    _lastNotificationAt = now;
+    await syncHikingNotificationNow(isDescentMode: true);
+  }
 
-    final title = status.isPaused
-        ? 'Rekaman dijeda'
-        : (status.isJogging ? 'Merekam jogging' : 'Merekam pendakian');
-    final distKm = '${(status.distanceM / 1000).toStringAsFixed(2)} km';
-    final elapsedSec = now.difference(status.startedAtUtc).inSeconds;
-    final h = elapsedSec ~/ 3600;
-    final m = (elapsedSec % 3600) ~/ 60;
-    final s = elapsedSec % 60;
-    final durText = h > 0
-        ? '${h}j ${m.toString().padLeft(2, '0')}m'
-        : '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
-    final text = status.isPaused ? 'Jeda · $distKm · $durText' : '$distKm · $durText';
-
-    try {
-      final overrideUpdate = _updateForegroundServiceOverride;
-      if (overrideUpdate != null) {
-        await overrideUpdate(title: title, text: text);
-        return;
-      }
-      if (!Platform.isAndroid) return;
-      await FlutterForegroundTask.updateService(
-        notificationTitle: title,
-        notificationText: text,
-      );
-    } catch (_) {}
+  Future<void> stopDescentNotification() async {
+    if (_runtime != null) return;
+    await _stopForegroundKeepAlive();
   }
 
   Future<void> _stopForegroundKeepAlive() async {
     _foregroundServiceActive = false;
+    _lastNotificationTitle = null;
+    _lastNotificationText = null;
     try {
       final overrideStop = _stopForegroundServiceOverride;
       if (overrideStop != null) {
@@ -238,6 +462,8 @@ class AndroidForegroundTrackingBackend implements TrackingBackend {
     final type = data['type'];
     if (type == TrackingTaskProtocol.stopCommand) {
       unawaited(stop());
+    } else if (type == TrackingTaskProtocol.notificationPressedType) {
+      TrackingNotificationBridge.instance.emitTap();
     }
   }
 

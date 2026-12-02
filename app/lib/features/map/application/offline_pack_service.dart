@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
@@ -76,13 +77,51 @@ class OfflinePackService extends ChangeNotifier {
   static const String keyProgressPrefix = 'hiqeo_offline_prog_';
   static const String keyBytesPrefix = 'hiqeo_offline_bytes_';
   static const String keyVersionPrefix = 'hiqeo_offline_ver_';
+  static const String keyModesVersionPrefix = 'hiqeo_offline_modes_ver_';
   static const String keyErrorPrefix = 'hiqeo_offline_err_';
   static const String keyDownloadedIds = 'hiqeo_downloaded_mountain_ids';
 
-  static const String mapboxStyleUri = MapboxStyles.OUTDOORS;
+  static const int currentOfflineModesVersion = 2;
+  static const String defaultStyleUri = MapboxStyles.OUTDOORS;
+  static const String satelliteStyleUri = MapboxStyles.SATELLITE_STREETS;
+  static const String terrainDemTilesetUri =
+      'mapbox://mapbox.mapbox-terrain-dem-v1';
+  static const List<String> offlineStyleUris = <String>[
+    defaultStyleUri,
+    satelliteStyleUri,
+  ];
+  static const String mapboxStyleUri = defaultStyleUri;
   static const int minZoomLevel = 10;
   static const int maxZoomLevel = 15;
   static const double defaultBufferMeters = 1500.0;
+
+  /// Menyusun seluruh descriptor ubin offline yang dibutuhkan:
+  /// Default (`OUTDOORS`), Satelit (`SATELLITE_STREETS`), dan Terrain DEM 3D.
+  static List<TilesetDescriptorOptions> buildOfflineTilesetDescriptors({
+    required int minZoom,
+    required int maxZoom,
+  }) {
+    final safeMin = minZoom.clamp(0, 14);
+    final terrainMax = math.min(maxZoom, 14).clamp(safeMin, 14);
+    return <TilesetDescriptorOptions>[
+      TilesetDescriptorOptions(
+        styleURI: defaultStyleUri,
+        minZoom: minZoom,
+        maxZoom: maxZoom,
+      ),
+      TilesetDescriptorOptions(
+        styleURI: satelliteStyleUri,
+        minZoom: minZoom,
+        maxZoom: maxZoom,
+      ),
+      TilesetDescriptorOptions(
+        styleURI: defaultStyleUri,
+        minZoom: safeMin,
+        maxZoom: terrainMax,
+        tilesets: const <String>[terrainDemTilesetUri],
+      ),
+    ];
+  }
 
   SharedPreferences? _prefs;
   OfflineManager? _offlineManager;
@@ -188,6 +227,15 @@ class OfflinePackService extends ChangeNotifier {
     return prefs.getString('$keyErrorPrefix$packId');
   }
 
+  /// Benar bila paket sudah mengunduh gaya Default + Satelit + Terrain DEM 3D.
+  Future<bool> hasFullOfflineModes(String packId) async {
+    final status = await getStatus(packId);
+    if (status != MountainDownloadStatus.downloaded) return false;
+    final prefs = await _getPrefs();
+    return (prefs.getInt('$keyModesVersionPrefix$packId') ?? 1) >=
+        currentOfflineModesVersion;
+  }
+
   /// Memulai atau melanjutkan proses unduhan paket peta offline.
   Future<void> startDownload(
     MountainPack pack, {
@@ -245,6 +293,10 @@ class OfflinePackService extends ChangeNotifier {
       await prefs.setString('$keyStatusPrefix$packId', MountainDownloadStatus.downloaded.name);
       await prefs.setDouble('$keyProgressPrefix$packId', 1.0);
       await prefs.setInt('$keyVersionPrefix$packId', pack.version);
+      await prefs.setInt(
+        '$keyModesVersionPrefix$packId',
+        currentOfflineModesVersion,
+      );
       await prefs.remove('$keyErrorPrefix$packId');
       final syncedIds = (prefs.getStringList(keyDownloadedIds) ?? <String>[]).toSet();
       syncedIds.add(packId);
@@ -299,6 +351,7 @@ class OfflinePackService extends ChangeNotifier {
     final prefs = await _getPrefs();
     await prefs.remove('$keyStatusPrefix$packId');
     await prefs.remove('$keyProgressPrefix$packId');
+    await prefs.remove('$keyModesVersionPrefix$packId');
     await prefs.remove('$keyErrorPrefix$packId');
 
     try {
@@ -336,6 +389,7 @@ class OfflinePackService extends ChangeNotifier {
     await prefs.remove('$keyProgressPrefix$packId');
     await prefs.remove('$keyBytesPrefix$packId');
     await prefs.remove('$keyVersionPrefix$packId');
+    await prefs.remove('$keyModesVersionPrefix$packId');
     await prefs.remove('$keyErrorPrefix$packId');
     final syncedIds = (prefs.getStringList(keyDownloadedIds) ?? <String>[]).toSet();
     if (syncedIds.remove(packId)) {
@@ -370,25 +424,48 @@ class OfflinePackService extends ChangeNotifier {
   ) async {
     try {
       final manager = await _getOfflineManager();
-      var styleCompleted = 0;
-      var styleRequired = 1;
-
-      await manager.loadStylePack(
-        mapboxStyleUri,
-        StylePackLoadOptions(
-          glyphsRasterizationMode: GlyphsRasterizationMode.IDEOGRAPHS_RASTERIZED_LOCALLY,
-          metadata: {'pack_id': pack.id, 'version': pack.version},
-          acceptExpired: false,
-        ),
-        (progress) {
-          if (_pausedDownloads.contains(pack.id)) return;
-          styleCompleted = progress.completedResourceCount;
-          styleRequired = progress.requiredResourceCount > 0 ? progress.requiredResourceCount : 1;
-          final fraction = (styleCompleted / styleRequired * 0.20).clamp(0.05, 0.20);
-          final bytes = (fraction * targetTotalBytes).round();
-          _emitProgress(pack.id, fraction, bytes, targetTotalBytes, 'Mengunduh elemen gaya…', isStylePack: true);
-        },
-      );
+      final totalStyles = offlineStyleUris.length;
+      for (var i = 0; i < totalStyles; i++) {
+        if (_pausedDownloads.contains(pack.id)) return;
+        final uri = offlineStyleUris[i];
+        final sliceStart = 0.05 + (i / totalStyles) * 0.15;
+        final sliceSpan = 0.15 / totalStyles;
+        await manager.loadStylePack(
+          uri,
+          StylePackLoadOptions(
+            glyphsRasterizationMode:
+                GlyphsRasterizationMode.IDEOGRAPHS_RASTERIZED_LOCALLY,
+            metadata: {
+              'pack_id': pack.id,
+              'version': pack.version,
+              'style_uri': uri,
+            },
+            acceptExpired: false,
+          ),
+          (progress) {
+            if (_pausedDownloads.contains(pack.id)) return;
+            final completed = progress.completedResourceCount;
+            final required = progress.requiredResourceCount > 0
+                ? progress.requiredResourceCount
+                : 1;
+            final styleFraction = (completed / required).clamp(0.0, 1.0);
+            final fraction =
+                (sliceStart + styleFraction * sliceSpan).clamp(0.05, 0.20);
+            final bytes = (fraction * targetTotalBytes).round();
+            final msg = i == 0
+                ? 'Mengunduh gaya peta standar…'
+                : 'Mengunduh gaya peta satelit…';
+            _emitProgress(
+              pack.id,
+              fraction,
+              bytes,
+              targetTotalBytes,
+              msg,
+              isStylePack: true,
+            );
+          },
+        );
+      }
     } catch (e) {
       // Jika di lingkungan testing atau platform tidak mendukung langsung
       if (e is MissingPluginException) {
@@ -427,16 +504,14 @@ class OfflinePackService extends ChangeNotifier {
 
     final loadOptions = TileRegionLoadOptions(
       geometry: geometry,
-      descriptorsOptions: [
-        TilesetDescriptorOptions(
-          styleURI: mapboxStyleUri,
-          minZoom: minZoom,
-          maxZoom: maxZoom,
-        ),
-      ],
+      descriptorsOptions: buildOfflineTilesetDescriptors(
+        minZoom: minZoom,
+        maxZoom: maxZoom,
+      ),
       metadata: {
         'pack_id': pack.id,
         'version': pack.version,
+        'offline_modes_version': currentOfflineModesVersion,
         'downloaded_at': DateTime.now().toUtc().toIso8601String(),
       },
       acceptExpired: true,

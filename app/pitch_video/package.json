@@ -1,0 +1,11 @@
+{
+  "name": "hiqeo-pitch-video",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Motion graphic pitch video workspace for Hiqeo",
+  "dependencies": {
+    "hyperframes": "^0.10.6",
+    "three": "^0.187.0"
+  }
+}

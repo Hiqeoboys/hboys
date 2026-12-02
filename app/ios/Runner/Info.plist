@@ -47,6 +47,10 @@
 			</array>
 		</dict>
 	</array>
+	<key>GIDClientID</key>
+	<string>447033994713-53d9qm954mguc9p54g7is2a9h0q6339q.apps.googleusercontent.com</string>
+	<key>GIDServerClientID</key>
+	<string>447033994713-egutiu8viek4lravfih8innpoo8begbd.apps.googleusercontent.com</string>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>sms</string>

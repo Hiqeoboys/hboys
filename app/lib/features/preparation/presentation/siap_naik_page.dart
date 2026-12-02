@@ -680,6 +680,15 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
       return;
     }
 
+    await _packing.load();
+    if (!mounted) return;
+    final packingReady =
+        _packing.hasPackingList && _packing.stage1Done && _packing.allPacked;
+    if (!packingReady) {
+      final proceed = await _showPackingConfirmationDialog();
+      if (!proceed || !mounted) return;
+    }
+
     await _planStore.setSoloPlan(
       SoloHikePlan(
         mountainId: resolvedPack.id,
@@ -731,6 +740,70 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
         'startButtonLabel': 'Mulai pendakian',
       },
     );
+  }
+
+  Future<bool> _showPackingConfirmationDialog() async {
+    final bool hasList = _packing.hasPackingList;
+    final int uncheckedCount = _packing.stage1Done
+        ? _packing.missingItems.length
+        : _packing.selectedIds.length;
+    final String title;
+    final String body;
+    if (!hasList) {
+      title = 'Daftar perlengkapan belum diisi';
+      body = 'Kamu belum mengisi daftar perlengkapan pendakian. '
+          'Siapkan perlengkapan dulu atau tetap lanjut memulai pendakian?';
+    } else if (!_packing.stage1Done) {
+      title = 'Perlengkapan belum diceklis ulang';
+      body = 'Daftar perlengkapan masih di tahap pemilihan barang '
+          '($uncheckedCount dipilih) dan belum diceklis masuk tas. '
+          'Selesaikan pengecekan dulu atau tetap lanjut?';
+    } else {
+      title = 'Perlengkapan belum diceklis semua';
+      body = 'Masih ada $uncheckedCount barang di daftar perlengkapan yang '
+          'belum diceklis. Periksa kembali dulu atau tetap lanjut?';
+    }
+    final res = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        final colors = HiqeoColors.of(dialogContext);
+        return AlertDialog(
+          backgroundColor: colors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+          ),
+          title: Text(
+            title,
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
+              color: colors.textPrimary,
+            ),
+          ),
+          content: Text(
+            body,
+            style: TextStyle(
+              fontSize: 13.5,
+              height: 1.45,
+              color: colors.textSecondary,
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              key: const ValueKey<String>('siap-naik-packing-ok'),
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Oke'),
+            ),
+            FilledButton(
+              key: const ValueKey<String>('siap-naik-packing-continue'),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Tetap Lanjut'),
+            ),
+          ],
+        );
+      },
+    );
+    return res == true;
   }
 
   List<String> get _packingCategories {
@@ -788,18 +861,15 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
         backgroundColor: Colors.transparent,
         extendBodyBehindAppBar: true,
         extendBody: true,
-        body: Stack(
-          fit: StackFit.expand,
+        body: ListView(
+          controller: _scrollController,
+          padding: EdgeInsets.fromLTRB(
+            16,
+            topSafe + 12,
+            16,
+            bottomSafe + 24,
+          ),
           children: <Widget>[
-            ListView(
-              controller: _scrollController,
-              padding: EdgeInsets.fromLTRB(
-                16,
-                topSafe + 12,
-                16,
-                bottomSafe + 114,
-              ),
-              children: <Widget>[
                 // Header bersih tanpa eyebrow "Persiapan Jalur" dan tanpa tombol "Grup" kanan atas
                 Row(
                   children: <Widget>[
@@ -1082,25 +1152,19 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
                       ? _buildPackingStage2(colors)
                       : _buildPackingStage1(colors),
                 ),
+
+                const SizedBox(height: 20),
+
+                SwipeToStartSlider(
+                  key: const ValueKey('siap-naik-mulai'),
+                  label: _starting
+                      ? 'Memulai pendakian...'
+                      : 'Geser untuk mulai pendakian',
+                  enabled: !_starting,
+                  onCompleted: () => unawaited(_onStartHike()),
+                ),
               ],
             ),
-
-            // Slider geser "Geser untuk mulai pendakian" tanpa teks petunjuk di bawahnya
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: bottomSafe + 14,
-              child: SwipeToStartSlider(
-                key: const ValueKey('siap-naik-mulai'),
-                label: _starting
-                    ? 'Memulai pendakian...'
-                    : 'Geser untuk mulai pendakian',
-                enabled: !_starting,
-                onCompleted: () => unawaited(_onStartHike()),
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -1360,7 +1424,8 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
         ),
         const SizedBox(height: 8),
         Text(
-          'Pengingat otomatis akan memeriksa daftar ini saat kamu menekan Mulai tracking di halaman Peta.',
+          'Pastikan seluruh barang di atas sudah diceklis sebelum menggeser '
+          'mulai pendakian.',
           style: TextStyle(fontSize: 12, color: colors.textSecondary),
         ),
       ],
