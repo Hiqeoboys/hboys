@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -348,527 +349,1040 @@ class _PrismSpecularBorderPainter extends CustomPainter {
       oldDelegate.bottomColor != bottomColor;
 }
 
-/// 14 preset kartu gradien Prism (5 alpin + 3 cuaca + 6 statistik profil dinamis).
-enum HiqeoGradientPreset {
-  alpenglowDawn,
-  glacialPine,
-  mistSlate,
-  frostedTaupe,
-  sosCrimson,
-  rain,
-  fog,
-  sunny,
-  icefjordBright,
-  sunlitApricotSand,
-  celadonMistBright,
-  abyssalFjordDark,
-  roastedBronzeObsidian,
-  midnightSpruceDark,
+/// Cache global [ui.FragmentProgram] agar seluruh kartu mesh 4-hue berbagi satu
+/// instans shader terkompilasi tanpa membebani RAM pada perangkat Android 3-4 GB.
+class _HiqeoMeshShaderStore {
+  _HiqeoMeshShaderStore._();
+
+  static const String _assetPath = 'shaders/hiqeo_mesh.frag';
+  static ui.FragmentProgram? _cachedProgram;
+  static Future<ui.FragmentProgram?>? _pendingLoad;
+  static bool _failed = false;
+
+  static ui.FragmentProgram? get cachedProgram => _cachedProgram;
+
+  static Future<ui.FragmentProgram?> load() {
+    if (_cachedProgram != null) {
+      return Future<ui.FragmentProgram?>.value(_cachedProgram);
+    }
+    if (_failed) {
+      return Future<ui.FragmentProgram?>.value(null);
+    }
+    final existing = _pendingLoad;
+    if (existing != null) return existing;
+
+    final future = () async {
+      try {
+        final program = await ui.FragmentProgram.fromAsset(_assetPath);
+        _cachedProgram = program;
+        return program;
+      } catch (_) {
+        _failed = true;
+        return null;
+      } finally {
+        _pendingLoad = null;
+      }
+    }();
+    _pendingLoad = future;
+    return future;
+  }
+}
+
+/// Identifier palet unik untuk setiap kartu gradien mesh 4-hue di seluruh Hiqeo.
+/// Setiap kartu wajib memakai 1 ID unik (0 duplikat antar fitur).
+enum HiqeoMeshPaletteId {
+  sunburstSummit,
+  mintGlacier,
+  alpineSky,
+  alpineCloudMist,
+  alpineMonsoon,
+  irisSilk,
+  peachSunrise,
+  auroraOrchid,
+  alpenglowRose,
+  cobaltMist,
+  twilightCitrus,
+  glacierSapphire,
+  coralBlossom,
+  emeraldBreeze,
+  veridianLagoon,
+  amberMeadow,
+  limeFjord,
+  apricotRidge,
+  aquaSprint,
+  rosewoodSummit,
+  jadePulse,
+  periwinkleCrest,
+  crimsonBeacon,
+  solsticeGold,
+  plusStarterAmber,
+  plusStudentTeal,
+  plusAnnualViolet,
+  plusUltimaChampagne,
+  subActiveEmerald,
+  subGraceOchre,
+  subExpiredPlum,
+  subFreeSlate,
+  kartuAlpenglowDot,
+  kartuEditorialPoster,
+  kartuPrismGlassHud,
+  kartuAlpinePolaroid,
+  kartuSplitTelemetry,
+  kartuRadialDial,
+  kartuClearStoryStamp,
+  kartuObsidianTopo,
 }
 
 @immutable
-class HiqeoMeshBloom {
-  const HiqeoMeshBloom({
-    required this.center,
-    required this.radius,
-    required this.color,
+class HiqeoResolvedMeshSpec {
+  const HiqeoResolvedMeshSpec({
+    required this.colors,
+    required this.glowColor,
+    required this.secondaryGlowColor,
+    required this.foregroundColor,
+    required this.secondaryForegroundColor,
+    required this.isBrightSurface,
   });
 
-  final Alignment center;
-  final double radius;
-  final Color color;
+  final List<Color> colors;
+  final Color glowColor;
+  final Color secondaryGlowColor;
+  final Color foregroundColor;
+  final Color secondaryForegroundColor;
+  final bool isBrightSurface;
 
-  static HiqeoMeshBloom lerp(HiqeoMeshBloom a, HiqeoMeshBloom b, double t) {
-    return HiqeoMeshBloom(
-      center: Alignment.lerp(a.center, b.center, t) ?? b.center,
-      radius: ui.lerpDouble(a.radius, b.radius, t) ?? b.radius,
-      color: Color.lerp(a.color, b.color, t) ?? b.color,
+  static HiqeoResolvedMeshSpec lerp(
+    HiqeoResolvedMeshSpec a,
+    HiqeoResolvedMeshSpec b,
+    double t,
+  ) {
+    return HiqeoResolvedMeshSpec(
+      colors: <Color>[
+        for (var i = 0; i < 4; i++) Color.lerp(a.colors[i], b.colors[i], t)!,
+      ],
+      glowColor: Color.lerp(a.glowColor, b.glowColor, t)!,
+      secondaryGlowColor:
+          Color.lerp(a.secondaryGlowColor, b.secondaryGlowColor, t)!,
+      foregroundColor: Color.lerp(a.foregroundColor, b.foregroundColor, t)!,
+      secondaryForegroundColor: Color.lerp(
+        a.secondaryForegroundColor,
+        b.secondaryForegroundColor,
+        t,
+      )!,
+      isBrightSurface: t < 0.5 ? a.isBrightSurface : b.isBrightSurface,
     );
   }
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is HiqeoMeshBloom &&
-          center == other.center &&
-          radius == other.radius &&
-          color == other.color;
+      other is HiqeoResolvedMeshSpec &&
+          glowColor == other.glowColor &&
+          secondaryGlowColor == other.secondaryGlowColor &&
+          foregroundColor == other.foregroundColor &&
+          secondaryForegroundColor == other.secondaryForegroundColor &&
+          isBrightSurface == other.isBrightSurface &&
+          _colorListsEqual(colors, other.colors);
 
   @override
-  int get hashCode => Object.hash(center, radius, color);
+  int get hashCode => Object.hash(
+        Object.hashAll(colors),
+        glowColor,
+        secondaryGlowColor,
+        foregroundColor,
+        secondaryForegroundColor,
+        isBrightSurface,
+      );
+
+  static bool _colorListsEqual(List<Color> a, List<Color> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
 }
 
+/// Pasangan palet 4-hue cerah (Mode Gelap / Obsidian) dan 4-hue permata gelap
+/// (Mode Terang / Alpine Frost) dengan inversi ink otomatis berstandar WCAG AA.
 @immutable
-class HiqeoGradientSpec {
-  const HiqeoGradientSpec({
-    required this.colors,
-    required this.glowColor,
-    required this.scrimOpacity,
-    this.stops,
-    this.begin = const Alignment(-0.35, -1.0),
-    this.end = const Alignment(0.35, 1.0),
-    this.secondaryGlowColor,
-    this.meshBlooms = const <HiqeoMeshBloom>[],
-    this.foregroundColor = HiqeoGradientCard.foregroundColor,
-    this.isBrightSurface = false,
+class HiqeoMeshPaletteSpec {
+  const HiqeoMeshPaletteSpec({
+    required this.darkModeColors,
+    required this.lightModeColors,
+    required this.darkModeGlowColor,
+    required this.darkModeSecondaryGlowColor,
+    required this.lightModeGlowColor,
+    required this.lightModeSecondaryGlowColor,
   });
 
-  final List<Color> colors;
-  final Color glowColor;
-  final double scrimOpacity;
-  final List<double>? stops;
-  final Alignment begin;
-  final Alignment end;
-  final Color? secondaryGlowColor;
-  final List<HiqeoMeshBloom> meshBlooms;
-  final Color foregroundColor;
-  final bool isBrightSurface;
+  static const Color darkModePrimaryInk = Color(0xFF0B1020);
+  static const Color darkModeSecondaryInk = Color(0xFF1E293B);
+  static const Color lightModePrimaryInk = Color(0xFFF8FAFC);
+  static const Color lightModeSecondaryInk = Color(0xFFCBD5E1);
 
-  static HiqeoGradientSpec of(HiqeoGradientPreset preset) => switch (preset) {
-        HiqeoGradientPreset.alpenglowDawn => const HiqeoGradientSpec(
-            begin: Alignment(-0.35, -1.0),
-            end: Alignment(0.35, 1.0),
-            colors: <Color>[
-              Color(0xFF984F24),
-              Color(0xFF8E3A5E),
-              Color(0xFF384587),
-              Color(0xFF101B3B),
+  final List<Color> darkModeColors;
+  final List<Color> lightModeColors;
+  final Color darkModeGlowColor;
+  final Color darkModeSecondaryGlowColor;
+  final Color lightModeGlowColor;
+  final Color lightModeSecondaryGlowColor;
+
+  HiqeoResolvedMeshSpec resolve(Brightness brightness) {
+    if (brightness == Brightness.dark) {
+      return HiqeoResolvedMeshSpec(
+        colors: darkModeColors,
+        glowColor: darkModeGlowColor,
+        secondaryGlowColor: darkModeSecondaryGlowColor,
+        foregroundColor: darkModePrimaryInk,
+        secondaryForegroundColor: darkModeSecondaryInk,
+        isBrightSurface: true,
+      );
+    }
+    return HiqeoResolvedMeshSpec(
+      colors: lightModeColors,
+      glowColor: lightModeGlowColor,
+      secondaryGlowColor: lightModeSecondaryGlowColor,
+      foregroundColor: lightModePrimaryInk,
+      secondaryForegroundColor: lightModeSecondaryInk,
+      isBrightSurface: false,
+    );
+  }
+
+  static HiqeoResolvedMeshSpec resolveId(
+    HiqeoMeshPaletteId id,
+    Brightness brightness,
+  ) =>
+      of(id).resolve(brightness);
+
+  static HiqeoMeshPaletteSpec of(HiqeoMeshPaletteId id) => switch (id) {
+        // 1. Beranda - Elevasi Maks (Sunburst Summit)
+        HiqeoMeshPaletteId.sunburstSummit => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFFFB703),
+              Color(0xFFFFE45E),
+              Color(0xFFF3E8CE),
+              Color(0xFF7EB8DC),
             ],
-            stops: <double>[0.0, 0.34, 0.68, 1.0],
-            meshBlooms: <HiqeoMeshBloom>[
-              HiqeoMeshBloom(
-                center: Alignment(-0.68, -0.82),
-                radius: 0.92,
-                color: Color(0x4CB86B3A),
-              ),
-              HiqeoMeshBloom(
-                center: Alignment(0.74, -0.58),
-                radius: 0.88,
-                color: Color(0x47A34873),
-              ),
-              HiqeoMeshBloom(
-                center: Alignment(0.0, 0.54),
-                radius: 1.02,
-                color: Color(0x52101B3B),
-              ),
+            lightModeColors: <Color>[
+              Color(0xFF241405),
+              Color(0xFF7C2D12),
+              Color(0xFFB45309),
+              Color(0xFF1E3A5F),
             ],
-            glowColor: Color(0xFF4B4F94),
-            secondaryGlowColor: Color(0xFFA34B5E),
-            scrimOpacity: 0.14,
+            darkModeGlowColor: Color(0xFFFFB703),
+            darkModeSecondaryGlowColor: Color(0xFF7EB8DC),
+            lightModeGlowColor: Color(0xFFB45309),
+            lightModeSecondaryGlowColor: Color(0xFF1E3A5F),
           ),
-        HiqeoGradientPreset.glacialPine => const HiqeoGradientSpec(
-            begin: Alignment(-0.25, -1.0),
-            end: Alignment(0.25, 1.0),
-            colors: <Color>[
-              Color(0xFF176E78),
-              Color(0xFF166858),
-              Color(0xFF14553F),
-              Color(0xFF0C3328),
+        // 2. Beranda - Hiking Terakhir (Mint Glacier)
+        HiqeoMeshPaletteId.mintGlacier => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFE6FFF7),
+              Color(0xFF6EE7B7),
+              Color(0xFF2DD4BF),
+              Color(0xFF38BDF8),
             ],
-            stops: <double>[0.0, 0.34, 0.68, 1.0],
-            meshBlooms: <HiqeoMeshBloom>[
-              HiqeoMeshBloom(
-                center: Alignment(-0.30, -0.88),
-                radius: 0.98,
-                color: Color(0x47288E99),
-              ),
-              HiqeoMeshBloom(
-                center: Alignment(0.10, 0.56),
-                radius: 0.90,
-                color: Color(0x471B7A54),
-              ),
-              HiqeoMeshBloom(
-                center: Alignment(0.74, 0.86),
-                radius: 0.78,
-                color: Color(0x3D2D8A5E),
-              ),
+            lightModeColors: <Color>[
+              Color(0xFF041F1E),
+              Color(0xFF065F46),
+              Color(0xFF0F766E),
+              Color(0xFF0C4A6E),
             ],
-            glowColor: Color(0xFF19786C),
-            secondaryGlowColor: Color(0xFF288D72),
-            scrimOpacity: 0.14,
+            darkModeGlowColor: Color(0xFF2DD4BF),
+            darkModeSecondaryGlowColor: Color(0xFF38BDF8),
+            lightModeGlowColor: Color(0xFF0F766E),
+            lightModeSecondaryGlowColor: Color(0xFF0C4A6E),
           ),
-        HiqeoGradientPreset.mistSlate => const HiqeoGradientSpec(
-            begin: Alignment(-0.6, -1.0),
-            end: Alignment(0.6, 1.0),
-            colors: <Color>[
-              Color(0xFF2C5570),
-              Color(0xFF243B5C),
-              Color(0xFF262A4D),
-              Color(0xFF0E1524),
+        // 3. Beranda - Cuaca Rute: Cerah (Alpine Sky)
+        HiqeoMeshPaletteId.alpineSky => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFF87CEFA),
+              Color(0xFFF4EDE4),
+              Color(0xFF60A5FA),
+              Color(0xFF2563EB),
             ],
-            stops: <double>[0.0, 0.34, 0.68, 1.0],
-            meshBlooms: <HiqeoMeshBloom>[
-              HiqeoMeshBloom(
-                center: Alignment(0.66, -0.76),
-                radius: 0.94,
-                color: Color(0x4F3D7396),
-              ),
-              HiqeoMeshBloom(
-                center: Alignment(-0.52, 0.72),
-                radius: 0.86,
-                color: Color(0x45443C75),
-              ),
+            lightModeColors: <Color>[
+              Color(0xFF07142B),
+              Color(0xFF1E3A8A),
+              Color(0xFF0369A1),
+              Color(0xFF334155),
             ],
-            glowColor: Color(0xFF335E7A),
-            secondaryGlowColor: Color(0xFF474C7D),
-            scrimOpacity: 0.12,
+            darkModeGlowColor: Color(0xFF60A5FA),
+            darkModeSecondaryGlowColor: Color(0xFF2563EB),
+            lightModeGlowColor: Color(0xFF1E3A8A),
+            lightModeSecondaryGlowColor: Color(0xFF0369A1),
           ),
-        HiqeoGradientPreset.frostedTaupe => const HiqeoGradientSpec(
-            begin: Alignment(0.75, -0.95),
-            end: Alignment(-0.65, 1.0),
-            colors: <Color>[
-              Color(0xFF7F4F48),
-              Color(0xFF6C4256),
-              Color(0xFF463552),
-              Color(0xFF221D2E),
+        // 4. Beranda - Cuaca Rute: Berawan (Alpine Cloud Mist)
+        HiqeoMeshPaletteId.alpineCloudMist => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFF0F7FF),
+              Color(0xFFCBD5E1),
+              Color(0xFF93C5FD),
+              Color(0xFF818CF8),
             ],
-            stops: <double>[0.0, 0.34, 0.68, 1.0],
-            meshBlooms: <HiqeoMeshBloom>[
-              HiqeoMeshBloom(
-                center: Alignment(0.64, -0.80),
-                radius: 0.92,
-                color: Color(0x4A996159),
-              ),
-              HiqeoMeshBloom(
-                center: Alignment(-0.60, 0.68),
-                radius: 0.86,
-                color: Color(0x425C3E6B),
-              ),
+            lightModeColors: <Color>[
+              Color(0xFF0B1324),
+              Color(0xFF1E293B),
+              Color(0xFF1D4ED8),
+              Color(0xFF3730A3),
             ],
-            glowColor: Color(0xFF754A54),
-            secondaryGlowColor: Color(0xFF8C5A52),
-            scrimOpacity: 0.14,
+            darkModeGlowColor: Color(0xFF93C5FD),
+            darkModeSecondaryGlowColor: Color(0xFF818CF8),
+            lightModeGlowColor: Color(0xFF1D4ED8),
+            lightModeSecondaryGlowColor: Color(0xFF3730A3),
           ),
-        HiqeoGradientPreset.sosCrimson => const HiqeoGradientSpec(
-            begin: Alignment(0.0, -1.0),
-            end: Alignment(0.0, 1.0),
-            colors: <Color>[
-              Color(0xFFB82946),
-              Color(0xFF9B1B36),
-              Color(0xFF6B1028),
-              Color(0xFF380816),
+        // 5. Beranda - Cuaca Rute: Hujan (Alpine Monsoon)
+        HiqeoMeshPaletteId.alpineMonsoon => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFE0F7FF),
+              Color(0xFF7DD3FC),
+              Color(0xFF60A5FA),
+              Color(0xFF3B82F6),
             ],
-            stops: <double>[0.0, 0.34, 0.68, 1.0],
-            meshBlooms: <HiqeoMeshBloom>[
-              HiqeoMeshBloom(
-                center: Alignment(-0.30, -0.86),
-                radius: 0.88,
-                color: Color(0x4CD43757),
-              ),
-              HiqeoMeshBloom(
-                center: Alignment(0.32, 0.42),
-                radius: 0.86,
-                color: Color(0x478A1530),
-              ),
+            lightModeColors: <Color>[
+              Color(0xFF061326),
+              Color(0xFF0C4A6E),
+              Color(0xFF1E3A8A),
+              Color(0xFF312E81),
             ],
-            glowColor: Color(0xFFB82946),
-            secondaryGlowColor: Color(0xFF9B1B36),
-            scrimOpacity: 0.12,
+            darkModeGlowColor: Color(0xFF3B82F6),
+            darkModeSecondaryGlowColor: Color(0xFF7DD3FC),
+            lightModeGlowColor: Color(0xFF0C4A6E),
+            lightModeSecondaryGlowColor: Color(0xFF1E3A8A),
           ),
-        HiqeoGradientPreset.rain => const HiqeoGradientSpec(
-            begin: Alignment(-0.35, -1.0),
-            end: Alignment(0.35, 1.0),
-            colors: <Color>[
-              Color(0xFF1E5278),
-              Color(0xFF1D3B6E),
-              Color(0xFF212858),
-              Color(0xFF0C142B),
+        // 6. Profil - Pendakian (Iris Silk)
+        HiqeoMeshPaletteId.irisSilk => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFF8FAFF),
+              Color(0xFFD4B3FF),
+              Color(0xFF5C6CFF),
+              Color(0xFF85D8FF),
             ],
-            stops: <double>[0.0, 0.34, 0.68, 1.0],
-            meshBlooms: <HiqeoMeshBloom>[
-              HiqeoMeshBloom(
-                center: Alignment(0.65, -0.82),
-                radius: 0.94,
-                color: Color(0x4F2D74A3),
-              ),
-              HiqeoMeshBloom(
-                center: Alignment(-0.68, 0.78),
-                radius: 0.85,
-                color: Color(0x452A3E7A),
-              ),
+            lightModeColors: <Color>[
+              Color(0xFF120E29),
+              Color(0xFF312E81),
+              Color(0xFF5B21B6),
+              Color(0xFF1D4ED8),
             ],
-            glowColor: Color(0xFF285888),
-            secondaryGlowColor: Color(0xFF355C8C),
-            scrimOpacity: 0.12,
+            darkModeGlowColor: Color(0xFF5C6CFF),
+            darkModeSecondaryGlowColor: Color(0xFFD4B3FF),
+            lightModeGlowColor: Color(0xFF5B21B6),
+            lightModeSecondaryGlowColor: Color(0xFF1D4ED8),
           ),
-        HiqeoGradientPreset.fog => const HiqeoGradientSpec(
-            begin: Alignment(-0.35, -1.0),
-            end: Alignment(0.35, 1.0),
-            colors: <Color>[
-              Color(0xFF385E6B),
-              Color(0xFF354D6B),
-              Color(0xFF383F5C),
-              Color(0xFF1E2838),
+        // 7. Profil - Km Jarak (Peach Sunrise)
+        HiqeoMeshPaletteId.peachSunrise => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFFFF4E6),
+              Color(0xFFFFCC80),
+              Color(0xFFFF8A65),
+              Color(0xFFF48FB1),
             ],
-            stops: <double>[0.0, 0.34, 0.68, 1.0],
-            meshBlooms: <HiqeoMeshBloom>[
-              HiqeoMeshBloom(
-                center: Alignment(-0.55, -0.84),
-                radius: 0.95,
-                color: Color(0x4A4A7787),
-              ),
-              HiqeoMeshBloom(
-                center: Alignment(0.72, 0.76),
-                radius: 0.85,
-                color: Color(0x42474F73),
-              ),
+            lightModeColors: <Color>[
+              Color(0xFF29100B),
+              Color(0xFF9A3412),
+              Color(0xFF9F1239),
+              Color(0xFF4C1D95),
             ],
-            glowColor: Color(0xFF42657D),
-            secondaryGlowColor: Color(0xFF4E6885),
-            scrimOpacity: 0.14,
+            darkModeGlowColor: Color(0xFFFF8A65),
+            darkModeSecondaryGlowColor: Color(0xFFF48FB1),
+            lightModeGlowColor: Color(0xFF9A3412),
+            lightModeSecondaryGlowColor: Color(0xFF9F1239),
           ),
-        HiqeoGradientPreset.sunny => const HiqeoGradientSpec(
-            begin: Alignment(-0.35, -1.0),
-            end: Alignment(0.35, 1.0),
-            colors: <Color>[
-              Color(0xFF9E4F16),
-              Color(0xFF9B3B28),
-              Color(0xFF7A243A),
-              Color(0xFF3D1528),
+        // 8. Profil - Maks mdpl (Aurora Orchid)
+        HiqeoMeshPaletteId.auroraOrchid => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFF00D4FF),
+              Color(0xFFC2D9FF),
+              Color(0xFFD99BFF),
+              Color(0xFF7C3AED),
             ],
-            stops: <double>[0.0, 0.34, 0.68, 1.0],
-            meshBlooms: <HiqeoMeshBloom>[
-              HiqeoMeshBloom(
-                center: Alignment(-0.60, -0.82),
-                radius: 0.92,
-                color: Color(0x4CB86323),
-              ),
-              HiqeoMeshBloom(
-                center: Alignment(0.68, 0.74),
-                radius: 0.88,
-                color: Color(0x458E2D45),
-              ),
+            lightModeColors: <Color>[
+              Color(0xFF09192F),
+              Color(0xFF0E7490),
+              Color(0xFF6D28D9),
+              Color(0xFF3B0764),
             ],
-            glowColor: Color(0xFFA85422),
-            secondaryGlowColor: Color(0xFF963844),
-            scrimOpacity: 0.14,
+            darkModeGlowColor: Color(0xFF00D4FF),
+            darkModeSecondaryGlowColor: Color(0xFF7C3AED),
+            lightModeGlowColor: Color(0xFF6D28D9),
+            lightModeSecondaryGlowColor: Color(0xFF0E7490),
           ),
-        HiqeoGradientPreset.icefjordBright => const HiqeoGradientSpec(
-            begin: Alignment(-0.85, -1.0),
-            end: Alignment(0.85, 1.0),
-            colors: <Color>[
-              Color(0xFFEAF7FF),
-              Color(0xFF9EE6EA),
-              Color(0xFF9AC8FA),
-              Color(0xFFC4B8FB),
+        // 9. Detail Gunung - Hero Elevasi Puncak (Alpenglow Rose)
+        HiqeoMeshPaletteId.alpenglowRose => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFFFF1F2),
+              Color(0xFFFDA4AF),
+              Color(0xFFC084FC),
+              Color(0xFF60A5FA),
             ],
-            stops: <double>[0.0, 0.34, 0.68, 1.0],
-            meshBlooms: <HiqeoMeshBloom>[
-              HiqeoMeshBloom(
-                center: Alignment(-0.72, -0.82),
-                radius: 0.95,
-                color: Color(0x78FFF6E5),
-              ),
-              HiqeoMeshBloom(
-                center: Alignment(0.75, 0.78),
-                radius: 0.90,
-                color: Color(0x6BAEB8FC),
-              ),
+            lightModeColors: <Color>[
+              Color(0xFF230A18),
+              Color(0xFF881337),
+              Color(0xFF6B21A8),
+              Color(0xFF1E3A8A),
             ],
-            glowColor: Color(0xFF7CC4FA),
-            secondaryGlowColor: Color(0xFFC4B8FB),
-            scrimOpacity: 0.0,
-            foregroundColor: Color(0xFF0B1324),
-            isBrightSurface: true,
+            darkModeGlowColor: Color(0xFFC084FC),
+            darkModeSecondaryGlowColor: Color(0xFFFDA4AF),
+            lightModeGlowColor: Color(0xFF881337),
+            lightModeSecondaryGlowColor: Color(0xFF6B21A8),
           ),
-        HiqeoGradientPreset.sunlitApricotSand => const HiqeoGradientSpec(
-            begin: Alignment(-0.85, -1.0),
-            end: Alignment(0.85, 1.0),
-            colors: <Color>[
-              Color(0xFFFFF4DC),
-              Color(0xFFFAD08A),
-              Color(0xFFF6AF86),
-              Color(0xFFEEA3B8),
+        // 10. Cuaca Rute - Hero Suhu Puncak (Cobalt Mist)
+        HiqeoMeshPaletteId.cobaltMist => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFE0F2FE),
+              Color(0xFF7DD3FC),
+              Color(0xFF818CF8),
+              Color(0xFF34D399),
             ],
-            stops: <double>[0.0, 0.34, 0.68, 1.0],
-            meshBlooms: <HiqeoMeshBloom>[
-              HiqeoMeshBloom(
-                center: Alignment(-0.68, -0.85),
-                radius: 0.95,
-                color: Color(0x7CFFFDF2),
-              ),
-              HiqeoMeshBloom(
-                center: Alignment(0.78, 0.76),
-                radius: 0.90,
-                color: Color(0x68EEA3B8),
-              ),
+            lightModeColors: <Color>[
+              Color(0xFF061A2B),
+              Color(0xFF075985),
+              Color(0xFF3730A3),
+              Color(0xFF065F46),
             ],
-            glowColor: Color(0xFFF5B27D),
-            secondaryGlowColor: Color(0xFFEEA3B8),
-            scrimOpacity: 0.0,
-            foregroundColor: Color(0xFF1F120C),
-            isBrightSurface: true,
+            darkModeGlowColor: Color(0xFF7DD3FC),
+            darkModeSecondaryGlowColor: Color(0xFF818CF8),
+            lightModeGlowColor: Color(0xFF075985),
+            lightModeSecondaryGlowColor: Color(0xFF3730A3),
           ),
-        HiqeoGradientPreset.celadonMistBright => const HiqeoGradientSpec(
-            begin: Alignment(-0.85, -1.0),
-            end: Alignment(0.85, 1.0),
-            colors: <Color>[
-              Color(0xFFE4FDF4),
-              Color(0xFF8AEBC6),
-              Color(0xFF73DCE4),
-              Color(0xFF9CC8FA),
+        // 11. Estimasi - Hero Total Pulang-Pergi (Twilight Citrus)
+        HiqeoMeshPaletteId.twilightCitrus => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFFEF9C3),
+              Color(0xFFFDE047),
+              Color(0xFFFB923C),
+              Color(0xFFE879F9),
             ],
-            stops: <double>[0.0, 0.34, 0.68, 1.0],
-            meshBlooms: <HiqeoMeshBloom>[
-              HiqeoMeshBloom(
-                center: Alignment(-0.70, -0.84),
-                radius: 0.94,
-                color: Color(0x7CF0FFF9),
-              ),
-              HiqeoMeshBloom(
-                center: Alignment(0.76, 0.76),
-                radius: 0.90,
-                color: Color(0x6B82CFF9),
-              ),
+            lightModeColors: <Color>[
+              Color(0xFF1F1206),
+              Color(0xFF92400E),
+              Color(0xFF86198F),
+              Color(0xFF312E81),
             ],
-            glowColor: Color(0xFF56DEB8),
-            secondaryGlowColor: Color(0xFF9CC8FA),
-            scrimOpacity: 0.0,
-            foregroundColor: Color(0xFF071F1B),
-            isBrightSurface: true,
+            darkModeGlowColor: Color(0xFFFB923C),
+            darkModeSecondaryGlowColor: Color(0xFFE879F9),
+            lightModeGlowColor: Color(0xFF92400E),
+            lightModeSecondaryGlowColor: Color(0xFF86198F),
           ),
-        HiqeoGradientPreset.abyssalFjordDark => const HiqeoGradientSpec(
-            begin: Alignment(-0.80, -1.0),
-            end: Alignment(0.85, 1.0),
-            colors: <Color>[
-              Color(0xFF1E5C73),
-              Color(0xFF1B3C63),
-              Color(0xFF212554),
-              Color(0xFF16122E),
+        // 12. Profil Pendaki Lain - Gunung Didaki (Glacier Sapphire)
+        HiqeoMeshPaletteId.glacierSapphire => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFECFEFF),
+              Color(0xFF67E8F9),
+              Color(0xFF60A5FA),
+              Color(0xFFA5B4FC),
             ],
-            stops: <double>[0.0, 0.34, 0.68, 1.0],
-            meshBlooms: <HiqeoMeshBloom>[
-              HiqeoMeshBloom(
-                center: Alignment(-0.68, -0.82),
-                radius: 0.95,
-                color: Color(0x4D2C7A96),
-              ),
-              HiqeoMeshBloom(
-                center: Alignment(0.76, 0.78),
-                radius: 0.90,
-                color: Color(0x47383273),
-              ),
+            lightModeColors: <Color>[
+              Color(0xFF051626),
+              Color(0xFF0E7490),
+              Color(0xFF1D4ED8),
+              Color(0xFF312E81),
             ],
-            glowColor: Color(0xFF265C7A),
-            secondaryGlowColor: Color(0xFF3E3578),
-            scrimOpacity: 0.12,
-            foregroundColor: Color(0xFFF8FAFC),
+            darkModeGlowColor: Color(0xFF67E8F9),
+            darkModeSecondaryGlowColor: Color(0xFFA5B4FC),
+            lightModeGlowColor: Color(0xFF0E7490),
+            lightModeSecondaryGlowColor: Color(0xFF1D4ED8),
           ),
-        HiqeoGradientPreset.roastedBronzeObsidian => const HiqeoGradientSpec(
-            begin: Alignment(-0.80, -1.0),
-            end: Alignment(0.85, 1.0),
-            colors: <Color>[
-              Color(0xFF87492E),
-              Color(0xFF6E323C),
-              Color(0xFF3E233B),
-              Color(0xFF161424),
+        // 13. Profil Pendaki Lain - Total Jarak (Coral Blossom)
+        HiqeoMeshPaletteId.coralBlossom => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFFFF7ED),
+              Color(0xFFFDBA74),
+              Color(0xFFFB7185),
+              Color(0xFFF472B6),
             ],
-            stops: <double>[0.0, 0.34, 0.68, 1.0],
-            meshBlooms: <HiqeoMeshBloom>[
-              HiqeoMeshBloom(
-                center: Alignment(-0.68, -0.82),
-                radius: 0.94,
-                color: Color(0x4CA65B3A),
-              ),
-              HiqeoMeshBloom(
-                center: Alignment(0.74, 0.76),
-                radius: 0.88,
-                color: Color(0x47592B48),
-              ),
+            lightModeColors: <Color>[
+              Color(0xFF2B0D0E),
+              Color(0xFF9A3412),
+              Color(0xFF9F1239),
+              Color(0xFF701A75),
             ],
-            glowColor: Color(0xFF87492E),
-            secondaryGlowColor: Color(0xFF6E323C),
-            scrimOpacity: 0.12,
-            foregroundColor: Color(0xFFF8FAFC),
+            darkModeGlowColor: Color(0xFFFB7185),
+            darkModeSecondaryGlowColor: Color(0xFFFDBA74),
+            lightModeGlowColor: Color(0xFF9F1239),
+            lightModeSecondaryGlowColor: Color(0xFF9A3412),
           ),
-        HiqeoGradientPreset.midnightSpruceDark => const HiqeoGradientSpec(
-            begin: Alignment(-0.80, -1.0),
-            end: Alignment(0.85, 1.0),
-            colors: <Color>[
-              Color(0xFF18665E),
-              Color(0xFF124B4A),
-              Color(0xFF113248),
-              Color(0xFF0C192A),
+        // 14. Profil Pendaki Lain - Total Waktu (Emerald Breeze)
+        HiqeoMeshPaletteId.emeraldBreeze => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFECFDF5),
+              Color(0xFF86EFAC),
+              Color(0xFF2DD4BF),
+              Color(0xFF60A5FA),
             ],
-            stops: <double>[0.0, 0.34, 0.68, 1.0],
-            meshBlooms: <HiqeoMeshBloom>[
-              HiqeoMeshBloom(
-                center: Alignment(-0.68, -0.82),
-                radius: 0.94,
-                color: Color(0x4A26877C),
-              ),
-              HiqeoMeshBloom(
-                center: Alignment(0.76, 0.78),
-                radius: 0.88,
-                color: Color(0x451D4E6E),
-              ),
+            lightModeColors: <Color>[
+              Color(0xFF031D15),
+              Color(0xFF047857),
+              Color(0xFF0F766E),
+              Color(0xFF1E3A8A),
             ],
-            glowColor: Color(0xFF1E6E64),
-            secondaryGlowColor: Color(0xFF194B69),
-            scrimOpacity: 0.12,
-            foregroundColor: Color(0xFFF8FAFC),
+            darkModeGlowColor: Color(0xFF2DD4BF),
+            darkModeSecondaryGlowColor: Color(0xFF86EFAC),
+            lightModeGlowColor: Color(0xFF047857),
+            lightModeSecondaryGlowColor: Color(0xFF0F766E),
+          ),
+        // 15. Analitik Lanjutan - Hero Ringkasan (Veridian Lagoon)
+        HiqeoMeshPaletteId.veridianLagoon => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFF0FDFA),
+              Color(0xFF5EEAD4),
+              Color(0xFF38BDF8),
+              Color(0xFFA78BFA),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF041E1D),
+              Color(0xFF0D6E6E),
+              Color(0xFF0369A1),
+              Color(0xFF3730A3),
+            ],
+            darkModeGlowColor: Color(0xFF5EEAD4),
+            darkModeSecondaryGlowColor: Color(0xFFA78BFA),
+            lightModeGlowColor: Color(0xFF0D6E6E),
+            lightModeSecondaryGlowColor: Color(0xFF0369A1),
+          ),
+        // 16. Detail Riwayat - Hero Hiking (Amber Meadow)
+        HiqeoMeshPaletteId.amberMeadow => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFFFFBEB),
+              Color(0xFFFCD34D),
+              Color(0xFFA3E635),
+              Color(0xFF38BDF8),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF1E1705),
+              Color(0xFF854D0E),
+              Color(0xFF3F6212),
+              Color(0xFF0C4A6E),
+            ],
+            darkModeGlowColor: Color(0xFFFCD34D),
+            darkModeSecondaryGlowColor: Color(0xFFA3E635),
+            lightModeGlowColor: Color(0xFF854D0E),
+            lightModeSecondaryGlowColor: Color(0xFF3F6212),
+          ),
+        // 17. Detail Riwayat - Hero Jogging (Lime Fjord)
+        HiqeoMeshPaletteId.limeFjord => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFF7FEE7),
+              Color(0xFFBEF264),
+              Color(0xFF34D399),
+              Color(0xFF22D3EE),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF0A1F0A),
+              Color(0xFF3F6212),
+              Color(0xFF065F46),
+              Color(0xFF155E75),
+            ],
+            darkModeGlowColor: Color(0xFF34D399),
+            darkModeSecondaryGlowColor: Color(0xFF22D3EE),
+            lightModeGlowColor: Color(0xFF065F46),
+            lightModeSecondaryGlowColor: Color(0xFF155E75),
+          ),
+        // 18. Pilih Mode Lacak - Kartu Hiking (Apricot Ridge)
+        HiqeoMeshPaletteId.apricotRidge => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFFFF5EB),
+              Color(0xFFFDBA74),
+              Color(0xFFFBBF24),
+              Color(0xFFC084FC),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF261108),
+              Color(0xFF9A3412),
+              Color(0xFF854D0E),
+              Color(0xFF581C87),
+            ],
+            darkModeGlowColor: Color(0xFFFBBF24),
+            darkModeSecondaryGlowColor: Color(0xFFC084FC),
+            lightModeGlowColor: Color(0xFF9A3412),
+            lightModeSecondaryGlowColor: Color(0xFF581C87),
+          ),
+        // 19. Pilih Mode Lacak - Kartu Jogging (Aqua Sprint)
+        HiqeoMeshPaletteId.aquaSprint => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFE0FCFF),
+              Color(0xFF22D3EE),
+              Color(0xFF34D399),
+              Color(0xFF60A5FA),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF041C24),
+              Color(0xFF0E7490),
+              Color(0xFF047857),
+              Color(0xFF1E40AF),
+            ],
+            darkModeGlowColor: Color(0xFF22D3EE),
+            darkModeSecondaryGlowColor: Color(0xFF34D399),
+            lightModeGlowColor: Color(0xFF0E7490),
+            lightModeSecondaryGlowColor: Color(0xFF047857),
+          ),
+        // 20. Lacak Aktif - Timer Hiking (Rosewood Summit)
+        HiqeoMeshPaletteId.rosewoodSummit => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFFDF2F8),
+              Color(0xFFF9A8D4),
+              Color(0xFFFBBF24),
+              Color(0xFF818CF8),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF24091B),
+              Color(0xFF9D174D),
+              Color(0xFF9A3412),
+              Color(0xFF312E81),
+            ],
+            darkModeGlowColor: Color(0xFFF9A8D4),
+            darkModeSecondaryGlowColor: Color(0xFF818CF8),
+            lightModeGlowColor: Color(0xFF9D174D),
+            lightModeSecondaryGlowColor: Color(0xFF312E81),
+          ),
+        // 21. Lacak Aktif - Timer Jogging (Jade Pulse)
+        HiqeoMeshPaletteId.jadePulse => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFE6FFFA),
+              Color(0xFF4ADE80),
+              Color(0xFF2DD4BF),
+              Color(0xFF38BDF8),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF041E17),
+              Color(0xFF166534),
+              Color(0xFF0F766E),
+              Color(0xFF0369A1),
+            ],
+            darkModeGlowColor: Color(0xFF4ADE80),
+            darkModeSecondaryGlowColor: Color(0xFF2DD4BF),
+            lightModeGlowColor: Color(0xFF166534),
+            lightModeSecondaryGlowColor: Color(0xFF0F766E),
+          ),
+        // 22. Siap Naik - Kartu Gunung & Jalur Terpilih (Periwinkle Crest)
+        HiqeoMeshPaletteId.periwinkleCrest => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFEEF2FF),
+              Color(0xFFA5B4FC),
+              Color(0xFF67E8F9),
+              Color(0xFFF9A8D4),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF111030),
+              Color(0xFF4338CA),
+              Color(0xFF0E7490),
+              Color(0xFF831843),
+            ],
+            darkModeGlowColor: Color(0xFFA5B4FC),
+            darkModeSecondaryGlowColor: Color(0xFF67E8F9),
+            lightModeGlowColor: Color(0xFF4338CA),
+            lightModeSecondaryGlowColor: Color(0xFF0E7490),
+          ),
+        // 23. SOS Darurat - Hero SOS (Crimson Beacon)
+        HiqeoMeshPaletteId.crimsonBeacon => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFFFF1F2),
+              Color(0xFFFCA5A5),
+              Color(0xFFFB7185),
+              Color(0xFFFDBA74),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF2E050C),
+              Color(0xFF9F1239),
+              Color(0xFF991B1B),
+              Color(0xFF7C2D12),
+            ],
+            darkModeGlowColor: Color(0xFFFB7185),
+            darkModeSecondaryGlowColor: Color(0xFFFCA5A5),
+            lightModeGlowColor: Color(0xFF9F1239),
+            lightModeSecondaryGlowColor: Color(0xFF991B1B),
+          ),
+        // 24. Rekap Tahunan - Hero Rekap (Solstice Gold)
+        HiqeoMeshPaletteId.solsticeGold => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFFFFBEB),
+              Color(0xFFFDE68A),
+              Color(0xFFFB7185),
+              Color(0xFFA78BFA),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF1C1006),
+              Color(0xFF92400E),
+              Color(0xFF9F1239),
+              Color(0xFF4C1D95),
+            ],
+            darkModeGlowColor: Color(0xFFFDE68A),
+            darkModeSecondaryGlowColor: Color(0xFFFB7185),
+            lightModeGlowColor: Color(0xFF92400E),
+            lightModeSecondaryGlowColor: Color(0xFF9F1239),
+          ),
+        // 25. Paywall Hiqeo Plus - Paket Starter (Plus Starter Amber)
+        HiqeoMeshPaletteId.plusStarterAmber => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFFEFCE8),
+              Color(0xFFFDE047),
+              Color(0xFFFDBA74),
+              Color(0xFFFCA5A5),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF241404),
+              Color(0xFF854D0E),
+              Color(0xFF9A3412),
+              Color(0xFF881337),
+            ],
+            darkModeGlowColor: Color(0xFFFDBA74),
+            darkModeSecondaryGlowColor: Color(0xFFFDE047),
+            lightModeGlowColor: Color(0xFF9A3412),
+            lightModeSecondaryGlowColor: Color(0xFF881337),
+          ),
+        // 26. Paywall Hiqeo Plus - Paket Pelajar (Plus Student Teal)
+        HiqeoMeshPaletteId.plusStudentTeal => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFECFEFF),
+              Color(0xFF5EEAD4),
+              Color(0xFF34D399),
+              Color(0xFF93C5FD),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF041B24),
+              Color(0xFF0F766E),
+              Color(0xFF065F46),
+              Color(0xFF1D4ED8),
+            ],
+            darkModeGlowColor: Color(0xFF5EEAD4),
+            darkModeSecondaryGlowColor: Color(0xFF93C5FD),
+            lightModeGlowColor: Color(0xFF0F766E),
+            lightModeSecondaryGlowColor: Color(0xFF1D4ED8),
+          ),
+        // 27. Paywall Hiqeo Plus - Paket Tahunan (Plus Annual Violet)
+        HiqeoMeshPaletteId.plusAnnualViolet => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFF5F3FF),
+              Color(0xFFC4B5FD),
+              Color(0xFFF0ABFC),
+              Color(0xFF93C5FD),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF13092B),
+              Color(0xFF5B21B6),
+              Color(0xFF86198F),
+              Color(0xFF1E40AF),
+            ],
+            darkModeGlowColor: Color(0xFFC4B5FD),
+            darkModeSecondaryGlowColor: Color(0xFFF0ABFC),
+            lightModeGlowColor: Color(0xFF5B21B6),
+            lightModeSecondaryGlowColor: Color(0xFF86198F),
+          ),
+        // 28. Paywall Hiqeo Plus - Paket Ultima / Founding (Plus Ultima Champagne)
+        HiqeoMeshPaletteId.plusUltimaChampagne => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFFFFDF2),
+              Color(0xFFFDE68A),
+              Color(0xFFFBBF24),
+              Color(0xFFF472B6),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF211505),
+              Color(0xFF92400E),
+              Color(0xFF854D0E),
+              Color(0xFF831843),
+            ],
+            darkModeGlowColor: Color(0xFFFBBF24),
+            darkModeSecondaryGlowColor: Color(0xFFF472B6),
+            lightModeGlowColor: Color(0xFF92400E),
+            lightModeSecondaryGlowColor: Color(0xFF831843),
+          ),
+        // 29. Kelola Langganan - Active (Sub Active Emerald)
+        HiqeoMeshPaletteId.subActiveEmerald => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFECFDF5),
+              Color(0xFF6EE7B7),
+              Color(0xFFA3E635),
+              Color(0xFF67E8F9),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF031A12),
+              Color(0xFF065F46),
+              Color(0xFF3F6212),
+              Color(0xFF155E75),
+            ],
+            darkModeGlowColor: Color(0xFF6EE7B7),
+            darkModeSecondaryGlowColor: Color(0xFF67E8F9),
+            lightModeGlowColor: Color(0xFF065F46),
+            lightModeSecondaryGlowColor: Color(0xFF155E75),
+          ),
+        // 30. Kelola Langganan - Masa Tenggang (Sub Grace Ochre)
+        HiqeoMeshPaletteId.subGraceOchre => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFFFFBEB),
+              Color(0xFFFDE047),
+              Color(0xFFFB923C),
+              Color(0xFFFDA4AF),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF241405),
+              Color(0xFF92400E),
+              Color(0xFF9A3412),
+              Color(0xFF9F1239),
+            ],
+            darkModeGlowColor: Color(0xFFFB923C),
+            darkModeSecondaryGlowColor: Color(0xFFFDE047),
+            lightModeGlowColor: Color(0xFF9A3412),
+            lightModeSecondaryGlowColor: Color(0xFF9F1239),
+          ),
+        // 31. Kelola Langganan - Berakhir (Sub Expired Plum)
+        HiqeoMeshPaletteId.subExpiredPlum => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFFDF4FF),
+              Color(0xFFF0ABFC),
+              Color(0xFFFDA4AF),
+              Color(0xFFC4B5FD),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF220A26),
+              Color(0xFF86198F),
+              Color(0xFF881337),
+              Color(0xFF4C1D95),
+            ],
+            darkModeGlowColor: Color(0xFFF0ABFC),
+            darkModeSecondaryGlowColor: Color(0xFFC4B5FD),
+            lightModeGlowColor: Color(0xFF86198F),
+            lightModeSecondaryGlowColor: Color(0xFF4C1D95),
+          ),
+        // 32. Kelola Langganan - Gratis (Sub Free Slate)
+        HiqeoMeshPaletteId.subFreeSlate => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFF1F5F9),
+              Color(0xFFBAE6FD),
+              Color(0xFFC7D2FE),
+              Color(0xFF99F6E4),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF0F172A),
+              Color(0xFF1E3A5F),
+              Color(0xFF312E81),
+              Color(0xFF115E59),
+            ],
+            darkModeGlowColor: Color(0xFFBAE6FD),
+            darkModeSecondaryGlowColor: Color(0xFFC7D2FE),
+            lightModeGlowColor: Color(0xFF1E3A5F),
+            lightModeSecondaryGlowColor: Color(0xFF312E81),
+          ),
+        // 33. Kartu Bagikan - Alpenglow Dot
+        HiqeoMeshPaletteId.kartuAlpenglowDot => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFFFF5F5),
+              Color(0xFFFDBA74),
+              Color(0xFFF472B6),
+              Color(0xFFA78BFA),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF240E18),
+              Color(0xFF9A3412),
+              Color(0xFF831843),
+              Color(0xFF312E81),
+            ],
+            darkModeGlowColor: Color(0xFFF472B6),
+            darkModeSecondaryGlowColor: Color(0xFFA78BFA),
+            lightModeGlowColor: Color(0xFF831843),
+            lightModeSecondaryGlowColor: Color(0xFF312E81),
+          ),
+        // 34. Kartu Bagikan - Editorial Poster
+        HiqeoMeshPaletteId.kartuEditorialPoster => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFFAF5FF),
+              Color(0xFFE9D5FF),
+              Color(0xFFF9A8D4),
+              Color(0xFF93C5FD),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF1A0B2E),
+              Color(0xFF6B21A8),
+              Color(0xFF9D174D),
+              Color(0xFF1E3A8A),
+            ],
+            darkModeGlowColor: Color(0xFFE9D5FF),
+            darkModeSecondaryGlowColor: Color(0xFF93C5FD),
+            lightModeGlowColor: Color(0xFF6B21A8),
+            lightModeSecondaryGlowColor: Color(0xFF9D174D),
+          ),
+        // 35. Kartu Bagikan - Prism Glass HUD
+        HiqeoMeshPaletteId.kartuPrismGlassHud => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFF0F9FF),
+              Color(0xFF7DD3FC),
+              Color(0xFF5EEAD4),
+              Color(0xFFC4B5FD),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF081A2E),
+              Color(0xFF0369A1),
+              Color(0xFF0F766E),
+              Color(0xFF4C1D95),
+            ],
+            darkModeGlowColor: Color(0xFF7DD3FC),
+            darkModeSecondaryGlowColor: Color(0xFF5EEAD4),
+            lightModeGlowColor: Color(0xFF0369A1),
+            lightModeSecondaryGlowColor: Color(0xFF0F766E),
+          ),
+        // 36. Kartu Bagikan - Alpine Polaroid
+        HiqeoMeshPaletteId.kartuAlpinePolaroid => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFFFFDF0),
+              Color(0xFFFDE68A),
+              Color(0xFFA7F3D0),
+              Color(0xFF93C5FD),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF1C1606),
+              Color(0xFF854D0E),
+              Color(0xFF065F46),
+              Color(0xFF1E40AF),
+            ],
+            darkModeGlowColor: Color(0xFFFDE68A),
+            darkModeSecondaryGlowColor: Color(0xFFA7F3D0),
+            lightModeGlowColor: Color(0xFF854D0E),
+            lightModeSecondaryGlowColor: Color(0xFF065F46),
+          ),
+        // 37. Kartu Bagikan - Split Telemetry
+        HiqeoMeshPaletteId.kartuSplitTelemetry => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFF0FDF4),
+              Color(0xFF86EFAC),
+              Color(0xFF67E8F9),
+              Color(0xFFFDBA74),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF061E14),
+              Color(0xFF166534),
+              Color(0xFF155E75),
+              Color(0xFF9A3412),
+            ],
+            darkModeGlowColor: Color(0xFF86EFAC),
+            darkModeSecondaryGlowColor: Color(0xFF67E8F9),
+            lightModeGlowColor: Color(0xFF166534),
+            lightModeSecondaryGlowColor: Color(0xFF155E75),
+          ),
+        // 38. Kartu Bagikan - Radial Dial
+        HiqeoMeshPaletteId.kartuRadialDial => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFEEF6FF),
+              Color(0xFF93C5FD),
+              Color(0xFFA5B4FC),
+              Color(0xFF5EEAD4),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF0A1529),
+              Color(0xFF1D4ED8),
+              Color(0xFF3730A3),
+              Color(0xFF115E59),
+            ],
+            darkModeGlowColor: Color(0xFF93C5FD),
+            darkModeSecondaryGlowColor: Color(0xFF5EEAD4),
+            lightModeGlowColor: Color(0xFF1D4ED8),
+            lightModeSecondaryGlowColor: Color(0xFF3730A3),
+          ),
+        // 39. Kartu Bagikan - Clear Story Stamp
+        HiqeoMeshPaletteId.kartuClearStoryStamp => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFECFDF5),
+              Color(0xFF6EE7B7),
+              Color(0xFF38BDF8),
+              Color(0xFFC4B5FD),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF041B19),
+              Color(0xFF065F46),
+              Color(0xFF075985),
+              Color(0xFF4C1D95),
+            ],
+            darkModeGlowColor: Color(0xFF6EE7B7),
+            darkModeSecondaryGlowColor: Color(0xFF38BDF8),
+            lightModeGlowColor: Color(0xFF065F46),
+            lightModeSecondaryGlowColor: Color(0xFF075985),
+          ),
+        // 40. Kartu Bagikan - Obsidian Topo
+        HiqeoMeshPaletteId.kartuObsidianTopo => const HiqeoMeshPaletteSpec(
+            darkModeColors: <Color>[
+              Color(0xFFEBF8FF),
+              Color(0xFF67E8F9),
+              Color(0xFF818CF8),
+              Color(0xFFF0ABFC),
+            ],
+            lightModeColors: <Color>[
+              Color(0xFF071124),
+              Color(0xFF155E75),
+              Color(0xFF3730A3),
+              Color(0xFF701A75),
+            ],
+            darkModeGlowColor: Color(0xFF67E8F9),
+            darkModeSecondaryGlowColor: Color(0xFFF0ABFC),
+            lightModeGlowColor: Color(0xFF155E75),
+            lightModeSecondaryGlowColor: Color(0xFF3730A3),
           ),
       };
+}
+
+class _HiqeoMeshSurfaceScope extends InheritedWidget {
+  const _HiqeoMeshSurfaceScope({
+    required this.spec,
+    required super.child,
+  });
+
+  final HiqeoResolvedMeshSpec spec;
+
+  static HiqeoResolvedMeshSpec? maybeOf(BuildContext context) {
+    return context
+        .dependOnInheritedWidgetOfExactType<_HiqeoMeshSurfaceScope>()
+        ?.spec;
+  }
+
+  @override
+  bool updateShouldNotify(_HiqeoMeshSurfaceScope oldWidget) =>
+      oldWidget.spec != spec;
 }
 
 List<BoxShadow> _prismGradientGlowShadows({
   required bool isDark,
   required double intensity,
   required Color glowColor,
-  required Color? secondaryGlowColor,
+  required Color secondaryGlowColor,
 }) {
   if (intensity <= 0) return const <BoxShadow>[];
   return <BoxShadow>[
     BoxShadow(
       color: glowColor.withValues(
-        alpha: ((isDark ? 0.30 : 0.20) * intensity).clamp(0.0, 0.50),
+        alpha: ((isDark ? 0.26 : 0.18) * intensity).clamp(0.0, 0.42),
       ),
-      blurRadius: 32,
-      spreadRadius: -4,
-      offset: const Offset(0, 14),
+      blurRadius: 26,
+      spreadRadius: -3,
+      offset: const Offset(0, 10),
     ),
     BoxShadow(
-      color: (secondaryGlowColor ?? glowColor).withValues(
-        alpha: ((isDark ? 0.16 : 0.11) * intensity).clamp(0.0, 0.35),
+      color: secondaryGlowColor.withValues(
+        alpha: ((isDark ? 0.14 : 0.10) * intensity).clamp(0.0, 0.28),
       ),
-      blurRadius: 16,
-      spreadRadius: -6,
-      offset: const Offset(0, 5),
+      blurRadius: 15,
+      spreadRadius: -5,
+      offset: const Offset(0, 4),
     ),
-    if (!isDark)
-      const BoxShadow(
-        color: Color(0x100F172A),
-        blurRadius: 8,
-        spreadRadius: -2,
-        offset: Offset(0, 3),
-      ),
   ];
 }
 
-/// Painter gradien 4-hue multi-lapis yang ringan (tanpa saveLayer / BackdropFilter).
+/// Painter mesh 4-hue organik: memakai fragment shader GPU sebagai prioritas utama
+/// dan fallback 4 radial light fields ringan bila shader belum tersedia.
 class _PrismMeshGradientPainter extends CustomPainter {
   const _PrismMeshGradientPainter({
     required this.borderRadius,
-    required this.begin,
-    required this.end,
     required this.colors,
-    this.stops,
-    required this.meshBlooms,
-    required this.scrimOpacity,
-    this.isBrightSurface = false,
+    required this.isBrightSurface,
     this.showBorder = true,
+    this.shader,
     this.phase,
   }) : super(repaint: phase);
 
   final double borderRadius;
-  final Alignment begin;
-  final Alignment end;
   final List<Color> colors;
-  final List<double>? stops;
-  final List<HiqeoMeshBloom> meshBlooms;
-  final double scrimOpacity;
   final bool isBrightSurface;
   final bool showBorder;
+  final ui.FragmentShader? shader;
   final Animation<double>? phase;
 
   static const double _twoPi = 2.0 * math.pi;
@@ -877,15 +1391,11 @@ class _PrismMeshGradientPainter extends CustomPainter {
     required Canvas canvas,
     required Size size,
     required double borderRadius,
-    required Alignment begin,
-    required Alignment end,
     required List<Color> colors,
-    required List<double>? stops,
-    required List<HiqeoMeshBloom> meshBlooms,
-    required double scrimOpacity,
     required bool isBrightSurface,
     required bool showBorder,
     required double phaseVal,
+    ui.FragmentShader? shader,
   }) {
     if (size.isEmpty) return;
     final rect = Offset.zero & size;
@@ -893,89 +1403,112 @@ class _PrismMeshGradientPainter extends CustomPainter {
       rect,
       Radius.circular(borderRadius),
     );
-
-    final theta = phaseVal * _twoPi;
-    final driftX = 0.15 * math.sin(theta);
-    final driftY = 0.10 * math.cos(theta);
-    final animatedBegin = Alignment(
-      (begin.x + driftX).clamp(-1.0, 1.0),
-      (begin.y + driftY).clamp(-1.0, 1.0),
-    );
-    final animatedEnd = Alignment(
-      (end.x - driftX).clamp(-1.0, 1.0),
-      (end.y - driftY).clamp(-1.0, 1.0),
-    );
-
-    final List<double>? animatedStops;
-    if (stops != null && stops.length == 4) {
-      final s1 = (stops[1] + 0.045 * math.sin(theta + 1.1)).clamp(0.14, 0.56);
-      final s2 =
-          (stops[2] + 0.045 * math.cos(theta + 2.4)).clamp(s1 + 0.14, 0.88);
-      animatedStops = <double>[stops[0], s1, s2, stops[3]];
-    } else {
-      animatedStops = stops;
-    }
+    final c0 = colors[0];
+    final c1 = colors[1];
+    final c2 = colors[2];
+    final c3 = colors[3];
 
     canvas.save();
     canvas.clipRRect(outerRRect);
 
-    final basePaint = Paint()
-      ..shader = LinearGradient(
-        begin: animatedBegin,
-        end: animatedEnd,
-        colors: colors,
-        stops: animatedStops,
-      ).createShader(rect);
-    canvas.drawRect(rect, basePaint);
+    if (shader != null) {
+      shader
+        ..setFloat(0, size.width)
+        ..setFloat(1, size.height)
+        ..setFloat(2, phaseVal)
+        ..setFloat(3, isBrightSurface ? 1.0 : 0.0)
+        ..setFloat(4, c0.r)
+        ..setFloat(5, c0.g)
+        ..setFloat(6, c0.b)
+        ..setFloat(7, c1.r)
+        ..setFloat(8, c1.g)
+        ..setFloat(9, c1.b)
+        ..setFloat(10, c2.r)
+        ..setFloat(11, c2.g)
+        ..setFloat(12, c2.b)
+        ..setFloat(13, c3.r)
+        ..setFloat(14, c3.g)
+        ..setFloat(15, c3.b);
+      canvas.drawRect(rect, Paint()..shader = shader);
+    } else {
+      // Fallback CustomPainter organik dengan 4 radial light fields bergeser periodik.
+      final theta = phaseVal * _twoPi;
+      canvas.drawRect(rect, Paint()..color = c0);
 
-    for (var i = 0; i < meshBlooms.length; i++) {
-      final bloom = meshBlooms[i];
-      if (bloom.color.a <= 0) continue;
-      final bx =
-          (bloom.center.x + 0.22 * math.sin(theta + i * 2.1)).clamp(-1.0, 1.0);
-      final by =
-          (bloom.center.y + 0.18 * math.cos(theta + i * 1.7)).clamp(-1.0, 1.0);
-      final bRadius =
-          math.max(0.25, bloom.radius + 0.06 * math.sin(theta + i * 1.3));
-      final bloomPaint = Paint()
-        ..shader = RadialGradient(
-          center: Alignment(bx, by),
-          radius: bRadius,
-          colors: <Color>[
-            bloom.color,
-            bloom.color.withValues(alpha: 0.0),
-          ],
-          stops: const <double>[0.0, 1.0],
-        ).createShader(rect);
-      canvas.drawRect(rect, bloomPaint);
+      final centers = <Alignment>[
+        Alignment(
+          -0.52 + 0.24 * math.sin(theta + 0.30),
+          -0.44 + 0.22 * math.cos(theta + 0.50),
+        ),
+        Alignment(
+          -0.10 + 0.26 * math.cos(theta + 1.40),
+          0.12 + 0.24 * math.sin(theta + 1.10),
+        ),
+        Alignment(
+          0.68 + 0.20 * math.sin(theta + 2.60),
+          -0.52 + 0.24 * math.cos(theta + 2.20),
+        ),
+        Alignment(
+          0.52 + 0.24 * math.cos(theta + 4.10),
+          0.68 + 0.20 * math.sin(theta + 3.70),
+        ),
+      ];
+      final radii = <double>[1.05, 1.12, 0.98, 1.02];
+      final hues = <Color>[c0, c1, c2, c3];
+      for (var i = 0; i < 4; i++) {
+        final hue = hues[i];
+        canvas.drawRect(
+          rect,
+          Paint()
+            ..shader = RadialGradient(
+              center: centers[i],
+              radius: radii[i],
+              colors: <Color>[
+                hue.withValues(alpha: isBrightSurface ? 0.86 : 0.92),
+                hue.withValues(alpha: isBrightSurface ? 0.42 : 0.46),
+                hue.withValues(alpha: 0.0),
+              ],
+              stops: const <double>[0.0, 0.52, 1.0],
+            ).createShader(rect),
+        );
+      }
+
+      // Silk sheen & WCAG AA contrast veil matching the GLSL fragment shader.
+      if (isBrightSurface) {
+        canvas.drawRect(
+          rect,
+          Paint()
+            ..shader = RadialGradient(
+              center: const Alignment(-0.35, -0.25),
+              radius: 1.15,
+              colors: <Color>[
+                Colors.white.withValues(alpha: 0.28),
+                Colors.white.withValues(alpha: 0.14),
+                Colors.white.withValues(alpha: 0.08),
+              ],
+              stops: const <double>[0.0, 0.55, 1.0],
+            ).createShader(rect),
+        );
+      } else {
+        canvas.drawRect(
+          rect,
+          Paint()..color = const Color(0x38050811),
+        );
+        canvas.drawRect(
+          rect,
+          Paint()
+            ..shader = LinearGradient(
+              begin: const Alignment(-0.95, -0.95),
+              end: const Alignment(0.35, 0.35),
+              stops: const <double>[0.0, 0.55],
+              colors: <Color>[
+                Colors.white.withValues(alpha: 0.07),
+                Colors.white.withValues(alpha: 0.0),
+              ],
+            ).createShader(rect),
+        );
+      }
     }
-
-    if (scrimOpacity > 0) {
-      final scrimPaint = Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          stops: const <double>[0.0, 0.45, 1.0],
-          colors: <Color>[
-            Colors.black.withValues(alpha: scrimOpacity * 0.28),
-            Colors.black.withValues(alpha: scrimOpacity * 0.55),
-            Colors.black.withValues(alpha: scrimOpacity),
-          ],
-        ).createShader(rect);
-      canvas.drawRect(rect, scrimPaint);
-    }
-
-    final sheenPaint = Paint()
-      ..shader = LinearGradient(
-        begin: const Alignment(-0.95, -0.95),
-        end: const Alignment(0.35, 0.35),
-        stops: const <double>[0.0, 0.55],
-        colors: <Color>[
-          Colors.white.withValues(alpha: isBrightSurface ? 0.18 : 0.07),
-          Colors.white.withValues(alpha: 0.0),
-        ],
-      ).createShader(rect);
-    canvas.drawRect(rect, sheenPaint);
 
     canvas.restore();
 
@@ -992,14 +1525,14 @@ class _PrismMeshGradientPainter extends CustomPainter {
           end: Alignment.bottomRight,
           colors: isBrightSurface
               ? const <Color>[
-                  Color(0xCCFFFFFF),
-                  Color(0x40FFFFFF),
-                  Color(0x88FFFFFF),
+                  Color(0xE6FFFFFF),
+                  Color(0x4DFFFFFF),
+                  Color(0x99FFFFFF),
                 ]
               : const <Color>[
-                  Color(0x66FFFFFF),
-                  Color(0x18FFFFFF),
-                  Color(0x33FFFFFF),
+                  Color(0x70FFFFFF),
+                  Color(0x1FFFFFFF),
+                  Color(0x3DFFFFFF),
                 ],
         ).createShader(rect);
       canvas.drawRRect(borderRRect, borderPaint);
@@ -1012,43 +1545,24 @@ class _PrismMeshGradientPainter extends CustomPainter {
       canvas: canvas,
       size: size,
       borderRadius: borderRadius,
-      begin: begin,
-      end: end,
       colors: colors,
-      stops: stops,
-      meshBlooms: meshBlooms,
-      scrimOpacity: scrimOpacity,
       isBrightSurface: isBrightSurface,
       showBorder: showBorder,
+      shader: shader,
       phaseVal: phase?.value ?? 0.0,
     );
-  }
-
-  static bool _listsEqual<T>(List<T>? a, List<T>? b) {
-    if (identical(a, b)) return true;
-    if (a == null || b == null || a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) return false;
-    }
-    return true;
   }
 
   @override
   bool shouldRepaint(_PrismMeshGradientPainter oldDelegate) =>
       oldDelegate.borderRadius != borderRadius ||
-      oldDelegate.begin != begin ||
-      oldDelegate.end != end ||
-      oldDelegate.scrimOpacity != scrimOpacity ||
       oldDelegate.isBrightSurface != isBrightSurface ||
       oldDelegate.showBorder != showBorder ||
+      oldDelegate.shader != shader ||
       oldDelegate.phase != phase ||
-      !_listsEqual(oldDelegate.colors, colors) ||
-      !_listsEqual(oldDelegate.stops, stops) ||
-      !_listsEqual(oldDelegate.meshBlooms, meshBlooms);
+      !HiqeoResolvedMeshSpec._colorListsEqual(oldDelegate.colors, colors);
 }
 
-/// Painter gradien 4-hue dengan interpolasi pergantian preset + drift kontinu
-/// tanpa membangun ulang widget anak setiap frame.
 class _TransitionMeshGradientPainter extends CustomPainter {
   _TransitionMeshGradientPainter({
     required this.borderRadius,
@@ -1056,30 +1570,28 @@ class _TransitionMeshGradientPainter extends CustomPainter {
     required this.toSpec,
     required this.transition,
     required this.drift,
+    this.shader,
   }) : super(repaint: Listenable.merge(<Listenable>[transition, drift]));
 
   final double borderRadius;
-  final _NormalizedGradientSpec fromSpec;
-  final _NormalizedGradientSpec toSpec;
+  final HiqeoResolvedMeshSpec fromSpec;
+  final HiqeoResolvedMeshSpec toSpec;
   final Animation<double> transition;
   final Animation<double> drift;
+  final ui.FragmentShader? shader;
 
   @override
   void paint(Canvas canvas, Size size) {
     final t = Curves.easeInOutCubic.transform(transition.value);
-    final spec = _NormalizedGradientSpec.lerp(fromSpec, toSpec, t);
+    final spec = HiqeoResolvedMeshSpec.lerp(fromSpec, toSpec, t);
     _PrismMeshGradientPainter.paintMesh(
       canvas: canvas,
       size: size,
       borderRadius: borderRadius,
-      begin: spec.begin,
-      end: spec.end,
       colors: spec.colors,
-      stops: spec.stops,
-      meshBlooms: spec.meshBlooms,
-      scrimOpacity: spec.scrimOpacity,
       isBrightSurface: spec.isBrightSurface,
       showBorder: true,
+      shader: shader,
       phaseVal: drift.value,
     );
   }
@@ -1090,28 +1602,31 @@ class _TransitionMeshGradientPainter extends CustomPainter {
       oldDelegate.fromSpec != fromSpec ||
       oldDelegate.toSpec != toSpec ||
       oldDelegate.transition != transition ||
-      oldDelegate.drift != drift;
+      oldDelegate.drift != drift ||
+      oldDelegate.shader != shader;
 }
 
-/// Widget latar gradien 4-hue beranimasi organik (siklus ~8,5 detik seamless),
+/// Widget latar mesh 4-hue beranimasi organik (siklus ~10 detik seamless),
 /// terisolasi via [RepaintBoundary], hemat GPU/baterai, otomatis berhenti saat
 /// background/off-screen via [TickerMode], dan menghormati Reduce Motion.
 class HiqeoAnimatedGradient extends StatefulWidget {
   const HiqeoAnimatedGradient({
     super.key,
-    required this.preset,
+    required this.palette,
     this.borderRadius = 0.0,
     this.showBorder = true,
     this.animate = true,
-    this.cycleDuration = const Duration(milliseconds: 8500),
+    this.cycleDuration = const Duration(seconds: 10),
+    this.brightnessOverride,
     this.child,
   });
 
-  final HiqeoGradientPreset preset;
+  final HiqeoMeshPaletteId palette;
   final double borderRadius;
   final bool showBorder;
   final bool animate;
   final Duration cycleDuration;
+  final Brightness? brightnessOverride;
   final Widget? child;
 
   @override
@@ -1121,6 +1636,7 @@ class HiqeoAnimatedGradient extends StatefulWidget {
 class _HiqeoAnimatedGradientState extends State<HiqeoAnimatedGradient>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _controller;
+  ui.FragmentShader? _shader;
   bool _isAppResumed = true;
 
   @override
@@ -1135,6 +1651,22 @@ class _HiqeoAnimatedGradientState extends State<HiqeoAnimatedGradient>
       vsync: this,
       duration: widget.cycleDuration,
     );
+    _ensureShaderLoaded();
+  }
+
+  void _ensureShaderLoaded() {
+    if (_shader != null) return;
+    final cached = _HiqeoMeshShaderStore.cachedProgram;
+    if (cached != null) {
+      _shader = cached.fragmentShader();
+      return;
+    }
+    unawaited(_HiqeoMeshShaderStore.load().then((program) {
+      if (!mounted || program == null || _shader != null) return;
+      setState(() {
+        _shader = program.fragmentShader();
+      });
+    }));
   }
 
   @override
@@ -1167,7 +1699,9 @@ class _HiqeoAnimatedGradientState extends State<HiqeoAnimatedGradient>
 
   void _syncTicker() {
     final disableAnim = MediaQuery.disableAnimationsOf(context);
-    final shouldRun = widget.animate && !disableAnim && _isAppResumed;
+    final tickerEnabled = TickerMode.valuesOf(context).enabled;
+    final shouldRun =
+        widget.animate && !disableAnim && tickerEnabled && _isAppResumed;
     if (shouldRun) {
       if (!_controller.isAnimating) {
         _controller.repeat();
@@ -1186,24 +1720,26 @@ class _HiqeoAnimatedGradientState extends State<HiqeoAnimatedGradient>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
+    _shader?.dispose();
+    _shader = null;
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final spec = HiqeoGradientSpec.of(widget.preset);
+    final effectiveBrightness =
+        widget.brightnessOverride ?? Theme.of(context).brightness;
+    final resolved =
+        HiqeoMeshPaletteSpec.resolveId(widget.palette, effectiveBrightness);
+
     final background = RepaintBoundary(
       child: CustomPaint(
         painter: _PrismMeshGradientPainter(
           borderRadius: widget.borderRadius,
-          begin: spec.begin,
-          end: spec.end,
-          colors: spec.colors,
-          stops: spec.stops,
-          meshBlooms: spec.meshBlooms,
-          scrimOpacity: spec.scrimOpacity,
-          isBrightSurface: spec.isBrightSurface,
+          colors: resolved.colors,
+          isBrightSurface: resolved.isBrightSurface,
           showBorder: widget.showBorder,
+          shader: _shader,
           phase: _controller,
         ),
       ),
@@ -1223,46 +1759,106 @@ class _HiqeoAnimatedGradientState extends State<HiqeoAnimatedGradient>
   }
 }
 
-/// Kartu gradien squircle 4-hue beranimasi organik terpusat dengan scrim
-/// keterbacaan WCAG AA dan pendar cahaya sewarna tanpa [BackdropFilter].
+typedef HiqeoMeshGradientCard = HiqeoGradientCard;
+
+/// Kartu mesh 4-hue organik terpusat dengan inversi kecerahan Dark/Light mode,
+/// ambient bloom shadow, tepi spekular 1px, dan ink berstandar WCAG AA.
 class HiqeoGradientCard extends StatelessWidget {
   const HiqeoGradientCard({
     super.key,
-    required this.preset,
+    required this.palette,
     required this.child,
     this.padding = const EdgeInsets.all(20),
     this.margin,
     this.borderRadius = 26,
     this.glowIntensity = 1.0,
     this.animate = true,
+    this.brightnessOverride,
     this.onTap,
     this.semanticLabel,
   });
 
-  final HiqeoGradientPreset preset;
+  final HiqeoMeshPaletteId palette;
   final Widget child;
   final EdgeInsetsGeometry padding;
   final EdgeInsetsGeometry? margin;
   final double borderRadius;
   final double glowIntensity;
   final bool animate;
+  final Brightness? brightnessOverride;
   final VoidCallback? onTap;
   final String? semanticLabel;
 
-  /// Warna teks utama di atas seluruh preset kartu gradien (WCAG AA terkalibrasi).
-  static const Color foregroundColor = Color(0xFFF8FAFC);
+  /// Warna tinta utama di atas kartu pada tema aktif atau scope [HiqeoGradientCard].
+  static Color foregroundFor(
+    BuildContext context, {
+    Brightness? brightnessOverride,
+  }) {
+    if (brightnessOverride != null) {
+      return brightnessOverride == Brightness.dark
+          ? HiqeoMeshPaletteSpec.darkModePrimaryInk
+          : HiqeoMeshPaletteSpec.lightModePrimaryInk;
+    }
+    final scoped = _HiqeoMeshSurfaceScope.maybeOf(context);
+    if (scoped != null) return scoped.foregroundColor;
+    return Theme.of(context).brightness == Brightness.dark
+        ? HiqeoMeshPaletteSpec.darkModePrimaryInk
+        : HiqeoMeshPaletteSpec.lightModePrimaryInk;
+  }
+
+  /// Warna tinta sekunder di atas kartu pada tema aktif atau scope [HiqeoGradientCard].
+  static Color secondaryForegroundFor(
+    BuildContext context, {
+    Brightness? brightnessOverride,
+  }) {
+    if (brightnessOverride != null) {
+      return brightnessOverride == Brightness.dark
+          ? HiqeoMeshPaletteSpec.darkModeSecondaryInk
+          : HiqeoMeshPaletteSpec.lightModeSecondaryInk;
+    }
+    final scoped = _HiqeoMeshSurfaceScope.maybeOf(context);
+    if (scoped != null) return scoped.secondaryForegroundColor;
+    return Theme.of(context).brightness == Brightness.dark
+        ? HiqeoMeshPaletteSpec.darkModeSecondaryInk
+        : HiqeoMeshPaletteSpec.lightModeSecondaryInk;
+  }
+
+  static Color chipFillFor(
+    BuildContext context, {
+    Brightness? brightnessOverride,
+  }) {
+    final isBright = brightnessOverride != null
+        ? brightnessOverride == Brightness.dark
+        : (_HiqeoMeshSurfaceScope.maybeOf(context)?.isBrightSurface ??
+            (Theme.of(context).brightness == Brightness.dark));
+    return isBright ? const Color(0x1C0B1020) : const Color(0x24FFFFFF);
+  }
+
+  static Color chipBorderFor(
+    BuildContext context, {
+    Brightness? brightnessOverride,
+  }) {
+    final isBright = brightnessOverride != null
+        ? brightnessOverride == Brightness.dark
+        : (_HiqeoMeshSurfaceScope.maybeOf(context)?.isBrightSurface ??
+            (Theme.of(context).brightness == Brightness.dark));
+    return isBright ? const Color(0x300B1020) : const Color(0x3DFFFFFF);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final spec = HiqeoGradientSpec.of(preset);
+    final effectiveBrightness =
+        brightnessOverride ?? Theme.of(context).brightness;
+    final isDark = effectiveBrightness == Brightness.dark;
+    final resolved =
+        HiqeoMeshPaletteSpec.resolveId(palette, effectiveBrightness);
     final intensity = glowIntensity.clamp(0.0, 1.4);
     final radius = BorderRadius.circular(borderRadius);
     final shadows = _prismGradientGlowShadows(
       isDark: isDark,
       intensity: intensity,
-      glowColor: spec.glowColor,
-      secondaryGlowColor: spec.secondaryGlowColor,
+      glowColor: resolved.glowColor,
+      secondaryGlowColor: resolved.secondaryGlowColor,
     );
 
     Widget card = DecoratedBox(
@@ -1271,27 +1867,31 @@ class HiqeoGradientCard extends StatelessWidget {
         boxShadow: shadows,
       ),
       child: HiqeoAnimatedGradient(
-        preset: preset,
+        palette: palette,
         borderRadius: borderRadius,
         showBorder: true,
         animate: animate,
-        child: DefaultTextStyle.merge(
-          style: TextStyle(color: spec.foregroundColor),
-          child: IconTheme.merge(
-            data: IconThemeData(color: spec.foregroundColor),
-            child: onTap != null
-                ? ClipRRect(
-                    borderRadius: radius,
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: InkWell(
-                        borderRadius: radius,
-                        onTap: onTap,
-                        child: Padding(padding: padding, child: child),
+        brightnessOverride: effectiveBrightness,
+        child: _HiqeoMeshSurfaceScope(
+          spec: resolved,
+          child: DefaultTextStyle.merge(
+            style: TextStyle(color: resolved.foregroundColor),
+            child: IconTheme.merge(
+              data: IconThemeData(color: resolved.foregroundColor),
+              child: onTap != null
+                  ? ClipRRect(
+                      borderRadius: radius,
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: InkWell(
+                          borderRadius: radius,
+                          onTap: onTap,
+                          child: Padding(padding: padding, child: child),
+                        ),
                       ),
-                    ),
-                  )
-                : Padding(padding: padding, child: child),
+                    )
+                  : Padding(padding: padding, child: child),
+            ),
           ),
         ),
       ),
@@ -1312,25 +1912,26 @@ class HiqeoGradientCard extends StatelessWidget {
   }
 }
 
-/// Varian [HiqeoGradientCard] dengan interpolasi warna 4-hue saat [preset]
-/// berubah serta animasi aliran gradien kontinu yang hemat GPU.
+/// Varian [HiqeoGradientCard] dengan interpolasi warna 4-hue saat [palette]
+/// berubah serta animasi aliran mesh organik kontinu yang hemat GPU.
 class HiqeoAnimatedGradientCard extends StatefulWidget {
   const HiqeoAnimatedGradientCard({
     super.key,
-    required this.preset,
+    required this.palette,
     required this.child,
     this.padding = const EdgeInsets.all(20),
     this.margin,
     this.borderRadius = 26,
     this.glowIntensity = 1.0,
     this.duration = const Duration(milliseconds: 700),
-    this.cycleDuration = const Duration(milliseconds: 8500),
+    this.cycleDuration = const Duration(seconds: 10),
     this.animate = true,
+    this.brightnessOverride,
     this.onTap,
     this.semanticLabel,
   });
 
-  final HiqeoGradientPreset preset;
+  final HiqeoMeshPaletteId palette;
   final Widget child;
   final EdgeInsetsGeometry padding;
   final EdgeInsetsGeometry? margin;
@@ -1339,6 +1940,7 @@ class HiqeoAnimatedGradientCard extends StatefulWidget {
   final Duration duration;
   final Duration cycleDuration;
   final bool animate;
+  final Brightness? brightnessOverride;
   final VoidCallback? onTap;
   final String? semanticLabel;
 
@@ -1351,8 +1953,10 @@ class _HiqeoAnimatedGradientCardState extends State<HiqeoAnimatedGradientCard>
     with TickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _controller;
   late final AnimationController _driftController;
-  late _NormalizedGradientSpec _fromSpec;
-  late _NormalizedGradientSpec _toSpec;
+  ui.FragmentShader? _shader;
+  Brightness? _lastBrightness;
+  late HiqeoResolvedMeshSpec _fromSpec;
+  late HiqeoResolvedMeshSpec _toSpec;
   bool _isAppResumed = true;
 
   @override
@@ -1363,7 +1967,9 @@ class _HiqeoAnimatedGradientCardState extends State<HiqeoAnimatedGradientCard>
     if (initialState != null) {
       _isAppResumed = initialState == AppLifecycleState.resumed;
     }
-    _fromSpec = _NormalizedGradientSpec.fromPreset(widget.preset);
+    final initialBrightness = widget.brightnessOverride ?? Brightness.dark;
+    _fromSpec =
+        HiqeoMeshPaletteSpec.resolveId(widget.palette, initialBrightness);
     _toSpec = _fromSpec;
     _controller = AnimationController(
       vsync: this,
@@ -1374,11 +1980,37 @@ class _HiqeoAnimatedGradientCardState extends State<HiqeoAnimatedGradientCard>
       vsync: this,
       duration: widget.cycleDuration,
     );
+    _ensureShaderLoaded();
+  }
+
+  void _ensureShaderLoaded() {
+    if (_shader != null) return;
+    final cached = _HiqeoMeshShaderStore.cachedProgram;
+    if (cached != null) {
+      _shader = cached.fragmentShader();
+      return;
+    }
+    unawaited(_HiqeoMeshShaderStore.load().then((program) {
+      if (!mounted || program == null || _shader != null) return;
+      setState(() {
+        _shader = program.fragmentShader();
+      });
+    }));
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final effectiveBrightness =
+        widget.brightnessOverride ?? Theme.of(context).brightness;
+    if (_lastBrightness != effectiveBrightness) {
+      _lastBrightness = effectiveBrightness;
+      final next =
+          HiqeoMeshPaletteSpec.resolveId(widget.palette, effectiveBrightness);
+      _fromSpec = next;
+      _toSpec = next;
+      _controller.value = 1.0;
+    }
     _syncDriftTicker();
   }
 
@@ -1397,10 +2029,14 @@ class _HiqeoAnimatedGradientCardState extends State<HiqeoAnimatedGradientCard>
     if (oldWidget.animate != widget.animate) {
       _syncDriftTicker();
     }
-    if (oldWidget.preset != widget.preset) {
+    final effectiveBrightness =
+        widget.brightnessOverride ?? Theme.of(context).brightness;
+    if (oldWidget.palette != widget.palette ||
+        oldWidget.brightnessOverride != widget.brightnessOverride) {
       final currentT = Curves.easeInOutCubic.transform(_controller.value);
-      _fromSpec = _NormalizedGradientSpec.lerp(_fromSpec, _toSpec, currentT);
-      _toSpec = _NormalizedGradientSpec.fromPreset(widget.preset);
+      _fromSpec = HiqeoResolvedMeshSpec.lerp(_fromSpec, _toSpec, currentT);
+      _toSpec =
+          HiqeoMeshPaletteSpec.resolveId(widget.palette, effectiveBrightness);
       if (MediaQuery.disableAnimationsOf(context)) {
         _controller.value = 1.0;
       } else {
@@ -1419,7 +2055,9 @@ class _HiqeoAnimatedGradientCardState extends State<HiqeoAnimatedGradientCard>
 
   void _syncDriftTicker() {
     final disableAnim = MediaQuery.disableAnimationsOf(context);
-    final shouldRun = widget.animate && !disableAnim && _isAppResumed;
+    final tickerEnabled = TickerMode.valuesOf(context).enabled;
+    final shouldRun =
+        widget.animate && !disableAnim && tickerEnabled && _isAppResumed;
     if (shouldRun) {
       if (!_driftController.isAnimating) {
         _driftController.repeat();
@@ -1439,12 +2077,16 @@ class _HiqeoAnimatedGradientCardState extends State<HiqeoAnimatedGradientCard>
     WidgetsBinding.instance.removeObserver(this);
     _driftController.dispose();
     _controller.dispose();
+    _shader?.dispose();
+    _shader = null;
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final effectiveBrightness =
+        widget.brightnessOverride ?? Theme.of(context).brightness;
+    final isDark = effectiveBrightness == Brightness.dark;
     final intensity = widget.glowIntensity.clamp(0.0, 1.4);
     final radius = BorderRadius.circular(widget.borderRadius);
 
@@ -1470,6 +2112,7 @@ class _HiqeoAnimatedGradientCardState extends State<HiqeoAnimatedGradientCard>
           toSpec: _toSpec,
           transition: _controller,
           drift: _driftController,
+          shader: _shader,
         ),
       ),
     );
@@ -1479,7 +2122,7 @@ class _HiqeoAnimatedGradientCardState extends State<HiqeoAnimatedGradientCard>
       child: innerContent,
       builder: (context, child) {
         final t = Curves.easeInOutCubic.transform(_controller.value);
-        final spec = _NormalizedGradientSpec.lerp(_fromSpec, _toSpec, t);
+        final spec = HiqeoResolvedMeshSpec.lerp(_fromSpec, _toSpec, t);
         final shadows = _prismGradientGlowShadows(
           isDark: isDark,
           intensity: intensity,
@@ -1496,11 +2139,14 @@ class _HiqeoAnimatedGradientCardState extends State<HiqeoAnimatedGradientCard>
             fit: StackFit.passthrough,
             children: <Widget>[
               Positioned.fill(child: backgroundPaint),
-              DefaultTextStyle.merge(
-                style: TextStyle(color: spec.foregroundColor),
-                child: IconTheme.merge(
-                  data: IconThemeData(color: spec.foregroundColor),
-                  child: child!,
+              _HiqeoMeshSurfaceScope(
+                spec: spec,
+                child: DefaultTextStyle.merge(
+                  style: TextStyle(color: spec.foregroundColor),
+                  child: IconTheme.merge(
+                    data: IconThemeData(color: spec.foregroundColor),
+                    child: child!,
+                  ),
                 ),
               ),
             ],
@@ -1522,151 +2168,4 @@ class _HiqeoAnimatedGradientCardState extends State<HiqeoAnimatedGradientCard>
     }
     return card;
   }
-}
-
-@immutable
-class _NormalizedGradientSpec {
-  const _NormalizedGradientSpec({
-    required this.begin,
-    required this.end,
-    required this.colors,
-    required this.stops,
-    required this.meshBlooms,
-    required this.glowColor,
-    required this.secondaryGlowColor,
-    required this.scrimOpacity,
-    required this.foregroundColor,
-    required this.isBrightSurface,
-  });
-
-  final Alignment begin;
-  final Alignment end;
-  final List<Color> colors;
-  final List<double> stops;
-  final List<HiqeoMeshBloom> meshBlooms;
-  final Color glowColor;
-  final Color secondaryGlowColor;
-  final double scrimOpacity;
-  final Color foregroundColor;
-  final bool isBrightSurface;
-
-  static const HiqeoMeshBloom _emptyBloom = HiqeoMeshBloom(
-    center: Alignment.center,
-    radius: 0.85,
-    color: Color(0x00000000),
-  );
-
-  static Color _sampleAt(
-    List<Color> colors,
-    List<double>? rawStops,
-    double t,
-  ) {
-    if (colors.length == 1) return colors.first;
-    final stops = rawStops != null && rawStops.length == colors.length
-        ? rawStops
-        : List<double>.generate(
-            colors.length,
-            (i) => i / (colors.length - 1),
-          );
-    if (t <= stops.first) return colors.first;
-    if (t >= stops.last) return colors.last;
-    for (var i = 0; i < stops.length - 1; i++) {
-      final s0 = stops[i];
-      final s1 = stops[i + 1];
-      if (t <= s1) {
-        final span = s1 - s0;
-        final localT = span <= 0.0001 ? 0.0 : ((t - s0) / span).clamp(0.0, 1.0);
-        return Color.lerp(colors[i], colors[i + 1], localT)!;
-      }
-    }
-    return colors.last;
-  }
-
-  static _NormalizedGradientSpec fromPreset(HiqeoGradientPreset preset) {
-    final spec = HiqeoGradientSpec.of(preset);
-    final List<Color> colors;
-    final List<double> stops;
-    if (spec.colors.length >= 4 &&
-        spec.stops != null &&
-        spec.stops!.length >= 4) {
-      colors = spec.colors.sublist(0, 4);
-      stops = spec.stops!.sublist(0, 4);
-    } else {
-      stops = const <double>[0.0, 0.34, 0.68, 1.0];
-      colors = <Color>[
-        for (final t in stops) _sampleAt(spec.colors, spec.stops, t),
-      ];
-    }
-
-    final blooms = <HiqeoMeshBloom>[
-      for (var i = 0; i < 3; i++)
-        i < spec.meshBlooms.length ? spec.meshBlooms[i] : _emptyBloom,
-    ];
-
-    return _NormalizedGradientSpec(
-      begin: spec.begin,
-      end: spec.end,
-      colors: colors,
-      stops: stops,
-      meshBlooms: blooms,
-      glowColor: spec.glowColor,
-      secondaryGlowColor: spec.secondaryGlowColor ?? spec.glowColor,
-      scrimOpacity: spec.scrimOpacity,
-      foregroundColor: spec.foregroundColor,
-      isBrightSurface: spec.isBrightSurface,
-    );
-  }
-
-  static _NormalizedGradientSpec lerp(
-    _NormalizedGradientSpec a,
-    _NormalizedGradientSpec b,
-    double t,
-  ) {
-    return _NormalizedGradientSpec(
-      begin: Alignment.lerp(a.begin, b.begin, t) ?? b.begin,
-      end: Alignment.lerp(a.end, b.end, t) ?? b.end,
-      colors: <Color>[
-        for (var i = 0; i < 4; i++) Color.lerp(a.colors[i], b.colors[i], t)!,
-      ],
-      stops: <double>[
-        for (var i = 0; i < 4; i++) ui.lerpDouble(a.stops[i], b.stops[i], t)!,
-      ],
-      meshBlooms: <HiqeoMeshBloom>[
-        for (var i = 0; i < 3; i++)
-          HiqeoMeshBloom.lerp(a.meshBlooms[i], b.meshBlooms[i], t),
-      ],
-      glowColor: Color.lerp(a.glowColor, b.glowColor, t)!,
-      secondaryGlowColor:
-          Color.lerp(a.secondaryGlowColor, b.secondaryGlowColor, t)!,
-      scrimOpacity: ui.lerpDouble(a.scrimOpacity, b.scrimOpacity, t)!,
-      foregroundColor: Color.lerp(a.foregroundColor, b.foregroundColor, t)!,
-      isBrightSurface: t < 0.5 ? a.isBrightSurface : b.isBrightSurface,
-    );
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is _NormalizedGradientSpec &&
-          begin == other.begin &&
-          end == other.end &&
-          glowColor == other.glowColor &&
-          secondaryGlowColor == other.secondaryGlowColor &&
-          scrimOpacity == other.scrimOpacity &&
-          foregroundColor == other.foregroundColor &&
-          isBrightSurface == other.isBrightSurface &&
-          _PrismMeshGradientPainter._listsEqual(colors, other.colors) &&
-          _PrismMeshGradientPainter._listsEqual(stops, other.stops) &&
-          _PrismMeshGradientPainter._listsEqual(meshBlooms, other.meshBlooms);
-
-  @override
-  int get hashCode => Object.hash(
-        begin,
-        end,
-        glowColor,
-        secondaryGlowColor,
-        scrimOpacity,
-        foregroundColor,
-        isBrightSurface,
-      );
 }

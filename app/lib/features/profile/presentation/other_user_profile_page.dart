@@ -259,15 +259,6 @@ class _OtherUserProfilePageState extends State<OtherUserProfilePage> {
 
     final colors = HiqeoColors.of(context);
     final prism = HiqeoPrismTheme.of(context);
-    final mountainsPreset = prism.isDark
-        ? HiqeoGradientPreset.icefjordBright
-        : HiqeoGradientPreset.abyssalFjordDark;
-    final distancePreset = prism.isDark
-        ? HiqeoGradientPreset.sunlitApricotSand
-        : HiqeoGradientPreset.roastedBronzeObsidian;
-    final durationPreset = prism.isDark
-        ? HiqeoGradientPreset.celadonMistBright
-        : HiqeoGradientPreset.midnightSpruceDark;
 
     return Scaffold(
       backgroundColor: prism.canvasColor,
@@ -427,7 +418,8 @@ class _OtherUserProfilePageState extends State<OtherUserProfilePage> {
                                           digits:
                                               '${profile?.mountainsClimbed ?? 0}',
                                           unit: 'puncak',
-                                          preset: mountainsPreset,
+                                          palette: HiqeoMeshPaletteId
+                                              .glacierSapphire,
                                         ),
                                       ),
                                       const SizedBox(width: 8),
@@ -442,7 +434,8 @@ class _OtherUserProfilePageState extends State<OtherUserProfilePage> {
                                                       1000)
                                                   .toStringAsFixed(1),
                                           unit: 'km',
-                                          preset: distancePreset,
+                                          palette:
+                                              HiqeoMeshPaletteId.coralBlossom,
                                         ),
                                       ),
                                       const SizedBox(width: 8),
@@ -454,7 +447,8 @@ class _OtherUserProfilePageState extends State<OtherUserProfilePage> {
                                           label: 'Total waktu',
                                           digits: durationFormatted.$1,
                                           unit: durationFormatted.$2,
-                                          preset: durationPreset,
+                                          palette:
+                                              HiqeoMeshPaletteId.emeraldBreeze,
                                         ),
                                       ),
                                     ],
@@ -620,22 +614,23 @@ class _ProfileStatGradientCard extends StatelessWidget {
     required this.label,
     required this.digits,
     required this.unit,
-    required this.preset,
+    required this.palette,
   });
 
   final String label;
   final String digits;
   final String unit;
-  final HiqeoGradientPreset preset;
+  final HiqeoMeshPaletteId palette;
 
   @override
   Widget build(BuildContext context) {
-    final fg = HiqeoGradientSpec.of(preset).foregroundColor;
+    final fg = HiqeoGradientCard.foregroundFor(context);
+    final fgSub = HiqeoGradientCard.secondaryForegroundFor(context);
     return Semantics(
       label: unit.isEmpty ? '$digits $label' : '$digits $unit $label',
       excludeSemantics: true,
       child: HiqeoGradientCard(
-        preset: preset,
+        palette: palette,
         borderRadius: 22,
         glowIntensity: 0.72,
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 15),
@@ -654,7 +649,6 @@ class _ProfileStatGradientCard extends StatelessWidget {
                     dotGap: 0.85,
                     letterSpacing: 2.0,
                     color: fg,
-                    inactiveDotColor: fg.withValues(alpha: 0.16),
                   ),
                 ),
               ),
@@ -670,7 +664,7 @@ class _ProfileStatGradientCard extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
-                    color: fg.withValues(alpha: 0.86),
+                    color: fgSub,
                   ),
                 ),
               ),
@@ -689,7 +683,7 @@ class _ProfileStatGradientCard extends StatelessWidget {
                     fontSize: 11.5,
                     height: 1.2,
                     fontWeight: FontWeight.w600,
-                    color: fg.withValues(alpha: 0.82),
+                    color: fgSub,
                   ),
                 ),
               ),

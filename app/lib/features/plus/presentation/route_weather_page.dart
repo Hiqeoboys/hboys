@@ -490,104 +490,103 @@ class _DayContent extends StatelessWidget {
         ],
         HiqeoGradientCard(
           key: const ValueKey<String>('weather-hero-card'),
-          preset: HiqeoGradientPreset.mistSlate,
+          palette: HiqeoMeshPaletteId.cobaltMist,
           borderRadius: 26,
           padding: const EdgeInsets.all(20),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: <Widget>[
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      'Suhu puncak · perkiraan',
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: HiqeoGradientCard.foregroundColor
-                            .withValues(alpha: 0.8),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
+          child: Builder(
+            builder: (cardCtx) {
+              final fg = HiqeoGradientCard.foregroundFor(cardCtx);
+              final fgSub = HiqeoGradientCard.secondaryForegroundFor(cardCtx);
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        DotMatrixText(
-                          '${heroTempC.round()}',
-                          dotSize: 3.4,
-                          dotGap: 1.15,
-                          letterSpacing: 3.0,
-                          color: HiqeoGradientCard.foregroundColor,
-                          inactiveDotColor: HiqeoGradientCard.foregroundColor
-                              .withValues(alpha: 0.16),
-                          semanticLabel: formatTemperature(heroTempC),
+                        Text(
+                          'Suhu puncak · perkiraan',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: fgSub,
+                          ),
                         ),
-                        const SizedBox(width: 6),
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 2),
-                          child: Text(
-                            '°C',
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w800,
-                              color: HiqeoGradientCard.foregroundColor
-                                  .withValues(alpha: 0.9),
+                        const SizedBox(height: 10),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: <Widget>[
+                            DotMatrixText(
+                              '${heroTempC.round()}',
+                              dotSize: 3.4,
+                              dotGap: 1.15,
+                              letterSpacing: 3.0,
+                              color: fg,
+                              semanticLabel: formatTemperature(heroTempC),
                             ),
+                            const SizedBox(width: 6),
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 2),
+                              child: Text(
+                                '°C',
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  color: fgSub,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          heroCondition.label,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: fg,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      heroCondition.label,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: HiqeoGradientCard.foregroundColor
-                            .withValues(alpha: 0.88),
-                        fontWeight: FontWeight.w600,
-                      ),
+                  ),
+                  const SizedBox(width: 12),
+                  ClockwiseRadialTicks(
+                    key: const ValueKey<String>('weather-rain-radial-ticks'),
+                    progress: (heroRainPct / 100.0).clamp(0.0, 1.0),
+                    size: 104,
+                    activeColor: fg,
+                    inactiveColor: fg.withValues(alpha: 0.22),
+                    strokeWidth: 2.0,
+                    baseTickLength: 6.0,
+                    maxAdditionalLength: 6.0,
+                    semanticLabel: 'Peluang hujan $heroRainPct%',
+                    centerChild: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Icon(
+                          LucideIcons.cloud,
+                          size: 16,
+                          color: fg,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '$heroRainPct%',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: fg,
+                          ),
+                        ),
+                        Text(
+                          'hujan',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontSize: 9.5,
+                            color: fgSub,
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 12),
-              ClockwiseRadialTicks(
-                key: const ValueKey<String>('weather-rain-radial-ticks'),
-                progress: (heroRainPct / 100.0).clamp(0.0, 1.0),
-                size: 104,
-                activeColor: HiqeoGradientCard.foregroundColor,
-                inactiveColor:
-                    HiqeoGradientCard.foregroundColor.withValues(alpha: 0.22),
-                strokeWidth: 2.0,
-                baseTickLength: 6.0,
-                maxAdditionalLength: 6.0,
-                semanticLabel: 'Peluang hujan $heroRainPct%',
-                centerChild: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    const Icon(
-                      LucideIcons.cloud,
-                      size: 16,
-                      color: HiqeoGradientCard.foregroundColor,
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '$heroRainPct%',
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        color: HiqeoGradientCard.foregroundColor,
-                      ),
-                    ),
-                    Text(
-                      'hujan',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontSize: 9.5,
-                        color: HiqeoGradientCard.foregroundColor
-                            .withValues(alpha: 0.8),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+                  ),
+                ],
+              );
+            },
           ),
         ),
         if (basecampTemp != null) ...<Widget>[

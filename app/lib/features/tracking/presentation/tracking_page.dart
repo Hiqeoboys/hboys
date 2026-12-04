@@ -740,53 +740,58 @@ class _TrackingViewState extends State<TrackingView>
                   flex: 34,
                   child: HiqeoGradientCard(
                     key: const ValueKey<String>('tracking-timer-hero'),
-                    preset: isJogging
-                        ? HiqeoGradientPreset.glacialPine
-                        : HiqeoGradientPreset.alpenglowDawn,
+                    palette: isJogging
+                        ? HiqeoMeshPaletteId.jadePulse
+                        : HiqeoMeshPaletteId.rosewoodSummit,
                     borderRadius: 28,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 20,
                       vertical: 14,
                     ),
                     semanticLabel: 'Waktu bergerak $timer',
-                    child: Center(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Text(
-                              'WAKTU BERGERAK',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 1.8,
-                                color: HiqeoGradientCard.foregroundColor
-                                    .withValues(alpha: 0.90),
-                              ),
+                    child: Builder(
+                      builder: (cardCtx) {
+                        final fg = HiqeoGradientCard.foregroundFor(cardCtx);
+                        final fgSub =
+                            HiqeoGradientCard.secondaryForegroundFor(cardCtx);
+                        return Center(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Text(
+                                  'WAKTU BERGERAK',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 1.8,
+                                    color: fgSub,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                DotMatrixText(
+                                  timer,
+                                  dotSize: 3.3,
+                                  dotGap: 1.15,
+                                  letterSpacing: 3.2,
+                                  color: fg,
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  heroCaption,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                    color: fgSub,
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 12),
-                            DotMatrixText(
-                              timer,
-                              dotSize: 3.3,
-                              dotGap: 1.15,
-                              letterSpacing: 3.2,
-                              color: HiqeoGradientCard.foregroundColor,
-                            ),
-                            const SizedBox(height: 12),
-                            Text(
-                              heroCaption,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w500,
-                                color: HiqeoGradientCard.foregroundColor
-                                    .withValues(alpha: 0.92),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ),

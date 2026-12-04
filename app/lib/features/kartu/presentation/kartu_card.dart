@@ -155,16 +155,17 @@ class KartuCard extends StatelessWidget {
   }
 
   Widget _photoBackdrop({
-    HiqeoGradientPreset? gradientPreset,
+    HiqeoMeshPaletteId? palette,
     double topScrimAlpha = 0.50,
     double bottomScrimAlpha = 0.74,
   }) {
-    final resolvedPreset = gradientPreset ?? _presetGradientPreset(preset);
+    final resolvedPalette = palette ?? _presetPaletteId(preset);
     return Stack(
       fit: StackFit.expand,
       children: <Widget>[
         HiqeoAnimatedGradient(
-          preset: resolvedPreset,
+          palette: resolvedPalette,
+          brightnessOverride: Brightness.light,
           borderRadius: 0,
           showBorder: false,
           animate: animateGradient && photoBytes == null,
@@ -196,12 +197,19 @@ class KartuCard extends StatelessWidget {
     );
   }
 
-  static HiqeoGradientPreset _presetGradientPreset(KartuPreset preset) {
+  static HiqeoMeshPaletteId _presetPaletteId(KartuPreset preset) {
     return switch (preset) {
-      KartuPreset.radialDial => HiqeoGradientPreset.mistSlate,
-      KartuPreset.clearStoryStamp => HiqeoGradientPreset.midnightSpruceDark,
-      KartuPreset.obsidianTopo => HiqeoGradientPreset.abyssalFjordDark,
-      _ => HiqeoGradientPreset.alpenglowDawn,
+      KartuPreset.alpenglowDot => HiqeoMeshPaletteId.kartuAlpenglowDot,
+      KartuPreset.editorialPoster => HiqeoMeshPaletteId.kartuEditorialPoster,
+      KartuPreset.prismGlassHud => HiqeoMeshPaletteId.kartuPrismGlassHud,
+      KartuPreset.alpinePolaroid => HiqeoMeshPaletteId.kartuAlpinePolaroid,
+      KartuPreset.splitTelemetry => HiqeoMeshPaletteId.kartuSplitTelemetry,
+      KartuPreset.radialDial => HiqeoMeshPaletteId.kartuRadialDial,
+      KartuPreset.clearStoryStamp => HiqeoMeshPaletteId.kartuClearStoryStamp,
+      KartuPreset.obsidianTopo ||
+      KartuPreset.map2d ||
+      KartuPreset.map3d =>
+        HiqeoMeshPaletteId.kartuObsidianTopo,
     };
   }
 

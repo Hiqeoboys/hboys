@@ -35,9 +35,9 @@ enum HikingPace {
 
 /// Beban carrier yang memengaruhi laju jalan, kebutuhan air, dan kalori.
 enum CarrierLoad {
-  ringan('Ringan (Tektok / < 8 kg)', 1.00, 1.00, 1.00),
-  sedang('Sedang (8–14 kg)', 0.88, 1.08, 1.18),
-  berat('Berat (> 14 kg)', 0.76, 1.16, 1.38);
+  ringan('Ringan', 1.00, 1.00, 1.00),
+  sedang('Sedang', 0.88, 1.08, 1.18),
+  berat('Berat', 0.76, 1.16, 1.38);
 
   const CarrierLoad(
     this.label,

@@ -671,94 +671,98 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
                 // Hero Elevasi Puncak + Blooming Glow
                 HiqeoGradientCard(
                   key: const ValueKey<String>('mountain-detail-hero'),
-                  preset: HiqeoGradientPreset.alpenglowDawn,
+                  palette: HiqeoMeshPaletteId.alpenglowRose,
                   borderRadius: 28,
                   padding: const EdgeInsets.all(20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        _pack.province.toUpperCase(),
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 1.3,
-                          color: HiqeoGradientCard.foregroundColor
-                              .withValues(alpha: 0.90),
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
+                  child: Builder(
+                    builder: (cardCtx) {
+                      final fg = HiqeoGradientCard.foregroundFor(cardCtx);
+                      final fgSub =
+                          HiqeoGradientCard.secondaryForegroundFor(cardCtx);
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
-                          Expanded(
-                            flex: 5,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                Text(
-                                  'Elevasi Puncak',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w500,
-                                    color: HiqeoGradientCard.foregroundColor
-                                        .withValues(alpha: 0.90),
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  alignment: Alignment.centerLeft,
-                                  child: DotMatrixText(
-                                    '${_pack.elevationM}',
-                                    dotSize: 3.4,
-                                    dotGap: 1.2,
-                                    letterSpacing: 3.4,
-                                    color: HiqeoGradientCard.foregroundColor,
-                                  ),
-                                ),
-                              ],
+                          Text(
+                            _pack.province.toUpperCase(),
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.3,
+                              color: fgSub,
                             ),
                           ),
-                          const SizedBox(width: 12),
-                          Flexible(
-                            flex: 5,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                Text(
-                                  'Jarak · ${_formatKm(heroDistM)}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: HiqeoGradientCard.foregroundColor,
-                                  ),
+                          const SizedBox(height: 14),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: <Widget>[
+                              Expanded(
+                                flex: 5,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Text(
+                                      'Elevasi Puncak',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: fgSub,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerLeft,
+                                      child: DotMatrixText(
+                                        '${_pack.elevationM}',
+                                        dotSize: 3.4,
+                                        dotGap: 1.2,
+                                        letterSpacing: 3.4,
+                                        color: fg,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  heroGainM > 0
-                                      ? 'Tanjakan · +${_formatGrouped(heroGainM)} m'
-                                      : 'Paket · ${_pack.sizeMb} MB',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: HiqeoGradientCard.foregroundColor
-                                        .withValues(alpha: 0.92),
-                                  ),
+                              ),
+                              const SizedBox(width: 12),
+                              Flexible(
+                                flex: 5,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    Text(
+                                      'Jarak · ${_formatKm(heroDistM)}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: fg,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      heroGainM > 0
+                                          ? 'Tanjakan · +${_formatGrouped(heroGainM)} m'
+                                          : 'Paket · ${_pack.sizeMb} MB',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: fgSub,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
                         ],
-                      ),
-                    ],
+                      );
+                    },
                   ),
                 ),
                 const SizedBox(height: 22),

@@ -38,13 +38,13 @@ class HomeMountainWeatherSnapshot {
   final WeatherCondition condition;
   final PlusRouteContext? routeContext;
 
-  HiqeoGradientPreset get gradientPreset => switch (condition) {
+  HiqeoMeshPaletteId get palette => switch (condition) {
         WeatherCondition.lightRain ||
         WeatherCondition.rain ||
         WeatherCondition.heavyRain =>
-          HiqeoGradientPreset.rain,
-        WeatherCondition.partlyCloudy => HiqeoGradientPreset.fog,
-        WeatherCondition.clear => HiqeoGradientPreset.sunny,
+          HiqeoMeshPaletteId.alpineMonsoon,
+        WeatherCondition.partlyCloudy => HiqeoMeshPaletteId.alpineCloudMist,
+        WeatherCondition.clear => HiqeoMeshPaletteId.alpineSky,
       };
 }
 
@@ -544,9 +544,11 @@ class _HomeRouteWeatherCardState extends State<HomeRouteWeatherCard>
   @override
   Widget build(BuildContext context) {
     final entry = _entries[_currentEntryIndex % _entries.length];
+    final fg = HiqeoGradientCard.foregroundFor(context);
+    final fgSub = HiqeoGradientCard.secondaryForegroundFor(context);
     return HiqeoAnimatedGradientCard(
       key: const ValueKey<String>('home-route-weather-card'),
-      preset: entry.gradientPreset,
+      palette: entry.palette,
       borderRadius: 26,
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
       semanticLabel:
@@ -569,8 +571,7 @@ class _HomeRouteWeatherCardState extends State<HomeRouteWeatherCard>
                     fontSize: 10.5,
                     fontWeight: FontWeight.w700,
                     letterSpacing: 1.0,
-                    color: HiqeoGradientCard.foregroundColor
-                        .withValues(alpha: 0.90),
+                    color: fgSub,
                   ),
                 ),
                 const SizedBox(height: 6),
@@ -578,10 +579,10 @@ class _HomeRouteWeatherCardState extends State<HomeRouteWeatherCard>
                   '${entry.condition.label} · Peluang ${entry.rainPercent}%',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 14.5,
                     fontWeight: FontWeight.w700,
-                    color: HiqeoGradientCard.foregroundColor,
+                    color: fg,
                   ),
                 ),
               ],
@@ -604,17 +605,17 @@ class _HomeRouteWeatherCardState extends State<HomeRouteWeatherCard>
                     dotSize: 3.1,
                     dotGap: 1.0,
                     letterSpacing: 3.0,
-                    color: HiqeoGradientCard.foregroundColor,
+                    color: fg,
                   ),
                   const SizedBox(width: 4),
-                  const Padding(
-                    padding: EdgeInsets.only(top: 1),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 1),
                     child: Text(
                       '°C',
                       style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w700,
-                        color: HiqeoGradientCard.foregroundColor,
+                        color: fg,
                       ),
                     ),
                   ),

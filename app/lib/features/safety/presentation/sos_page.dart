@@ -717,7 +717,7 @@ class _SosPageState extends State<SosPage> {
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
                             color: _active
-                                ? HiqeoGradientCard.foregroundColor
+                                ? HiqeoMeshPaletteSpec.lightModePrimaryInk
                                 : prism.crimson,
                           ),
                         ),
@@ -734,191 +734,205 @@ class _SosPageState extends State<SosPage> {
                       Padding(
                         padding: const EdgeInsets.only(top: 52),
                         child: HiqeoGradientCard(
-                          preset: HiqeoGradientPreset.sosCrimson,
+                          palette: HiqeoMeshPaletteId.crimsonBeacon,
                           borderRadius: 28,
                           padding: const EdgeInsets.fromLTRB(18, 66, 18, 20),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: <Widget>[
-                              Text(
-                                fix != null
-                                    ? 'KOORDINAT GPS TERKUNCI'
-                                    : (_locatingPreview
-                                        ? 'MENCARI KOORDINAT GPS'
-                                        : 'GPS BELUM TERSEDIA'),
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 1.5,
-                                  color: HiqeoGradientCard.foregroundColor
-                                      .withValues(alpha: 0.90),
-                                ),
-                              ),
-                              const SizedBox(height: 14),
-
-                              // Kotak koordinat dot-matrix
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 14,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0x2E1A060B),
-                                  borderRadius: BorderRadius.circular(18),
-                                  border: Border.all(
-                                    color: const Color(0x28FFFFFF),
-                                  ),
-                                ),
-                                child: Row(
-                                  children: <Widget>[
-                                    Expanded(
-                                      child: Column(
-                                        children: <Widget>[
-                                          Text(
-                                            latTitle,
-                                            style: TextStyle(
-                                              fontSize: 9.5,
-                                              fontWeight: FontWeight.w700,
-                                              letterSpacing: 1.0,
-                                              color: HiqeoGradientCard
-                                                  .foregroundColor
-                                                  .withValues(alpha: 0.78),
-                                            ),
-                                          ),
-                                          const SizedBox(height: 6),
-                                          FittedBox(
-                                            fit: BoxFit.scaleDown,
-                                            child: DotMatrixText(
-                                              _formatCoord(fix?.lat),
-                                              dotSize: 2.5,
-                                              dotGap: 0.9,
-                                              letterSpacing: 2.0,
-                                              color: HiqeoGradientCard
-                                                  .foregroundColor,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        children: <Widget>[
-                                          Text(
-                                            lonTitle,
-                                            style: TextStyle(
-                                              fontSize: 9.5,
-                                              fontWeight: FontWeight.w700,
-                                              letterSpacing: 1.0,
-                                              color: HiqeoGradientCard
-                                                  .foregroundColor
-                                                  .withValues(alpha: 0.78),
-                                            ),
-                                          ),
-                                          const SizedBox(height: 6),
-                                          FittedBox(
-                                            fit: BoxFit.scaleDown,
-                                            child: DotMatrixText(
-                                              _formatCoord(fix?.lon),
-                                              dotSize: 2.5,
-                                              dotGap: 0.9,
-                                              letterSpacing: 2.0,
-                                              color: HiqeoGradientCard
-                                                  .foregroundColor,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: 14),
-
-                              // Metrik Elevasi, Akurasi, Baterai
-                              Row(
+                          child: Builder(
+                            builder: (cardCtx) {
+                              final fg = HiqeoGradientCard.foregroundFor(cardCtx);
+                              final fgSub = HiqeoGradientCard
+                                  .secondaryForegroundFor(cardCtx);
+                              final isDark =
+                                  Theme.of(cardCtx).brightness == Brightness.dark;
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: <Widget>[
-                                  _SosMetricColumn(
-                                    label: 'Elevasi',
-                                    value: elevText,
-                                  ),
-                                  _SosMetricColumn(
-                                    label: 'Akurasi',
-                                    value: accText,
-                                  ),
-                                  _SosMetricColumn(
-                                    label: 'Baterai',
-                                    value: batText,
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 18),
-
-                              if (_saveNotice != null && _active)
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 10),
-                                  child: Text(
-                                    _saveNotice!,
+                                  Text(
+                                    fix != null
+                                        ? 'KOORDINAT GPS TERKUNCI'
+                                        : (_locatingPreview
+                                            ? 'MENCARI KOORDINAT GPS'
+                                            : 'GPS BELUM TERSEDIA'),
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
-                                      fontSize: 12,
-                                      color: HiqeoGradientCard.foregroundColor
-                                          .withValues(alpha: 0.88),
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 1.5,
+                                      color: fgSub,
                                     ),
                                   ),
-                                ),
+                                  const SizedBox(height: 14),
 
-                              if (!_active)
-                                SwipeToStartSlider(
-                                  key: const ValueKey('sos-swipe-slider'),
-                                  label: _saving
-                                      ? 'Mengirim SOS...'
-                                      : 'Geser untuk kirim SOS',
-                                  enabled: !_saving && !_cancelling,
-                                  progressNotifier: _sosRingProgress,
-                                  resetAfterComplete: false,
-                                  trackColor: const Color(0x36240810),
-                                  trackBorderColor: const Color(0x40FFFFFF),
-                                  labelColor: HiqeoGradientCard.foregroundColor,
-                                  thumbColor: HiqeoGradientCard.foregroundColor,
-                                  thumbForegroundColor: const Color(0xFFB82934),
-                                  thumbChild: const Text(
-                                    'SOS',
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: Color(0xFFB82934),
+                                  // Kotak koordinat dot-matrix
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 14,
                                     ),
-                                  ),
-                                  onCompleted: _triggerSosFromSwipe,
-                                )
-                              else
-                                SizedBox(
-                                  height: 54,
-                                  child: FilledButton(
-                                    key: const ValueKey('sos-cancel'),
-                                    onPressed: _cancelling
-                                        ? null
-                                        : () => unawaited(_cancelAndReset()),
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor:
-                                          HiqeoGradientCard.foregroundColor,
-                                      foregroundColor: const Color(0xFF182032),
-                                      shape: const StadiumBorder(),
-                                      textStyle: const TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w700,
+                                    decoration: BoxDecoration(
+                                      color: isDark
+                                          ? const Color(0x140B1020)
+                                          : const Color(0x2E1A060B),
+                                      borderRadius: BorderRadius.circular(18),
+                                      border: Border.all(
+                                        color: HiqeoGradientCard.chipBorderFor(
+                                          cardCtx,
+                                        ),
                                       ),
                                     ),
-                                    child: Text(
-                                      _cancelling
-                                          ? 'Membatalkan...'
-                                          : 'Batalkan / Reset Status SOS',
+                                    child: Row(
+                                      children: <Widget>[
+                                        Expanded(
+                                          child: Column(
+                                            children: <Widget>[
+                                              Text(
+                                                latTitle,
+                                                style: TextStyle(
+                                                  fontSize: 9.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  letterSpacing: 1.0,
+                                                  color: fgSub,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 6),
+                                              FittedBox(
+                                                fit: BoxFit.scaleDown,
+                                                child: DotMatrixText(
+                                                  _formatCoord(fix?.lat),
+                                                  dotSize: 2.5,
+                                                  dotGap: 0.9,
+                                                  letterSpacing: 2.0,
+                                                  color: fg,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Column(
+                                            children: <Widget>[
+                                              Text(
+                                                lonTitle,
+                                                style: TextStyle(
+                                                  fontSize: 9.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  letterSpacing: 1.0,
+                                                  color: fgSub,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 6),
+                                              FittedBox(
+                                                fit: BoxFit.scaleDown,
+                                                child: DotMatrixText(
+                                                  _formatCoord(fix?.lon),
+                                                  dotSize: 2.5,
+                                                  dotGap: 0.9,
+                                                  letterSpacing: 2.0,
+                                                  color: fg,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                ),
-                            ],
+                                  const SizedBox(height: 14),
+
+                                  // Metrik Elevasi, Akurasi, Baterai
+                                  Row(
+                                    children: <Widget>[
+                                      _SosMetricColumn(
+                                        label: 'Elevasi',
+                                        value: elevText,
+                                      ),
+                                      _SosMetricColumn(
+                                        label: 'Akurasi',
+                                        value: accText,
+                                      ),
+                                      _SosMetricColumn(
+                                        label: 'Baterai',
+                                        value: batText,
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 18),
+
+                                  if (_saveNotice != null && _active)
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 10),
+                                      child: Text(
+                                        _saveNotice!,
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: fgSub,
+                                        ),
+                                      ),
+                                    ),
+
+                                  if (!_active)
+                                    SwipeToStartSlider(
+                                      key: const ValueKey('sos-swipe-slider'),
+                                      label: _saving
+                                          ? 'Mengirim SOS...'
+                                          : 'Geser untuk kirim SOS',
+                                      enabled: !_saving && !_cancelling,
+                                      progressNotifier: _sosRingProgress,
+                                      resetAfterComplete: false,
+                                      trackColor: isDark
+                                          ? const Color(0x180B1020)
+                                          : const Color(0x36240810),
+                                      trackBorderColor: isDark
+                                          ? const Color(0x380B1020)
+                                          : const Color(0x40FFFFFF),
+                                      labelColor: fg,
+                                      thumbColor: fg,
+                                      thumbForegroundColor: isDark
+                                          ? const Color(0xFFFFF1F2)
+                                          : const Color(0xFFB82934),
+                                      thumbChild: Text(
+                                        'SOS',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: isDark
+                                              ? const Color(0xFFFFF1F2)
+                                              : const Color(0xFFB82934),
+                                        ),
+                                      ),
+                                      onCompleted: _triggerSosFromSwipe,
+                                    )
+                                  else
+                                    SizedBox(
+                                      height: 54,
+                                      child: FilledButton(
+                                        key: const ValueKey('sos-cancel'),
+                                        onPressed: _cancelling
+                                            ? null
+                                            : () => unawaited(_cancelAndReset()),
+                                        style: FilledButton.styleFrom(
+                                          backgroundColor: fg,
+                                          foregroundColor: isDark
+                                              ? const Color(0xFFFFF1F2)
+                                              : const Color(0xFF182032),
+                                          shape: const StadiumBorder(),
+                                          textStyle: const TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          _cancelling
+                                              ? 'Membatalkan...'
+                                              : 'Batalkan / Reset Status SOS',
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              );
+                            },
                           ),
                         ),
                       ),
@@ -949,8 +963,10 @@ class _SosPageState extends State<SosPage> {
                               key: const ValueKey('sos-ring'),
                               progressListenable: _sosRingProgress,
                               size: 98,
-                              activeColor: HiqeoGradientCard.foregroundColor,
-                              inactiveColor: HiqeoGradientCard.foregroundColor
+                              activeColor:
+                                  HiqeoMeshPaletteSpec.lightModePrimaryInk,
+                              inactiveColor: HiqeoMeshPaletteSpec
+                                  .lightModePrimaryInk
                                   .withValues(alpha: 0.36),
                               strokeWidth: 1.8,
                               baseTickLength: 6.0,
@@ -964,7 +980,8 @@ class _SosPageState extends State<SosPage> {
                                   fontSize: 19,
                                   fontWeight: FontWeight.w800,
                                   letterSpacing: 1.2,
-                                  color: HiqeoGradientCard.foregroundColor,
+                                  color:
+                                      HiqeoMeshPaletteSpec.lightModePrimaryInk,
                                 ),
                               ),
                             ),
@@ -1127,6 +1144,8 @@ class _SosMetricColumn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final fg = HiqeoGradientCard.foregroundFor(context);
+    final fgSub = HiqeoGradientCard.secondaryForegroundFor(context);
     return Expanded(
       child: Column(
         children: <Widget>[
@@ -1135,7 +1154,7 @@ class _SosMetricColumn extends StatelessWidget {
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w500,
-              color: HiqeoGradientCard.foregroundColor.withValues(alpha: 0.74),
+              color: fgSub,
             ),
           ),
           const SizedBox(height: 3),
@@ -1143,10 +1162,10 @@ class _SosMetricColumn extends StatelessWidget {
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w800,
-              color: HiqeoGradientCard.foregroundColor,
+              color: fg,
             ),
           ),
         ],

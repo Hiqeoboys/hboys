@@ -1,7 +1,9 @@
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nama_app/core/ui/prism/dot_matrix_text.dart';
 import 'package:nama_app/core/ui/prism/hiqeo_prism_theme.dart';
 import 'package:nama_app/design/app_theme.dart';
 import 'package:nama_app/features/kartu/domain/kartu_data.dart';
@@ -25,53 +27,255 @@ double _contrastRatio(Color a, Color b) {
   return (math.max(l1, l2) + 0.05) / (math.min(l1, l2) + 0.05);
 }
 
+/// Meniru kalibrasi proteksi kontras di `shaders/hiqeo_mesh.frag` & fallback painter.
+Color _effectiveCardSurfaceTone(Color raw, {required bool isDarkMode}) {
+  if (isDarkMode) {
+    final lum = _relativeLuminance(raw);
+    if (lum >= 0.46) return raw;
+    final t = ((0.46 - lum) / (0.46 - 0.12)).clamp(0.0, 1.0) * 0.40;
+    return Color.lerp(raw, const Color(0xFFF5FAFF), t)!;
+  }
+  return Color.lerp(raw, const Color(0xFF050812), 0.22)!;
+}
+
+class _CountingCanvas implements Canvas {
+  int drawnDotCount = 0;
+
+  @override
+  void drawRRect(RRect rrect, Paint paint) {
+    drawnDotCount++;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
 void main() {
-  group('Animated 4-Hue Prism Gradients & Global Cards', () {
-    test('semua 14 HiqeoGradientPreset memakai tepat 4 hue unik & lolos WCAG AA (>= 4.5:1)', () {
-      for (final preset in HiqeoGradientPreset.values) {
-        final spec = HiqeoGradientSpec.of(preset);
-        expect(
-          spec.colors.length,
-          4,
-          reason: '${preset.name} harus memiliki 4 hue',
-        );
-        expect(
-          spec.stops?.length,
-          4,
-          reason: '${preset.name} harus memiliki 4 stops',
-        );
-        expect(
-          spec.colors.toSet().length,
-          4,
-          reason: '${preset.name} keempat hue harus berbeda satu sama lain',
-        );
-        for (final hue in spec.colors) {
-          final ratio = _contrastRatio(hue, spec.foregroundColor);
+  group('Animated 4-Hue Organic Mesh Cards, Inversion & DotMatrixText', () {
+    test(
+      'seluruh 40 HiqeoMeshPaletteId unik, punya 4 hue cerah (Dark Mode) & 4 hue permata gelap (Light Mode), dan lolos WCAG AA >= 4.5:1',
+      () {
+        final seenDarkTuples = <String, HiqeoMeshPaletteId>{};
+        final seenLightTuples = <String, HiqeoMeshPaletteId>{};
+
+        for (final id in HiqeoMeshPaletteId.values) {
+          final pair = HiqeoMeshPaletteSpec.of(id);
+          final darkSpec = pair.resolve(Brightness.dark);
+          final lightSpec = pair.resolve(Brightness.light);
+
+          expect(darkSpec.colors, hasLength(4), reason: '${id.name} dark != 4');
+          expect(lightSpec.colors, hasLength(4), reason: '${id.name} light != 4');
           expect(
-            ratio,
-            greaterThanOrEqualTo(4.5),
-            reason: '${preset.name} stop $hue gagal kontras AA ($ratio)',
+            darkSpec.colors.toSet(),
+            hasLength(4),
+            reason: '${id.name} dark memiliki warna duplikat',
           );
+          expect(
+            lightSpec.colors.toSet(),
+            hasLength(4),
+            reason: '${id.name} light memiliki warna duplikat',
+          );
+
+          final darkTupleKey =
+              darkSpec.colors.map((c) => c.toARGB32()).join(',');
+          final lightTupleKey =
+              lightSpec.colors.map((c) => c.toARGB32()).join(',');
+          expect(
+            seenDarkTuples.containsKey(darkTupleKey),
+            isFalse,
+            reason: '${id.name} duplikat Dark Mode dengan '
+                '${seenDarkTuples[darkTupleKey]?.name}',
+          );
+          expect(
+            seenLightTuples.containsKey(lightTupleKey),
+            isFalse,
+            reason: '${id.name} duplikat Light Mode dengan '
+                '${seenLightTuples[lightTupleKey]?.name}',
+          );
+          seenDarkTuples[darkTupleKey] = id;
+          seenLightTuples[lightTupleKey] = id;
+
+          // Aturan inversi warna & teks:
+          // Dark Mode -> surface cerah + tinta gelap (#0B1020 / #1E293B)
+          expect(darkSpec.isBrightSurface, isTrue);
+          expect(darkSpec.foregroundColor, const Color(0xFF0B1020));
+          expect(darkSpec.secondaryForegroundColor, const Color(0xFF1E293B));
+
+          // Light Mode -> surface permata gelap + tinta putih (#F8FAFC / #CBD5E1)
+          expect(lightSpec.isBrightSurface, isFalse);
+          expect(lightSpec.foregroundColor, const Color(0xFFF8FAFC));
+          expect(lightSpec.secondaryForegroundColor, const Color(0xFFCBD5E1));
+
+          // Anchor gelap di Dark Mode harus jauh lebih cerah daripada Light Mode.
+          final darkAnchorLum = _relativeLuminance(darkSpec.colors.first);
+          final lightAnchorLum = _relativeLuminance(lightSpec.colors.first);
+          expect(
+            darkAnchorLum,
+            greaterThan(lightAnchorLum * 5.0),
+            reason: '${id.name} gagal aturan inversi Dark vs Light lum',
+          );
+
+          for (final hue in darkSpec.colors) {
+            final lifted = _effectiveCardSurfaceTone(hue, isDarkMode: true);
+            expect(
+              _contrastRatio(lifted, darkSpec.foregroundColor),
+              greaterThanOrEqualTo(4.5),
+              reason: '${id.name} dark primary gagal AA pada $hue',
+            );
+            expect(
+              _contrastRatio(lifted, darkSpec.secondaryForegroundColor),
+              greaterThanOrEqualTo(4.5),
+              reason: '${id.name} dark secondary gagal AA pada $hue',
+            );
+          }
+
+          for (final hue in lightSpec.colors) {
+            final anchored = _effectiveCardSurfaceTone(hue, isDarkMode: false);
+            expect(
+              _contrastRatio(anchored, lightSpec.foregroundColor),
+              greaterThanOrEqualTo(4.5),
+              reason: '${id.name} light primary gagal AA pada $hue',
+            );
+            expect(
+              _contrastRatio(anchored, lightSpec.secondaryForegroundColor),
+              greaterThanOrEqualTo(4.5),
+              reason: '${id.name} light secondary gagal AA pada $hue',
+            );
+          }
         }
+      },
+    );
+
+    test(
+      'audit statis lib/features/: setiap HiqeoMeshPaletteId hanya dipakai 1 kali (0 duplikat) & 0 inactiveDotColor',
+      () {
+        final featuresDir = Directory('lib/features');
+        expect(featuresDir.existsSync(), isTrue);
+
+        final usageLocations = <String, List<String>>{};
+        final inactiveDotUsages = <String>[];
+        final paletteRegex = RegExp(r'HiqeoMeshPaletteId\s*\.\s*([a-zA-Z0-9_]+)');
+
+        for (final entity in featuresDir.listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+          final source = entity.readAsStringSync();
+          if (source.contains('inactiveDotColor')) {
+            inactiveDotUsages.add(entity.path);
+          }
+          for (final match in paletteRegex.allMatches(source)) {
+            final idName = match.group(1)!;
+            usageLocations
+                .putIfAbsent(idName, () => <String>[])
+                .add('${entity.path}:${match.start}');
+          }
+        }
+
+        expect(
+          inactiveDotUsages,
+          isEmpty,
+          reason: 'Masih ada inactiveDotColor di fitur: $inactiveDotUsages',
+        );
+
+        final duplicates = usageLocations.entries
+            .where((e) => e.value.length > 1)
+            .map((e) => '${e.key} -> ${e.value}')
+            .toList();
+        expect(
+          duplicates,
+          isEmpty,
+          reason: 'Ditemukan palette duplikat antar kartu: $duplicates',
+        );
+        expect(usageLocations.keys.length, HiqeoMeshPaletteId.values.length);
+      },
+    );
+
+    test('DotMatrixText tidak menggambar dot kosong / inactive (0 ghost dots)', () {
+      int activeBitsOf(String text) {
+        var total = 0;
+        for (var i = 0; i < text.length; i++) {
+          final rows = DotMatrixPainter.glyphs[text[i]] ??
+              DotMatrixPainter.glyphs[' ']!;
+          for (final mask in rows) {
+            for (var col = 0; col < 5; col++) {
+              if ((mask & (1 << (4 - col))) != 0) total++;
+            }
+          }
+        }
+        return total;
       }
+
+      // Glif '0' memiliki tepat 19 bit aktif ('1') dari 35 sel (16 bit kosong '0').
+      final zeroBits = activeBitsOf('0');
+      expect(zeroBits, 19);
+
+      final defaultCanvas = _CountingCanvas();
+      DotMatrixPainter.paintGlyphs(
+        defaultCanvas,
+        text: '0',
+        color: const Color(0xFF0B1020),
+        dotSize: 3.0,
+        dotGap: 1.0,
+        letterSpacing: 2.0,
+      );
+      expect(defaultCanvas.drawnDotCount, zeroBits);
+
+      // Meski inactiveDotColor diisi secara historis, default showInactiveDots=false tetap menggambar 0 ghost dots.
+      final ignoredColorCanvas = _CountingCanvas();
+      DotMatrixPainter.paintGlyphs(
+        ignoredColorCanvas,
+        text: '0',
+        color: const Color(0xFFF8FAFC),
+        inactiveDotColor: const Color(0x28F8FAFC),
+        dotSize: 3.0,
+        dotGap: 1.0,
+        letterSpacing: 2.0,
+      );
+      expect(ignoredColorCanvas.drawnDotCount, zeroBits);
+
+      // String '12:34' hanya menggambar piksel aktif dari seluruh 175 sel.
+      final multiGlyphCanvas = _CountingCanvas();
+      DotMatrixPainter.paintGlyphs(
+        multiGlyphCanvas,
+        text: '12:34',
+        color: const Color(0xFF0B1020),
+        dotSize: 2.5,
+        dotGap: 0.9,
+        letterSpacing: 2.0,
+      );
+      expect(multiGlyphCanvas.drawnDotCount, activeBitsOf('12:34'));
     });
 
     testWidgets(
-      'HiqeoGradientCard, HiqeoAnimatedGradientCard, dan KartuCard memakai RepaintBoundary, 0 BackdropFilter, dan menghormati disableAnimations',
+      'HiqeoGradientCard & HiqeoAnimatedGradientCard membalik ink Dark/Light, memakai RepaintBoundary, 0 BackdropFilter, dan menghormati disableAnimations',
       (tester) async {
+        // 1. Dark Mode -> card cerah dengan tinta utama #0B1020.
         await tester.pumpWidget(
           MaterialApp(
             theme: hiqeoDarkTheme,
-            home: const Scaffold(
+            home: Scaffold(
               body: Column(
                 children: <Widget>[
                   HiqeoGradientCard(
-                    preset: HiqeoGradientPreset.alpenglowDawn,
-                    child: Text('Elevasi Maks'),
+                    palette: HiqeoMeshPaletteId.sunburstSummit,
+                    child: Builder(
+                      builder: (ctx) => Text(
+                        'Elevasi Maks',
+                        style: TextStyle(
+                          color: HiqeoGradientCard.foregroundFor(ctx),
+                        ),
+                      ),
+                    ),
                   ),
                   HiqeoAnimatedGradientCard(
-                    preset: HiqeoGradientPreset.sunny,
-                    child: Text('Cuaca Rute'),
+                    palette: HiqeoMeshPaletteId.alpineSky,
+                    child: Builder(
+                      builder: (ctx) => Text(
+                        'Cuaca Rute',
+                        style: TextStyle(
+                          color: HiqeoGradientCard.secondaryForegroundFor(ctx),
+                        ),
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -79,12 +283,65 @@ void main() {
           ),
         );
 
-        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 1));
         expect(tester.takeException(), isNull);
         expect(find.byType(HiqeoAnimatedGradient), findsAtLeastNWidgets(1));
         expect(find.byType(RepaintBoundary), findsAtLeastNWidgets(2));
         expect(find.byType(BackdropFilter), findsNothing);
+        expect(
+          tester.widget<Text>(find.text('Elevasi Maks')).style?.color,
+          const Color(0xFF0B1020),
+        );
+        expect(
+          tester.widget<Text>(find.text('Cuaca Rute')).style?.color,
+          const Color(0xFF1E293B),
+        );
 
+        // 2. Light Mode -> card permata gelap dengan tinta putih #F8FAFC / #CBD5E1.
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: hiqeoLightTheme,
+            home: Scaffold(
+              body: Column(
+                children: <Widget>[
+                  HiqeoGradientCard(
+                    palette: HiqeoMeshPaletteId.sunburstSummit,
+                    child: Builder(
+                      builder: (ctx) => Text(
+                        'Elevasi Maks',
+                        style: TextStyle(
+                          color: HiqeoGradientCard.foregroundFor(ctx),
+                        ),
+                      ),
+                    ),
+                  ),
+                  HiqeoAnimatedGradientCard(
+                    palette: HiqeoMeshPaletteId.alpineSky,
+                    child: Builder(
+                      builder: (ctx) => Text(
+                        'Cuaca Rute',
+                        style: TextStyle(
+                          color: HiqeoGradientCard.secondaryForegroundFor(ctx),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(
+          tester.widget<Text>(find.text('Elevasi Maks')).style?.color,
+          const Color(0xFFF8FAFC),
+        );
+        expect(
+          tester.widget<Text>(find.text('Cuaca Rute')).style?.color,
+          const Color(0xFFCBD5E1),
+        );
+
+        // 3. KartuCard dengan Reduce Motion (disableAnimations: true).
         final data = KartuData(
           sessionId: 'sess-1',
           startedAtUtc: DateTime.utc(2026, 12, 1),
@@ -101,7 +358,6 @@ void main() {
           route: const <Offset>[Offset(0.1, 0.8), Offset(0.9, 0.2)],
         );
 
-        // Uji preset Kartu dengan animasi aktif lalu Mode Reduce Motion (disableAnimations: true).
         for (final preset in const <KartuPreset>[
           KartuPreset.alpenglowDot,
           KartuPreset.editorialPoster,

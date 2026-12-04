@@ -329,9 +329,9 @@ void main() {
         condition: WeatherCondition.clear,
       );
 
-      expect(rain.gradientPreset, HiqeoGradientPreset.rain);
-      expect(fog.gradientPreset, HiqeoGradientPreset.fog);
-      expect(sunny.gradientPreset, HiqeoGradientPreset.sunny);
+      expect(rain.palette, HiqeoMeshPaletteId.alpineMonsoon);
+      expect(fog.palette, HiqeoMeshPaletteId.alpineCloudMist);
+      expect(sunny.palette, HiqeoMeshPaletteId.alpineSky);
     });
 
     testWidgets(

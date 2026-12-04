@@ -14,6 +14,7 @@ class DotMatrixText extends StatelessWidget {
     this.letterSpacing = 3.2,
     this.color,
     this.inactiveDotColor,
+    this.showInactiveDots = false,
     this.semanticLabel,
   });
 
@@ -23,6 +24,7 @@ class DotMatrixText extends StatelessWidget {
   final double letterSpacing;
   final Color? color;
   final Color? inactiveDotColor;
+  final bool showInactiveDots;
   final String? semanticLabel;
 
   static const int columnsPerGlyph = 5;
@@ -61,6 +63,7 @@ class DotMatrixText extends StatelessWidget {
               letterSpacing: letterSpacing,
               color: resolvedColor,
               inactiveDotColor: inactiveDotColor,
+              showInactiveDots: showInactiveDots,
             ),
           ),
         ),
@@ -77,6 +80,7 @@ class DotMatrixPainter extends CustomPainter {
     required this.letterSpacing,
     required this.color,
     this.inactiveDotColor,
+    this.showInactiveDots = false,
   });
 
   final String text;
@@ -85,6 +89,7 @@ class DotMatrixPainter extends CustomPainter {
   final double letterSpacing;
   final Color color;
   final Color? inactiveDotColor;
+  final bool showInactiveDots;
 
   static final LinkedHashMap<String, ui.Picture> _cache =
       LinkedHashMap<String, ui.Picture>();
@@ -113,8 +118,9 @@ class DotMatrixPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty || text.isEmpty) return;
+    final effectiveInactive = showInactiveDots ? inactiveDotColor : null;
     final key =
-        '$text|${color.toARGB32()}|${inactiveDotColor?.toARGB32() ?? 0}|$dotSize|$dotGap|$letterSpacing';
+        '$text|${color.toARGB32()}|${effectiveInactive?.toARGB32() ?? 0}|$dotSize|$dotGap|$letterSpacing';
     var picture = _cache.remove(key);
     if (picture == null) {
       final recorder = ui.PictureRecorder();
@@ -122,36 +128,16 @@ class DotMatrixPainter extends CustomPainter {
         recorder,
         Rect.fromLTWH(0, 0, size.width + 2, size.height + 2),
       );
-      final activePaint = Paint()..color = color;
-      final inactivePaint = inactiveDotColor != null
-          ? (Paint()..color = inactiveDotColor!)
-          : null;
-
-      final step = dotSize + dotGap;
-      final glyphWidth = 5 * dotSize + 4 * dotGap;
-      final radius = Radius.circular(dotSize * 0.28);
-
-      for (var c = 0; c < text.length; c++) {
-        final ch = text[c];
-        final rows = glyphs[ch] ?? glyphs[' ']!;
-        final baseX = c * (glyphWidth + letterSpacing);
-        for (var r = 0; r < 7; r++) {
-          final mask = rows[r];
-          final py = r * step;
-          for (var col = 0; col < 5; col++) {
-            final isOn = (mask & (1 << (4 - col))) != 0;
-            if (!isOn && inactivePaint == null) continue;
-            final px = baseX + col * step;
-            recCanvas.drawRRect(
-              RRect.fromRectAndRadius(
-                Rect.fromLTWH(px, py, dotSize, dotSize),
-                radius,
-              ),
-              isOn ? activePaint : inactivePaint!,
-            );
-          }
-        }
-      }
+      paintGlyphs(
+        recCanvas,
+        text: text,
+        color: color,
+        inactiveDotColor: effectiveInactive,
+        showInactiveDots: showInactiveDots,
+        dotSize: dotSize,
+        dotGap: dotGap,
+        letterSpacing: letterSpacing,
+      );
       picture = recorder.endRecording();
       if (_cache.length >= _maxCacheEntries) {
         final oldest = _cache.keys.first;
@@ -162,6 +148,51 @@ class DotMatrixPainter extends CustomPainter {
     canvas.drawPicture(picture);
   }
 
+  /// Menggambar matriks piksel aktif (`1`) secara bersih; titik kosong (`0`)
+  /// dilewati penuh kecuali [showInactiveDots] diaktifkan secara eksplisit.
+  @visibleForTesting
+  static void paintGlyphs(
+    Canvas canvas, {
+    required String text,
+    required Color color,
+    Color? inactiveDotColor,
+    bool showInactiveDots = false,
+    required double dotSize,
+    required double dotGap,
+    required double letterSpacing,
+  }) {
+    final activePaint = Paint()..color = color;
+    final inactivePaint = (showInactiveDots && inactiveDotColor != null)
+        ? (Paint()..color = inactiveDotColor)
+        : null;
+
+    final step = dotSize + dotGap;
+    final glyphWidth = 5 * dotSize + 4 * dotGap;
+    final radius = Radius.circular(dotSize * 0.28);
+
+    for (var c = 0; c < text.length; c++) {
+      final ch = text[c];
+      final rows = glyphs[ch] ?? glyphs[' ']!;
+      final baseX = c * (glyphWidth + letterSpacing);
+      for (var r = 0; r < 7; r++) {
+        final mask = rows[r];
+        final py = r * step;
+        for (var col = 0; col < 5; col++) {
+          final isOn = (mask & (1 << (4 - col))) != 0;
+          if (!isOn && inactivePaint == null) continue;
+          final px = baseX + col * step;
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(
+              Rect.fromLTWH(px, py, dotSize, dotSize),
+              radius,
+            ),
+            isOn ? activePaint : inactivePaint!,
+          );
+        }
+      }
+    }
+  }
+
   @override
   bool shouldRepaint(DotMatrixPainter oldDelegate) =>
       oldDelegate.text != text ||
@@ -169,5 +200,6 @@ class DotMatrixPainter extends CustomPainter {
       oldDelegate.dotGap != dotGap ||
       oldDelegate.letterSpacing != letterSpacing ||
       oldDelegate.color != color ||
+      oldDelegate.showInactiveDots != showInactiveDots ||
       oldDelegate.inactiveDotColor != inactiveDotColor;
 }

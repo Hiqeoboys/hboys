@@ -74,6 +74,8 @@ flutter_launcher_icons:
 
 flutter:
   uses-material-design: true
+  shaders:
+    - shaders/hiqeo_mesh.frag
   assets:
     - assets/audio/
     - assets/map_packs/

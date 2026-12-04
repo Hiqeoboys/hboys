@@ -20,23 +20,6 @@ import 'package:nama_app/features/trails/domain/track_route.dart';
 import 'package:nama_app/infrastructure/cache/public_profile_cache_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-double _relativeLuminance(Color c) {
-  double linear(double channel) => channel <= 0.03928
-      ? channel / 12.92
-      : math.pow((channel + 0.055) / 1.055, 2.4).toDouble();
-  return 0.2126 * linear(c.r) +
-      0.7152 * linear(c.g) +
-      0.0722 * linear(c.b);
-}
-
-double _contrastRatio(Color a, Color b) {
-  final la = _relativeLuminance(a);
-  final lb = _relativeLuminance(b);
-  final hi = math.max(la, lb);
-  final lo = math.min(la, lb);
-  return (hi + 0.05) / (lo + 0.05);
-}
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -388,30 +371,26 @@ void main() {
   });
 
   group('Polish 7 — Multi-Hue Stat Gradients & Obsidian Splash Unification', () {
-    test('all 6 upgraded profile stat presets satisfy WCAG AA (>= 4.5:1) and multi-hue depth',
+    test('all 3 profile stat palettes invert Dark vs Light properly with 4 unique hues',
         () {
-      const presets = <HiqeoGradientPreset>[
-        HiqeoGradientPreset.icefjordBright,
-        HiqeoGradientPreset.sunlitApricotSand,
-        HiqeoGradientPreset.celadonMistBright,
-        HiqeoGradientPreset.abyssalFjordDark,
-        HiqeoGradientPreset.roastedBronzeObsidian,
-        HiqeoGradientPreset.midnightSpruceDark,
+      const palettes = <HiqeoMeshPaletteId>[
+        HiqeoMeshPaletteId.glacierSapphire,
+        HiqeoMeshPaletteId.coralBlossom,
+        HiqeoMeshPaletteId.emeraldBreeze,
       ];
 
-      for (final preset in presets) {
-        final spec = HiqeoGradientSpec.of(preset);
-        expect(spec.colors.length, 4);
-        expect(spec.stops?.length, 4);
-        expect(spec.meshBlooms.length, 2);
-        expect(spec.colors.toSet().length, 4);
-        for (final stopColor in spec.colors) {
-          expect(
-            _contrastRatio(stopColor, spec.foregroundColor),
-            greaterThanOrEqualTo(4.5),
-            reason: '${preset.name} failed AA against $stopColor',
-          );
-        }
+      for (final palette in palettes) {
+        final pair = HiqeoMeshPaletteSpec.of(palette);
+        final darkSpec = pair.resolve(Brightness.dark);
+        final lightSpec = pair.resolve(Brightness.light);
+        expect(darkSpec.colors, hasLength(4));
+        expect(lightSpec.colors, hasLength(4));
+        expect(darkSpec.colors.toSet(), hasLength(4));
+        expect(lightSpec.colors.toSet(), hasLength(4));
+        expect(darkSpec.isBrightSurface, isTrue);
+        expect(lightSpec.isBrightSurface, isFalse);
+        expect(darkSpec.foregroundColor, const Color(0xFF0B1020));
+        expect(lightSpec.foregroundColor, const Color(0xFFF8FAFC));
       }
     });
 

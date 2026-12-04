@@ -499,74 +499,28 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
             const SizedBox(height: HiqeoSpacing.md),
             Text('Kecepatan tim', style: theme.textTheme.labelMedium),
             const SizedBox(height: 6),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                const double outer = 4;
-                const double gap = 4;
-                final count = HikingPace.values.length;
-                final width =
-                    (constraints.maxWidth - outer * 2 - gap * (count - 1)) /
-                        count;
-                return HiqeoTelemetrySurface(
-                  borderRadius: HiqeoRadius.pill,
-                  padding: EdgeInsets.zero,
-                  child: GooeySelector<HikingPace>(
-                    axis: Axis.horizontal,
-                    padding: const EdgeInsets.all(outer),
-                    gap: gap,
-                    itemPadding: EdgeInsets.zero,
-                    borderRadius: HiqeoRadius.pill,
-                    items: <GooeySelectorItem<HikingPace>>[
-                      for (final pace in HikingPace.values)
-                        GooeySelectorItem<HikingPace>(
-                          value: pace,
-                          semanticsLabel: pace.label,
-                          builder: (context, state) => SizedBox(
-                            key: ValueKey<String>('estimate-pace-${pace.name}'),
-                            width: width,
-                            height: 40,
-                            child: Center(
-                              child: Text(
-                                pace.label,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.labelMedium?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                  color: Color.lerp(
-                                    colors.textSecondary,
-                                    colors.onPrimary,
-                                    state.coverage,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                    selected: _pace,
-                    onChanged: (pace) {
-                      HapticFeedback.selectionClick();
-                      setState(() => _pace = pace);
-                    },
-                  ),
-                );
-              },
+            _buildGooeySelector<HikingPace>(
+              selectorKey: const ValueKey<String>('estimate-pace-gooey'),
+              theme: theme,
+              colors: colors,
+              values: HikingPace.values,
+              selected: _pace,
+              labelOf: (pace) => pace.label,
+              itemKeyOf: (pace) => ValueKey<String>('estimate-pace-${pace.name}'),
+              onChanged: (pace) => setState(() => _pace = pace),
             ),
             const SizedBox(height: HiqeoSpacing.md),
             Text('Beban carrier', style: theme.textTheme.labelMedium),
             const SizedBox(height: 6),
-            Wrap(
-              spacing: 8,
-              runSpacing: 2,
-              children: <Widget>[
-                for (final load in CarrierLoad.values)
-                  _SelectChip(
-                    key: ValueKey<String>('estimate-load-${load.name}'),
-                    label: load.label,
-                    selected: _load == load,
-                    onTap: () => setState(() => _load = load),
-                  ),
-              ],
+            _buildGooeySelector<CarrierLoad>(
+              selectorKey: const ValueKey<String>('estimate-load-gooey'),
+              theme: theme,
+              colors: colors,
+              values: CarrierLoad.values,
+              selected: _load,
+              labelOf: (load) => load.label,
+              itemKeyOf: (load) => ValueKey<String>('estimate-load-${load.name}'),
+              onChanged: (load) => setState(() => _load = load),
             ),
             const SizedBox(height: HiqeoSpacing.md),
             Row(
@@ -952,9 +906,12 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
         ? Duration.zero
         : const Duration(milliseconds: 220);
 
+    final fg = HiqeoGradientCard.foregroundFor(context);
+    final fgSub = HiqeoGradientCard.secondaryForegroundFor(context);
+
     return HiqeoGradientCard(
       key: const ValueKey<String>('estimate-hero-card'),
-      preset: HiqeoGradientPreset.alpenglowDawn,
+      palette: HiqeoMeshPaletteId.twilightCitrus,
       borderRadius: 26,
       padding: const EdgeInsets.all(20),
       child: Column(
@@ -963,7 +920,7 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
           Text(
             'Total pulang-pergi',
             style: theme.textTheme.labelMedium?.copyWith(
-              color: HiqeoGradientCard.foregroundColor.withValues(alpha: 0.84),
+              color: fgSub,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -984,9 +941,7 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
                   dotSize: 3.3,
                   dotGap: 1.1,
                   letterSpacing: 2.8,
-                  color: HiqeoGradientCard.foregroundColor,
-                  inactiveDotColor: HiqeoGradientCard.foregroundColor
-                      .withValues(alpha: 0.16),
+                  color: fg,
                   semanticLabel:
                       formatDuration(plan.totalRoundTrip.inSeconds),
                 ),
@@ -997,8 +952,7 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
                     'jam',
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w700,
-                      color: HiqeoGradientCard.foregroundColor
-                          .withValues(alpha: 0.9),
+                      color: fgSub,
                     ),
                   ),
                 ),
@@ -1016,7 +970,7 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
                     Text(
                       'Tiba puncak ${formatClock(plan.summitArrivalLocal)}',
                       style: theme.textTheme.bodyMedium?.copyWith(
-                        color: HiqeoGradientCard.foregroundColor,
+                        color: fg,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -1024,8 +978,7 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
                     Text(
                       'Kembali ${formatClock(plan.returnBasecampLocal)}',
                       style: theme.textTheme.bodySmall?.copyWith(
-                        color: HiqeoGradientCard.foregroundColor
-                            .withValues(alpha: 0.86),
+                        color: fgSub,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -1039,15 +992,13 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
                     Icon(
                       LucideIcons.sunset,
                       size: 15,
-                      color: HiqeoGradientCard.foregroundColor
-                          .withValues(alpha: 0.86),
+                      color: fgSub,
                     ),
                     const SizedBox(width: 5),
                     Text(
                       'Terbenam ${formatClock(plan.sunsetLocal!)}',
                       style: theme.textTheme.bodySmall?.copyWith(
-                        color: HiqeoGradientCard.foregroundColor
-                            .withValues(alpha: 0.9),
+                        color: fgSub,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -1059,59 +1010,69 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
       ),
     );
   }
-}
 
-class _SelectChip extends StatelessWidget {
-  const _SelectChip({
-    super.key,
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = HiqeoColors.of(context);
-    final theme = Theme.of(context);
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(HiqeoRadius.pill),
-        onTap: () {
-          HapticFeedback.selectionClick();
-          onTap();
-        },
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-          child: Center(
-            widthFactor: 1.0,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              decoration: ShapeDecoration(
-                color: selected
-                    ? colors.primary
-                    : colors.surface.withValues(alpha: 0.72),
-                shape: StadiumBorder(
-                  side: BorderSide(
-                    color: selected ? colors.primary : colors.hairline,
+  Widget _buildGooeySelector<T>({
+    required Key selectorKey,
+    required ThemeData theme,
+    required HiqeoColors colors,
+    required List<T> values,
+    required T selected,
+    required String Function(T value) labelOf,
+    required Key Function(T value) itemKeyOf,
+    required ValueChanged<T> onChanged,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const double outer = 4;
+        const double gap = 4;
+        final count = values.length;
+        final width =
+            (constraints.maxWidth - outer * 2 - gap * (count - 1)) / count;
+        return HiqeoTelemetrySurface(
+          borderRadius: HiqeoRadius.pill,
+          padding: EdgeInsets.zero,
+          child: GooeySelector<T>(
+            key: selectorKey,
+            axis: Axis.horizontal,
+            padding: const EdgeInsets.all(outer),
+            gap: gap,
+            itemPadding: EdgeInsets.zero,
+            borderRadius: HiqeoRadius.pill,
+            items: <GooeySelectorItem<T>>[
+              for (final item in values)
+                GooeySelectorItem<T>(
+                  value: item,
+                  semanticsLabel: labelOf(item),
+                  builder: (context, state) => SizedBox(
+                    key: itemKeyOf(item),
+                    width: width,
+                    height: 40,
+                    child: Center(
+                      child: Text(
+                        labelOf(item),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: Color.lerp(
+                            colors.textSecondary,
+                            colors.onPrimary,
+                            state.coverage,
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-              child: Text(
-                label,
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: selected ? colors.onPrimary : colors.textPrimary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
+            ],
+            selected: selected,
+            onChanged: (value) {
+              HapticFeedback.selectionClick();
+              onChanged(value);
+            },
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

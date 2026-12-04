@@ -291,11 +291,11 @@ class _StatusCard extends StatelessWidget {
   final String planTitle;
   final int graceDays;
 
-  HiqeoGradientPreset get _preset => switch (access.state) {
-        PlusAccessState.active => HiqeoGradientPreset.glacialPine,
-        PlusAccessState.grace => HiqeoGradientPreset.frostedTaupe,
-        PlusAccessState.expired => HiqeoGradientPreset.frostedTaupe,
-        PlusAccessState.free => HiqeoGradientPreset.mistSlate,
+  HiqeoMeshPaletteId get _palette => switch (access.state) {
+        PlusAccessState.active => HiqeoMeshPaletteId.subActiveEmerald,
+        PlusAccessState.grace => HiqeoMeshPaletteId.subGraceOchre,
+        PlusAccessState.expired => HiqeoMeshPaletteId.subExpiredPlum,
+        PlusAccessState.free => HiqeoMeshPaletteId.subFreeSlate,
       };
 
   String get _title => switch (access.state) {
@@ -347,10 +347,10 @@ class _StatusCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    const fg = HiqeoGradientCard.foregroundColor;
-    final fgMuted = fg.withValues(alpha: 0.90);
+    final fg = HiqeoGradientCard.foregroundFor(context);
+    final fgMuted = HiqeoGradientCard.secondaryForegroundFor(context);
     return HiqeoGradientCard(
-      preset: _preset,
+      palette: _palette,
       borderRadius: HiqeoRadius.hero,
       padding: const EdgeInsets.all(HiqeoSpacing.xl),
       child: Column(
@@ -406,7 +406,9 @@ class _StatusPill extends StatelessWidget {
     if (access.state == PlusAccessState.active) {
       return const SizedBox.shrink();
     }
-    const fg = HiqeoGradientCard.foregroundColor;
+    final fg = HiqeoGradientCard.foregroundFor(context);
+    final chipFill = HiqeoGradientCard.chipFillFor(context);
+    final chipBorder = HiqeoGradientCard.chipBorderFor(context);
     final theme = Theme.of(context);
     final (label, icon) = switch (access.state) {
       PlusAccessState.active => ('', HiqeoIcons.check),
@@ -423,9 +425,9 @@ class _StatusPill extends StatelessWidget {
           vertical: 6,
         ),
         decoration: BoxDecoration(
-          color: fg.withValues(alpha: 0.16),
+          color: chipFill,
           borderRadius: BorderRadius.circular(HiqeoRadius.pill),
-          border: Border.all(color: fg.withValues(alpha: 0.24)),
+          border: Border.all(color: chipBorder),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,

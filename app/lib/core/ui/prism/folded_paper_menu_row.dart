@@ -16,7 +16,7 @@ class FoldedPaperMenuRow extends StatefulWidget {
     required this.title,
     this.subtitle,
     required this.icon,
-    required this.preset,
+    required this.palette,
     this.customColors,
     this.customGlowColor,
     this.cardOnLeft = true,
@@ -27,7 +27,7 @@ class FoldedPaperMenuRow extends StatefulWidget {
   final String title;
   final String? subtitle;
   final IconData icon;
-  final HiqeoGradientPreset preset;
+  final HiqeoMeshPaletteId palette;
   final List<Color>? customColors;
   final Color? customGlowColor;
   final bool cardOnLeft;
@@ -93,12 +93,14 @@ class _FoldedPaperMenuRowState extends State<FoldedPaperMenuRow>
   @override
   Widget build(BuildContext context) {
     final prism = HiqeoPrismTheme.of(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final spec = HiqeoGradientSpec.of(widget.preset);
+    final brightness = Theme.of(context).brightness;
+    final isDark = brightness == Brightness.dark;
+    final spec = HiqeoMeshPaletteSpec.resolveId(widget.palette, brightness);
     final colors = (widget.customColors != null && widget.customColors!.length >= 2)
         ? widget.customColors!
         : spec.colors;
     final glowColor = widget.customGlowColor ?? spec.glowColor;
+    final iconColor = spec.foregroundColor;
     final semantic = (widget.subtitle != null && widget.subtitle!.isNotEmpty)
         ? '${widget.title}. ${widget.subtitle}'
         : widget.title;
@@ -121,9 +123,10 @@ class _FoldedPaperMenuRowState extends State<FoldedPaperMenuRow>
                 final foldedCard = _FoldedPaperCard(
                   key: widget.cardKey,
                   icon: widget.icon,
+                  iconColor: iconColor,
                   colors: colors,
                   glowColor: glowColor,
-                  scrimOpacity: spec.scrimOpacity,
+                  isBrightSurface: spec.isBrightSurface,
                   foldFactor: foldFactor,
                   isDark: isDark,
                 );
@@ -197,17 +200,19 @@ class _FoldedPaperCard extends StatelessWidget {
   const _FoldedPaperCard({
     super.key,
     required this.icon,
+    required this.iconColor,
     required this.colors,
     required this.glowColor,
-    required this.scrimOpacity,
+    required this.isBrightSurface,
     required this.foldFactor,
     required this.isDark,
   });
 
   final IconData icon;
+  final Color iconColor;
   final List<Color> colors;
   final Color glowColor;
-  final double scrimOpacity;
+  final bool isBrightSurface;
   final double foldFactor;
   final bool isDark;
 
@@ -260,8 +265,8 @@ class _FoldedPaperCard extends StatelessWidget {
                     width: _halfWidth,
                     height: _height,
                     colors: colors,
-                    scrimOpacity: scrimOpacity,
-                    creaseAlpha: 0.18 * foldFactor,
+                    isBrightSurface: isBrightSurface,
+                    creaseAlpha: 0.16 * foldFactor,
                   ),
                 ),
                 Transform(
@@ -274,7 +279,7 @@ class _FoldedPaperCard extends StatelessWidget {
                     width: _halfWidth,
                     height: _height,
                     colors: colors,
-                    scrimOpacity: scrimOpacity,
+                    isBrightSurface: isBrightSurface,
                     creaseAlpha: 0.08 * foldFactor,
                   ),
                 ),
@@ -292,7 +297,7 @@ class _FoldedPaperCard extends StatelessWidget {
                       end: Alignment.bottomCenter,
                       colors: <Color>[
                         Colors.black.withValues(alpha: 0.0),
-                        Colors.black.withValues(alpha: 0.26 * foldFactor),
+                        Colors.black.withValues(alpha: 0.22 * foldFactor),
                         Colors.black.withValues(alpha: 0.0),
                       ],
                     ),
@@ -302,7 +307,7 @@ class _FoldedPaperCard extends StatelessWidget {
             Icon(
               icon,
               size: 24,
-              color: Colors.white,
+              color: iconColor,
             ),
           ],
         ),
@@ -317,7 +322,7 @@ class _CardHalf extends StatelessWidget {
     required this.width,
     required this.height,
     required this.colors,
-    required this.scrimOpacity,
+    required this.isBrightSurface,
     required this.creaseAlpha,
   });
 
@@ -325,7 +330,7 @@ class _CardHalf extends StatelessWidget {
   final double width;
   final double height;
   final List<Color> colors;
-  final double scrimOpacity;
+  final bool isBrightSurface;
   final double creaseAlpha;
 
   @override
@@ -354,7 +359,9 @@ class _CardHalf extends StatelessWidget {
               colors: colors,
             ),
             border: Border.all(
-              color: const Color(0x38FFFFFF),
+              color: isBrightSurface
+                  ? const Color(0x99FFFFFF)
+                  : const Color(0x38FFFFFF),
               width: 1.0,
             ),
           ),
@@ -363,10 +370,15 @@ class _CardHalf extends StatelessWidget {
               gradient: LinearGradient(
                 begin: isLeft ? Alignment.centerLeft : Alignment.centerRight,
                 end: isLeft ? Alignment.centerRight : Alignment.centerLeft,
-                colors: <Color>[
-                  Colors.black.withValues(alpha: scrimOpacity * 0.75),
-                  Colors.black.withValues(alpha: scrimOpacity + creaseAlpha),
-                ],
+                colors: isBrightSurface
+                    ? <Color>[
+                        Colors.white.withValues(alpha: 0.14),
+                        Colors.black.withValues(alpha: creaseAlpha * 0.45),
+                      ]
+                    : <Color>[
+                        Colors.black.withValues(alpha: 0.10),
+                        Colors.black.withValues(alpha: 0.14 + creaseAlpha),
+                      ],
               ),
             ),
           ),

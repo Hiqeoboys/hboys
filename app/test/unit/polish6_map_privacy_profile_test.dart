@@ -388,18 +388,26 @@ void main() {
             .widgetList<HiqeoGradientCard>(find.byType(HiqeoGradientCard))
             .toList();
         expect(cards, hasLength(3));
-        expect(cards[0].preset, HiqeoGradientPreset.icefjordBright);
-        expect(cards[1].preset, HiqeoGradientPreset.sunlitApricotSand);
-        expect(cards[2].preset, HiqeoGradientPreset.celadonMistBright);
+        expect(cards[0].palette, HiqeoMeshPaletteId.glacierSapphire);
+        expect(cards[1].palette, HiqeoMeshPaletteId.coralBlossom);
+        expect(cards[2].palette, HiqeoMeshPaletteId.emeraldBreeze);
+        expect(
+          tester.widget<DotMatrixText>(find.byType(DotMatrixText).first).color,
+          const Color(0xFF0B1020),
+        );
 
         await pumpTheme(hiqeoLightTheme);
         cards = tester
             .widgetList<HiqeoGradientCard>(find.byType(HiqeoGradientCard))
             .toList();
         expect(cards, hasLength(3));
-        expect(cards[0].preset, HiqeoGradientPreset.abyssalFjordDark);
-        expect(cards[1].preset, HiqeoGradientPreset.roastedBronzeObsidian);
-        expect(cards[2].preset, HiqeoGradientPreset.midnightSpruceDark);
+        expect(cards[0].palette, HiqeoMeshPaletteId.glacierSapphire);
+        expect(cards[1].palette, HiqeoMeshPaletteId.coralBlossom);
+        expect(cards[2].palette, HiqeoMeshPaletteId.emeraldBreeze);
+        expect(
+          tester.widget<DotMatrixText>(find.byType(DotMatrixText).first).color,
+          const Color(0xFFF8FAFC),
+        );
 
         // Stat card slots include unit 'puncak', 'km', and duration unit cleanly.
         expect(find.byType(DotMatrixText), findsNWidgets(3));

@@ -696,51 +696,56 @@ class _HistoryDetailPageState extends State<HistoryDetailPage> {
 
                 // Hero Card Gradien + Blooming Glow
                 HiqeoGradientCard(
-                  preset: isJogging
-                      ? HiqeoGradientPreset.glacialPine
-                      : HiqeoGradientPreset.alpenglowDawn,
+                  palette: isJogging
+                      ? HiqeoMeshPaletteId.limeFjord
+                      : HiqeoMeshPaletteId.amberMeadow,
                   borderRadius: 28,
                   padding: const EdgeInsets.all(20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        isJogging
-                            ? 'CATATAN JOGGING'
-                            : '${(s.trailName ?? 'Pendakian').toUpperCase()} · $dateUpper',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 1.3,
-                          color: HiqeoGradientCard.foregroundColor
-                              .withValues(alpha: 0.90),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      DotMatrixText(
-                        isJogging
-                            ? distKm.toStringAsFixed(1)
-                            : '${(maxEle ?? 0).round()}',
-                        dotSize: 3.4,
-                        dotGap: 1.2,
-                        letterSpacing: 3.2,
-                        color: HiqeoGradientCard.foregroundColor,
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        isJogging
-                            ? 'Jarak tempuh (km)'
-                            : (s.reachedSummit
-                                ? 'Elevasi maksimal (mdpl) · Puncak tercapai'
-                                : 'Elevasi maksimal (mdpl)'),
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w500,
-                          color: HiqeoGradientCard.foregroundColor
-                              .withValues(alpha: 0.90),
-                        ),
-                      ),
-                    ],
+                  child: Builder(
+                    builder: (cardCtx) {
+                      final fg = HiqeoGradientCard.foregroundFor(cardCtx);
+                      final fgSub =
+                          HiqeoGradientCard.secondaryForegroundFor(cardCtx);
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            isJogging
+                                ? 'CATATAN JOGGING'
+                                : '${(s.trailName ?? 'Pendakian').toUpperCase()} · $dateUpper',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.3,
+                              color: fgSub,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          DotMatrixText(
+                            isJogging
+                                ? distKm.toStringAsFixed(1)
+                                : '${(maxEle ?? 0).round()}',
+                            dotSize: 3.4,
+                            dotGap: 1.2,
+                            letterSpacing: 3.2,
+                            color: fg,
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            isJogging
+                                ? 'Jarak tempuh (km)'
+                                : (s.reachedSummit
+                                    ? 'Elevasi maksimal (mdpl) · Puncak tercapai'
+                                    : 'Elevasi maksimal (mdpl)'),
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w500,
+                              color: fgSub,
+                            ),
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 ),
                 const SizedBox(height: 16),

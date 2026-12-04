@@ -1097,7 +1097,6 @@ class AltitudeVamCard extends StatelessWidget {
                       dotGap: 0.75,
                       letterSpacing: 1.8,
                       color: colors.primary,
-                      inactiveDotColor: colors.primary.withValues(alpha: 0.16),
                       semanticLabel:
                           '${report.steepVamMPerHour!.round()} m/jam',
                     ),

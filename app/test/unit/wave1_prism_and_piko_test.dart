@@ -60,10 +60,10 @@ void main() {
                   const HiqeoTelemetrySurface(
                     child: Text('Telemetry'),
                   ),
-                  for (final preset in HiqeoGradientPreset.values)
+                  for (final palette in HiqeoMeshPaletteId.values)
                     HiqeoGradientCard(
-                      preset: preset,
-                      child: Text(preset.name),
+                      palette: palette,
+                      child: Text(palette.name),
                     ),
                 ],
               ),
@@ -74,8 +74,8 @@ void main() {
       await tester.pump();
 
       expect(find.byType(BackdropFilter), findsNothing);
-      for (final preset in HiqeoGradientPreset.values) {
-        expect(find.text(preset.name), findsOneWidget);
+      for (final palette in HiqeoMeshPaletteId.values) {
+        expect(find.text(palette.name), findsOneWidget);
       }
     });
   });

@@ -294,52 +294,58 @@ class _AdvancedAnalyticsPageState extends State<AdvancedAnalyticsPage> {
       children: <Widget>[
         HiqeoGradientCard(
           key: const ValueKey<String>('analytics-summary-hero'),
-          preset: HiqeoGradientPreset.glacialPine,
+          palette: HiqeoMeshPaletteId.veridianLagoon,
           borderRadius: 26,
           padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                '${analytics.sampleCount} pendakian',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  color: HiqeoGradientCard.foregroundColor,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: HiqeoSpacing.md),
-              Row(
+          child: Builder(
+            builder: (cardCtx) {
+              final fg = HiqeoGradientCard.foregroundFor(cardCtx);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Expanded(
-                    child: _AnalyticsHeroMetric(
-                      valueDigits:
-                          (analytics.distanceM / 1000).toStringAsFixed(1),
-                      unit: 'km',
-                      label: 'Jarak',
-                      semanticValue: formatKm(analytics.distanceM),
+                  Text(
+                    '${analytics.sampleCount} pendakian',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: fg,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _AnalyticsHeroMetric(
-                      valueDigits: '${analytics.elevationGainM.round()}',
-                      unit: 'm',
-                      label: 'Elevasi naik',
-                      semanticValue: formatMeters(analytics.elevationGainM),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _AnalyticsHeroMetric(
-                      valueDigits: _hhMmDigits(analytics.movingSeconds),
-                      unit: 'jam',
-                      label: 'Waktu gerak',
-                      semanticValue: formatDuration(analytics.movingSeconds),
-                    ),
+                  const SizedBox(height: HiqeoSpacing.md),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: _AnalyticsHeroMetric(
+                          valueDigits:
+                              (analytics.distanceM / 1000).toStringAsFixed(1),
+                          unit: 'km',
+                          label: 'Jarak',
+                          semanticValue: formatKm(analytics.distanceM),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _AnalyticsHeroMetric(
+                          valueDigits: '${analytics.elevationGainM.round()}',
+                          unit: 'm',
+                          label: 'Elevasi naik',
+                          semanticValue: formatMeters(analytics.elevationGainM),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _AnalyticsHeroMetric(
+                          valueDigits: _hhMmDigits(analytics.movingSeconds),
+                          unit: 'jam',
+                          label: 'Waktu gerak',
+                          semanticValue:
+                              formatDuration(analytics.movingSeconds),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
-              ),
-            ],
+              );
+            },
           ),
         ),
         const SizedBox(height: HiqeoSpacing.md),
@@ -432,7 +438,6 @@ class _AdvancedAnalyticsPageState extends State<AdvancedAnalyticsPage> {
                       dotGap: 0.9,
                       letterSpacing: 2.2,
                       color: colors.primary,
-                      inactiveDotColor: colors.primary.withValues(alpha: 0.16),
                       semanticLabel:
                           '${analytics.verticalSpeedMPerHour!.round()} m/jam',
                     ),
@@ -959,6 +964,8 @@ class _AnalyticsHeroMetric extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final fg = HiqeoGradientCard.foregroundFor(context);
+    final fgSub = HiqeoGradientCard.secondaryForegroundFor(context);
     return Semantics(
       label: '$semanticValue $label',
       excludeSemantics: true,
@@ -980,9 +987,7 @@ class _AnalyticsHeroMetric extends StatelessWidget {
                     dotSize: 2.15,
                     dotGap: 0.8,
                     letterSpacing: 1.8,
-                    color: HiqeoGradientCard.foregroundColor,
-                    inactiveDotColor: HiqeoGradientCard.foregroundColor
-                        .withValues(alpha: 0.16),
+                    color: fg,
                   ),
                   if (unit.isNotEmpty) ...<Widget>[
                     const SizedBox(width: 3),
@@ -990,8 +995,7 @@ class _AnalyticsHeroMetric extends StatelessWidget {
                       unit,
                       style: theme.textTheme.labelSmall?.copyWith(
                         fontWeight: FontWeight.w700,
-                        color: HiqeoGradientCard.foregroundColor
-                            .withValues(alpha: 0.85),
+                        color: fgSub,
                       ),
                     ),
                   ],
@@ -1005,7 +1009,7 @@ class _AnalyticsHeroMetric extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.labelSmall?.copyWith(
-              color: HiqeoGradientCard.foregroundColor.withValues(alpha: 0.84),
+              color: fgSub,
             ),
           ),
         ],

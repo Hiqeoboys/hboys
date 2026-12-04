@@ -48,28 +48,32 @@ class AnnualRecapCard extends StatelessWidget {
         children: <Widget>[
           HiqeoGradientCard(
             key: const ValueKey<String>('recap-hero-card'),
-            preset: HiqeoGradientPreset.alpenglowDawn,
+            palette: HiqeoMeshPaletteId.solsticeGold,
+            brightnessOverride: Brightness.dark,
             borderRadius: 24,
             animate: animateGradient,
             padding: EdgeInsets.all(compactForStory ? 15 : 18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'Rekap ${recap.year}',
-                    maxLines: 1,
-                    style: theme.textTheme.displayLarge?.copyWith(
-                      fontSize: compactForStory ? 34 : 40,
-                      height: 1.05,
-                      letterSpacing: -1.2,
-                      color: HiqeoGradientCard.foregroundColor,
+            child: Builder(
+              builder: (cardCtx) {
+                final fg = HiqeoGradientCard.foregroundFor(cardCtx);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Rekap ${recap.year}',
+                        maxLines: 1,
+                        style: theme.textTheme.displayLarge?.copyWith(
+                          fontSize: compactForStory ? 34 : 40,
+                          height: 1.05,
+                          letterSpacing: -1.2,
+                          color: fg,
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-                SizedBox(height: compactForStory ? 14 : HiqeoSpacing.lg),
+                    SizedBox(height: compactForStory ? 14 : HiqeoSpacing.lg),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
@@ -100,8 +104,10 @@ class AnnualRecapCard extends StatelessWidget {
                   ],
                 ),
               ],
-            ),
-          ),
+            );
+          },
+        ),
+      ),
           SizedBox(height: gapLg),
           _ComparisonPanel(recap: recap, compact: compactForStory),
           SizedBox(height: gapMd),
@@ -257,6 +263,8 @@ class _BigStat extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final fg = HiqeoGradientCard.foregroundFor(context);
+    final fgSub = HiqeoGradientCard.secondaryForegroundFor(context);
     return Semantics(
       label: '$semanticValue $label',
       excludeSemantics: true,
@@ -278,9 +286,7 @@ class _BigStat extends StatelessWidget {
                     dotSize: 2.35,
                     dotGap: 0.85,
                     letterSpacing: 2.0,
-                    color: HiqeoGradientCard.foregroundColor,
-                    inactiveDotColor: HiqeoGradientCard.foregroundColor
-                        .withValues(alpha: 0.16),
+                    color: fg,
                   ),
                   if (unit.isNotEmpty) ...<Widget>[
                     const SizedBox(width: 4),
@@ -288,8 +294,7 @@ class _BigStat extends StatelessWidget {
                       unit,
                       style: theme.textTheme.labelSmall?.copyWith(
                         fontWeight: FontWeight.w700,
-                        color: HiqeoGradientCard.foregroundColor
-                            .withValues(alpha: 0.85),
+                        color: fgSub,
                       ),
                     ),
                   ],
@@ -302,7 +307,7 @@ class _BigStat extends StatelessWidget {
             label,
             maxLines: 1,
             style: theme.textTheme.bodySmall?.copyWith(
-              color: HiqeoGradientCard.foregroundColor.withValues(alpha: 0.84),
+              color: fgSub,
             ),
           ),
         ],

@@ -488,8 +488,10 @@ class _FreePlanPriceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    const fg = HiqeoGradientCard.foregroundColor;
-    final fgMuted = fg.withValues(alpha: 0.90);
+    final fg = HiqeoGradientCard.foregroundFor(context);
+    final fgMuted = HiqeoGradientCard.secondaryForegroundFor(context);
+    final chipFill = HiqeoGradientCard.chipFillFor(context);
+    final chipBorder = HiqeoGradientCard.chipBorderFor(context);
     final shortLabel = _shortTabLabel(plan).toUpperCase();
     final durationChip = _durationBadge(plan);
     final parts = _splitPrice(plan.priceLabel);
@@ -498,7 +500,7 @@ class _FreePlanPriceCard extends StatelessWidget {
         : (plan.note ?? _defaultTagline(plan.id));
 
     return HiqeoAnimatedGradientCard(
-      preset: _presetForPlanId(plan.id),
+      palette: _paletteForPlanId(plan.id),
       borderRadius: 26,
       glowIntensity: 1.05,
       padding: const EdgeInsets.all(22),
@@ -525,10 +527,9 @@ class _FreePlanPriceCard extends StatelessWidget {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.14),
+                  color: chipFill,
                   borderRadius: BorderRadius.circular(999),
-                  border:
-                      Border.all(color: Colors.white.withValues(alpha: 0.28)),
+                  border: Border.all(color: chipBorder),
                 ),
                 child: Text(
                   durationChip,
@@ -564,7 +565,6 @@ class _FreePlanPriceCard extends StatelessWidget {
                   dotGap: 1.15,
                   letterSpacing: 3.0,
                   color: fg,
-                  inactiveDotColor: fg.withValues(alpha: 0.14),
                   semanticLabel: plan.priceLabel,
                 ),
                 if (parts.suffix.isNotEmpty) ...<Widget>[
@@ -606,8 +606,10 @@ class _SubscribedHeroCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    const fg = HiqeoGradientCard.foregroundColor;
-    final fgMuted = fg.withValues(alpha: 0.90);
+    final fg = HiqeoGradientCard.foregroundFor(context);
+    final fgMuted = HiqeoGradientCard.secondaryForegroundFor(context);
+    final chipFill = HiqeoGradientCard.chipFillFor(context);
+    final chipBorder = HiqeoGradientCard.chipBorderFor(context);
     final planId = access.planId;
     final planTitle = _canonicalActivePlanTitle(planId);
     final shortLabel = _shortPlanLabelById(planId).toUpperCase();
@@ -618,7 +620,7 @@ class _SubscribedHeroCard extends StatelessWidget {
             : 'Status langganan aktif');
 
     return HiqeoAnimatedGradientCard(
-      preset: _presetForPlanId(planId),
+      palette: _paletteForPlanId(planId),
       borderRadius: 26,
       glowIntensity: 1.05,
       padding: const EdgeInsets.all(22),
@@ -645,15 +647,14 @@ class _SubscribedHeroCard extends StatelessWidget {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.16),
+                  color: chipFill,
                   borderRadius: BorderRadius.circular(999),
-                  border:
-                      Border.all(color: Colors.white.withValues(alpha: 0.28)),
+                  border: Border.all(color: chipBorder),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    const Icon(LucideIcons.check, size: 13, color: fg),
+                    Icon(LucideIcons.check, size: 13, color: fg),
                     const SizedBox(width: 4),
                     Text(
                       'Aktif',
@@ -942,21 +943,21 @@ String _defaultTagline(String planId) {
   return 'Akses penuh seluruh fitur Hiqeo Plus';
 }
 
-HiqeoGradientPreset _presetForPlanId(String? planId) {
+HiqeoMeshPaletteId _paletteForPlanId(String? planId) {
   final id = (planId ?? '').trim().toLowerCase();
   if (id == 'trip_pass_3d' || id == 'starter') {
-    return HiqeoGradientPreset.frostedTaupe;
+    return HiqeoMeshPaletteId.plusStarterAmber;
   }
   if (id == 'student_annual' ||
       id == 'mahasiswa' ||
       id == 'student' ||
       id == 'pelajar') {
-    return HiqeoGradientPreset.glacialPine;
+    return HiqeoMeshPaletteId.plusStudentTeal;
   }
   if (id == 'founding' || id == 'lifetime' || id == 'ultima') {
-    return HiqeoGradientPreset.alpenglowDawn;
+    return HiqeoMeshPaletteId.plusUltimaChampagne;
   }
-  return HiqeoGradientPreset.mistSlate;
+  return HiqeoMeshPaletteId.plusAnnualViolet;
 }
 
 ({String prefix, String digits, String suffix}) _splitPrice(String raw) {

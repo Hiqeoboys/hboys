@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geo_utils/geo_utils.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:nama_app/design/app_theme.dart';
 import 'package:nama_app/design/glass/hiqeo_liquid_glass.dart';
+import 'package:nama_app/design/gooey/gooey_selector.dart';
 import 'package:nama_app/features/plus/application/plus_navigation.dart';
+import 'package:nama_app/features/plus/domain/route_estimate.dart';
 import 'package:nama_app/features/plus/domain/route_weather.dart';
 import 'package:nama_app/features/plus/infrastructure/plus_local_caches.dart';
 import 'package:nama_app/features/plus/presentation/route_estimate_page.dart';
@@ -10,6 +14,18 @@ import 'package:nama_app/features/plus/presentation/route_weather_page.dart';
 
 import '../support/plus_fixtures.dart';
 import '../support/plus_widget_harness.dart';
+import '../support/real_font.dart';
+
+Future<void> _pumpPageLive(WidgetTester tester, Widget page) async {
+  await loadPlusJakartaSans(tester);
+  tester.view.physicalSize = plusTestSize;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(MaterialApp(theme: hiqeoLightTheme, home: page));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 450));
+}
 
 void main() {
   testWidgets(
@@ -98,7 +114,7 @@ void main() {
     final cache = InMemoryRouteWeatherCache();
     cache.entries['Gunung Gede · Via Putri'] = forecast;
 
-    await pumpPlusPage(
+    await _pumpPageLive(
       tester,
       RouteWeatherPage(
         routeName: 'Gunung Gede · Via Putri',
@@ -146,7 +162,7 @@ void main() {
   testWidgets(
       'RouteEstimatePage kalkulator menghitung ulang otomatis tanpa DB saat kecepatan & beban diubah',
       (tester) async {
-    await pumpPlusPage(
+    await _pumpPageLive(
       tester,
       RouteEstimatePage(
         route: const PlusRouteContext(
@@ -171,16 +187,45 @@ void main() {
     // Memakai tombol kembali Liquid Glass bundar
     expect(find.byType(HiqeoGlassCircleButton), findsOneWidget);
 
-    // Kontrol & rincian hasil lengkap
+    // Kontrol & rincian hasil lengkap: Kecepatan tim & Beban carrier memakai GooeySelector identik 1 baris.
     expect(find.byKey(const ValueKey<String>('estimate-pace-cepat')), findsOneWidget);
     expect(find.byKey(const ValueKey<String>('estimate-load-berat')), findsOneWidget);
+    expect(find.byType(GooeySelector<HikingPace>), findsOneWidget);
+    expect(find.byType(GooeySelector<CarrierLoad>), findsOneWidget);
+    final paceSelector = tester.widget<GooeySelector<HikingPace>>(
+      find.byKey(const ValueKey<String>('estimate-pace-gooey')),
+    );
+    final loadSelector = tester.widget<GooeySelector<CarrierLoad>>(
+      find.byKey(const ValueKey<String>('estimate-load-gooey')),
+    );
+    expect(loadSelector.axis, paceSelector.axis);
+    expect(loadSelector.padding, paceSelector.padding);
+    expect(loadSelector.gap, paceSelector.gap);
+    expect(loadSelector.borderRadius, paceSelector.borderRadius);
+    expect(
+      tester.getSize(find.byKey(const ValueKey<String>('estimate-load-gooey'))),
+      tester.getSize(find.byKey(const ValueKey<String>('estimate-pace-gooey'))),
+    );
+    expect(
+      tester
+          .getSize(find.byKey(const ValueKey<String>('estimate-load-ringan')))
+          .height,
+      tester
+          .getSize(find.byKey(const ValueKey<String>('estimate-pace-santai')))
+          .height,
+    );
+    expect(find.text('Ringan'), findsOneWidget);
+    expect(find.text('Sedang'), findsOneWidget);
+    expect(find.text('Berat'), findsOneWidget);
+    expect(find.textContaining('Tektok'), findsNothing);
+    expect(find.textContaining('14 kg'), findsNothing);
     expect(find.byKey(const ValueKey<String>('estimate-start-time-picker')), findsOneWidget);
     expect(find.text('Rencana jam mulai'), findsOneWidget);
     expect(find.text('Ketuk tombol jam untuk menyesuaikan waktu'), findsOneWidget);
     expect(
       find.descendant(
         of: find.byKey(const ValueKey<String>('estimate-start-time-picker')),
-        matching: find.byIcon(Icons.schedule_rounded),
+        matching: find.byIcon(LucideIcons.clock),
       ),
       findsOneWidget,
     );
@@ -209,14 +254,16 @@ void main() {
 
     // Ganti ke Cepat -> total durasi langsung memendek
     await tester.tap(find.byKey(const ValueKey<String>('estimate-pace-cepat')));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
     final fastTotal = textInside('estimate-total-value');
     expect(fastTotal, isNot(normalTotal));
 
     // Kembali Normal & pilih Beban Berat -> durasi, air, & kalori meningkat
     await tester.tap(find.byKey(const ValueKey<String>('estimate-pace-normal')));
     await tester.tap(find.byKey(const ValueKey<String>('estimate-load-berat')));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
     expect(textInside('estimate-total-value'), isNot(normalTotal));
     expect(textInside('estimate-water-value'), isNot(normalWater));
     expect(textInside('estimate-calories-value'), isNot(normalCalories));

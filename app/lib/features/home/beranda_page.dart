@@ -772,9 +772,11 @@ class _MaxElevationCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final fg = HiqeoGradientCard.foregroundFor(context);
+    final fgSub = HiqeoGradientCard.secondaryForegroundFor(context);
     return HiqeoGradientCard(
       key: const ValueKey<String>('beranda-max-elevation-card'),
-      preset: HiqeoGradientPreset.alpenglowDawn,
+      palette: HiqeoMeshPaletteId.sunburstSummit,
       borderRadius: 26,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
       semanticLabel: hasValue
@@ -785,20 +787,20 @@ class _MaxElevationCard extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: <Widget>[
-            const Icon(
+            Icon(
               LucideIcons.mountain,
               size: 23,
-              color: HiqeoGradientCard.foregroundColor,
+              color: fg,
             ),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'Elevasi Maks',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w700,
-                color: HiqeoGradientCard.foregroundColor,
+                color: fg,
               ),
             ),
             const SizedBox(height: 10),
@@ -809,7 +811,7 @@ class _MaxElevationCard extends StatelessWidget {
                 dotSize: 2.9,
                 dotGap: 0.9,
                 letterSpacing: 2.6,
-                color: HiqeoGradientCard.foregroundColor,
+                color: fg,
               ),
             ),
             const SizedBox(height: 10),
@@ -819,8 +821,7 @@ class _MaxElevationCard extends StatelessWidget {
                 fontSize: 10.5,
                 fontWeight: FontWeight.w700,
                 letterSpacing: 1.2,
-                color: HiqeoGradientCard.foregroundColor
-                    .withValues(alpha: 0.90),
+                color: fgSub,
               ),
             ),
           ],
@@ -830,7 +831,7 @@ class _MaxElevationCard extends StatelessWidget {
   }
 }
 
-/// Kartu Hiking Terakhir (`glacialPine` + blooming glow, tanpa lingkaran radial,
+/// Kartu Hiking Terakhir (`mintGlacier` + blooming glow, tanpa lingkaran radial,
 /// ikon jejak kaki `footprints` di atas judul). TIDAK DAPAT DIKLIK.
 class _LastHikeCard extends StatelessWidget {
   const _LastHikeCard({
@@ -843,9 +844,11 @@ class _LastHikeCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final fg = HiqeoGradientCard.foregroundFor(context);
+    final fgSub = HiqeoGradientCard.secondaryForegroundFor(context);
     return HiqeoGradientCard(
       key: const ValueKey<String>('beranda-last-hike-card'),
-      preset: HiqeoGradientPreset.glacialPine,
+      palette: HiqeoMeshPaletteId.mintGlacier,
       borderRadius: 26,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
       semanticLabel: hasValue
@@ -856,20 +859,20 @@ class _LastHikeCard extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: <Widget>[
-            const Icon(
+            Icon(
               LucideIcons.footprints,
               size: 23,
-              color: HiqeoGradientCard.foregroundColor,
+              color: fg,
             ),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'Hiking Terakhir',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w700,
-                color: HiqeoGradientCard.foregroundColor,
+                color: fg,
               ),
             ),
             const SizedBox(height: 10),
@@ -880,7 +883,7 @@ class _LastHikeCard extends StatelessWidget {
                 dotSize: 2.9,
                 dotGap: 0.9,
                 letterSpacing: 2.6,
-                color: HiqeoGradientCard.foregroundColor,
+                color: fg,
               ),
             ),
             const SizedBox(height: 10),
@@ -890,8 +893,7 @@ class _LastHikeCard extends StatelessWidget {
                 fontSize: 10.5,
                 fontWeight: FontWeight.w700,
                 letterSpacing: 1.2,
-                color: HiqeoGradientCard.foregroundColor
-                    .withValues(alpha: 0.90),
+                color: fgSub,
               ),
             ),
           ],

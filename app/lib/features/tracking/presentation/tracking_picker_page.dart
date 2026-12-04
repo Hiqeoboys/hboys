@@ -187,7 +187,7 @@ class TrackingPickerPage extends StatelessWidget {
                             aspectRatio: 1.0,
                             child: HiqeoGradientCard(
                               key: const ValueKey<String>('picker-hiking-card'),
-                              preset: HiqeoGradientPreset.alpenglowDawn,
+                              palette: HiqeoMeshPaletteId.apricotRidge,
                               borderRadius: 26,
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 14,
@@ -198,37 +198,44 @@ class TrackingPickerPage extends StatelessWidget {
                                 context,
                                 TrackingSession.activityHiking,
                               ),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: <Widget>[
-                                  const Icon(
-                                    LucideIcons.mountain,
-                                    size: 30,
-                                    color: HiqeoGradientCard.foregroundColor,
-                                  ),
-                                  const SizedBox(height: 12),
-                                  const Text(
-                                    'Hiking',
-                                    style: TextStyle(
-                                      fontSize: 19,
-                                      fontWeight: FontWeight.w800,
-                                      color: HiqeoGradientCard.foregroundColor,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    'Elevasi, jalur & puncak',
-                                    textAlign: TextAlign.center,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w500,
-                                      color: HiqeoGradientCard.foregroundColor
-                                          .withValues(alpha: 0.90),
-                                    ),
-                                  ),
-                                ],
+                              child: Builder(
+                                builder: (cardCtx) {
+                                  final fg =
+                                      HiqeoGradientCard.foregroundFor(cardCtx);
+                                  final fgSub = HiqeoGradientCard
+                                      .secondaryForegroundFor(cardCtx);
+                                  return Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: <Widget>[
+                                      Icon(
+                                        LucideIcons.mountain,
+                                        size: 30,
+                                        color: fg,
+                                      ),
+                                      const SizedBox(height: 12),
+                                      Text(
+                                        'Hiking',
+                                        style: TextStyle(
+                                          fontSize: 19,
+                                          fontWeight: FontWeight.w800,
+                                          color: fg,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        'Elevasi, jalur & puncak',
+                                        textAlign: TextAlign.center,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w500,
+                                          color: fgSub,
+                                        ),
+                                      ),
+                                    ],
+                                  );
+                                },
                               ),
                             ),
                           ),
@@ -244,7 +251,7 @@ class TrackingPickerPage extends StatelessWidget {
                               key: const ValueKey<String>(
                                 'picker-jogging-card',
                               ),
-                              preset: HiqeoGradientPreset.glacialPine,
+                              palette: HiqeoMeshPaletteId.aquaSprint,
                               borderRadius: 26,
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 14,
@@ -255,37 +262,44 @@ class TrackingPickerPage extends StatelessWidget {
                                 context,
                                 TrackingSession.activityJogging,
                               ),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: <Widget>[
-                                  const Icon(
-                                    LucideIcons.footprints,
-                                    size: 30,
-                                    color: HiqeoGradientCard.foregroundColor,
-                                  ),
-                                  const SizedBox(height: 12),
-                                  const Text(
-                                    'Jogging',
-                                    style: TextStyle(
-                                      fontSize: 19,
-                                      fontWeight: FontWeight.w800,
-                                      color: HiqeoGradientCard.foregroundColor,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    'Jarak & ritme pace',
-                                    textAlign: TextAlign.center,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w500,
-                                      color: HiqeoGradientCard.foregroundColor
-                                          .withValues(alpha: 0.90),
-                                    ),
-                                  ),
-                                ],
+                              child: Builder(
+                                builder: (cardCtx) {
+                                  final fg =
+                                      HiqeoGradientCard.foregroundFor(cardCtx);
+                                  final fgSub = HiqeoGradientCard
+                                      .secondaryForegroundFor(cardCtx);
+                                  return Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: <Widget>[
+                                      Icon(
+                                        LucideIcons.footprints,
+                                        size: 30,
+                                        color: fg,
+                                      ),
+                                      const SizedBox(height: 12),
+                                      Text(
+                                        'Jogging',
+                                        style: TextStyle(
+                                          fontSize: 19,
+                                          fontWeight: FontWeight.w800,
+                                          color: fg,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        'Jarak & ritme pace',
+                                        textAlign: TextAlign.center,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w500,
+                                          color: fgSub,
+                                        ),
+                                      ),
+                                    ],
+                                  );
+                                },
                               ),
                             ),
                           ),

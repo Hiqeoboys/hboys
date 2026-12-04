@@ -620,7 +620,7 @@ class _StatsCard extends StatelessWidget {
             Expanded(
               child: _PrismStatCard(
                 key: const ValueKey<String>('profil-stat-pendakian'),
-                preset: HiqeoGradientPreset.alpenglowDawn,
+                palette: HiqeoMeshPaletteId.irisSilk,
                 value: summary?.hikeCountLabel ?? '0',
                 label: 'Pendakian',
                 loading: showLoadingSkeleton,
@@ -630,7 +630,7 @@ class _StatsCard extends StatelessWidget {
             Expanded(
               child: _PrismStatCard(
                 key: const ValueKey<String>('profil-stat-jarak'),
-                preset: HiqeoGradientPreset.glacialPine,
+                palette: HiqeoMeshPaletteId.peachSunrise,
                 value: summary?.distanceKmDigits ?? '0,0',
                 label: 'Km Jarak',
                 loading: showLoadingSkeleton,
@@ -640,7 +640,7 @@ class _StatsCard extends StatelessWidget {
             Expanded(
               child: _PrismStatCard(
                 key: const ValueKey<String>('profil-stat-elevasi'),
-                preset: HiqeoGradientPreset.mistSlate,
+                palette: HiqeoMeshPaletteId.auroraOrchid,
                 value: summary?.maxElevationDigits ?? '0',
                 label: 'Maks mdpl',
                 loading: showLoadingSkeleton,
@@ -667,21 +667,23 @@ class _StatsCard extends StatelessWidget {
 class _PrismStatCard extends StatelessWidget {
   const _PrismStatCard({
     super.key,
-    required this.preset,
+    required this.palette,
     required this.value,
     required this.label,
     this.loading = false,
   });
 
-  final HiqeoGradientPreset preset;
+  final HiqeoMeshPaletteId palette;
   final String value;
   final String label;
   final bool loading;
 
   @override
   Widget build(BuildContext context) {
+    final fg = HiqeoGradientCard.foregroundFor(context);
+    final fgSub = HiqeoGradientCard.secondaryForegroundFor(context);
     return HiqeoGradientCard(
-      preset: preset,
+      palette: palette,
       borderRadius: 22,
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 16),
       glowIntensity: 0.72,
@@ -698,9 +700,7 @@ class _PrismStatCard extends StatelessWidget {
                   dotSize: 2.35,
                   dotGap: 0.85,
                   letterSpacing: 2.0,
-                  color: HiqeoGradientCard.foregroundColor,
-                  inactiveDotColor:
-                      HiqeoGradientCard.foregroundColor.withValues(alpha: 0.16),
+                  color: fg,
                 ),
               ),
             ),
@@ -712,8 +712,7 @@ class _PrismStatCard extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color:
-                      HiqeoGradientCard.foregroundColor.withValues(alpha: 0.86),
+                  color: fgSub,
                   fontWeight: FontWeight.w600,
                 ),
           ),

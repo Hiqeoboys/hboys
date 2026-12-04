@@ -966,95 +966,103 @@ class _SiapNaikPageState extends State<SiapNaikPage> {
                 else
                   HiqeoGradientCard(
                     key: const ValueKey('siap-naik-pick-mountain'),
-                    preset: HiqeoGradientPreset.alpenglowDawn,
+                    palette: HiqeoMeshPaletteId.periwinkleCrest,
                     borderRadius: 26,
                     padding: const EdgeInsets.all(18),
                     semanticLabel:
                         '${_selectedMountain!.name}, ${_selectedTrail?.name ?? ''}, ${_selectedMountain!.elevationM} mdpl',
                     onTap: _pickMountainSheet,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: <Widget>[
-                        Row(
+                    child: Builder(
+                      builder: (cardCtx) {
+                        final fg = HiqeoGradientCard.foregroundFor(cardCtx);
+                        final fgSub =
+                            HiqeoGradientCard.secondaryForegroundFor(cardCtx);
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: <Widget>[
-                            Expanded(
-                              child: Text(
-                                '1 · GUNUNG & JALUR',
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 1.0,
-                                  color: HiqeoGradientCard.foregroundColor
-                                      .withValues(alpha: 0.80),
-                                ),
-                              ),
-                            ),
-                            Container(
-                              width: 36,
-                              height: 36,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: Colors.white.withValues(alpha: 0.12),
-                                border: Border.all(
-                                  color: Colors.white.withValues(alpha: 0.32),
-                                ),
-                              ),
-                              child: const Center(
-                                child: Icon(
-                                  LucideIcons.chevronRight,
-                                  size: 16,
-                                  color: HiqeoGradientCard.foregroundColor,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: <Widget>[
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: <Widget>[
-                                  Text(
-                                    _selectedMountain!.name,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 21,
-                                      fontWeight: FontWeight.w800,
-                                      color: HiqeoGradientCard.foregroundColor,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    _selectedTrail != null
-                                        ? '${_selectedTrail!.name} · ${_selectedMountain!.province}'
-                                        : _selectedMountain!.province,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                            Row(
+                              children: <Widget>[
+                                Expanded(
+                                  child: Text(
+                                    '1 · GUNUNG & JALUR',
                                     style: TextStyle(
-                                      fontSize: 13,
-                                      color: HiqeoGradientCard.foregroundColor
-                                          .withValues(alpha: 0.86),
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 1.0,
+                                      color: fgSub,
                                     ),
                                   ),
-                                ],
-                              ),
+                                ),
+                                Container(
+                                  width: 36,
+                                  height: 36,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: HiqeoGradientCard.chipFillFor(cardCtx),
+                                    border: Border.all(
+                                      color: HiqeoGradientCard.chipBorderFor(
+                                        cardCtx,
+                                      ),
+                                    ),
+                                  ),
+                                  child: Center(
+                                    child: Icon(
+                                      LucideIcons.chevronRight,
+                                      size: 16,
+                                      color: fg,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 12),
-                            DotMatrixText(
-                              '${_selectedMountain!.elevationM}',
-                              dotSize: 2.9,
-                              dotGap: 0.9,
-                              letterSpacing: 2.5,
-                              color: HiqeoGradientCard.foregroundColor,
+                            const SizedBox(height: 12),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: <Widget>[
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      Text(
+                                        _selectedMountain!.name,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 21,
+                                          fontWeight: FontWeight.w800,
+                                          color: fg,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        _selectedTrail != null
+                                            ? '${_selectedTrail!.name} · ${_selectedMountain!.province}'
+                                            : _selectedMountain!.province,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: fgSub,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                DotMatrixText(
+                                  '${_selectedMountain!.elevationM}',
+                                  dotSize: 2.9,
+                                  dotGap: 0.9,
+                                  letterSpacing: 2.5,
+                                  color: fg,
+                                ),
+                              ],
                             ),
                           ],
-                        ),
-                      ],
+                        );
+                      },
                     ),
                   ),
 
