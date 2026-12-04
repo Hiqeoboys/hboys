@@ -9,6 +9,7 @@ import 'package:geo_utils/geo_utils.dart';
 import '../../trails/data/gpx_loader.dart';
 import '../../trails/domain/gpx_trail_parser.dart';
 import '../../trails/domain/track_route.dart';
+import 'generated_gpx_catalog.g.dart';
 import 'indonesia_region_resolver.dart';
 import 'map_package.dart';
 import 'mountain_pack.dart';
@@ -168,342 +169,92 @@ class MountainPackData {
     return _slugify(s);
   }
 
-  /// Daftar seluruh paket gunung lokal (sinkron dengan titik awal/puncak nyata
-  /// dan batas area bounding box gunung agar Mapbox Offline hanya mengunduh
-  /// wilayah gunung terkait).
+  static const Map<String, int> _preferredSizeMb = <String, int>{
+    'ciremai': 42,
+    'gede': 46,
+    'kerinci': 54,
+    'merbabu': 58,
+    'pangrango': 52,
+    'prau': 28,
+    'rinjani': 74,
+    'sindoro': 44,
+    'slamet': 48,
+    'sumbing': 56,
+  };
+
+  /// Daftar seluruh paket gunung lokal hasil sinkronisasi otomatis dari
+  /// `assets/gpx/` (memuat bounding box Mapbox offline & kurva awal tiap jalur).
   static List<MountainPack> createDefaultPacks({
     Set<String> downloadedIds = const <String>{},
   }) {
+    final grouped = <String, List<GeneratedGpxTrailEntry>>{};
+    for (final entry in kGeneratedGpxCatalog) {
+      grouped
+          .putIfAbsent(entry.mountainId, () => <GeneratedGpxTrailEntry>[])
+          .add(entry);
+    }
+
+    final mountainIds = grouped.keys.toList()..sort();
     return <MountainPack>[
-      _buildMountain(
-        id: 'ciremai',
-        name: 'Gunung Ciremai',
-        province: 'Jawa Barat',
-        elevationM: 3078,
-        sizeMb: 42,
-        bounds: const GeoBounds(
-          south: -6.935,
-          west: 108.350,
-          north: -6.875,
-          east: 108.425,
-        ),
-        trails: <MapTrail>[
-          _trail(
-            id: 'ciremai_apuy',
-            name: 'Via Apuy',
-            gpxAssetPath: 'assets/gpx/CIREMAI VIA APUY.gpx',
-            distanceM: 5900,
-            elevationGainM: 1580,
-            maxElevationM: 3078,
-            points: const <LatLng>[
-              LatLng(-6.9149, 108.3709),
-              LatLng(-6.9060, 108.3880),
-              LatLng(-6.8974, 108.4050),
-            ],
-          ),
-        ],
-        isDownloaded: downloadedIds.contains('ciremai'),
-      ),
-      _buildMountain(
-        id: 'gede',
-        name: 'Gunung Gede',
-        province: 'Jawa Barat',
-        elevationM: 2958,
-        sizeMb: 46,
-        bounds: const GeoBounds(
-          south: -6.810,
-          west: 106.960,
-          north: -6.735,
-          east: 107.030,
-        ),
-        trails: <MapTrail>[
-          _trail(
-            id: 'gede_putri',
-            name: 'Via Putri',
-            gpxAssetPath: 'assets/gpx/GEDE VIA PUTRI.gpx',
-            distanceM: 6400,
-            elevationGainM: 1410,
-            maxElevationM: 2958,
-            points: const <LatLng>[
-              LatLng(-6.7556, 107.0100),
-              LatLng(-6.7730, 106.9960),
-              LatLng(-6.7899, 106.9831),
-            ],
-          ),
-        ],
-        isDownloaded: downloadedIds.contains('gede'),
-      ),
-      _buildMountain(
-        id: 'kerinci',
-        name: 'Gunung Kerinci',
-        province: 'Jambi',
-        elevationM: 3805,
-        sizeMb: 54,
-        bounds: const GeoBounds(
-          south: -1.770,
-          west: 101.235,
-          north: -1.675,
-          east: 101.290,
-        ),
-        trails: <MapTrail>[
-          _trail(
-            id: 'kerinci_kersik_tuo',
-            name: 'Via Kersik Tuo',
-            gpxAssetPath: 'assets/gpx/KERINCI VIA KERSIK TUO.gpx',
-            distanceM: 8400,
-            elevationGainM: 2020,
-            maxElevationM: 3805,
-            points: const <LatLng>[
-              LatLng(-1.7507, 101.2595),
-              LatLng(-1.7240, 101.2620),
-              LatLng(-1.6973, 101.2647),
-            ],
-          ),
-        ],
-        isDownloaded: downloadedIds.contains('kerinci'),
-      ),
-      _buildMountain(
-        id: 'merbabu',
-        name: 'Gunung Merbabu',
-        province: 'Jawa Tengah',
-        elevationM: 3145,
-        sizeMb: 58,
-        bounds: const GeoBounds(
-          south: -7.505,
-          west: 110.385,
-          north: -7.394,
-          east: 110.480,
-        ),
-        trails: <MapTrail>[
-          _trail(
-            id: 'merbabu_selo',
-            name: 'Via Selo',
-            gpxAssetPath: 'assets/gpx/MERBABU VIA SELO.gpx',
-            distanceM: 5600,
-            elevationGainM: 1290,
-            maxElevationM: 3145,
-            points: const <LatLng>[
-              LatLng(-7.4836, 110.4594),
-              LatLng(-7.4680, 110.4500),
-              LatLng(-7.4537, 110.4406),
-            ],
-          ),
-          _trail(
-            id: 'merbabu_suwanting',
-            name: 'Via Suwanting',
-            gpxAssetPath: 'assets/gpx/MERBABU VIA SUWANTING.gpx',
-            distanceM: 6300,
-            elevationGainM: 1640,
-            maxElevationM: 3145,
-            points: const <LatLng>[
-              LatLng(-7.4705, 110.4045),
-              LatLng(-7.4620, 110.4220),
-              LatLng(-7.4540, 110.4396),
-            ],
-          ),
-          _trail(
-            id: 'merbabu_thekelan',
-            name: 'Via Thekelan',
-            gpxAssetPath: 'assets/gpx/MERBABU VIA THEKELAN.gpx',
-            distanceM: 6350,
-            elevationGainM: 1533,
-            maxElevationM: 3142,
-            points: const <LatLng>[
-              LatLng(-7.4122, 110.4267),
-              LatLng(-7.4332, 110.4338),
-              LatLng(-7.4537, 110.4406),
-            ],
-          ),
-        ],
-        isDownloaded: downloadedIds.contains('merbabu'),
-      ),
-      _buildMountain(
-        id: 'pangrango',
-        name: 'Gunung Pangrango',
-        province: 'Jawa Barat',
-        elevationM: 3020,
-        sizeMb: 52,
-        bounds: const GeoBounds(
-          south: -6.797,
-          west: 106.946,
-          north: -6.719,
-          east: 107.024,
-        ),
-        trails: <MapTrail>[
-          _trail(
-            id: 'pangrango_cibodas',
-            name: 'Via Cibodas',
-            gpxAssetPath: 'assets/gpx/PANGRANGO VIA CIBODAS.gpx',
-            distanceM: 9060,
-            elevationGainM: 1688,
-            maxElevationM: 3020,
-            points: const <LatLng>[
-              LatLng(-6.7373, 107.0059),
-              LatLng(-6.7645, 106.9828),
-              LatLng(-6.7704, 106.9652),
-            ],
-          ),
-        ],
-        isDownloaded: downloadedIds.contains('pangrango'),
-      ),
-      _buildMountain(
-        id: 'prau',
-        name: 'Gunung Prau',
-        province: 'Jawa Tengah',
-        elevationM: 2590,
-        sizeMb: 28,
-        bounds: const GeoBounds(
-          south: -7.230,
-          west: 109.905,
-          north: -7.175,
-          east: 109.955,
-        ),
-        trails: <MapTrail>[
-          _trail(
-            id: 'prau_patak_banteng',
-            name: 'Via Patak Banteng',
-            gpxAssetPath: 'assets/gpx/PRAU VIA PATAK BANTENG.gpx',
-            distanceM: 2600,
-            elevationGainM: 600,
-            maxElevationM: 2590,
-            points: const <LatLng>[
-              LatLng(-7.2093, 109.9259),
-              LatLng(-7.2030, 109.9290),
-              LatLng(-7.1972, 109.9322),
-            ],
-          ),
-        ],
-        isDownloaded: downloadedIds.contains('prau'),
-      ),
-      _buildMountain(
-        id: 'rinjani',
-        name: 'Gunung Rinjani',
-        province: 'Nusa Tenggara Barat',
-        elevationM: 3726,
-        sizeMb: 74,
-        bounds: const GeoBounds(
-          south: -8.435,
-          west: 116.430,
-          north: -8.325,
-          east: 116.520,
-        ),
-        trails: <MapTrail>[
-          _trail(
-            id: 'rinjani_sembalun',
-            name: 'Via Sembalun',
-            gpxAssetPath: 'assets/gpx/RINJANI VIA SEMBALUN.gpx',
-            distanceM: 12100,
-            elevationGainM: 2640,
-            maxElevationM: 3726,
-            points: const <LatLng>[
-              LatLng(-8.3476, 116.4953),
-              LatLng(-8.3800, 116.4760),
-              LatLng(-8.4117, 116.4581),
-            ],
-          ),
-        ],
-        isDownloaded: downloadedIds.contains('rinjani'),
-      ),
-      _buildMountain(
-        id: 'sindoro',
-        name: 'Gunung Sindoro',
-        province: 'Jawa Tengah',
-        elevationM: 3153,
-        sizeMb: 44,
-        bounds: const GeoBounds(
-          south: -7.360,
-          west: 109.975,
-          north: -7.280,
-          east: 110.055,
-        ),
-        trails: <MapTrail>[
-          _trail(
-            id: 'sindoro_kledung',
-            name: 'Via Kledung',
-            gpxAssetPath: 'assets/gpx/SINDORO VIA KLEDUNG.gpx',
-            distanceM: 7300,
-            elevationGainM: 1740,
-            maxElevationM: 3153,
-            points: const <LatLng>[
-              LatLng(-7.3400, 110.0322),
-              LatLng(-7.3210, 110.0150),
-              LatLng(-7.3019, 109.9975),
-            ],
-          ),
-        ],
-        isDownloaded: downloadedIds.contains('sindoro'),
-      ),
-      _buildMountain(
-        id: 'slamet',
-        name: 'Gunung Slamet',
-        province: 'Jawa Tengah',
-        elevationM: 3428,
-        sizeMb: 48,
-        bounds: const GeoBounds(
-          south: -7.260,
-          west: 109.200,
-          north: -7.205,
-          east: 109.290,
-        ),
-        trails: <MapTrail>[
-          _trail(
-            id: 'slamet_bambangan',
-            name: 'Via Bambangan',
-            gpxAssetPath: 'assets/gpx/SLAMET VIA BAMBANGAN.gpx',
-            distanceM: 7100,
-            elevationGainM: 1950,
-            maxElevationM: 3428,
-            points: const <LatLng>[
-              LatLng(-7.2261, 109.2658),
-              LatLng(-7.2330, 109.2430),
-              LatLng(-7.2393, 109.2204),
-            ],
-          ),
-        ],
-        isDownloaded: downloadedIds.contains('slamet'),
-      ),
-      _buildMountain(
-        id: 'sumbing',
-        name: 'Gunung Sumbing',
-        province: 'Jawa Tengah',
-        elevationM: 3371,
-        sizeMb: 56,
-        bounds: const GeoBounds(
-          south: -7.405,
-          west: 110.015,
-          north: -7.335,
-          east: 110.095,
-        ),
-        trails: <MapTrail>[
-          _trail(
-            id: 'sumbing_gajah_mungkur',
-            name: 'Via Gajah Mungkur',
-            gpxAssetPath: 'assets/gpx/SUMBING VIA GAJAH MUNGKUR.gpx',
-            distanceM: 5800,
-            elevationGainM: 1620,
-            maxElevationM: 3371,
-            points: const <LatLng>[
-              LatLng(-7.3837, 110.0380),
-              LatLng(-7.3835, 110.0550),
-              LatLng(-7.3834, 110.0713),
-            ],
-          ),
-          _trail(
-            id: 'sumbing_garung',
-            name: 'Via Garung',
-            gpxAssetPath: 'assets/gpx/SUMBING VIA GARUNG.gpx',
-            distanceM: 6900,
-            elevationGainM: 1870,
-            maxElevationM: 3371,
-            points: const <LatLng>[
-              LatLng(-7.3536, 110.0344),
-              LatLng(-7.3680, 110.0520),
-              LatLng(-7.3834, 110.0713),
-            ],
-          ),
-        ],
-        isDownloaded: downloadedIds.contains('sumbing'),
-      ),
+      for (final mId in mountainIds)
+        () {
+          final entries = grouped[mId]!;
+          final first = entries.first;
+          var south = first.south;
+          var west = first.west;
+          var north = first.north;
+          var east = first.east;
+          var maxEle = first.maxElevationM;
+          var province = first.province;
+
+          final trails = <MapTrail>[];
+          for (final e in entries) {
+            if (e.south < south) south = e.south;
+            if (e.west < west) west = e.west;
+            if (e.north > north) north = e.north;
+            if (e.east > east) east = e.east;
+            if (e.maxElevationM > maxEle) maxEle = e.maxElevationM;
+            if ((province == 'Indonesia' || province.isEmpty) &&
+                e.province.isNotEmpty) {
+              province = e.province;
+            }
+            trails.add(
+              _trail(
+                id: e.trailId,
+                name: e.trailName,
+                gpxAssetPath: e.gpxAssetPath,
+                distanceM: e.distanceM,
+                elevationGainM: e.elevationGainM,
+                maxElevationM: e.maxElevationM.toDouble(),
+                points: e.previewPoints,
+              ),
+            );
+          }
+
+          const padDeg = 0.018;
+          final bounds = GeoBounds(
+            south: south - padDeg,
+            west: west - padDeg,
+            north: north + padDeg,
+            east: east + padDeg,
+          );
+          final sizeMb = _preferredSizeMb[mId] ??
+              (((bounds.north - bounds.south) * (bounds.east - bounds.west)) *
+                      18000)
+                  .round()
+                  .clamp(24, 90);
+
+          return _buildMountain(
+            id: mId,
+            name: first.mountainName,
+            province: province,
+            elevationM: maxEle,
+            sizeMb: sizeMb,
+            bounds: bounds,
+            trails: trails,
+            isDownloaded: downloadedIds.contains(mId),
+          );
+        }(),
     ];
   }
 

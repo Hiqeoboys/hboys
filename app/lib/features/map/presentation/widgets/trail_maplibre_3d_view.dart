@@ -214,18 +214,20 @@ class TrailMapLibre3DView extends StatefulWidget {
 
   static const int _maxTrailPoints = 1800;
 
-  static List<List<double>> sampleTrailCoords(TrackRoute? route) {
-    final pts = route?.simplifiedPoints ?? const <TrackRoutePoint>[];
+  static List<List<double>> _sampleSegment(
+    List<TrackRoutePoint> pts,
+    int maxPoints,
+  ) {
     if (pts.isEmpty) return const <List<double>>[];
-    if (pts.length <= _maxTrailPoints) {
+    if (pts.length <= maxPoints) {
       return pts
           .where((p) => p.lat.isFinite && p.lon.isFinite)
           .map((p) => <double>[p.lon, p.lat])
           .toList(growable: false);
     }
-    final step = (pts.length - 1) / (_maxTrailPoints - 1);
+    final step = (pts.length - 1) / (maxPoints - 1);
     final sampled = <List<double>>[];
-    for (var i = 0; i < _maxTrailPoints - 1; i++) {
+    for (var i = 0; i < maxPoints - 1; i++) {
       final p = pts[(i * step).round()];
       if (p.lat.isFinite && p.lon.isFinite) {
         sampled.add(<double>[p.lon, p.lat]);
@@ -236,6 +238,35 @@ class TrailMapLibre3DView extends StatefulWidget {
       sampled.add(<double>[last.lon, last.lat]);
     }
     return sampled;
+  }
+
+  static List<List<double>> sampleTrailCoords(TrackRoute? route) {
+    final pts = route?.simplifiedPoints ?? const <TrackRoutePoint>[];
+    return _sampleSegment(pts, _maxTrailPoints);
+  }
+
+  /// Menyusun daftar segmen `[ [lon, lat], ... ]` agar multi-`<trkseg>` dirender
+  /// sebagai MultiLineString tanpa garis lompatan lurus antarsegmen.
+  static List<List<List<double>>> sampleTrailSegments(TrackRoute? route) {
+    if (route == null) return const <List<List<double>>>[];
+    final rawSegs = route.simplifiedSegments.isNotEmpty
+        ? route.simplifiedSegments
+        : route.segments;
+    final nonEmpty = rawSegs.where((s) => s.length >= 2).toList(growable: false);
+    if (nonEmpty.isEmpty) {
+      final flat = sampleTrailCoords(route);
+      return flat.length >= 2 ? <List<List<double>>>[flat] : const [];
+    }
+    final totalPts = nonEmpty.fold<int>(0, (sum, s) => sum + s.length);
+    return <List<List<double>>>[
+      for (final seg in nonEmpty)
+        _sampleSegment(
+          seg,
+          totalPts <= _maxTrailPoints
+              ? seg.length
+              : math.max(2, (_maxTrailPoints * seg.length / totalPts).round()),
+        ),
+    ].where((s) => s.length >= 2).toList(growable: false);
   }
 
   static ({
@@ -317,8 +348,9 @@ class TrailMapLibre3DView extends StatefulWidget {
     bool fitBounds = false,
   }) {
     final wpData = extractWaypointDisplay(route);
+    final segments = sampleTrailSegments(route);
     return <String, Object?>{
-      'trailCoords': sampleTrailCoords(route),
+      'trailCoords': segments.length > 1 ? segments : sampleTrailCoords(route),
       'basecamp': _pointCoord(route?.startPoint),
       'summit': _pointCoord(route?.endPoint),
       'basecampName': wpData.basecampName,

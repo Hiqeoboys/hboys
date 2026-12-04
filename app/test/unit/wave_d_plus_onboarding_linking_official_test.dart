@@ -320,11 +320,14 @@ void main() {
       addTearDown(router.dispose);
 
       await tester.pumpWidget(
-        PlusScope(
-          controller: controller,
-          child: MaterialApp.router(
-            theme: hiqeoLightTheme,
-            routerConfig: router,
+        MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: PlusScope(
+            controller: controller,
+            child: MaterialApp.router(
+              theme: hiqeoLightTheme,
+              routerConfig: router,
+            ),
           ),
         ),
       );
@@ -348,7 +351,7 @@ void main() {
   group('Wave D Part 4: Google & Apple Account Linking', () {
     final identityKey = Uint8List.fromList(List<int>.generate(32, (i) => i + 1));
 
-    testWidgets('AccountPage menampilkan Akun tertaut dan menolak konflik tanpa hapus data aktif',
+    testWidgets('AccountPage default menyembunyikan kartu Akun tertaut tanpa celah kosong',
         (tester) async {
       final auth = FakeAuthService(
         currentUser: const AuthUser(
@@ -380,10 +383,75 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey<String>('account-switch-button')),
+        260,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      expect(kShowLinkedAccountsCard, isFalse);
+      expect(
+        find.byKey(const ValueKey<String>('account-linked-accounts-card')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('account-switch-button')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('account-signout-button')),
+        findsOneWidget,
+      );
+
+      await tester.pumpWidget(const SizedBox());
+      ctrl.dispose();
+      await auth.close();
+    });
+
+    testWidgets('AccountPage menampilkan Akun tertaut bila flag diaktifkan dan menolak konflik tanpa hapus data aktif',
+        (tester) async {
+      final auth = FakeAuthService(
+        currentUser: const AuthUser(
+          id: 'u-1',
+          email: 'pendaki@example.com',
+          provider: AuthProviderKind.google,
+        ),
+      );
+      final repo = FakeProfileRepository()
+        ..current = UserProfile(
+          userId: 'u-1',
+          username: 'pendaki_gunung',
+          fullName: 'Pendaki Gunung',
+          publicKeyBase64: base64Encode(identityKey),
+        );
+      final ctrl = AccountController(
+        authService: auth,
+        profileRepository: repo,
+        keyDirectory: FakeKeyDirectory(),
+        identity: FakeIdentity(identityKey),
+        clock: FakeClock(DateTime.utc(2026, 11, 22)),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: hiqeoLightTheme,
+          home: AccountPage(
+            controller: ctrl,
+            showLinkedAccountsCard: true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
       final linkedCard = find.byKey(
         const ValueKey<String>('account-linked-accounts-card'),
       );
-      await tester.ensureVisible(linkedCard);
+      await tester.scrollUntilVisible(
+        linkedCard,
+        260,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.pumpAndSettle();
 
       expect(find.text('Akun tertaut'), findsOneWidget);

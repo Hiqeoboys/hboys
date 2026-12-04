@@ -35,6 +35,10 @@ import '../domain/auth_service.dart';
 import '../domain/username_policy.dart';
 import 'change_username_sheet.dart';
 
+// Tampilkan kembali saat Sign in with Apple sudah aktif.
+const bool kAppleSignInEnabled = false;
+const bool kShowLinkedAccountsCard = kAppleSignInEnabled;
+
 /// Halaman Akun: mengelola username (dengan jeda 7 hari & moderasi server),
 /// penautan akun Google/Apple, ganti akun, keluar, dan hapus akun.
 ///
@@ -48,6 +52,7 @@ class AccountPage extends StatefulWidget {
     this.pickAvatarBytes,
     this.avatarUploader,
     this.bannerDismissDuration = const Duration(milliseconds: 4500),
+    this.showLinkedAccountsCard = kShowLinkedAccountsCard,
   })  : _controller =
             controller ??
                 SupabaseServices.sharedAccountController ??
@@ -63,6 +68,7 @@ class AccountPage extends StatefulWidget {
   final Future<Uint8List?> Function(ImageSource source)? pickAvatarBytes;
   final R2Uploader? avatarUploader;
   final Duration bannerDismissDuration;
+  final bool showLinkedAccountsCard;
 
   /// Jarak vertikal konsisten di atas dan di bawah tombol "Hapus akun"
   /// agar simetris antara tombol "Keluar" dan tepi atas navbar mengambang.
@@ -534,8 +540,10 @@ class _AccountPageState extends State<AccountPage> {
                     _buildPlusStatusCard(context, colors, theme),
                     const SizedBox(height: 12),
                     _buildProviderCard(context, controller, colors, theme),
-                    const SizedBox(height: 12),
-                    _buildLinkedAccountsCard(context, controller, colors, theme),
+                    if (widget.showLinkedAccountsCard) ...<Widget>[
+                      const SizedBox(height: 12),
+                      _buildLinkedAccountsCard(context, controller, colors, theme),
+                    ],
                     const SizedBox(height: 16),
                     HiqeoButton(
                       key: const ValueKey<String>('account-switch-button'),

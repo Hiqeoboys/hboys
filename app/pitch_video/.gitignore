@@ -1,3 +1,5 @@
 node_modules/
 renders/
-smoke_test/out/
+.hyperframes/
+_smoke_verify/
+*.tmp

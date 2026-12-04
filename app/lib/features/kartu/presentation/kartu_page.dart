@@ -406,23 +406,24 @@ class _KartuPageState extends State<KartuPage> {
     final data = _data;
     final needsLive3dComposite =
         data != null && _selectedPreset == KartuPreset.map3d && _canShowLive3dMap(data);
+    Uint8List? liveSnap;
     if (needsLive3dComposite) {
-      final liveSnap = await _live3dMapKey.currentState?.captureSnapshot() ??
+      liveSnap = await _live3dMapKey.currentState?.captureSnapshot() ??
           _map3dFullBytes ??
           _map3dThumbBytes;
-      if (mounted) {
-        setState(() {
-          _preparingExport = true;
-          _export3dSnapshotBytes = liveSnap;
-        });
-        await SchedulerBinding.instance.endOfFrame;
-      }
+    }
+    if (mounted) {
+      setState(() {
+        _preparingExport = true;
+        _export3dSnapshotBytes = liveSnap;
+      });
+      await SchedulerBinding.instance.endOfFrame;
     }
     try {
       final bytes = await widget.exporter.capturePng(_boundaryKey);
       return bytes == null || bytes.isEmpty ? null : bytes;
     } finally {
-      if (needsLive3dComposite && mounted) {
+      if (mounted) {
         setState(() {
           _preparingExport = false;
           _export3dSnapshotBytes = null;
@@ -903,6 +904,7 @@ class _KartuPageState extends State<KartuPage> {
                                 : null,
                             mapSnapshotBytes: mapSnapshot,
                             transparentMapBackdrop: transparentOverlay,
+                            animateGradient: !_preparingExport,
                           ),
                         ),
                       ),

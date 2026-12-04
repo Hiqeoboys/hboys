@@ -18,6 +18,7 @@ class AnnualRecapCard extends StatelessWidget {
     required this.peakBadgesEnabled,
     this.compactForStory = false,
     this.transparentCanvas = false,
+    this.animateGradient = true,
   });
 
   final AnnualRecap recap;
@@ -25,6 +26,7 @@ class AnnualRecapCard extends StatelessWidget {
   final bool peakBadgesEnabled;
   final bool compactForStory;
   final bool transparentCanvas;
+  final bool animateGradient;
 
   static const HiqeoColors _dark = HiqeoColors.dark;
 
@@ -48,6 +50,7 @@ class AnnualRecapCard extends StatelessWidget {
             key: const ValueKey<String>('recap-hero-card'),
             preset: HiqeoGradientPreset.alpenglowDawn,
             borderRadius: 24,
+            animate: animateGradient,
             padding: EdgeInsets.all(compactForStory ? 15 : 18),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -225,6 +228,7 @@ class AnnualRecapStoryExportCanvas extends StatelessWidget {
                       peakBadgesEnabled: peakBadgesEnabled,
                       compactForStory: true,
                       transparentCanvas: true,
+                      animateGradient: false,
                     ),
                   ),
                 ),

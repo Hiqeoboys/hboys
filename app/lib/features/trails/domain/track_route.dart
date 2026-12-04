@@ -78,8 +78,24 @@ class TrackRoute {
     this.description,
     this.regionHint,
     List<TrackWaypoint> waypoints = const <TrackWaypoint>[],
+    List<List<TrackRoutePoint>>? segments,
+    List<List<TrackRoutePoint>>? simplifiedSegments,
   })  : points = List<TrackRoutePoint>.unmodifiable(points),
         simplifiedPoints = List<TrackRoutePoint>.unmodifiable(simplifiedPoints),
+        segments = List<List<TrackRoutePoint>>.unmodifiable(
+          (segments ??
+                  (points.isNotEmpty
+                      ? <List<TrackRoutePoint>>[points]
+                      : const <List<TrackRoutePoint>>[]))
+              .map(List<TrackRoutePoint>.unmodifiable),
+        ),
+        simplifiedSegments = List<List<TrackRoutePoint>>.unmodifiable(
+          (simplifiedSegments ??
+                  (simplifiedPoints.isNotEmpty
+                      ? <List<TrackRoutePoint>>[simplifiedPoints]
+                      : const <List<TrackRoutePoint>>[]))
+              .map(List<TrackRoutePoint>.unmodifiable),
+        ),
         elevationProfile = List<double>.unmodifiable(elevationProfile),
         waypoints = List<TrackWaypoint>.unmodifiable(waypoints);
 
@@ -95,22 +111,84 @@ class TrackRoute {
     String? regionHint,
     double? maxElevationOverrideM,
   }) {
-    final distanceM = computeHaversineDistanceM(points);
-    final eleStats = computeElevationStats(
-      points.map((p) => p.ele).toList(growable: false),
-      thresholdM: elevationThresholdM,
-      smoothingWindow: elevationSmoothingWindow,
+    return TrackRoute.fromSegments(
+      id: id,
+      name: name,
+      segments: points.isEmpty
+          ? const <List<TrackRoutePoint>>[]
+          : <List<TrackRoutePoint>>[points],
+      waypoints: waypoints,
+      simplifyToleranceM: simplifyToleranceM,
+      elevationThresholdM: elevationThresholdM,
+      elevationSmoothingWindow: elevationSmoothingWindow,
+      description: description,
+      regionHint: regionHint,
+      maxElevationOverrideM: maxElevationOverrideM,
     );
-    final simplified = simplifyDouglasPeucker(
-      points,
-      toleranceM: simplifyToleranceM,
-    );
-    final bounds = computeRouteBounds(points);
+  }
+
+  /// Membangun [TrackRoute] dengan mempertahankan batas `<trkseg>` agar
+  /// jarak & render garis tidak menarik lompatan lurus antarsegmen terpisah.
+  factory TrackRoute.fromSegments({
+    required String id,
+    required String name,
+    required List<List<TrackRoutePoint>> segments,
+    List<TrackWaypoint> waypoints = const <TrackWaypoint>[],
+    double simplifyToleranceM = 5.0,
+    double elevationThresholdM = 2.5,
+    int elevationSmoothingWindow = 5,
+    String? description,
+    String? regionHint,
+    double? maxElevationOverrideM,
+  }) {
+    final cleanSegments = <List<TrackRoutePoint>>[
+      for (final seg in segments)
+        if (seg.isNotEmpty) List<TrackRoutePoint>.unmodifiable(seg),
+    ];
+    final flatPoints = <TrackRoutePoint>[
+      for (final seg in cleanSegments) ...seg,
+    ];
+    var totalDistanceM = 0.0;
+    var totalGainM = 0.0;
+    var totalLossM = 0.0;
+    double? minEle;
+    double? maxEle;
+    final simplifiedSegs = <List<TrackRoutePoint>>[];
+    final flatSimplified = <TrackRoutePoint>[];
+
+    for (final seg in cleanSegments) {
+      totalDistanceM += computeHaversineDistanceM(seg);
+      final eleStats = computeElevationStats(
+        seg.map((p) => p.ele).toList(growable: false),
+        thresholdM: elevationThresholdM,
+        smoothingWindow: elevationSmoothingWindow,
+      );
+      totalGainM += eleStats.gainM;
+      totalLossM += eleStats.lossM;
+      if (eleStats.minElevationM != null) {
+        minEle = minEle == null
+            ? eleStats.minElevationM
+            : math.min(minEle, eleStats.minElevationM!);
+      }
+      if (eleStats.maxElevationM != null) {
+        maxEle = maxEle == null
+            ? eleStats.maxElevationM
+            : math.max(maxEle, eleStats.maxElevationM!);
+      }
+      final simp = simplifyDouglasPeucker(
+        seg,
+        toleranceM: simplifyToleranceM,
+      );
+      simplifiedSegs.add(simp);
+      flatSimplified.addAll(simp);
+    }
+
+    final bounds = computeRouteBounds(flatPoints);
     final profile = buildRouteElevationProfile(
-      points,
+      flatPoints,
       smoothing: elevationSmoothingWindow,
     );
-    var resolvedMaxEle = eleStats.maxElevationM;
+    var resolvedMaxEle = maxEle;
     if (maxElevationOverrideM != null &&
         maxElevationOverrideM.isFinite &&
         (resolvedMaxEle == null || maxElevationOverrideM > resolvedMaxEle)) {
@@ -120,12 +198,14 @@ class TrackRoute {
     return TrackRoute(
       id: id,
       name: name,
-      points: points,
-      simplifiedPoints: simplified,
-      totalDistanceM: distanceM,
-      totalElevationGainM: eleStats.gainM,
-      totalElevationLossM: eleStats.lossM,
-      minElevationM: eleStats.minElevationM,
+      points: flatPoints,
+      simplifiedPoints: flatSimplified,
+      segments: cleanSegments,
+      simplifiedSegments: simplifiedSegs,
+      totalDistanceM: totalDistanceM,
+      totalElevationGainM: totalGainM,
+      totalElevationLossM: totalLossM,
+      minElevationM: minEle,
       maxElevationM: resolvedMaxEle,
       bounds: bounds,
       elevationProfile: profile,
@@ -148,6 +228,12 @@ class TrackRoute {
 
   /// Titik yang telah disederhanakan dengan Douglas-Peucker untuk digambar di peta.
   final List<TrackRoutePoint> simplifiedPoints;
+
+  /// Segmen jalur asli per `<trkseg>` / `<rte>` untuk mencegah garis lurus antarsegmen.
+  final List<List<TrackRoutePoint>> segments;
+
+  /// Segmen jalur hasil simplifikasi Douglas-Peucker per `<trkseg>`.
+  final List<List<TrackRoutePoint>> simplifiedSegments;
 
   /// Jarak total Haversine dalam meter.
   final double totalDistanceM;
@@ -186,7 +272,9 @@ class TrackRoute {
 
   /// Membalik urutan koordinat rute dari puncak kembali ke titik awal (mode turun).
   TrackRoute reversed({String? suffix}) {
-    final reversedPts = points.reversed.toList(growable: false);
+    final reversedSegs = segments.reversed
+        .map((seg) => seg.reversed.toList(growable: false))
+        .toList(growable: false);
     final reversedWpts = waypoints
         .map(
           (w) => TrackWaypoint(
@@ -202,11 +290,14 @@ class TrackRoute {
         )
         .toList()
       ..sort((a, b) => a.distanceFromStartM.compareTo(b.distanceFromStartM));
-    return TrackRoute.fromPoints(
+    return TrackRoute.fromSegments(
       id: '${id}_turun',
       name: suffix == null ? name : '$name $suffix',
-      points: reversedPts,
+      segments: reversedSegs,
       waypoints: reversedWpts,
+      description: description,
+      regionHint: regionHint,
+      maxElevationOverrideM: maxElevationM,
     );
   }
 

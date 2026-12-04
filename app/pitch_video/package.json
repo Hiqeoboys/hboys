@@ -1,11 +1,16 @@
 {
   "name": "hiqeo-pitch-video",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Motion graphic pitch video workspace for Hiqeo",
+  "description": "Hiqeo cinematic pitch video workspace (Hyperframes + GSAP + Three.js offline pipeline)",
+  "scripts": {
+    "sync:vendor": "node scripts/sync-vendor.mjs",
+    "postinstall": "node scripts/sync-vendor.mjs",
+    "verify:stack": "node scripts/verify-offline-stack.mjs"
+  },
   "dependencies": {
-    "hyperframes": "^0.10.6",
+    "gsap": "^3.15.1",
     "three": "^0.187.0"
   }
 }

@@ -39,8 +39,10 @@ List<TrackPoint> simplifyTrackPoints(
 }) {
   if (points.length <= 2) return List<TrackPoint>.of(points);
   var simplified = _rdpIterative(points, epsilonMeters);
-  if (simplified.length > maxPoints) {
-    simplified = _rdpIterative(points, 18.0);
+  // Naikkan toleransi bertahap agar belokan tajam tidak tiba-tiba terpotong.
+  for (final factor in const <double>[1.4, 1.9, 2.6]) {
+    if (simplified.length <= maxPoints) break;
+    simplified = _rdpIterative(points, epsilonMeters * factor);
   }
   if (simplified.length > maxPoints) {
     final sampled = <TrackPoint>[simplified.first];

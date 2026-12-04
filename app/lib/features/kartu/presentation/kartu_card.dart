@@ -82,6 +82,7 @@ class KartuCard extends StatelessWidget {
     this.mapSnapshotBytes,
     this.transparentMapBackdrop = false,
     this.previewThumbnail = false,
+    this.animateGradient = true,
   });
 
   final KartuData data;
@@ -90,6 +91,7 @@ class KartuCard extends StatelessWidget {
   final Uint8List? mapSnapshotBytes;
   final bool transparentMapBackdrop;
   final bool previewThumbnail;
+  final bool animateGradient;
 
   static const Color _ink = Color(0xFFF8FAFC);
 
@@ -153,15 +155,20 @@ class KartuCard extends StatelessWidget {
   }
 
   Widget _photoBackdrop({
-    LinearGradient? fallbackGradient,
+    HiqeoGradientPreset? gradientPreset,
     double topScrimAlpha = 0.50,
     double bottomScrimAlpha = 0.74,
   }) {
-    final grad = fallbackGradient ?? _presetFallbackGradient(preset);
+    final resolvedPreset = gradientPreset ?? _presetGradientPreset(preset);
     return Stack(
       fit: StackFit.expand,
       children: <Widget>[
-        DecoratedBox(decoration: BoxDecoration(gradient: grad)),
+        HiqeoAnimatedGradient(
+          preset: resolvedPreset,
+          borderRadius: 0,
+          showBorder: false,
+          animate: animateGradient && photoBytes == null,
+        ),
         if (photoBytes != null)
           Image.memory(
             photoBytes!,
@@ -189,29 +196,12 @@ class KartuCard extends StatelessWidget {
     );
   }
 
-  static LinearGradient _presetFallbackGradient(KartuPreset preset) {
+  static HiqeoGradientPreset _presetGradientPreset(KartuPreset preset) {
     return switch (preset) {
-      KartuPreset.radialDial => const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: <Color>[Color(0xFF42474A), Color(0xFF1F2730)],
-        ),
-      KartuPreset.clearStoryStamp => const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: <Color>[Color(0xFF23424B), Color(0xFF151E2E)],
-        ),
-      KartuPreset.obsidianTopo => const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: <Color>[Color(0xFF1A2234), Color(0xFF0B101B)],
-        ),
-      _ => LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: HiqeoGradientSpec.of(HiqeoGradientPreset.alpenglowDawn).colors,
-          stops: HiqeoGradientSpec.of(HiqeoGradientPreset.alpenglowDawn).stops,
-        ),
+      KartuPreset.radialDial => HiqeoGradientPreset.mistSlate,
+      KartuPreset.clearStoryStamp => HiqeoGradientPreset.midnightSpruceDark,
+      KartuPreset.obsidianTopo => HiqeoGradientPreset.abyssalFjordDark,
+      _ => HiqeoGradientPreset.alpenglowDawn,
     };
   }
 

@@ -123,7 +123,7 @@ class _NearbySosModalCardState extends State<_NearbySosModalCard> {
     }
   }
 
-  String _resolveDistanceText() {
+  String _resolveDistanceText({required bool isNearby}) {
     if (_liveDistanceLabel != null && _liveDistanceLabel!.isNotEmpty) {
       return _liveDistanceLabel!;
     }
@@ -133,7 +133,7 @@ class _NearbySosModalCardState extends State<_NearbySosModalCard> {
     if (rawMeters != null && rawMeters.isFinite) {
       return formatNearbySosDistance(rawMeters);
     }
-    return 'Dalam radius 5 km';
+    return isNearby ? 'Dalam radius 5 km' : 'Kontak darurat pribadi';
   }
 
   String _resolveTimeText() {
@@ -174,9 +174,7 @@ class _NearbySosModalCardState extends State<_NearbySosModalCard> {
         : (raw['mountain_name']?.trim() ?? '');
     final batteryRaw = raw['battery_pct']?.trim() ?? '';
     final batteryText = batteryRaw.isNotEmpty ? '$batteryRaw%' : 'Tidak diketahui';
-    final isNearby = widget.notif.type == 'sos_nearby' ||
-        raw['sos_mode'] == 'nearby' ||
-        widget.notif.type == 'sos';
+    final isNearby = widget.notif.type == 'sos_nearby';
 
     return SafeArea(
       child: Center(
@@ -222,7 +220,7 @@ class _NearbySosModalCardState extends State<_NearbySosModalCard> {
                                 Text(
                                   isNearby
                                       ? 'Sinyal SOS Terdekat'
-                                      : 'Sinyal SOS Darurat',
+                                      : 'Sinyal SOS Kontak Darurat',
                                   style: theme.textTheme.titleMedium?.copyWith(
                                     fontWeight: HiqeoTypography.bold,
                                     color: colors.textPrimary,
@@ -233,7 +231,7 @@ class _NearbySosModalCardState extends State<_NearbySosModalCard> {
                                       ? 'Peringatan radius 5 km'
                                       : (raw['sender_name']?.trim().isNotEmpty == true
                                           ? raw['sender_name']!.trim()
-                                          : 'Pendaki'),
+                                          : 'Kontak Darurat Terdaftar'),
                                   style: theme.textTheme.bodySmall?.copyWith(
                                     color: colors.textSecondary,
                                   ),
@@ -272,7 +270,7 @@ class _NearbySosModalCardState extends State<_NearbySosModalCard> {
                             _InfoRow(
                               icon: Icons.radar_rounded,
                               label: 'Jarak dari posisimu',
-                              value: _resolveDistanceText(),
+                              value: _resolveDistanceText(isNearby: isNearby),
                             ),
                             const SizedBox(height: 6),
                             _InfoRow(

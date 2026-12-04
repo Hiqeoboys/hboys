@@ -559,6 +559,11 @@ class _MapPageState extends State<MapPage>
     final gpx = _gpxRoute;
     if (gpx != null && gpx.isNotEmpty) return gpx;
     final trail = _selectedTrail;
+    // Jangan gambar 3-titik lurus saat berkas GPX resmi masih dimuat.
+    final hasAsset =
+        (trail?.gpxAssetPath?.trim().isNotEmpty ?? false) ||
+        (_selectedPackage?.gpxAssetPath?.trim().isNotEmpty ?? false);
+    if (hasAsset) return null;
     if (trail != null && trail.points.isNotEmpty) {
       return TrackRoute.fromPoints(
         id: trail.id,
@@ -1010,18 +1015,19 @@ class _MapPageState extends State<MapPage>
         // Gunakan fallback ke koordinat trail hanya jika berkas GPX tidak ada,
         // agar tidak menggambar garis lurus buatan di atas jalur gunung asli.
         if ((route == null || route.isEmpty) &&
-            (trailAsset == null || trailAsset.isEmpty) &&
-            _selectedTrail != null &&
-            _selectedTrail!.points.length >= 2) {
-          route = TrackRoute.fromPoints(
-            id: _selectedTrail!.id,
-            name: _selectedTrail!.name,
-            points: _selectedTrail!.points
-                .map((p) => TrackRoutePoint(lat: p.lat, lon: p.lon))
-                .toList(growable: false),
-          );
+            (trailAsset == null || trailAsset.isEmpty)) {
+          if (_selectedTrail != null && _selectedTrail!.points.length >= 2) {
+            route = TrackRoute.fromPoints(
+              id: _selectedTrail!.id,
+              name: _selectedTrail!.name,
+              points: _selectedTrail!.points
+                  .map((p) => TrackRoutePoint(lat: p.lat, lon: p.lon))
+                  .toList(growable: false),
+            );
+          } else {
+            route = await widget.gpxRouteLoader();
+          }
         }
-        route ??= await widget.gpxRouteLoader();
       }
       if (!mounted || route == null || route.isEmpty) return;
       _ascentGpxRoute = route;
@@ -1127,6 +1133,17 @@ class _MapPageState extends State<MapPage>
     return null;
   }
 
+  String? _resolveEndMarkerLabel() {
+    final endPt = _gpxRoute?.endPoint;
+    final summitPt = _gpxRoute?.summitPoint;
+    if (endPt != null &&
+        summitPt != null &&
+        distanceMeters(endPt.position, summitPt.position) > 150.0) {
+      return 'Akhir Jalur';
+    }
+    return _markerNameForKind(Map2dWaypointKind.summit);
+  }
+
   Future<void> _pushGpxRouteData() async {
     _syncRouteDerivedState();
     final routeSource = _gpxRouteSource;
@@ -1151,7 +1168,7 @@ class _MapPageState extends State<MapPage>
         trackRouteMarkerToGeoJson(
           _gpxRoute?.endPoint,
           role: 'end',
-          name: _markerNameForKind(Map2dWaypointKind.summit),
+          name: _resolveEndMarkerLabel(),
         ),
       );
     } catch (error) {
@@ -1434,7 +1451,7 @@ class _MapPageState extends State<MapPage>
         data: trackRouteMarkerToGeoJson(
           _gpxRoute?.endPoint,
           role: 'end',
-          name: _markerNameForKind(Map2dWaypointKind.summit),
+          name: _resolveEndMarkerLabel(),
         ),
       );
       final trackSource = GeoJsonSource(
@@ -2946,7 +2963,9 @@ class _MapPageState extends State<MapPage>
           route = null;
         }
       }
-      if (route == null && trail.points.isNotEmpty) {
+      if ((route == null || route.isEmpty) &&
+          (assetPath == null || assetPath.isEmpty) &&
+          trail.points.isNotEmpty) {
         route = TrackRoute.fromPoints(
           id: trail.id,
           name: trail.name,

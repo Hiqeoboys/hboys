@@ -445,10 +445,10 @@ class KartuMapSnapshotService {
 
     final overlays = <String>[];
     if (valid.length >= 2) {
-      var sampled = downsampleForUrl(valid, maxPoints: 50);
+      var sampled = downsampleForUrl(valid, maxPoints: 90);
       var encodedPoly = Uri.encodeComponent(encodePolyline(sampled));
-      if (encodedPoly.length > 2600) {
-        sampled = downsampleForUrl(valid, maxPoints: 28);
+      if (encodedPoly.length > 2800) {
+        sampled = downsampleForUrl(valid, maxPoints: 55);
         encodedPoly = Uri.encodeComponent(encodePolyline(sampled));
       }
       overlays.add('path-5+06101c-0.72($encodedPoly)');
@@ -555,11 +555,44 @@ class KartuMapSnapshotService {
     List<KartuGeoPoint> pts, {
     required int maxPoints,
   }) {
-    if (pts.length <= maxPoints) return pts;
-    final step = (pts.length - 1) / (maxPoints - 1);
+    if (pts.length <= maxPoints || maxPoints <= 2) return pts;
+    List<KartuGeoPoint> candidate = pts;
+    for (final tol in const <double>[8.0, 15.0, 26.0, 42.0]) {
+      final n = pts.length;
+      final keep = List<bool>.filled(n, false);
+      keep[0] = true;
+      keep[n - 1] = true;
+      final stack = <(int, int)>[(0, n - 1)];
+      while (stack.isNotEmpty) {
+        final (start, end) = stack.removeLast();
+        if (end - start <= 1) continue;
+        final a = LatLng(pts[start].lat, pts[start].lon);
+        final b = LatLng(pts[end].lat, pts[end].lon);
+        var maxDist = -1.0;
+        var split = -1;
+        for (var i = start + 1; i < end; i++) {
+          final d = distanceToSegmentMeters(LatLng(pts[i].lat, pts[i].lon), a, b);
+          if (d > maxDist) {
+            maxDist = d;
+            split = i;
+          }
+        }
+        if (split != -1 && maxDist > tol) {
+          keep[split] = true;
+          stack.add((start, split));
+          stack.add((split, end));
+        }
+      }
+      candidate = <KartuGeoPoint>[
+        for (var i = 0; i < n; i++)
+          if (keep[i]) pts[i],
+      ];
+      if (candidate.length <= maxPoints) return candidate;
+    }
+    final step = (candidate.length - 1) / (maxPoints - 1);
     return <KartuGeoPoint>[
       for (var i = 0; i < maxPoints; i++)
-        pts[(i * step).round().clamp(0, pts.length - 1)],
+        candidate[(i * step).round().clamp(0, candidate.length - 1)],
     ];
   }
 

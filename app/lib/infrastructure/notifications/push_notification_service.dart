@@ -8,9 +8,11 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show WidgetsFlutterBinding;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../features/notifications/data/user_notifications_service.dart';
+import '../../features/safety/domain/sos_radius_guard.dart';
 import '../../features/social/data/chat_mute_service.dart';
 import '../../features/social/data/social_unread_store.dart';
 import '../storage/media_url_normalizer.dart';
@@ -375,6 +377,10 @@ class PushNotificationService {
       StreamController<InAppPushNotification>.broadcast();
   final StreamController<InAppPushNotification> _tapCtrl =
       StreamController<InAppPushNotification>.broadcast();
+
+  /// Hook opsional untuk uji unit verifikasi jarak GPS perangkat pada SOS radius 5 km.
+  @visibleForTesting
+  Future<({double lat, double lon})?> Function()? deviceLocationOverrideForTesting;
 
   /// Hook opsional untuk uji unit tanpa kanal platform Android.
   @visibleForTesting
@@ -887,9 +893,46 @@ class PushNotificationService {
         senderId == currentUid;
   }
 
+  Future<({double lat, double lon})?> _resolveDeviceCoords() async {
+    final override = deviceLocationOverrideForTesting;
+    if (override != null) {
+      return override();
+    }
+    try {
+      final pos = await Geolocator.getLastKnownPosition();
+      if (pos != null && isValidGeoCoord(pos.latitude, pos.longitude)) {
+        return (lat: pos.latitude, lon: pos.longitude);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Menolak notifikasi `sos_nearby` yang berasal dari luar radius keras 5,0 km.
+  /// Kontak darurat pribadi (`type == 'sos'`) tetap diteruskan tanpa batas jarak.
+  Future<bool> shouldDeliverNearbySos(InAppPushNotification notif) async {
+    if (notif.type != 'sos_nearby') return true;
+    final raw = notif.rawData;
+    final payloadDist =
+        double.tryParse(raw['distance_m']?.trim() ?? '');
+    final senderLat = double.tryParse(raw['lat']?.trim() ?? '');
+    final senderLon = double.tryParse(raw['lon']?.trim() ?? '');
+    final deviceCoords = await _resolveDeviceCoords();
+
+    final result = evaluateSosNearbyRadius(
+      payloadDistanceM: payloadDist,
+      senderLat: senderLat,
+      senderLon: senderLon,
+      deviceLat: deviceCoords?.lat,
+      deviceLon: deviceCoords?.lon,
+      maxRadiusM: kSosNearbyMaxRadiusMeters,
+    );
+    return result.isAllowed;
+  }
+
   Future<void> _handleForegroundRemoteMessage(RemoteMessage message) async {
     final notif = _toNotification(message);
     if (_isSelfAuthoredRemoteMessage(notif)) return;
+    if (!await shouldDeliverNearbySos(notif)) return;
     if (notif.type == 'community_message_deleted') {
       await handleRemoteMessageDeleted(notif);
       unawaited(UserNotificationsService.instance.loadNotifications());
@@ -922,6 +965,7 @@ class PushNotificationService {
     await ChatMuteService.instance.ensureLoaded(forceReload: true);
     final notif = _toNotification(message);
     if (_isSelfAuthoredRemoteMessage(notif)) return;
+    if (!await shouldDeliverNearbySos(notif)) return;
     if (await isSuppressedByMuteAsync(notif, forceReloadPrefs: true)) {
       return;
     }

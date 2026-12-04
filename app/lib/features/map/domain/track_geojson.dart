@@ -240,7 +240,7 @@ String trackPointToGeoJson(TrackPoint? point) {
 
 /// Jejak rekaman sebagai satu LineString. Kurang dari dua titik menghasilkan
 /// koleksi kosong agar Mapbox tidak menerima geometri tidak valid.
-/// Disimplifikasi adaptif bila titik melebihi 300 agar GPU peta 2D tetap ringan.
+/// Disimplifikasi adaptif bila titik melebihi 800 agar belokan tetap halus & GPU ringan.
 String trackPointsToGeoJson(List<TrackPoint> points) {
   if (points.length < 2) {
     return jsonEncode({
@@ -248,8 +248,8 @@ String trackPointsToGeoJson(List<TrackPoint> points) {
       'features': <Object?>[],
     });
   }
-  final drawPoints = points.length > 300
-      ? simplifyTrackPoints(points, epsilonMeters: 6.0, maxPoints: 500)
+  final drawPoints = points.length > 800
+      ? simplifyTrackPoints(points, epsilonMeters: 4.5, maxPoints: 1200)
       : points;
   return jsonEncode({
     'type': 'FeatureCollection',
@@ -268,47 +268,78 @@ String trackPointsToGeoJson(List<TrackPoint> points) {
   });
 }
 
-/// Rute GPX yang sudah disederhanakan dengan Douglas-Peucker sebagai GeoJSON
-/// `LineString` untuk digambar pada layer peta.
+/// Rute GPX sebagai GeoJSON `LineString` (1 segmen) atau `MultiLineString`
+/// (> 1 `<trkseg>`) agar tidak menarik garis lurus lompatan antarsegmen.
 String trackRouteLineToGeoJson(TrackRoute? route) {
-  var drawPoints = route == null
-      ? const <TrackRoutePoint>[]
-      : (route.simplifiedPoints.length >= 2
-          ? route.simplifiedPoints
-          : route.points);
-  if (drawPoints.length < 2) {
+  if (route == null) {
     return jsonEncode({
       'type': 'FeatureCollection',
       'features': <Object?>[],
     });
   }
-  if (drawPoints.length > 900) {
-    drawPoints = simplifyDouglasPeucker(drawPoints, toleranceM: 12.0);
-    if (drawPoints.length > 900) {
-      final step = (drawPoints.length - 1) / 899;
-      final decimated = <TrackRoutePoint>[
-        for (var i = 0; i < 899; i++) drawPoints[(i * step).round()],
-        drawPoints.last,
-      ];
-      drawPoints = decimated;
+
+  final rawSegs = route.simplifiedSegments.isNotEmpty
+      ? route.simplifiedSegments
+      : route.segments;
+  var drawSegments = <List<TrackRoutePoint>>[
+    for (final seg in rawSegs)
+      if (seg.length >= 2) seg,
+  ];
+  if (drawSegments.isEmpty) {
+    final fallback =
+        route.simplifiedPoints.length >= 2 ? route.simplifiedPoints : route.points;
+    if (fallback.length >= 2) {
+      drawSegments = <List<TrackRoutePoint>>[fallback];
     }
   }
+  if (drawSegments.isEmpty) {
+    return jsonEncode({
+      'type': 'FeatureCollection',
+      'features': <Object?>[],
+    });
+  }
+
+  const maxTotalPoints = 2500;
+  var totalCount =
+      drawSegments.fold<int>(0, (sum, seg) => sum + seg.length);
+  if (totalCount > maxTotalPoints) {
+    for (final tol in const <double>[7.0, 10.0]) {
+      if (totalCount <= maxTotalPoints) break;
+      drawSegments = <List<TrackRoutePoint>>[
+        for (final seg in drawSegments) simplifyDouglasPeucker(seg, toleranceM: tol),
+      ];
+      totalCount = drawSegments.fold<int>(0, (sum, seg) => sum + seg.length);
+    }
+  }
+
+  final geometry = drawSegments.length == 1
+      ? <String, Object?>{
+          'type': 'LineString',
+          'coordinates': [
+            for (final point in drawSegments.first) [point.lon, point.lat],
+          ],
+        }
+      : <String, Object?>{
+          'type': 'MultiLineString',
+          'coordinates': [
+            for (final seg in drawSegments)
+              [
+                for (final point in seg) [point.lon, point.lat],
+              ],
+          ],
+        };
+
   return jsonEncode({
     'type': 'FeatureCollection',
     'features': [
       {
         'type': 'Feature',
         'properties': {
-          'id': route!.id,
+          'id': route.id,
           'name': route.name,
-          'point_count': drawPoints.length,
+          'point_count': totalCount,
         },
-        'geometry': {
-          'type': 'LineString',
-          'coordinates': [
-            for (final point in drawPoints) [point.lon, point.lat],
-          ],
-        },
+        'geometry': geometry,
       },
     ],
   });

@@ -167,7 +167,17 @@
         }
       }
 
-      function cleanCoords(raw) {
+      function isMultiSegmentCoords(raw) {
+        return (
+          Array.isArray(raw) &&
+          raw.length > 0 &&
+          Array.isArray(raw[0]) &&
+          raw[0].length > 0 &&
+          Array.isArray(raw[0][0])
+        );
+      }
+
+      function cleanFlatCoords(raw) {
         var out = [];
         if (!Array.isArray(raw)) return out;
         for (var i = 0; i < raw.length; i++) {
@@ -186,6 +196,18 @@
           out.push([lng, lat]);
         }
         return out;
+      }
+
+      function cleanCoords(raw) {
+        if (isMultiSegmentCoords(raw)) {
+          var segs = [];
+          for (var s = 0; s < raw.length; s++) {
+            var seg = cleanFlatCoords(raw[s]);
+            if (seg.length >= 2) segs.push(seg);
+          }
+          return segs;
+        }
+        return cleanFlatCoords(raw);
       }
 
       function cleanSingleCoord(raw) {
@@ -228,12 +250,23 @@
 
       function computeBounds(coords) {
         if (!coords || coords.length === 0) return null;
-        var minLng = coords[0][0];
-        var maxLng = coords[0][0];
-        var minLat = coords[0][1];
-        var maxLat = coords[0][1];
-        for (var i = 1; i < coords.length; i++) {
-          var c = coords[i];
+        var flat = [];
+        if (isMultiSegmentCoords(coords)) {
+          for (var s = 0; s < coords.length; s++) {
+            for (var j = 0; j < coords[s].length; j++) {
+              flat.push(coords[s][j]);
+            }
+          }
+        } else {
+          flat = coords;
+        }
+        if (flat.length === 0) return null;
+        var minLng = flat[0][0];
+        var maxLng = flat[0][0];
+        var minLat = flat[0][1];
+        var maxLat = flat[0][1];
+        for (var i = 1; i < flat.length; i++) {
+          var c = flat[i];
           if (c[0] < minLng) minLng = c[0];
           if (c[0] > maxLng) maxLng = c[0];
           if (c[1] < minLat) minLat = c[1];
@@ -254,7 +287,27 @@
       }
 
       function lineFc(coords) {
-        if (!coords || coords.length < 2) return emptyFc();
+        if (!coords || coords.length === 0) return emptyFc();
+        if (isMultiSegmentCoords(coords)) {
+          var validSegs = [];
+          for (var i = 0; i < coords.length; i++) {
+            if (Array.isArray(coords[i]) && coords[i].length >= 2) {
+              validSegs.push(coords[i]);
+            }
+          }
+          if (validSegs.length === 0) return emptyFc();
+          return {
+            type: 'FeatureCollection',
+            features: [
+              {
+                type: 'Feature',
+                geometry: { type: 'MultiLineString', coordinates: validSegs },
+                properties: {}
+              }
+            ]
+          };
+        }
+        if (coords.length < 2) return emptyFc();
         return {
           type: 'FeatureCollection',
           features: [

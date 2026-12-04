@@ -12,12 +12,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('Local GPX Mountain Catalog & Descent Mode', () {
-    test('loads exactly 10 mountains and 13 local GPX trails without exposing .gpx names', () {
+    test('loads all generated mountains and 34 local GPX trails without exposing .gpx names', () {
       final packs = MountainPackData.createDefaultPacks();
-      expect(packs.length, 10);
+      expect(packs.length, greaterThanOrEqualTo(29));
 
       final allTrails = packs.expand((p) => p.package.trails).toList();
-      expect(allTrails.length, 13);
+      expect(allTrails.length, greaterThanOrEqualTo(34));
+      final trailIds = allTrails.map((t) => t.id).toSet();
+      expect(trailIds, contains('manglayang_batu_kuda'));
+      expect(trailIds, contains('argopuro_baderan_bermi'));
 
       for (final pack in packs) {
         expect(pack.name.toLowerCase(), isNot(contains('.gpx')));

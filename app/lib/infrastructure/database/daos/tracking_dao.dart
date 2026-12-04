@@ -43,20 +43,21 @@ class TrackingDao extends DatabaseAccessor<AppDatabase>
   Future<int> deletePoints(String sessionId) =>
       (delete(trackPoints)..where((t) => t.sessionId.equals(sessionId))).go();
 
+  // Urutkan berdasarkan ID penyisipan lebih dulu agar lonjakan jam NTP tidak mengacak urutan titik.
   Future<List<TrackPointRow>> points(String sessionId) => (select(trackPoints)
         ..where((t) => t.sessionId.equals(sessionId))
         ..orderBy([
-          (t) => OrderingTerm(expression: t.recordedAtUtc),
           (t) => OrderingTerm(expression: t.id),
+          (t) => OrderingTerm(expression: t.recordedAtUtc),
         ]))
       .get();
 
   Future<TrackPointRow?> latestPoint(String sessionId) => (select(trackPoints)
         ..where((t) => t.sessionId.equals(sessionId))
         ..orderBy([
+          (t) => OrderingTerm(expression: t.id, mode: OrderingMode.desc),
           (t) =>
               OrderingTerm(expression: t.recordedAtUtc, mode: OrderingMode.desc),
-          (t) => OrderingTerm(expression: t.id, mode: OrderingMode.desc),
         ])
         ..limit(1))
       .getSingleOrNull();

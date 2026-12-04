@@ -235,7 +235,7 @@ class KartuData {
     required int maxCount,
   }) {
     if (raw.length <= maxCount) return List<KartuGeoPoint>.unmodifiable(raw);
-    var peakIdx = 0;
+    var peakIdx = -1;
     var peakEle = double.negativeInfinity;
     for (var i = 0; i < raw.length; i++) {
       final ele = raw[i].altitudeM;
@@ -244,13 +244,62 @@ class KartuData {
         peakIdx = i;
       }
     }
-    final indices = <int>{0, raw.length - 1};
-    if (peakEle.isFinite) indices.add(peakIdx);
-    final step = (raw.length - 1) / (maxCount - 1);
-    for (var i = 1; i < maxCount - 1; i++) {
-      indices.add((i * step).round().clamp(0, raw.length - 1));
+
+    // Pertahankan belokan tajam dengan RDP dulu sebelum fallback sampling seragam.
+    final keep = List<bool>.filled(raw.length, false);
+    keep[0] = true;
+    keep[raw.length - 1] = true;
+    if (peakIdx >= 0) keep[peakIdx] = true;
+
+    for (final tol in const <double>[4.0, 8.0, 14.0, 22.0, 35.0]) {
+      final rdpKeep = List<bool>.filled(raw.length, false);
+      rdpKeep[0] = true;
+      rdpKeep[raw.length - 1] = true;
+      if (peakIdx >= 0) rdpKeep[peakIdx] = true;
+      final stack = <(int, int)>[(0, raw.length - 1)];
+      while (stack.isNotEmpty) {
+        final (start, end) = stack.removeLast();
+        if (end - start <= 1) continue;
+        final a = LatLng(raw[start].lat, raw[start].lon);
+        final b = LatLng(raw[end].lat, raw[end].lon);
+        var maxDist = -1.0;
+        var split = -1;
+        for (var i = start + 1; i < end; i++) {
+          final d = distanceToSegmentMeters(LatLng(raw[i].lat, raw[i].lon), a, b);
+          if (d > maxDist) {
+            maxDist = d;
+            split = i;
+          }
+        }
+        if (split != -1 && maxDist > tol) {
+          rdpKeep[split] = true;
+          stack.add((start, split));
+          stack.add((split, end));
+        }
+      }
+      final keptCount = rdpKeep.where((v) => v).length;
+      if (keptCount <= maxCount) {
+        return List<KartuGeoPoint>.unmodifiable(<KartuGeoPoint>[
+          for (var i = 0; i < raw.length; i++)
+            if (rdpKeep[i]) raw[i],
+        ]);
+      }
+      for (var i = 0; i < raw.length; i++) {
+        keep[i] = rdpKeep[i];
+      }
     }
-    final sorted = indices.toList()..sort();
+
+    final keptIndices = <int>[
+      for (var i = 0; i < raw.length; i++)
+        if (keep[i]) i,
+    ];
+    final outIndices = <int>{0, raw.length - 1};
+    if (peakIdx >= 0) outIndices.add(peakIdx);
+    final step = (keptIndices.length - 1) / (maxCount - 1);
+    for (var i = 1; i < maxCount - 1; i++) {
+      outIndices.add(keptIndices[(i * step).round().clamp(0, keptIndices.length - 1)]);
+    }
+    final sorted = outIndices.toList()..sort();
     return List<KartuGeoPoint>.unmodifiable(
       <KartuGeoPoint>[for (final idx in sorted) raw[idx]],
     );

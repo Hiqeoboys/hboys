@@ -66,6 +66,9 @@ interface RequestAuthResult {
   callerUserId: string | null;
 }
 
+const MAX_NEARBY_SOS_RADIUS_M = 5000;
+const MAX_NEARBY_SOS_AGE_HOURS = 2;
+
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
@@ -732,10 +735,10 @@ async function sendFcmDispatches(
                   },
                 },
               }
-          : dispatch.urgent
+          : dispatch.urgent && dispatch.category !== "nearby"
           ? {
-              // High-priority urgent SOS message with explicit notification block + Android channel_id
-              // so Android delivers promptly even under OEM background restrictions or Doze.
+              // High-priority urgent SOS message for registered Emergency Contacts
+              // with explicit notification block so Android delivers promptly even under Doze.
               message: {
                 token,
                 notification: {
@@ -757,7 +760,8 @@ async function sendFcmDispatches(
               },
             }
           : {
-              // Android data-only HIGH priority for community/social grouping notifications.
+              // Android data-only HIGH priority for nearby 5 km SOS (enforces client GPS guard)
+              // and community/social grouping notifications.
               message: {
                 token,
                 data: baseData,
@@ -1385,16 +1389,24 @@ serve(async (req: Request) => {
         return `${(meters / 1000).toFixed(1).replace(".", ",")} km`;
       };
 
-      const nearbyPromise =
-        Number.isFinite(latNum) && Number.isFinite(lonNum)
-          ? admin.rpc("find_nearby_sos_recipients", {
-              p_author_id: UUID_RE.test(authorId) ? authorId : null,
-              p_lat: latNum,
-              p_lon: lonNum,
-              p_radius_m: 5000,
-              p_max_age_hours: 24,
-            })
-          : Promise.resolve({ data: [], error: null });
+      const hasValidSenderCoords =
+        Number.isFinite(latNum) &&
+        Number.isFinite(lonNum) &&
+        latNum >= -90 &&
+        latNum <= 90 &&
+        lonNum >= -180 &&
+        lonNum <= 180 &&
+        !(Math.abs(latNum) < 0.0001 && Math.abs(lonNum) < 0.0001);
+
+      const nearbyPromise = hasValidSenderCoords
+        ? admin.rpc("find_nearby_sos_recipients", {
+            p_author_id: UUID_RE.test(authorId) ? authorId : null,
+            p_lat: latNum,
+            p_lon: lonNum,
+            p_radius_m: MAX_NEARBY_SOS_RADIUS_M,
+            p_max_age_hours: MAX_NEARBY_SOS_AGE_HOURS,
+          })
+        : Promise.resolve({ data: [], error: null });
 
       const contactsPromise = UUID_RE.test(authorId)
         ? admin
@@ -1420,11 +1432,16 @@ serve(async (req: Request) => {
       } else if (Array.isArray(nearbyRes.data)) {
         for (const row of nearbyRes.data as Array<{
           user_id?: string;
-          distance_m?: number;
+          distance_m?: number | string | null;
         }>) {
           const uid = String(row.user_id ?? "").trim();
           if (!uid || uid === authorId) continue;
-          const distM = Number(row.distance_m ?? 0);
+          if (row.distance_m == null || row.distance_m === "") continue;
+          const distM = Number(row.distance_m);
+          // Hard-lock proximity SOS strictly inside 5,000 m in Edge Function as well.
+          if (!Number.isFinite(distM) || distM < 0 || distM > MAX_NEARBY_SOS_RADIUS_M) {
+            continue;
+          }
           if (!nearbyMap.has(uid) || distM < (nearbyMap.get(uid) ?? Infinity)) {
             nearbyMap.set(uid, distM);
           }
@@ -1468,11 +1485,16 @@ serve(async (req: Request) => {
             : `${senderProf.name} membutuhkan bantuan darurat sekarang!`;
 
         for (const uid of emergencySet) {
-          const distM = nearbyMap.get(uid);
-          const hasDist = distM !== undefined && Number.isFinite(distM);
-          const distanceLabel = hasDist ? formatDistId(distM!) : "";
+          const rawDistM = nearbyMap.get(uid);
+          const hasDist =
+            rawDistM !== undefined &&
+            Number.isFinite(rawDistM) &&
+            rawDistM >= 0 &&
+            rawDistM <= MAX_NEARBY_SOS_RADIUS_M;
+          const distanceLabel = hasDist ? formatDistId(rawDistM!) : "";
           const payloadData = stringifyData({
             type: "sos",
+            sos_channel: "emergency_contact",
             sos_mode: sosMode,
             target_id: sosId,
             sos_id: sosId,
@@ -1487,7 +1509,7 @@ serve(async (req: Request) => {
             altitude_m:
               record.altitude_m != null ? String(record.altitude_m) : "",
             battery_pct: batteryPctNum != null ? String(batteryPctNum) : "",
-            distance_m: hasDist ? String(Math.round(distM!)) : "",
+            distance_m: hasDist ? String(Math.round(rawDistM!)) : "",
             distance_label: distanceLabel,
             sos_time_hhmm: timeHhMm,
             sent_at: String(record.created_at ?? ""),
@@ -1520,7 +1542,11 @@ serve(async (req: Request) => {
 
       // (b) Dispatches for nearby users within 5 km (excluding users already handled as Emergency Contacts)
       const nearbyOnlyEntries = Array.from(nearbyMap.entries()).filter(
-        ([uid]) => !emergencySet.has(uid),
+        ([uid, distM]) =>
+          !emergencySet.has(uid) &&
+          Number.isFinite(distM) &&
+          distM >= 0 &&
+          distM <= MAX_NEARBY_SOS_RADIUS_M,
       );
       if (nearbyOnlyEntries.length > 0) {
         const title = "DARURAT SOS TERDEKAT";
@@ -1530,6 +1556,8 @@ serve(async (req: Request) => {
             `Seseorang dalam jarak ${distanceLabel} mengirimkan SOS pada titik lokasi ${locationPoint} pukul ${timeHhMm} dengan sisa baterai ${batteryLabel}. Ayo kita periksa keadaannya.`;
           const nearbyData = stringifyData({
             type: "sos_nearby",
+            sos_channel: "nearby_5km",
+            max_radius_m: String(MAX_NEARBY_SOS_RADIUS_M),
             sos_mode: sosMode,
             target_id: sosId,
             sos_id: sosId,

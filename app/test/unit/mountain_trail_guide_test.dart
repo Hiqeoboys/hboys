@@ -30,7 +30,7 @@ void main() {
             .toList()
           ..sort((a, b) => a.path.compareTo(b.path));
 
-        expect(files.length, 32);
+        expect(files.length, greaterThanOrEqualTo(35));
 
         final parsedTrailIds = <String>{};
         for (final file in files) {
@@ -62,6 +62,8 @@ void main() {
         expect(parsedTrailIds, contains('merbabu_thekelan'));
         expect(parsedTrailIds, contains('pangrango_cibodas'));
         expect(parsedTrailIds, contains('agung_besakih'));
+        expect(parsedTrailIds, contains('manglayang_batu_kuda'));
+        expect(parsedTrailIds, contains('argopuro_baderan_bermi'));
 
         for (final pack in MountainPackData.createDefaultPacks()) {
           for (final trail in pack.package.trails) {
@@ -199,8 +201,8 @@ void main() {
         expect(fromDisk.waterSourceInfo, contains('Pos 2'));
 
         // Uncached trail while offline falls back cleanly to local GPX metrics:
-        final xml = File('assets/gpx/PRAU VIA PATAK BANTENG.gpx')
-            .readAsStringSync();
+        final xml =
+            File('assets/gpx/PRAU VIA PATAK BANTENG.gpx').readAsStringSync();
         final route = parseGpxXmlString(
           xml,
           id: 'prau_patak_banteng',
@@ -234,7 +236,9 @@ void main() {
     });
   });
 
-  group('Polish 9 — MountainTrailGuideCard, TrailMapBottomPanel & MountainDetailPage', () {
+  group(
+      'Polish 9 — MountainTrailGuideCard, TrailMapBottomPanel & MountainDetailPage',
+      () {
     for (final brightness in <Brightness>[Brightness.light, Brightness.dark]) {
       final modeLabel =
           brightness == Brightness.light ? 'Alpine Frost' : 'Obsidian';
@@ -434,11 +438,8 @@ void main() {
     testWidgets(
       'TrailMapBottomPanel hides Info Gunung button and keeps mountain title untruncated',
       (tester) async {
-        final trail = MountainPackData.createDefaultPacks()
-            .first
-            .package
-            .trails
-            .first;
+        final trail =
+            MountainPackData.createDefaultPacks().first.package.trails.first;
 
         await tester.pumpWidget(
           MaterialApp(
@@ -480,7 +481,8 @@ void main() {
         addTearDown(tester.view.resetDevicePixelRatio);
 
         SharedPreferences.setMockInitialValues(<String, Object>{
-          'hiqeo_offline_status_ciremai': MountainDownloadStatus.downloaded.name,
+          'hiqeo_offline_status_ciremai':
+              MountainDownloadStatus.downloaded.name,
         });
         final prefs = await SharedPreferences.getInstance();
         final offlineService = OfflinePackService(prefs: prefs);
@@ -499,7 +501,8 @@ void main() {
         addTearDown(db.close);
         final guideRepo = MountainTrailGuideRepository(
           database: db,
-          remoteFetcher: (_) async => MountainTrailGuide.fromRemoteJson(<String, dynamic>{
+          remoteFetcher: (_) async =>
+              MountainTrailGuide.fromRemoteJson(<String, dynamic>{
             'trail_id': 'ciremai_apuy',
             'mountain_name': 'Gunung Ciremai',
             'route_name': 'Via Apuy',

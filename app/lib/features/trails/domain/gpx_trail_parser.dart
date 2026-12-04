@@ -89,7 +89,24 @@ ParsedGpxFileName parseGpxTrailFilename(String assetPath) {
         .replaceFirst(RegExp(r'^(?:via|jalur)\s+', caseSensitive: false), '')
         .trim();
     final safeTrail = bareTrail.isEmpty ? rawTrail : bareTrail;
-    trailName = 'Via ${toTitleCaseLabel(safeTrail)}';
+    // Pertahankan pemisah lintas jalur (mis. "Baderan - Bermi") pada nama tampilan.
+    final normalizedRaw = fileName
+        .replaceFirst(RegExp(r'\.gpx(?:\.gz)?$', caseSensitive: false), '')
+        .replaceAll('_', ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    final rawViaMatch =
+        RegExp(r'\s+via\s+', caseSensitive: false).firstMatch(normalizedRaw);
+    final rawVia =
+        rawViaMatch != null ? normalizedRaw.substring(rawViaMatch.end).trim() : '';
+    final formattedTrail = rawVia.contains(RegExp(r'\s-\s'))
+        ? rawVia
+            .split(RegExp(r'\s*-\s*'))
+            .map((part) => toTitleCaseLabel(part))
+            .where((part) => part.isNotEmpty)
+            .join(' - ')
+        : toTitleCaseLabel(safeTrail);
+    trailName = 'Via ${formattedTrail.isEmpty ? toTitleCaseLabel(safeTrail) : formattedTrail}';
     trailSlugPart = slugifyTrailToken(safeTrail);
   }
 
@@ -135,26 +152,34 @@ final RegExp _lonAttrRegex = RegExp(
   caseSensitive: false,
 );
 
-/// Mengekstrak sub-titik kurva Garmin (`<gpxx:rpt>` / `<*:rpt>`) di dalam tiap
-/// `<rtept>` secara berurutan agar rute `<rte>` tidak terpotong menjadi garis lurus.
-List<List<TrackRoutePoint>> _extractRteptExtensionPoints(String xmlString) {
+/// Mengekstrak sub-titik kurva Garmin (`<gpxx:rpt>` / `<*:rpt>`) per `<rte>` lalu
+/// per `<rtept>` agar rute `<rte>` tidak terpotong menjadi garis lurus.
+List<List<List<TrackRoutePoint>>> _extractRteExtensionPointsByRoute(
+  String xmlString,
+) {
   final cleaned = xmlString.replaceAll(_xmlCommentRegex, '');
-  final result = <List<TrackRoutePoint>>[];
+  final routes = <List<List<TrackRoutePoint>>>[];
   for (final rteMatch in _rteBlockRegex.allMatches(cleaned)) {
     final rteBody = rteMatch.group(1);
-    if (rteBody == null) continue;
+    if (rteBody == null) {
+      routes.add(const <List<TrackRoutePoint>>[]);
+      continue;
+    }
+    final perRtept = <List<TrackRoutePoint>>[];
     for (final rteptMatch in _rteptBlockRegex.allMatches(rteBody)) {
       final body = rteptMatch.group(1);
       if (body == null || body.isEmpty) {
-        result.add(const <TrackRoutePoint>[]);
+        perRtept.add(const <TrackRoutePoint>[]);
         continue;
       }
       final subPoints = <TrackRoutePoint>[];
       for (final rptMatch in _rptTagRegex.allMatches(body)) {
         final attrs = rptMatch.group(1);
         if (attrs == null || attrs.isEmpty) continue;
-        final lat = double.tryParse(_latAttrRegex.firstMatch(attrs)?.group(1) ?? '');
-        final lon = double.tryParse(_lonAttrRegex.firstMatch(attrs)?.group(1) ?? '');
+        final lat =
+            double.tryParse(_latAttrRegex.firstMatch(attrs)?.group(1) ?? '');
+        final lon =
+            double.tryParse(_lonAttrRegex.firstMatch(attrs)?.group(1) ?? '');
         if (lat == null ||
             lon == null ||
             !lat.isFinite ||
@@ -167,11 +192,15 @@ List<List<TrackRoutePoint>> _extractRteptExtensionPoints(String xmlString) {
         }
         subPoints.add(TrackRoutePoint(lat: lat, lon: lon));
       }
-      result.add(subPoints);
+      perRtept.add(subPoints);
     }
+    routes.add(perRtept);
   }
-  return result;
+  return routes;
 }
+
+bool _samePointCoords(TrackRoutePoint a, TrackRoutePoint b) =>
+    (a.lat - b.lat).abs() < 1e-7 && (a.lon - b.lon).abs() < 1e-7;
 
 TrackRoutePoint? _convertWpt(Wpt wpt) {
   final lat = wpt.lat;
@@ -270,7 +299,7 @@ TrackRoute parseGpxXmlString(
   double elevationThresholdM = 2.5,
 }) {
   final gpx = GpxReader().fromString(xmlString);
-  final points = <TrackRoutePoint>[];
+  final segments = <List<TrackRoutePoint>>[];
   String? resolvedName;
   String? resolvedDescription = gpx.metadata?.desc?.trim();
 
@@ -283,45 +312,53 @@ TrackRoute parseGpxXmlString(
       resolvedDescription = trk.desc!.trim();
     }
     for (final seg in trk.trksegs) {
+      final segPoints = <TrackRoutePoint>[];
       for (final pt in seg.trkpts) {
         final converted = _convertWpt(pt);
         if (converted != null) {
-          points.add(converted);
+          if (segPoints.isNotEmpty && _samePointCoords(segPoints.last, converted)) {
+            continue;
+          }
+          segPoints.add(converted);
         }
+      }
+      if (segPoints.isNotEmpty) {
+        segments.add(segPoints);
       }
     }
   }
 
-  if (points.isEmpty) {
+  if (segments.isEmpty) {
     if (gpx.rtes.isNotEmpty) {
-      final totalRawRtepts = gpx.rtes.fold<int>(
-        0,
-        (sum, rte) => sum + rte.rtepts.length,
-      );
-      final extByRtept = _extractRteptExtensionPoints(xmlString);
-      final useExt = extByRtept.length == totalRawRtepts;
-      var rteptIdx = 0;
-
-      for (final rte in gpx.rtes) {
+      final extByRte = _extractRteExtensionPointsByRoute(xmlString);
+      for (var rteIdx = 0; rteIdx < gpx.rtes.length; rteIdx++) {
+        final rte = gpx.rtes[rteIdx];
         if (resolvedName == null && (rte.name?.trim().isNotEmpty ?? false)) {
           resolvedName = rte.name!.trim();
         }
-        for (final pt in rte.rtepts) {
-          final converted = _convertWpt(pt);
+        final extForThisRte =
+            rteIdx < extByRte.length ? extByRte[rteIdx] : const <List<TrackRoutePoint>>[];
+        final useExtForRte = extForThisRte.length == rte.rtepts.length;
+        final segPoints = <TrackRoutePoint>[];
+
+        for (var ptIdx = 0; ptIdx < rte.rtepts.length; ptIdx++) {
+          final converted = _convertWpt(rte.rtepts[ptIdx]);
           if (converted != null) {
-            points.add(converted);
-          }
-          if (useExt) {
-            for (final subPt in extByRtept[rteptIdx]) {
-              if (points.isNotEmpty &&
-                  (points.last.lat - subPt.lat).abs() < 1e-7 &&
-                  (points.last.lon - subPt.lon).abs() < 1e-7) {
-                continue;
-              }
-              points.add(subPt);
+            if (segPoints.isEmpty || !_samePointCoords(segPoints.last, converted)) {
+              segPoints.add(converted);
             }
           }
-          rteptIdx++;
+          if (useExtForRte) {
+            for (final subPt in extForThisRte[ptIdx]) {
+              if (segPoints.isNotEmpty && _samePointCoords(segPoints.last, subPt)) {
+                continue;
+              }
+              segPoints.add(subPt);
+            }
+          }
+        }
+        if (segPoints.isNotEmpty) {
+          segments.add(segPoints);
         }
       }
     }
@@ -334,21 +371,15 @@ TrackRoute parseGpxXmlString(
     }
   }
 
-  if (points.isEmpty) {
-    for (final wpt in gpx.wpts) {
-      final converted = _convertWpt(wpt);
-      if (converted != null) {
-        points.add(converted);
-      }
-    }
-  }
-
   if (resolvedName == null || resolvedName.isEmpty) {
     final metaName = gpx.metadata?.name?.trim();
     resolvedName =
         (metaName != null && metaName.isNotEmpty) ? metaName : defaultName;
   }
 
+  final points = <TrackRoutePoint>[
+    for (final seg in segments) ...seg,
+  ];
   final waypoints = _extractWaypoints(gpx.wpts, points);
   double? maxWptElevation;
   for (final wpt in waypoints) {
@@ -361,10 +392,10 @@ TrackRoute parseGpxXmlString(
   }
   final regionHint = _extractRegionTag(xmlString);
 
-  return TrackRoute.fromPoints(
+  return TrackRoute.fromSegments(
     id: id,
     name: resolvedName,
-    points: points,
+    segments: segments,
     waypoints: waypoints,
     simplifyToleranceM: simplifyToleranceM,
     elevationThresholdM: elevationThresholdM,

@@ -401,9 +401,10 @@ void main() {
 
       for (final preset in presets) {
         final spec = HiqeoGradientSpec.of(preset);
-        expect(spec.colors.length, 3);
+        expect(spec.colors.length, 4);
+        expect(spec.stops?.length, 4);
         expect(spec.meshBlooms.length, 2);
-        expect(spec.colors.toSet().length, 3);
+        expect(spec.colors.toSet().length, 4);
         for (final stopColor in spec.colors) {
           expect(
             _contrastRatio(stopColor, spec.foregroundColor),

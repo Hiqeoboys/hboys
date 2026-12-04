@@ -101,3 +101,5 @@ app.*.map.json
 
 # Next.js web workspace
 /web
+
+/pitch_video
