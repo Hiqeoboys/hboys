@@ -127,8 +127,8 @@ workflows:
           if [ -n "${PRIVACY_POLICY_URL:-}" ]; then set -- "$@" "--dart-define=PRIVACY_POLICY_URL=$PRIVACY_POLICY_URL"; fi
           flutter build ipa "$@"
     artifacts:
-      - app/build/ios/ipa/*.ipa
-      - app/build/symbols-ios/**
+      - build/ios/ipa/*.ipa
+      - build/symbols-ios/**
       - /tmp/xcodebuild_logs/*.log
     publishing:
       app_store_connect:
@@ -243,9 +243,9 @@ workflows:
           flutter build appbundle "$@"
           flutter build apk "$@"
     artifacts:
-      - app/build/app/outputs/bundle/release/*.aab
-      - app/build/app/outputs/flutter-apk/app-release.apk
-      - app/build/symbols-android/**
+      - build/app/outputs/bundle/release/*.aab
+      - build/app/outputs/flutter-apk/app-release.apk
+      - build/symbols-android/**
 
   ios-unsigned-sideload:
     name: Hiqeo iOS Unsigned (Sideloadly)
@@ -357,8 +357,8 @@ workflows:
           rm -rf build/ios/ipa
           mkdir -p build/ios/ipa/Payload
           cp -R build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
-          cd build/ios/ipa
-          zip -r -9 Hiqeo-unsigned.ipa Payload
+          (cd build/ios/ipa && zip -r -9 Hiqeo-unsigned.ipa Payload)
+          ls -lh build/ios/ipa/Hiqeo-unsigned.ipa
     artifacts:
-      - app/build/ios/ipa/Hiqeo-unsigned.ipa
-      - app/build/symbols-ios/**
+      - build/ios/ipa/Hiqeo-unsigned.ipa
+      - build/symbols-ios/**
