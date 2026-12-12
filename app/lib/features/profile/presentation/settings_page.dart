@@ -17,6 +17,7 @@ import '../../../design/theme_mode_controller.dart';
 import '../../../design/tokens.dart';
 import '../../../design/widgets/hiqeo_back_button.dart';
 import '../../../design/widgets/hiqeo_button.dart';
+import '../../../design/widgets/hiqeo_logo.dart';
 import '../../../infrastructure/cache/hiqeo_media_cache_service.dart';
 import '../../auth/application/account_controller.dart';
 import '../../debug/glass_diagnostics_page.dart';
@@ -488,11 +489,18 @@ class _SettingsPageState extends State<SettingsPage> {
                             horizontal: 16,
                             vertical: 8,
                           ),
-                          child: Text(
-                            'Hiqeo v1.0.0',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colors.textSecondary,
-                            ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              const HiqeoLogo(size: 18),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Hiqeo v1.0.0',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colors.textSecondary,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),

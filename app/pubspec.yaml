@@ -63,12 +63,12 @@ dev_dependencies:
 flutter_launcher_icons:
   android: true
   ios: true
-  image_path: "assets/brand/hiqeo_launcher_ios.png"
-  image_path_android: "assets/brand/hiqeo_launcher_ios.png"
-  image_path_ios: "assets/brand/hiqeo_launcher_ios.png"
+  image_path: "assets/brand/logo.jpeg"
+  image_path_ios: "assets/brand/logo.jpeg"
   adaptive_icon_background: "#080B12"
-  adaptive_icon_foreground: "assets/brand/hiqeo_launcher_foreground.png"
-  adaptive_icon_foreground_inset: 0
+  adaptive_icon_foreground: "assets/brand/logo_light_transparent.png"
+  adaptive_icon_foreground_inset: 20
+  adaptive_icon_monochrome: "assets/brand/logo_light_transparent.png"
   remove_alpha_ios: true
 
 flutter:
@@ -78,9 +78,7 @@ flutter:
   assets:
     - assets/audio/
     - assets/map_packs/
-    - assets/brand/apple_logo.png
-    - assets/brand/google_g.png
-    - assets/brand/hiqeo_logo_foreground.png
+    - assets/brand/
     - assets/geojson/
     - assets/guides/
     - assets/borders/

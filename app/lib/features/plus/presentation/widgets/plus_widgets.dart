@@ -11,6 +11,7 @@ import '../../../../design/glass/hiqeo_liquid_glass.dart';
 import '../../../../design/tokens.dart';
 import '../../../../design/typography.dart';
 import '../../../../design/widgets/hiqeo_button.dart';
+import '../../../../design/widgets/hiqeo_logo.dart';
 import '../../../../design/widgets/line_icons.dart';
 
 const String kPlusAndroidPackageId = 'id.nama.nama_app';
@@ -151,6 +152,8 @@ class PlusLockup extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.center,
       children: <Widget>[
+        HiqeoLogo(size: fontSize),
+        const SizedBox(width: HiqeoSpacing.sm),
         Text(
           AppBrand.lockup,
           style: HiqeoTypography.textTheme.displayMedium?.copyWith(

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/brand/app_brand.dart';
+import '../../../design/widgets/hiqeo_logo.dart';
 import '../../../core/ui/prism/dot_matrix_text.dart';
 import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../core/ui/prism/mountain_terrain_3d_view.dart';
@@ -1058,10 +1059,9 @@ class KartuCard extends StatelessWidget {
   Widget _footerBrand() {
     return Row(
       children: <Widget>[
-        Icon(
-          data.isJogging ? LucideIcons.footprints : LucideIcons.mountain,
-          size: 14,
-          color: _ink.withValues(alpha: 0.90),
+        const HiqeoLogo(
+          size: 16,
+          brightnessOverride: Brightness.dark,
         ),
         const SizedBox(width: 6),
         Text(

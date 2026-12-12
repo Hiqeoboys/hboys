@@ -578,11 +578,11 @@ void main() {
       expect(manifest, isNot(contains('@drawable/ic_notification')));
 
       expect(
-        StartupGateScreen.logoAssetPath,
-        'assets/brand/hiqeo_logo_foreground.png',
+        StartupGateScreen.splashAssetPath,
+        'assets/brand/splash_screen.jpeg',
       );
       expect(
-        File(StartupGateScreen.logoAssetPath).existsSync(),
+        File(StartupGateScreen.splashAssetPath).existsSync(),
         isTrue,
       );
     });

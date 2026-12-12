@@ -34,8 +34,8 @@ import '../../tracking/application/active_hike_session_store.dart';
 import '../../tracking/application/tracking_controller.dart';
 import '../../tracking/domain/tracking_session.dart';
 
-/// Lapisan 3 startup lokal-first: latar Obsidian `#080B12` dan posisi logo identik
-/// dengan Native Android/iOS Splash agar serah-terima OS -> Flutter menyatu tanpa kilatan.
+/// Lapisan 3 startup lokal-first: layar penuh `splash_screen.jpeg` bergradasi Obsidian
+/// `#080B12` agar serah-terima OS -> Flutter menyatu mulus lalu fade-out ke Beranda.
 ///
 /// Seluruh inisialisasi inti dan preload cache lokal dijalankan paralel dalam
 /// satu `Future.wait` (tanpa panggilan jaringan online), lalu sinkronisasi server
@@ -50,11 +50,7 @@ class StartupGateScreen extends StatefulWidget {
   });
 
   static const Duration defaultMinimumDuration = Duration(milliseconds: 650);
-  static const String logoAssetPath = 'assets/brand/hiqeo_logo_foreground.png';
-
-  /// Ukuran kotak aset transparan (`hiqeo_logo_foreground.png`) agar tanda putih
-  /// di dalamnya tepat ~126 dp, sejajar dengan `splash_logo.png` pada native splash.
-  static const double logoExtent = 188;
+  static const String splashAssetPath = 'assets/brand/splash_screen.jpeg';
 
   /// Kait uji: menggantikan paket inisialisasi lokal bawaan.
   final Future<void> Function()? initializer;
@@ -98,7 +94,7 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
       _logoPrecached = true;
       unawaited(
         precacheImage(
-          const AssetImage(StartupGateScreen.logoAssetPath),
+          const AssetImage(StartupGateScreen.splashAssetPath),
           context,
         ),
       );
@@ -345,14 +341,13 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
         data: hiqeoDarkTheme,
         child: Scaffold(
           backgroundColor: dark.background,
-          body: Center(
-            child: Semantics(
-              label: AppBrand.name,
-              image: true,
+          body: Semantics(
+            label: AppBrand.name,
+            image: true,
+            child: SizedBox.expand(
               child: Image.asset(
-                StartupGateScreen.logoAssetPath,
-                width: StartupGateScreen.logoExtent,
-                height: StartupGateScreen.logoExtent,
+                StartupGateScreen.splashAssetPath,
+                fit: BoxFit.cover,
                 filterQuality: FilterQuality.medium,
                 gaplessPlayback: true,
               ),

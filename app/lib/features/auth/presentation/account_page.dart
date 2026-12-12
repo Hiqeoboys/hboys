@@ -25,6 +25,7 @@ import '../../../design/tokens.dart';
 import '../../../design/widgets/account_badges.dart';
 import '../../../design/widgets/fullscreen_avatar_viewer_page.dart';
 import '../../../design/widgets/hiqeo_button.dart';
+import '../../../design/widgets/hiqeo_logo.dart';
 import '../../../design/widgets/line_icons.dart';
 import '../../../infrastructure/database/database_connection.dart';
 import '../../../infrastructure/storage/avatar_image_processor.dart';
@@ -1227,11 +1228,19 @@ class _AccountPageState extends State<AccountPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Text(
-            'Masuk ke akun Hiqeo',
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
+          Row(
+            children: <Widget>[
+              const HiqeoLogo(size: 24),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Masuk ke akun Hiqeo',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 6),
           Text(

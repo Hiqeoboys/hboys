@@ -38,24 +38,24 @@ void main() {
       expect(pubspec, contains('version: 0.1.0+2'));
       expect(pubspec, contains('ios: true'));
       expect(pubspec, contains('remove_alpha_ios: true'));
-      expect(pubspec, contains('adaptive_icon_background: "#242B40"'));
+      expect(pubspec, contains('adaptive_icon_background: "#080B12"'));
       expect(
         pubspec,
         contains(
-          'adaptive_icon_foreground: "assets/brand/hiqeo_launcher_foreground.png"',
+          'adaptive_icon_foreground: "assets/brand/logo_light_transparent.png"',
         ),
       );
-      expect(pubspec, contains('adaptive_icon_foreground_inset: 0'));
+      expect(pubspec, contains('adaptive_icon_foreground_inset: 20'));
 
       final icLauncherXml = File(
         'android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml',
       ).readAsStringSync();
-      expect(icLauncherXml, contains('android:inset="0%"'));
+      expect(icLauncherXml, contains('android:inset="20%"'));
 
       final colorsXml = File(
         'android/app/src/main/res/values/colors.xml',
       ).readAsStringSync();
-      expect(colorsXml, contains('#242B40'));
+      expect(colorsXml, contains('#080B12'));
 
       final plist = File('ios/Runner/Info.plist').readAsStringSync();
       expect(plist, contains(r'$(FLUTTER_BUILD_NAME)'));
@@ -71,8 +71,8 @@ void main() {
       expect(rootCodemagic, contains('GOOGLE_SERVICE_INFO_PLIST_BASE64'));
 
       for (final assetPath in <String>[
-        'assets/brand/hiqeo_launcher_foreground.png',
-        'assets/brand/hiqeo_launcher_ios.png',
+        'assets/brand/logo_light_transparent.png',
+        'assets/brand/logo.jpeg',
         'ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png',
       ]) {
         final file = File(assetPath);
@@ -81,8 +81,8 @@ void main() {
         expect(bytes, isNotEmpty);
         final codec = await ui.instantiateImageCodec(bytes);
         final frame = await codec.getNextFrame();
-        expect(frame.image.width, 1024);
-        expect(frame.image.height, 1024);
+        expect(frame.image.width, greaterThanOrEqualTo(1024));
+        expect(frame.image.height, greaterThanOrEqualTo(1024));
         frame.image.dispose();
         codec.dispose();
       }

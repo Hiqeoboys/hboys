@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nama_app/app/router.dart';
 import 'package:nama_app/design/app_theme.dart';
 import 'package:nama_app/design/tokens.dart';
+import 'package:nama_app/design/widgets/hiqeo_logo.dart';
 import 'package:nama_app/features/auth/application/account_controller.dart';
 import 'package:nama_app/features/auth/domain/auth_service.dart';
 import 'package:nama_app/features/auth/domain/profile_repository.dart';
@@ -74,10 +75,11 @@ void main() {
     expect(overlay.value.systemNavigationBarIconBrightness, Brightness.light);
 
     final image = tester.widget<Image>(find.byType(Image));
+    expect(image.fit, BoxFit.cover);
     expect(image.image, isA<AssetImage>());
     expect(
       (image.image as AssetImage).assetName,
-      StartupGateScreen.logoAssetPath,
+      StartupGateScreen.splashAssetPath,
     );
 
     expect(initialized, 1);
@@ -200,5 +202,33 @@ void main() {
     expect(find.text('Gunung Prau'), findsOneWidget);
     expect(find.text('Belum ada riwayat pendakian'), findsNothing);
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('HiqeoLogo memilih aset terang/gelap sesuai tema dengan rasio 1:1',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: hiqeoDarkTheme,
+        home: const Scaffold(body: HiqeoLogo(size: 32)),
+      ),
+    );
+    var img = tester.widget<Image>(find.byType(Image));
+    var asset = (img.image as ResizeImage).imageProvider as AssetImage;
+    expect(asset.assetName, HiqeoLogo.lightAssetPath);
+    expect(img.fit, BoxFit.contain);
+    expect(img.width, 32);
+    expect(img.height, 32);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: hiqeoLightTheme,
+        home: const Scaffold(body: HiqeoLogo(size: 32)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    img = tester.widget<Image>(find.byType(Image));
+    asset = (img.image as ResizeImage).imageProvider as AssetImage;
+    expect(asset.assetName, HiqeoLogo.darkAssetPath);
+    expect(img.fit, BoxFit.contain);
   });
 }

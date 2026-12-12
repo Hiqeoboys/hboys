@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../../core/brand/app_brand.dart';
+import '../../../../design/widgets/hiqeo_logo.dart';
 import '../../../../core/ui/prism/prism.dart';
 import '../../../../design/tokens.dart';
 import '../../../../design/typography.dart';
@@ -168,10 +169,9 @@ class AnnualRecapCard extends StatelessWidget {
           SizedBox(height: compactForStory ? 12 : HiqeoSpacing.lg),
           Row(
             children: <Widget>[
-              Icon(
-                LucideIcons.mountain,
-                size: 14,
-                color: _dark.textSecondary,
+              const HiqeoLogo(
+                size: 16,
+                brightnessOverride: Brightness.dark,
               ),
               const SizedBox(width: HiqeoSpacing.xs),
               Text(
