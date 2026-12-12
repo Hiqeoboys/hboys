@@ -126,12 +126,10 @@ void main() {
           File('ios/Runner.xcodeproj/project.pbxproj').readAsStringSync();
       expect(pbxproj, contains('GoogleService-Info.plist in Resources'));
 
-      final appCodemagic = File('codemagic.yaml').readAsStringSync();
+      expect(File('codemagic.yaml').existsSync(), isFalse);
       final rootCodemagic = File('../codemagic.yaml').readAsStringSync();
-      for (final yaml in <String>[appCodemagic, rootCodemagic]) {
-        expect(yaml, contains('--dart-define=GOOGLE_IOS_CLIENT_ID='));
-        expect(yaml, contains('--dart-define=GOOGLE_WEB_CLIENT_ID='));
-      }
+      expect(rootCodemagic, contains('--dart-define=GOOGLE_IOS_CLIENT_ID='));
+      expect(rootCodemagic, contains('--dart-define=GOOGLE_WEB_CLIENT_ID='));
 
       final appDelegate = File('ios/Runner/AppDelegate.swift').readAsStringSync();
       expect(appDelegate, isNot(contains('open url:')));

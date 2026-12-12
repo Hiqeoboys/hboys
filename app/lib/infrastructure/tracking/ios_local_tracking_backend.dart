@@ -35,6 +35,7 @@ class IosLocalTrackingBackend implements TrackingBackend {
 
   TrackingRuntime? _runtime;
   TrackingStatus? _lastStatus;
+  bool _startedEmitted = false;
 
   @override
   Stream<TrackingEvent> get events => _events.stream;
@@ -57,6 +58,7 @@ class IosLocalTrackingBackend implements TrackingBackend {
       activityType: TrackingSession.normalizeActivityType(activityType),
       ownerUserId: ActiveAccountScope.currentUserId(),
     );
+    _startedEmitted = false;
     final runtime = TrackingRuntime(
       recording: recording,
       location: _locationSource,
@@ -65,10 +67,16 @@ class IosLocalTrackingBackend implements TrackingBackend {
       onUpdate: (update) {
         final status = TrackingStatus.fromRuntimeUpdate(update);
         _lastStatus = status;
-        _events.add(TrackingProgressEvent(status));
+        final started = !_startedEmitted;
+        _startedEmitted = true;
+        if (!_events.isClosed) {
+          _events.add(TrackingProgressEvent(status, started: started));
+        }
       },
       onError: (error) {
-        _events.add(TrackingFailureEvent(error.message, fatal: error.fatal));
+        if (!_events.isClosed) {
+          _events.add(TrackingFailureEvent(error.message, fatal: error.fatal));
+        }
       },
       allowForegroundOnly: allowForegroundOnly,
     );
@@ -84,7 +92,9 @@ class IosLocalTrackingBackend implements TrackingBackend {
     _runtime = null;
     final status = _lastStatus;
     final event = TrackingStoppedEvent(status: status);
-    _events.add(event);
+    if (!_events.isClosed) {
+      _events.add(event);
+    }
     return const TrackingStopResult(clean: true);
   }
 
@@ -106,7 +116,7 @@ class IosLocalTrackingBackend implements TrackingBackend {
   @override
   Future<void> requestStatus() async {
     final status = _lastStatus;
-    if (status != null) {
+    if (status != null && !_events.isClosed) {
       _events.add(TrackingProgressEvent(status));
     }
   }

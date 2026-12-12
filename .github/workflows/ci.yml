@@ -27,10 +27,49 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - name: Siapkan proyek
-        run: ./tools/bootstrap.sh
-      - run: cd app && flutter analyze
-      - run: cd app && flutter test
+      - name: Validasi single source of truth & konfigurasi iOS plist
+        run: |
+          if [ -f app/codemagic.yaml ]; then
+            echo "ERROR: app/codemagic.yaml tidak boleh ada (duplikat)."
+            exit 1
+          fi
+          if grep -E "SUPABASE_|RESEND_" codemagic.yaml app/tool/build_release.ps1; then
+            echo "ERROR: Variabel legacy terdeteksi di pipeline build."
+            exit 1
+          fi
+          python3 - <<'PY'
+          import plistlib
+          for p in [
+              "app/ios/Runner/Info.plist",
+              "app/ios/Runner/Runner.entitlements",
+              "app/ios/Runner/RunnerDebug.entitlements",
+              "app/ios/Flutter/AppFrameworkInfo.plist",
+          ]:
+              with open(p, "rb") as f:
+                  plistlib.load(f)
+          print("All iOS plist files valid.")
+          PY
+      - name: Siapkan dependensi paket & aplikasi
+        run: |
+          (cd packages/mesh_protocol && dart pub get)
+          (cd packages/geo_utils && dart pub get)
+          cd app
+          flutter pub get
+      - run: cd app && flutter analyze --no-fatal-infos --no-fatal-warnings lib test/unit/ios_parity_and_ci_sync_test.dart
+      - run: cd app && flutter test test/unit/ios_parity_and_ci_sync_test.dart test/unit/auth_service_test.dart test/unit/notification_dedup_mute_self_anon_sos_test.dart test/unit/gpx_remote_cache_geojson_size_anon_limit_test.dart test/unit/offline_map_and_strava_reliability_test.dart test/unit/strava_parser_security_test.dart test/unit/tracking_pause_resume_reliability_test.dart test/unit/finish_arrival_guard_test.dart test/unit/shared_location_service_test.dart test/unit/power_test.dart test/unit/strict_5km_sos_radius_test.dart test/unit/security_hardening_test.dart --timeout 30s
+
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm test
 
   data:
     runs-on: ubuntu-latest

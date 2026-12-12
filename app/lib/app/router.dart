@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:go_router/go_router.dart';
 
+import '../core/config/hiqeo_api_config.dart';
 import '../core/monitoring/sentry_service.dart';
+import '../infrastructure/api/hiqeo_backend_services.dart';
 
 import '../core/ui/prism/account_setup_page.dart';
 import '../design/tokens.dart';
@@ -51,6 +55,23 @@ GoRouter buildHiqeoRouter() {
     navigatorKey: rootNavigatorKey,
     initialLocation: '/splash',
     observers: <NavigatorObserver>[HiqeoMonitoring.navigatorObserver()],
+    redirect: (context, state) {
+      final uri = state.uri;
+      if (HiqeoApiConfig.isOAuthCallback(uri) ||
+          uri.path == '/login-callback') {
+        final callbackUri = HiqeoApiConfig.isOAuthCallback(uri)
+            ? uri
+            : Uri(
+                scheme: 'id.nama.namaapp',
+                host: 'login-callback',
+                queryParameters:
+                    uri.queryParameters.isEmpty ? null : uri.queryParameters,
+              );
+        unawaited(HiqeoBackendServices.handleDeepLink(callbackUri));
+        return HiqeoBackendServices.isSignedIn ? '/beranda' : '/akun';
+      }
+      return null;
+    },
     routes: <RouteBase>[
         GoRoute(
           path: '/splash',

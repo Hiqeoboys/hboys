@@ -8,7 +8,8 @@ import '../../features/tracking/application/tracking_runtime.dart';
 import 'device_battery_reader.dart';
 import 'power_profile_manager.dart';
 
-/// Sumber status Mode Hemat Baterai OS sebenarnya (`PowerManager.isPowerSaveMode`).
+/// Sumber status Mode Hemat Baterai OS sebenarnya (`PowerManager.isPowerSaveMode`
+/// di Android / `ProcessInfo.isLowPowerModeEnabled` di iOS).
 /// Tidak pernah membaca `isIgnoringBatteryOptimizations`.
 abstract interface class OsPowerSaveSource {
   Future<bool> isPowerSaveMode();
@@ -22,11 +23,12 @@ class MethodChannelOsPowerSaveSource implements OsPowerSaveSource {
   static const EventChannel _events =
       EventChannel('id.nama.nama_app/power_save_changes');
 
-  bool get _isAndroid => !kIsWeb && Platform.isAndroid;
+  bool get _isSupportedMobile =>
+      !kIsWeb && (Platform.isAndroid || Platform.isIOS);
 
   @override
   Future<bool> isPowerSaveMode() async {
-    if (!_isAndroid) return false;
+    if (!_isSupportedMobile) return false;
     try {
       return await _method.invokeMethod<bool>('isPowerSaveMode') ?? false;
     } on MissingPluginException {
@@ -38,7 +40,7 @@ class MethodChannelOsPowerSaveSource implements OsPowerSaveSource {
 
   @override
   Stream<bool> changes() {
-    if (!_isAndroid) return const Stream<bool>.empty();
+    if (!_isSupportedMobile) return const Stream<bool>.empty();
     return _events
         .receiveBroadcastStream()
         .where((event) => event is bool)
@@ -81,11 +83,11 @@ class PowerProfileController extends ChangeNotifier {
   int? get levelPercent => _levelPercent;
   bool get isCharging => _charging;
 
-  /// Status nyata `PowerManager.isPowerSaveMode` dari OS Android.
+  /// Status hemat baterai OS Android / Low Power Mode iOS.
   bool get isOsPowerSaveMode => _osPowerSaveMode;
 
   /// Membaca baterai dan status hemat baterai OS, serta mulai mendengarkan
-  /// broadcast `ACTION_POWER_SAVE_MODE_CHANGED`.
+  /// pembaruan perubahan mode hemat daya OS.
   Future<void> refresh() async {
     if (_disposed) return;
     _ensureOsPowerSaveListener();

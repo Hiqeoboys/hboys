@@ -123,7 +123,10 @@ class GeolocatorForegroundBackend implements ForegroundLocationBackend {
       };
 
   @override
-  Stream<TrackPoint> positions() {
+  Stream<TrackPoint> positions() => positionsForMode(background: false);
+
+  /// Separate method preserves the `ForegroundLocationBackend.positions()` signature for existing test fakes.
+  Stream<TrackPoint> positionsForMode({required bool background}) {
     // Latar depan dengan Activity: penyedia gabungan boleh dipakai (jatuh ke
     // LocationManager otomatis bila Google Play Services tidak ada). Interval
     // 2 detik dan filter jarak kecil cukup untuk "posisi saya" di peta tanpa
@@ -140,6 +143,8 @@ class GeolocatorForegroundBackend implements ForegroundLocationBackend {
             distanceFilter: 0,
             activityType: ActivityType.fitness,
             pauseLocationUpdatesAutomatically: false,
+            allowBackgroundLocationUpdates: background,
+            showBackgroundLocationIndicator: background,
           );
     return Geolocator.getPositionStream(locationSettings: settings).map(
       (position) => TrackPoint(
@@ -231,6 +236,7 @@ class SharedLocationService extends ChangeNotifier {
   bool _accessOk = false;
   StreamSubscription<TrackPoint>? _ownSub;
   bool _ownStreamIsSimulated = false;
+  bool _backgroundMode = false;
   bool _feedAttached = false;
   bool _feedListening = false;
   bool _pullingRecorded = false;
@@ -246,6 +252,18 @@ class SharedLocationService extends ChangeNotifier {
 
   /// Benar bila layanan sedang membaca titik dari sesi rekaman.
   bool get followsRecording => _feedAttached;
+
+  bool get backgroundMode => _backgroundMode;
+
+  Future<void> setBackgroundMode(bool enabled) async {
+    if (_backgroundMode == enabled) return;
+    _backgroundMode = enabled;
+    if (_ownSub != null && !_ownStreamIsSimulated) {
+      await _stopOwnStream();
+      if (_disposed || _leases == 0) return;
+      await _syncSource();
+    }
+  }
 
   /// Titik terakhir bila masih segar.
   TrackPoint? get freshPoint {
@@ -529,6 +547,8 @@ class SharedLocationService extends ChangeNotifier {
       } else {
         stream = _backend.positions();
       }
+    } else if (_backend is GeolocatorForegroundBackend) {
+      stream = _backend.positionsForMode(background: _backgroundMode);
     } else {
       stream = _backend.positions();
     }

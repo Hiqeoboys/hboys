@@ -35,11 +35,11 @@ class PermissionService {
 
   Future<PermissionReport> check() async {
     var notification = !Platform.isAndroid;
-    if (Platform.isAndroid) {
+    if (Platform.isAndroid || Platform.isIOS) {
       try {
         notification = await Permission.notification.isGranted;
       } catch (_) {
-        notification = false;
+        notification = !Platform.isAndroid;
       }
     }
     var whileInUse = false;
@@ -90,13 +90,18 @@ class PermissionService {
     );
   }
 
-  /// Meminta notifikasi (Android), aktivitas fisik, dan lokasi saat digunakan.
+  /// Meminta izin notifikasi, sensor gerak/aktivitas fisik, dan lokasi dasar.
   /// Izin "selalu" harus diminta terpisah setelah izin dasar diberikan.
   Future<PermissionReport> requestCore() async {
-    if (Platform.isAndroid) {
-      await Permission.notification.request();
+    if (Platform.isAndroid || Platform.isIOS) {
       try {
-        await Permission.activityRecognition.request();
+        await Permission.notification.request();
+      } catch (_) {}
+      try {
+        await (Platform.isAndroid
+                ? Permission.activityRecognition
+                : Permission.sensors)
+            .request();
       } catch (_) {}
     }
     final whileInUse = await Permission.locationWhenInUse.request();

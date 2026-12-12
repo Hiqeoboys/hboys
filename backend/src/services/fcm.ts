@@ -81,6 +81,15 @@ export async function sendFcmMessage(
         }),
   };
 
+  const rawCollapseId =
+    msg.data?.message_id?.trim() || msg.data?.sos_id?.trim() || '';
+  const collapseId = rawCollapseId ? rawCollapseId.slice(0, 64) : undefined;
+  const threadId = msg.data?.community_id
+    ? `community:${msg.data.community_id}`
+    : msg.channelId === 'hiqeo_sos_urgent'
+      ? 'hiqeo_sos'
+      : undefined;
+
   // Omit Android notification block when androidDataOnly=true so FirebaseMessagingService
   // does not post a duplicate OS notification alongside flutter_local_notifications.
   const messagePayload: Record<string, unknown> = {
@@ -100,8 +109,10 @@ export async function sendFcmMessage(
     },
     apns: {
       headers: {
-        'apns-priority': msg.priority === 'high' ? '10' : '5',
-        ...(msg.silentDataOnly ? {} : { 'apns-push-type': 'alert' }),
+        // APNs requires priority 5 for background push types.
+        'apns-priority': msg.silentDataOnly ? '5' : msg.priority === 'high' ? '10' : '5',
+        'apns-push-type': msg.silentDataOnly ? 'background' : 'alert',
+        ...(collapseId ? { 'apns-collapse-id': collapseId } : {}),
       },
       payload: {
         aps: msg.silentDataOnly
@@ -110,6 +121,10 @@ export async function sendFcmMessage(
               alert: { title: msg.title, body: msg.body },
               sound: 'default',
               'mutable-content': 1,
+              ...(threadId ? { 'thread-id': threadId } : {}),
+              ...(msg.channelId === 'hiqeo_sos_urgent'
+                ? { 'interruption-level': 'time-sensitive' }
+                : {}),
             },
       },
     },

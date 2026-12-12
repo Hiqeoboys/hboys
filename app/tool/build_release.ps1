@@ -1,6 +1,8 @@
 [CmdletBinding()]
 param(
-    [string]$EnvFile = ""
+    [string]$EnvFile = "",
+    [ValidateSet('appbundle', 'apk')]
+    [string]$Target = 'appbundle'
 )
 
 Set-StrictMode -Version Latest
@@ -20,18 +22,16 @@ if (-not (Test-Path -LiteralPath $EnvFile)) {
     throw "File .env tidak ditemukan di '$EnvFile'."
 }
 
-# Daftar ketat kunci konfigurasi publik yang dibaca via fromEnvironment di kode klien.
+# Daftar kunci konfigurasi publik client (identik antara Android dan iOS CI).
 $allowedPublicKeys = [System.Collections.Generic.HashSet[string]]::new([string[]]@(
-    'SUPABASE_URL',
-    'SUPABASE_PUBLISHABLE_KEY',
-    'SUPABASE_ANON_KEY',
+    'HIQEO_API_BASE_URL',
+    'MAPBOX_ACCESS_TOKEN',
     'GOOGLE_WEB_CLIENT_ID',
     'GOOGLE_IOS_CLIENT_ID',
-    'MAPBOX_ACCESS_TOKEN',
     'ENABLE_APPLE_SIGN_IN',
-    'PRIVACY_POLICY_URL',
     'SENTRY_DSN',
-    'PLUS_PUBLIC_KEY'
+    'PLUS_PUBLIC_KEY',
+    'PRIVACY_POLICY_URL'
 ), [System.StringComparer]::Ordinal)
 
 $publicVars = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::Ordinal)
@@ -64,18 +64,18 @@ foreach ($rawLine in [System.IO.File]::ReadAllLines($EnvFile)) {
     if ($key -eq 'MAPBOX_ACCESS_TOKEN' -and $val.StartsWith('sk.', [System.StringComparison]::OrdinalIgnoreCase)) {
         throw 'MAPBOX_ACCESS_TOKEN harus menggunakan public token (pk.*), dilarang secret token (sk.*).'
     }
-    if (($key -eq 'SUPABASE_ANON_KEY' -or $key -eq 'SUPABASE_PUBLISHABLE_KEY') -and $val.StartsWith('sb_secret_', [System.StringComparison]::OrdinalIgnoreCase)) {
-        throw "$key tidak boleh memakai secret key (sb_secret_*)."
-    }
 
     $publicVars[$key] = $val
 }
 
-if (-not $publicVars.ContainsKey('SUPABASE_URL')) {
-    throw 'SUPABASE_URL wajib terisi di file .env.'
+if (-not $publicVars.ContainsKey('HIQEO_API_BASE_URL')) {
+    throw 'HIQEO_API_BASE_URL wajib terisi di file .env (mis. https://api.hiqeo.com).'
 }
-if (-not ($publicVars.ContainsKey('SUPABASE_PUBLISHABLE_KEY') -or $publicVars.ContainsKey('SUPABASE_ANON_KEY'))) {
-    throw 'SUPABASE_PUBLISHABLE_KEY atau SUPABASE_ANON_KEY wajib terisi di file .env.'
+
+$apiBase = $publicVars['HIQEO_API_BASE_URL']
+if (-not $apiBase.StartsWith('https://', [System.StringComparison]::OrdinalIgnoreCase) -or
+    $apiBase.ToLowerInvariant().Contains('supabase.co')) {
+    throw 'HIQEO_API_BASE_URL harus mengarah ke URL HTTPS backend AWS Hiqeo, bukan host lama.'
 }
 
 $loadedNames = ($publicVars.Keys | Sort-Object) -join ', '
@@ -84,10 +84,10 @@ Write-Output "Kunci publik yang diteruskan via --dart-define: $loadedNames"
 $flutterArgs = [System.Collections.Generic.List[string]]::new()
 $flutterArgs.AddRange([string[]]@(
     'build',
-    'appbundle',
+    $Target,
     '--release',
     '--obfuscate',
-    '--split-debug-info=build/symbols'
+    '--split-debug-info=build/symbols-android'
 ))
 
 foreach ($key in ($publicVars.Keys | Sort-Object)) {
@@ -98,21 +98,25 @@ Push-Location $appRoot
 try {
     & flutter @flutterArgs
     if ($LASTEXITCODE -ne 0) {
-        throw "flutter build appbundle gagal dengan exit code $LASTEXITCODE."
+        throw "flutter build $Target gagal dengan exit code $LASTEXITCODE."
     }
 } finally {
     Pop-Location
 }
 
-$aabPath = Join-Path $appRoot 'build\app\outputs\bundle\release\app-release.aab'
-$symbolsPath = Join-Path $appRoot 'build\symbols'
-if (-not (Test-Path -LiteralPath $aabPath)) {
-    throw "Build selesai tetapi file .aab tidak ditemukan di '$aabPath'."
+$artifactPath = if ($Target -eq 'apk') {
+    Join-Path $appRoot 'build\app\outputs\flutter-apk\app-release.apk'
+} else {
+    Join-Path $appRoot 'build\app\outputs\bundle\release\app-release.aab'
+}
+$symbolsPath = Join-Path $appRoot 'build\symbols-android'
+if (-not (Test-Path -LiteralPath $artifactPath)) {
+    throw "Build selesai tetapi artefak tidak ditemukan di '$artifactPath'."
 }
 
-$aabInfo = Get-Item -LiteralPath $aabPath
-$sizeMb = [Math]::Round($aabInfo.Length / 1MB, 2)
+$artifactInfo = Get-Item -LiteralPath $artifactPath
+$sizeMb = [Math]::Round($artifactInfo.Length / 1MB, 2)
 Write-Output ''
-Write-Output 'Build rilis berhasil!'
-Write-Output "File AAB    : $aabPath ($sizeMb MB)"
+Write-Output 'Build rilis Android berhasil!'
+Write-Output "Artefak     : $artifactPath ($sizeMb MB)"
 Write-Output "Debug symbol: $symbolsPath"

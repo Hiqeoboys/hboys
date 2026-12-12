@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../../../core/monitoring/sentry_service.dart';
+import '../../../core/platform/ios_backup_exclusion.dart';
 import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../../map/domain/generated_gpx_catalog.g.dart';
 import '../domain/gpx_trail_parser.dart';
@@ -91,6 +92,7 @@ class GpxLoader {
       if (!await dir.exists()) {
         await dir.create(recursive: true);
       }
+      unawaited(excludePathFromIosBackup(dir.path));
       return dir;
     } catch (_) {
       return null;

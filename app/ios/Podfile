@@ -65,7 +65,6 @@ post_install do |installer|
         'PERMISSION_MICROPHONE=1',
         'PERMISSION_SENSORS=1',
         'PERMISSION_NOTIFICATIONS=1',
-        'PERMISSION_BLUETOOTH=1',
       ].each do |macro|
         defs << macro unless defs.include?(macro)
       end

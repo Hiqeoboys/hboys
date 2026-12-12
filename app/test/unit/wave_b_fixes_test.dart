@@ -65,12 +65,10 @@ void main() {
       expect(gradle, contains('versionCode = flutter.versionCode'));
       expect(gradle, contains('versionName = flutter.versionName'));
 
+      expect(File('codemagic.yaml').existsSync(), isFalse);
       final rootCodemagic = File('../codemagic.yaml').readAsStringSync();
-      final appCodemagic = File('codemagic.yaml').readAsStringSync();
-      expect(rootCodemagic, contains('ENV_FILE_BASE64'));
-      expect(appCodemagic, contains('ENV_FILE_BASE64'));
+      expect(rootCodemagic, contains('HIQEO_API_BASE_URL'));
       expect(rootCodemagic, contains('GOOGLE_SERVICE_INFO_PLIST_BASE64'));
-      expect(appCodemagic, contains('GOOGLE_SERVICE_INFO_PLIST_BASE64'));
 
       for (final assetPath in <String>[
         'assets/brand/hiqeo_launcher_foreground.png',

@@ -1,4 +1,252 @@
 workflows:
+  release-ios-testflight:
+    name: Hiqeo iOS Release (TestFlight)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    working_directory: app
+    integrations:
+      app_store_connect: hiqeo_asc
+    triggering:
+      events:
+        - push
+        - tag
+      branch_patterns:
+        - pattern: 'main'
+          include: true
+          source: true
+      tag_patterns:
+        - pattern: 'v*.*.*'
+          include: true
+      cancel_previous_builds: true
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: id.nama.namaApp
+      groups:
+        - hiqeo_secrets
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Validasi environment & selaraskan versi dari pubspec.yaml
+        script: |
+          set -euo pipefail
+          if [ -z "${HIQEO_API_BASE_URL:-}" ]; then
+            echo "ERROR: HIQEO_API_BASE_URL wajib disetel di group hiqeo_secrets (mis. https://api.hiqeo.com)."
+            exit 1
+          fi
+          case "$HIQEO_API_BASE_URL" in
+            https://*) ;;
+            *)
+              echo "ERROR: HIQEO_API_BASE_URL harus memakai skema https://."
+              exit 1
+              ;;
+          esac
+          if echo "$HIQEO_API_BASE_URL" | grep -qi "supabase.co"; then
+            echo "ERROR: HIQEO_API_BASE_URL masih mengarah ke host lama."
+            exit 1
+          fi
+          if [ -n "${MAPBOX_ACCESS_TOKEN:-}" ] && [ "${MAPBOX_ACCESS_TOKEN#sk.}" != "$MAPBOX_ACCESS_TOKEN" ]; then
+            echo "ERROR: MAPBOX_ACCESS_TOKEN harus token publik (pk.*), dilarang secret token (sk.*)."
+            exit 1
+          fi
+
+          PUBSPEC_VER=$(grep -E '^version:[[:space:]]*' pubspec.yaml | head -n 1 | sed -E 's/^version:[[:space:]]*//' | tr -d '\r')
+          BUILD_NAME="${PUBSPEC_VER%%+*}"
+          PUBSPEC_BUILD="${PUBSPEC_VER##*+}"
+          if [ "$PUBSPEC_BUILD" = "$PUBSPEC_VER" ] || [ -z "$PUBSPEC_BUILD" ]; then
+            PUBSPEC_BUILD="1"
+          fi
+          BUILD_NUMBER="$PUBSPEC_BUILD"
+          if [ "${AUTO_INCREMENT_BUILD_NUMBER:-false}" = "true" ]; then
+            COMMIT_COUNT=$(git rev-list --count HEAD 2>/dev/null || echo "$PUBSPEC_BUILD")
+            if [ "$COMMIT_COUNT" -gt "$BUILD_NUMBER" ]; then
+              BUILD_NUMBER="$COMMIT_COUNT"
+            fi
+          fi
+          echo "BUILD_NAME=$BUILD_NAME" >> "$CM_ENV"
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$CM_ENV"
+          echo "Versi rilis tersinkron: $BUILD_NAME+$BUILD_NUMBER"
+
+      - name: Siapkan kredensial Mapbox (~/.netrc) & GoogleService-Info.plist
+        script: |
+          set -euo pipefail
+          MAPBOX_DL="${RNMAPBOX_MAPS_DOWNLOAD_TOKEN:-${MAPBOX_DOWNLOADS_TOKEN:-}}"
+          if [ -n "$MAPBOX_DL" ]; then
+            printf "machine api.mapbox.com\nlogin mapbox\npassword %s\n" "$MAPBOX_DL" > ~/.netrc
+            chmod 600 ~/.netrc
+          else
+            echo "PERINGATAN: RNMAPBOX_MAPS_DOWNLOAD_TOKEN belum diisi; unduhan CocoaPods Mapbox dapat gagal."
+          fi
+
+          if [ -n "${GOOGLE_SERVICE_INFO_PLIST_BASE64:-}" ]; then
+            echo "$GOOGLE_SERVICE_INFO_PLIST_BASE64" | base64 --decode > ios/Runner/GoogleService-Info.plist
+            plutil -lint ios/Runner/GoogleService-Info.plist
+          else
+            echo "ERROR: GOOGLE_SERVICE_INFO_PLIST_BASE64 wajib disetel di group hiqeo_secrets."
+            exit 1
+          fi
+
+          # Jangan membundel .env produksi ke dalam aset aplikasi; semua konfigurasi klien disuntikkan via --dart-define.
+          touch .env
+
+      - name: Pra-build Flutter & CocoaPods
+        script: |
+          set -euo pipefail
+          flutter pub get
+          flutter analyze --no-fatal-infos --no-fatal-warnings lib test/unit/ios_parity_and_ci_sync_test.dart
+          flutter test test/unit/ios_parity_and_ci_sync_test.dart test/unit/auth_service_test.dart test/unit/notification_dedup_mute_self_anon_sos_test.dart test/unit/gpx_remote_cache_geojson_size_anon_limit_test.dart test/unit/offline_map_and_strava_reliability_test.dart test/unit/strava_parser_security_test.dart test/unit/tracking_pause_resume_reliability_test.dart test/unit/finish_arrival_guard_test.dart test/unit/shared_location_service_test.dart test/unit/power_test.dart test/unit/strict_5km_sos_radius_test.dart test/unit/security_hardening_test.dart --timeout 30s
+          flutter precache --ios
+          rm -rf ios/Pods ios/Podfile.lock ios/.symlinks ios/Flutter/Flutter.podspec ios/Flutter/ephemeral
+          cd ios
+          pod install --repo-update
+
+      - name: Terapkan profil signing Apple
+        script: |
+          xcode-project use-profiles
+
+      - name: Build iOS Release IPA (Obfuscated & Sinkron)
+        script: |
+          set -euo pipefail
+          export SENTRY_DISABLE_AUTO_UPLOAD=true
+          export SENTRY_ALLOW_FAILURE=true
+          EFFECTIVE_IOS_CLIENT_ID="${GOOGLE_IOS_CLIENT_ID:-}"
+          if [ -z "$EFFECTIVE_IOS_CLIENT_ID" ] && [ -f "ios/Runner/GoogleService-Info.plist" ]; then
+            EFFECTIVE_IOS_CLIENT_ID="$(/usr/libexec/PlistBuddy -c 'Print :CLIENT_ID' ios/Runner/GoogleService-Info.plist 2>/dev/null || true)"
+          fi
+          set -- --release --obfuscate --split-debug-info=build/symbols-ios \
+            --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER" \
+            --export-options-plist=/Users/builder/export_options.plist \
+            "--dart-define=HIQEO_API_BASE_URL=$HIQEO_API_BASE_URL"
+          if [ -n "${MAPBOX_ACCESS_TOKEN:-}" ]; then set -- "$@" "--dart-define=MAPBOX_ACCESS_TOKEN=$MAPBOX_ACCESS_TOKEN"; fi
+          if [ -n "${GOOGLE_WEB_CLIENT_ID:-}" ]; then set -- "$@" "--dart-define=GOOGLE_WEB_CLIENT_ID=$GOOGLE_WEB_CLIENT_ID"; fi
+          if [ -n "$EFFECTIVE_IOS_CLIENT_ID" ]; then set -- "$@" "--dart-define=GOOGLE_IOS_CLIENT_ID=$EFFECTIVE_IOS_CLIENT_ID"; fi
+          if [ -n "${ENABLE_APPLE_SIGN_IN:-}" ]; then set -- "$@" "--dart-define=ENABLE_APPLE_SIGN_IN=$ENABLE_APPLE_SIGN_IN"; fi
+          if [ -n "${SENTRY_DSN:-}" ]; then set -- "$@" "--dart-define=SENTRY_DSN=$SENTRY_DSN"; fi
+          if [ -n "${PLUS_PUBLIC_KEY:-}" ]; then set -- "$@" "--dart-define=PLUS_PUBLIC_KEY=$PLUS_PUBLIC_KEY"; fi
+          if [ -n "${PRIVACY_POLICY_URL:-}" ]; then set -- "$@" "--dart-define=PRIVACY_POLICY_URL=$PRIVACY_POLICY_URL"; fi
+          flutter build ipa "$@"
+    artifacts:
+      - app/build/ios/ipa/*.ipa
+      - app/build/symbols-ios/**
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
+        submit_to_app_store: false
+
+  release-android:
+    name: Hiqeo Android Release (AAB & APK)
+    max_build_duration: 60
+    instance_type: linux_x2
+    working_directory: app
+    triggering:
+      events:
+        - push
+        - tag
+      branch_patterns:
+        - pattern: 'main'
+          include: true
+          source: true
+      tag_patterns:
+        - pattern: 'v*.*.*'
+          include: true
+      cancel_previous_builds: true
+    environment:
+      groups:
+        - hiqeo_secrets
+        - hiqeo_android_signing
+      flutter: stable
+      java: 17
+    scripts:
+      - name: Validasi environment & selaraskan versi dari pubspec.yaml
+        script: |
+          set -euo pipefail
+          if [ -z "${HIQEO_API_BASE_URL:-}" ]; then
+            echo "ERROR: HIQEO_API_BASE_URL wajib disetel di group hiqeo_secrets (mis. https://api.hiqeo.com)."
+            exit 1
+          fi
+          case "$HIQEO_API_BASE_URL" in
+            https://*) ;;
+            *)
+              echo "ERROR: HIQEO_API_BASE_URL harus memakai skema https://."
+              exit 1
+              ;;
+          esac
+          if echo "$HIQEO_API_BASE_URL" | grep -qi "supabase.co"; then
+            echo "ERROR: HIQEO_API_BASE_URL masih mengarah ke host lama."
+            exit 1
+          fi
+          if [ -n "${MAPBOX_ACCESS_TOKEN:-}" ] && [ "${MAPBOX_ACCESS_TOKEN#sk.}" != "$MAPBOX_ACCESS_TOKEN" ]; then
+            echo "ERROR: MAPBOX_ACCESS_TOKEN harus token publik (pk.*), dilarang secret token (sk.*)."
+            exit 1
+          fi
+
+          PUBSPEC_VER=$(grep -E '^version:[[:space:]]*' pubspec.yaml | head -n 1 | sed -E 's/^version:[[:space:]]*//' | tr -d '\r')
+          BUILD_NAME="${PUBSPEC_VER%%+*}"
+          PUBSPEC_BUILD="${PUBSPEC_VER##*+}"
+          if [ "$PUBSPEC_BUILD" = "$PUBSPEC_VER" ] || [ -z "$PUBSPEC_BUILD" ]; then
+            PUBSPEC_BUILD="1"
+          fi
+          BUILD_NUMBER="$PUBSPEC_BUILD"
+          if [ "${AUTO_INCREMENT_BUILD_NUMBER:-false}" = "true" ]; then
+            COMMIT_COUNT=$(git rev-list --count HEAD 2>/dev/null || echo "$PUBSPEC_BUILD")
+            if [ "$COMMIT_COUNT" -gt "$BUILD_NUMBER" ]; then
+              BUILD_NUMBER="$COMMIT_COUNT"
+            fi
+          fi
+          echo "BUILD_NAME=$BUILD_NAME" >> "$CM_ENV"
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$CM_ENV"
+          echo "Versi rilis tersinkron: $BUILD_NAME+$BUILD_NUMBER"
+
+      - name: Siapkan google-services.json & keystore rilis Android
+        script: |
+          set -euo pipefail
+          if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > android/app/google-services.json
+          else
+            echo "PERINGATAN: GOOGLE_SERVICES_JSON_BASE64 kosong; Firebase Messaging Android tidak aktif."
+          fi
+
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ] || [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ] || [ -z "${ANDROID_KEY_PASSWORD:-}" ] || [ -z "${ANDROID_KEY_ALIAS:-}" ]; then
+            echo "ERROR: Variabel keystore di group hiqeo_android_signing belum lengkap."
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+          printf "storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n" \
+            "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_PASSWORD" "$ANDROID_KEY_ALIAS" > android/key.properties
+          touch .env
+
+      - name: Pra-build Flutter
+        script: |
+          set -euo pipefail
+          flutter pub get
+          flutter analyze --no-fatal-infos --no-fatal-warnings lib test/unit/ios_parity_and_ci_sync_test.dart
+          flutter test test/unit/ios_parity_and_ci_sync_test.dart test/unit/auth_service_test.dart test/unit/notification_dedup_mute_self_anon_sos_test.dart test/unit/gpx_remote_cache_geojson_size_anon_limit_test.dart test/unit/offline_map_and_strava_reliability_test.dart test/unit/strava_parser_security_test.dart test/unit/tracking_pause_resume_reliability_test.dart test/unit/finish_arrival_guard_test.dart test/unit/shared_location_service_test.dart test/unit/power_test.dart test/unit/strict_5km_sos_radius_test.dart test/unit/security_hardening_test.dart --timeout 30s
+
+      - name: Build Android AAB & APK Release (Obfuscated & Sinkron)
+        script: |
+          set -euo pipefail
+          export SENTRY_DISABLE_AUTO_UPLOAD=true
+          export SENTRY_ALLOW_FAILURE=true
+          set -- --release --obfuscate --split-debug-info=build/symbols-android \
+            --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER" \
+            "--dart-define=HIQEO_API_BASE_URL=$HIQEO_API_BASE_URL"
+          if [ -n "${MAPBOX_ACCESS_TOKEN:-}" ]; then set -- "$@" "--dart-define=MAPBOX_ACCESS_TOKEN=$MAPBOX_ACCESS_TOKEN"; fi
+          if [ -n "${GOOGLE_WEB_CLIENT_ID:-}" ]; then set -- "$@" "--dart-define=GOOGLE_WEB_CLIENT_ID=$GOOGLE_WEB_CLIENT_ID"; fi
+          if [ -n "${GOOGLE_IOS_CLIENT_ID:-}" ]; then set -- "$@" "--dart-define=GOOGLE_IOS_CLIENT_ID=$GOOGLE_IOS_CLIENT_ID"; fi
+          if [ -n "${ENABLE_APPLE_SIGN_IN:-}" ]; then set -- "$@" "--dart-define=ENABLE_APPLE_SIGN_IN=$ENABLE_APPLE_SIGN_IN"; fi
+          if [ -n "${SENTRY_DSN:-}" ]; then set -- "$@" "--dart-define=SENTRY_DSN=$SENTRY_DSN"; fi
+          if [ -n "${PLUS_PUBLIC_KEY:-}" ]; then set -- "$@" "--dart-define=PLUS_PUBLIC_KEY=$PLUS_PUBLIC_KEY"; fi
+          if [ -n "${PRIVACY_POLICY_URL:-}" ]; then set -- "$@" "--dart-define=PRIVACY_POLICY_URL=$PRIVACY_POLICY_URL"; fi
+          flutter build appbundle "$@"
+          flutter build apk "$@"
+    artifacts:
+      - app/build/app/outputs/bundle/release/*.aab
+      - app/build/app/outputs/flutter-apk/app-release.apk
+      - app/build/symbols-android/**
+
   ios-unsigned-sideload:
     name: Hiqeo iOS Unsigned (Sideloadly)
     max_build_duration: 60
@@ -11,79 +259,106 @@ workflows:
       xcode: latest
       cocoapods: default
     scripts:
-      - name: Siapkan kredensial Mapbox (~/.netrc)
+      - name: Validasi environment & selaraskan versi dari pubspec.yaml
         script: |
-          MAPBOX_TOKEN="${RNMAPBOX_MAPS_DOWNLOAD_TOKEN:-$MAPBOX_DOWNLOADS_TOKEN}"
-          if [ -n "$MAPBOX_TOKEN" ]; then
-            printf "machine api.mapbox.com\nlogin mapbox\npassword %s\n" "$MAPBOX_TOKEN" > ~/.netrc
-            chmod 600 ~/.netrc
-            echo "Mapbox .netrc berhasil dibuat."
-          else
-            echo "PERINGATAN: RNMAPBOX_MAPS_DOWNLOAD_TOKEN belum diisi di Codemagic."
-          fi
-
-      - name: Decode GoogleService-Info.plist & .env
-        script: |
-          if [ -n "$GOOGLE_SERVICE_INFO_PLIST_BASE64" ]; then
-            if [ -d "ios/Runner" ]; then
-              echo "$GOOGLE_SERVICE_INFO_PLIST_BASE64" | base64 --decode > ios/Runner/GoogleService-Info.plist
-            elif [ -d "app/ios/Runner" ]; then
-              echo "$GOOGLE_SERVICE_INFO_PLIST_BASE64" | base64 --decode > app/ios/Runner/GoogleService-Info.plist
-            fi
-            echo "GoogleService-Info.plist berhasil didekode."
-          else
-            echo "ERROR: GOOGLE_SERVICE_INFO_PLIST_BASE64 belum disetel di Codemagic!"
+          set -euo pipefail
+          if [ -z "${HIQEO_API_BASE_URL:-}" ]; then
+            echo "ERROR: HIQEO_API_BASE_URL wajib disetel di group hiqeo_secrets (mis. https://api.hiqeo.com)."
             exit 1
           fi
-          if [ -n "$ENV_FILE_BASE64" ]; then
-            echo "$ENV_FILE_BASE64" | base64 --decode > .env
-            echo "File .env berhasil didekode."
-          elif [ ! -f ".env" ]; then
-            touch .env
-            echo "PERINGATAN: ENV_FILE_BASE64 kosong, dibuat .env kosong agar asset Flutter tetap valid."
+          case "$HIQEO_API_BASE_URL" in
+            https://*) ;;
+            *)
+              echo "ERROR: HIQEO_API_BASE_URL harus memakai skema https://."
+              exit 1
+              ;;
+          esac
+          if echo "$HIQEO_API_BASE_URL" | grep -qi "supabase.co"; then
+            echo "ERROR: HIQEO_API_BASE_URL masih mengarah ke host lama."
+            exit 1
+          fi
+          if [ -n "${MAPBOX_ACCESS_TOKEN:-}" ] && [ "${MAPBOX_ACCESS_TOKEN#sk.}" != "$MAPBOX_ACCESS_TOKEN" ]; then
+            echo "ERROR: MAPBOX_ACCESS_TOKEN harus token publik (pk.*), dilarang secret token (sk.*)."
+            exit 1
           fi
 
-      - name: Install dependensi Flutter & CocoaPods
+          PUBSPEC_VER=$(grep -E '^version:[[:space:]]*' pubspec.yaml | head -n 1 | sed -E 's/^version:[[:space:]]*//' | tr -d '\r')
+          BUILD_NAME="${PUBSPEC_VER%%+*}"
+          PUBSPEC_BUILD="${PUBSPEC_VER##*+}"
+          if [ "$PUBSPEC_BUILD" = "$PUBSPEC_VER" ] || [ -z "$PUBSPEC_BUILD" ]; then
+            PUBSPEC_BUILD="1"
+          fi
+          BUILD_NUMBER="$PUBSPEC_BUILD"
+          if [ "${AUTO_INCREMENT_BUILD_NUMBER:-false}" = "true" ]; then
+            COMMIT_COUNT=$(git rev-list --count HEAD 2>/dev/null || echo "$PUBSPEC_BUILD")
+            if [ "$COMMIT_COUNT" -gt "$BUILD_NUMBER" ]; then
+              BUILD_NUMBER="$COMMIT_COUNT"
+            fi
+          fi
+          echo "BUILD_NAME=$BUILD_NAME" >> "$CM_ENV"
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$CM_ENV"
+          echo "Versi rilis tersinkron: $BUILD_NAME+$BUILD_NUMBER"
+
+      - name: Siapkan kredensial Mapbox (~/.netrc) & GoogleService-Info.plist
         script: |
-          rm -rf ios/Pods ios/Podfile.lock ios/.symlinks ios/Flutter/Flutter.podspec ios/Flutter/ephemeral
+          set -euo pipefail
+          MAPBOX_DL="${RNMAPBOX_MAPS_DOWNLOAD_TOKEN:-${MAPBOX_DOWNLOADS_TOKEN:-}}"
+          if [ -n "$MAPBOX_DL" ]; then
+            printf "machine api.mapbox.com\nlogin mapbox\npassword %s\n" "$MAPBOX_DL" > ~/.netrc
+            chmod 600 ~/.netrc
+          else
+            echo "PERINGATAN: RNMAPBOX_MAPS_DOWNLOAD_TOKEN belum diisi; unduhan CocoaPods Mapbox dapat gagal."
+          fi
+
+          if [ -n "${GOOGLE_SERVICE_INFO_PLIST_BASE64:-}" ]; then
+            echo "$GOOGLE_SERVICE_INFO_PLIST_BASE64" | base64 --decode > ios/Runner/GoogleService-Info.plist
+            plutil -lint ios/Runner/GoogleService-Info.plist
+          else
+            echo "ERROR: GOOGLE_SERVICE_INFO_PLIST_BASE64 wajib disetel di group hiqeo_secrets."
+            exit 1
+          fi
+          touch .env
+
+      - name: Pra-build Flutter & CocoaPods
+        script: |
+          set -euo pipefail
           flutter pub get
+          flutter analyze --no-fatal-infos --no-fatal-warnings lib test/unit/ios_parity_and_ci_sync_test.dart
+          flutter test test/unit/ios_parity_and_ci_sync_test.dart test/unit/auth_service_test.dart test/unit/notification_dedup_mute_self_anon_sos_test.dart test/unit/gpx_remote_cache_geojson_size_anon_limit_test.dart test/unit/offline_map_and_strava_reliability_test.dart test/unit/strava_parser_security_test.dart test/unit/tracking_pause_resume_reliability_test.dart test/unit/finish_arrival_guard_test.dart test/unit/shared_location_service_test.dart test/unit/power_test.dart test/unit/strict_5km_sos_radius_test.dart test/unit/security_hardening_test.dart --timeout 30s
           flutter precache --ios
+          rm -rf ios/Pods ios/Podfile.lock ios/.symlinks ios/Flutter/Flutter.podspec ios/Flutter/ephemeral
           cd ios
           pod install --repo-update
 
-      - name: Build iOS Release (No Codesign)
+      - name: Build iOS Release (No Codesign & Obfuscated)
         script: |
+          set -euo pipefail
           export SENTRY_DISABLE_AUTO_UPLOAD=true
           export SENTRY_ALLOW_FAILURE=true
-          read_env_val() {
-            [ -f ".env" ] || return 0
-            (grep -E "^[[:space:]]*$1=" .env || true) | tail -n 1 | cut -d '=' -f 2- | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"
-          }
-          EFFECTIVE_HIQEO_API_BASE_URL="${HIQEO_API_BASE_URL:-$(read_env_val HIQEO_API_BASE_URL)}"
-          EFFECTIVE_MAPBOX_ACCESS_TOKEN="${MAPBOX_ACCESS_TOKEN:-$(read_env_val MAPBOX_ACCESS_TOKEN)}"
-          EFFECTIVE_SENTRY_DSN="${SENTRY_DSN:-$(read_env_val SENTRY_DSN)}"
-          EFFECTIVE_GOOGLE_WEB_CLIENT_ID="${GOOGLE_WEB_CLIENT_ID:-$(read_env_val GOOGLE_WEB_CLIENT_ID)}"
-          EFFECTIVE_GOOGLE_IOS_CLIENT_ID="${GOOGLE_IOS_CLIENT_ID:-$(read_env_val GOOGLE_IOS_CLIENT_ID)}"
-          if [ -z "$EFFECTIVE_GOOGLE_IOS_CLIENT_ID" ] && [ -f "ios/Runner/GoogleService-Info.plist" ]; then
-            EFFECTIVE_GOOGLE_IOS_CLIENT_ID="$(/usr/libexec/PlistBuddy -c 'Print :CLIENT_ID' ios/Runner/GoogleService-Info.plist 2>/dev/null || true)"
+          EFFECTIVE_IOS_CLIENT_ID="${GOOGLE_IOS_CLIENT_ID:-}"
+          if [ -z "$EFFECTIVE_IOS_CLIENT_ID" ] && [ -f "ios/Runner/GoogleService-Info.plist" ]; then
+            EFFECTIVE_IOS_CLIENT_ID="$(/usr/libexec/PlistBuddy -c 'Print :CLIENT_ID' ios/Runner/GoogleService-Info.plist 2>/dev/null || true)"
           fi
-          if [ -z "$EFFECTIVE_GOOGLE_IOS_CLIENT_ID" ]; then
-            echo "PERINGATAN: GOOGLE_IOS_CLIENT_ID kosong; login Google di iOS akan menolak dengan pesan ramah."
-          fi
-          set -- --release --no-codesign
-          if [ -n "$EFFECTIVE_HIQEO_API_BASE_URL" ]; then set -- "$@" "--dart-define=HIQEO_API_BASE_URL=$EFFECTIVE_HIQEO_API_BASE_URL"; fi
-          if [ -n "$EFFECTIVE_MAPBOX_ACCESS_TOKEN" ]; then set -- "$@" "--dart-define=MAPBOX_ACCESS_TOKEN=$EFFECTIVE_MAPBOX_ACCESS_TOKEN"; fi
-          if [ -n "$EFFECTIVE_SENTRY_DSN" ]; then set -- "$@" "--dart-define=SENTRY_DSN=$EFFECTIVE_SENTRY_DSN"; fi
-          if [ -n "$EFFECTIVE_GOOGLE_WEB_CLIENT_ID" ]; then set -- "$@" "--dart-define=GOOGLE_WEB_CLIENT_ID=$EFFECTIVE_GOOGLE_WEB_CLIENT_ID"; fi
-          if [ -n "$EFFECTIVE_GOOGLE_IOS_CLIENT_ID" ]; then set -- "$@" "--dart-define=GOOGLE_IOS_CLIENT_ID=$EFFECTIVE_GOOGLE_IOS_CLIENT_ID"; fi
+          set -- --release --no-codesign --obfuscate --split-debug-info=build/symbols-ios \
+            --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER" \
+            "--dart-define=HIQEO_API_BASE_URL=$HIQEO_API_BASE_URL"
+          if [ -n "${MAPBOX_ACCESS_TOKEN:-}" ]; then set -- "$@" "--dart-define=MAPBOX_ACCESS_TOKEN=$MAPBOX_ACCESS_TOKEN"; fi
+          if [ -n "${GOOGLE_WEB_CLIENT_ID:-}" ]; then set -- "$@" "--dart-define=GOOGLE_WEB_CLIENT_ID=$GOOGLE_WEB_CLIENT_ID"; fi
+          if [ -n "$EFFECTIVE_IOS_CLIENT_ID" ]; then set -- "$@" "--dart-define=GOOGLE_IOS_CLIENT_ID=$EFFECTIVE_IOS_CLIENT_ID"; fi
+          if [ -n "${ENABLE_APPLE_SIGN_IN:-}" ]; then set -- "$@" "--dart-define=ENABLE_APPLE_SIGN_IN=$ENABLE_APPLE_SIGN_IN"; fi
+          if [ -n "${SENTRY_DSN:-}" ]; then set -- "$@" "--dart-define=SENTRY_DSN=$SENTRY_DSN"; fi
+          if [ -n "${PLUS_PUBLIC_KEY:-}" ]; then set -- "$@" "--dart-define=PLUS_PUBLIC_KEY=$PLUS_PUBLIC_KEY"; fi
+          if [ -n "${PRIVACY_POLICY_URL:-}" ]; then set -- "$@" "--dart-define=PRIVACY_POLICY_URL=$PRIVACY_POLICY_URL"; fi
           flutter build ios "$@"
 
       - name: Kemas Runner.app menjadi Hiqeo-unsigned.ipa
         script: |
+          set -euo pipefail
           rm -rf build/ios/ipa
           mkdir -p build/ios/ipa/Payload
           cp -R build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
           cd build/ios/ipa
           zip -r -9 Hiqeo-unsigned.ipa Payload
     artifacts:
-      - "**/build/ios/ipa/Hiqeo-unsigned.ipa"
+      - app/build/ios/ipa/Hiqeo-unsigned.ipa
+      - app/build/symbols-ios/**

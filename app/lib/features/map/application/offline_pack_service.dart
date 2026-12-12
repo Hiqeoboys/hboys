@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/platform/ios_backup_exclusion.dart';
 import '../../profile/application/storage_settings_service.dart';
 import '../../trails/data/gpx_loader.dart';
 import '../domain/mountain_pack.dart';
@@ -761,6 +762,15 @@ class OfflinePackService extends ChangeNotifier {
         } catch (_) {
           // Lanjutkan jalur lain apabila satu jalur sementara tidak terjangkau.
         }
+      }
+      if (!kIsWeb && Platform.isIOS) {
+        try {
+          final docDir = await getApplicationDocumentsDirectory();
+          final packsDir = Directory(p.join(docDir.path, 'mountain_packs'));
+          if (await packsDir.exists()) {
+            await excludePathFromIosBackup(packsDir.path);
+          }
+        } catch (_) {}
       }
     } catch (_) {}
   }

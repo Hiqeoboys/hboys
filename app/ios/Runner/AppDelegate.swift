@@ -14,6 +14,7 @@ import UserNotifications
   private var pendingContactResult: FlutterResult?
   private var pendingActivityFileResult: FlutterResult?
   private var sosHardwareHandler: SosHardwareHandler?
+  private var powerSaveStreamHandler: PowerSaveStreamHandler?
 
   override func application(
     _ application: UIApplication,
@@ -26,6 +27,12 @@ import UserNotifications
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    UNUserNotificationCenter.current().delegate = self
+    DispatchQueue.main.async {
+      UIApplication.shared.registerForRemoteNotifications()
+    }
+    Self.excludeCacheDirectoriesFromBackup()
+
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "HiqeoContactsChannel") {
       let channel = FlutterMethodChannel(
         name: "id.nama.nama_app/contacts",
@@ -51,10 +58,54 @@ import UserNotifications
         self?.handleMediaCall(call, result: result)
       }
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "HiqeoDialerChannel") {
+      let dialerChannel = FlutterMethodChannel(
+        name: "id.nama.nama_app/dialer",
+        binaryMessenger: registrar.messenger()
+      )
+      dialerChannel.setMethodCallHandler { call, result in
+        Self.handleDialerCall(call, result: result)
+      }
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "HiqeoPowerChannel") {
+      let powerChannel = FlutterMethodChannel(
+        name: "id.nama.nama_app/power",
+        binaryMessenger: registrar.messenger()
+      )
+      powerChannel.setMethodCallHandler { call, result in
+        guard call.method == "isPowerSaveMode" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        result(ProcessInfo.processInfo.isLowPowerModeEnabled)
+      }
+      let handler = PowerSaveStreamHandler()
+      powerSaveStreamHandler = handler
+      let eventChannel = FlutterEventChannel(
+        name: "id.nama.nama_app/power_save_changes",
+        binaryMessenger: registrar.messenger()
+      )
+      eventChannel.setStreamHandler(handler)
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "HiqeoStorageChannel") {
+      let storageChannel = FlutterMethodChannel(
+        name: "id.nama.nama_app/storage",
+        binaryMessenger: registrar.messenger()
+      )
+      storageChannel.setMethodCallHandler { call, result in
+        guard call.method == "excludeFromBackup" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        let path = (call.arguments as? [String: Any])?["path"] as? String ?? ""
+        result(Self.excludePathFromBackup(path))
+      }
+    }
   }
 
   override func applicationWillTerminate(_ application: UIApplication) {
     sosHardwareHandler?.shutdown()
+    powerSaveStreamHandler?.shutdown()
     super.applicationWillTerminate(application)
   }
 
@@ -105,7 +156,17 @@ import UserNotifications
       return
     }
     pendingActivityFileResult = result
-    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data, .xml, .item], asCopy: true)
+    let candidateTypes: [UTType?] = [
+      UTType(filenameExtension: "gpx"),
+      UTType(filenameExtension: "tcx"),
+      UTType(filenameExtension: "fit"),
+      .xml,
+      .data,
+      .item,
+    ]
+    var seen = Set<String>()
+    let contentTypes = candidateTypes.compactMap { $0 }.filter { seen.insert($0.identifier).inserted }
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: contentTypes, asCopy: true)
     picker.delegate = self
     picker.allowsMultipleSelection = false
     presenter.present(picker, animated: true)
@@ -197,6 +258,26 @@ import UserNotifications
       ) { outPath in
         DispatchQueue.main.async {
           result(outPath)
+        }
+      }
+
+    case "saveImage":
+      guard let args = call.arguments as? [String: Any],
+            let fileName = args["name"] as? String,
+            !fileName.isEmpty,
+            let rawBytes = (args["bytes"] as? FlutterStandardTypedData)?.data,
+            !rawBytes.isEmpty else {
+        result(nil)
+        return
+      }
+      Self.saveMediaToPhotos(
+        name: fileName,
+        mimeType: "image/png",
+        filePath: nil,
+        bytes: rawBytes
+      ) { saved in
+        DispatchQueue.main.async {
+          result(saved)
         }
       }
 
@@ -394,6 +475,89 @@ import UserNotifications
         }
         completion(nil)
       }
+    }
+  }
+
+  private static func handleDialerCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard call.method == "dial" else {
+      result(FlutterMethodNotImplemented)
+      return
+    }
+    guard let args = call.arguments as? [String: Any],
+          let number = args["number"] as? String,
+          number.range(of: "^[0-9]{2,4}$", options: .regularExpression) != nil,
+          let url = URL(string: "tel://\(number)") else {
+      result(false)
+      return
+    }
+    DispatchQueue.main.async {
+      UIApplication.shared.open(url, options: [:]) { success in
+        result(success)
+      }
+    }
+  }
+
+  private static func excludeCacheDirectoriesFromBackup() {
+    let fm = FileManager.default
+    if let supportDir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+      for folder in ["gpx_cache", "media_cache", "avatar_cache"] {
+        let dir = supportDir.appendingPathComponent(folder, isDirectory: true)
+        if fm.fileExists(atPath: dir.path) {
+          _ = excludePathFromBackup(dir.path)
+        }
+      }
+    }
+    if let docsDir = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
+      let packsDir = docsDir.appendingPathComponent("mountain_packs", isDirectory: true)
+      if fm.fileExists(atPath: packsDir.path) {
+        _ = excludePathFromBackup(packsDir.path)
+      }
+    }
+  }
+
+  @discardableResult
+  private static func excludePathFromBackup(_ rawPath: String) -> Bool {
+    let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, FileManager.default.fileExists(atPath: trimmed) else {
+      return false
+    }
+    var url = URL(fileURLWithPath: trimmed)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    do {
+      try url.setResourceValues(values)
+      return true
+    } catch {
+      return false
+    }
+  }
+}
+
+private final class PowerSaveStreamHandler: NSObject, FlutterStreamHandler {
+  private var observer: NSObjectProtocol?
+
+  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    shutdown()
+    events(ProcessInfo.processInfo.isLowPowerModeEnabled)
+    observer = NotificationCenter.default.addObserver(
+      forName: Notification.Name.NSProcessInfoPowerStateDidChange,
+      object: nil,
+      queue: .main
+    ) { _ in
+      events(ProcessInfo.processInfo.isLowPowerModeEnabled)
+    }
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    shutdown()
+    return nil
+  }
+
+  func shutdown() {
+    if let existing = observer {
+      NotificationCenter.default.removeObserver(existing)
+      observer = nil
     }
   }
 }

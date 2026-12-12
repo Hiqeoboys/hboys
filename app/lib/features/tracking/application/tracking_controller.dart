@@ -1547,8 +1547,11 @@ class TrackingController extends ChangeNotifier {
     );
     if (!_descentKeepAliveActive) {
       _descentKeepAliveActive = true;
+      unawaited(loc.setBackgroundMode(true));
       _descentLease ??= loc.acquire();
       loc.addListener(_onDescentLocationTick);
+    } else {
+      unawaited(loc.setBackgroundMode(true));
     }
     final backend = _backend;
     if (backend is AndroidForegroundTrackingBackend) {
@@ -1561,6 +1564,7 @@ class TrackingController extends ChangeNotifier {
       _descentKeepAliveActive = false;
       SharedLocationService.instance.removeListener(_onDescentLocationTick);
     }
+    unawaited(SharedLocationService.instance.setBackgroundMode(false));
     _descentLease?.release();
     _descentLease = null;
     final backend = _backend;

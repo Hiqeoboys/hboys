@@ -422,6 +422,12 @@ class PushNotificationService {
   @visibleForTesting
   Future<String?> Function()? tokenProviderOverrideForTesting;
 
+  @visibleForTesting
+  bool? isIosOverrideForTesting;
+
+  bool get _isIos => isIosOverrideForTesting ?? (!kIsWeb && Platform.isIOS);
+  bool get _isAndroid => !kIsWeb && Platform.isAndroid;
+
   /// Sinyal navigasi mendalam ke ruang komunitas saat notifikasi diketuk.
   final ValueNotifier<SocialNavigationIntent?> pendingSocialIntent =
       ValueNotifier<SocialNavigationIntent?>(null);
@@ -717,6 +723,19 @@ class PushNotificationService {
     }
   }
 
+  Future<void> _waitForApnsTokenIfIos(FirebaseMessaging messaging) async {
+    if (!_isIos) return;
+    for (var i = 0; i < 5; i++) {
+      try {
+        final apns = await messaging.getAPNSToken();
+        if (apns != null && apns.isNotEmpty) return;
+      } catch (_) {}
+      if (i < 4) {
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+      }
+    }
+  }
+
   /// Mendaftarkan token FCM + koordinat perangkat ke backend agar pengguna
   /// anonim (belum login) tetap menerima peringatan SOS terdekat radius 5 km.
   Future<void> registerAnonymousDeviceIfPermitted({
@@ -760,6 +779,7 @@ class PushNotificationService {
             return;
           }
         }
+        await _waitForApnsTokenIfIos(messaging);
         token = ((await messaging.getToken()) ?? _currentToken)?.trim();
       } catch (e) {
         if (kDebugMode) {
@@ -779,7 +799,7 @@ class PushNotificationService {
         ? (lat: lat, lon: lon)
         : await _resolveDeviceCoords();
 
-    final platform = !kIsWeb && Platform.isIOS ? 'ios' : 'android';
+    final platform = _isIos ? 'ios' : 'android';
     final payload = <String, dynamic>{
       'device_id': deviceId,
       'fcm_token': token,
@@ -850,6 +870,7 @@ class PushNotificationService {
             await androidPlugin?.requestNotificationsPermission();
           }
         }
+        await _waitForApnsTokenIfIos(messaging);
         token = (await messaging.getToken()) ?? _currentToken;
       }
       if (token == null || token.isEmpty) {
@@ -918,7 +939,7 @@ class PushNotificationService {
       }
     } catch (_) {}
 
-    final platform = !kIsWeb && Platform.isIOS ? 'ios' : 'android';
+    final platform = _isIos ? 'ios' : 'android';
     try {
       await HiqeoBackendServices.apiClient.postJson(
         '/v1/notifications/fcm-token',
@@ -1125,9 +1146,13 @@ class PushNotificationService {
 
   /// Dipanggil di background isolate FCM saat notifikasi tiba.
   Future<void> handleBackgroundRemoteMessage(RemoteMessage message) async {
-    // Pada Android, jika payload sudah menyertakan blok `notification` + `channel_id`,
-    // sistem Android menampilkannya langsung agar tidak muncul ganda.
-    if (!kIsWeb && Platform.isAndroid && message.notification != null) {
+    // APNs/FCM renders alert payloads natively; suppress duplicate local display except silent deletes.
+    final isSilentDelete =
+        (message.data['type'] ?? message.data['kind'])?.toString() ==
+            'community_message_deleted';
+    if ((_isAndroid || _isIos) &&
+        message.notification != null &&
+        !isSilentDelete) {
       return;
     }
     await ChatMuteService.instance.ensureLoaded(forceReload: true);
@@ -1201,8 +1226,12 @@ class PushNotificationService {
     final channelSpec = _specForChannel(channelId);
     final darwinDetails = DarwinNotificationDetails(
       presentAlert: !silentUpdate,
+      presentBanner: !silentUpdate,
+      presentList: true,
       presentBadge: true,
       presentSound: !silentUpdate,
+      threadIdentifier: '${state.roomType}:${state.roomId}',
+      interruptionLevel: InterruptionLevel.active,
     );
 
     final senderIconBytesByKey = <String, Uint8List?>{};
@@ -1349,6 +1378,7 @@ class PushNotificationService {
       presentList: true,
       presentBadge: true,
       presentSound: true,
+      threadIdentifier: isUrgent ? 'hiqeo_sos' : 'hiqeo_${notif.type}',
       interruptionLevel: isUrgent
           ? InterruptionLevel.timeSensitive
           : InterruptionLevel.active,

@@ -32,7 +32,7 @@ class HiqeoApiConfig {
     if (kDebugMode && apiBaseUrl.isEmpty) {
       debugPrint(
         '[HiqeoApiConfig] HIQEO_API_BASE_URL kosong. Jalankan build dengan '
-        '--dart-define=HIQEO_API_BASE_URL=https://api.hiqeo.app',
+        '--dart-define=HIQEO_API_BASE_URL=https://api.hiqeo.com',
       );
     }
   }
