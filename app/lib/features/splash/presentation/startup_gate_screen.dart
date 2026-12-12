@@ -34,8 +34,9 @@ import '../../tracking/application/active_hike_session_store.dart';
 import '../../tracking/application/tracking_controller.dart';
 import '../../tracking/domain/tracking_session.dart';
 
-/// Lapisan 3 startup lokal-first: layar penuh `splash_screen.jpeg` bergradasi Obsidian
-/// `#080B12` agar serah-terima OS -> Flutter menyatu mulus lalu fade-out ke Beranda.
+/// Lapisan 3 startup lokal-first: latar Obsidian `#080B12` dan ikon 1:1
+/// `logo_light_transparent.png` sejajar dengan Native Android/iOS Splash agar serah-terima
+/// OS -> Flutter mulus tanpa distorsi maupun lompatan ukuran.
 ///
 /// Seluruh inisialisasi inti dan preload cache lokal dijalankan paralel dalam
 /// satu `Future.wait` (tanpa panggilan jaringan online), lalu sinkronisasi server
@@ -50,7 +51,8 @@ class StartupGateScreen extends StatefulWidget {
   });
 
   static const Duration defaultMinimumDuration = Duration(milliseconds: 650);
-  static const String splashAssetPath = 'assets/brand/splash_screen.jpeg';
+  static const String logoAssetPath = 'assets/brand/logo_light_transparent.png';
+  static const double logoExtent = 188;
 
   /// Kait uji: menggantikan paket inisialisasi lokal bawaan.
   final Future<void> Function()? initializer;
@@ -94,7 +96,7 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
       _logoPrecached = true;
       unawaited(
         precacheImage(
-          const AssetImage(StartupGateScreen.splashAssetPath),
+          const AssetImage(StartupGateScreen.logoAssetPath),
           context,
         ),
       );
@@ -341,15 +343,20 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
         data: hiqeoDarkTheme,
         child: Scaffold(
           backgroundColor: dark.background,
-          body: Semantics(
-            label: AppBrand.name,
-            image: true,
-            child: SizedBox.expand(
-              child: Image.asset(
-                StartupGateScreen.splashAssetPath,
-                fit: BoxFit.cover,
-                filterQuality: FilterQuality.medium,
-                gaplessPlayback: true,
+          body: Center(
+            child: Semantics(
+              label: AppBrand.name,
+              image: true,
+              child: SizedBox.square(
+                dimension: StartupGateScreen.logoExtent,
+                child: Image.asset(
+                  StartupGateScreen.logoAssetPath,
+                  width: StartupGateScreen.logoExtent,
+                  height: StartupGateScreen.logoExtent,
+                  fit: BoxFit.contain,
+                  filterQuality: FilterQuality.medium,
+                  gaplessPlayback: true,
+                ),
               ),
             ),
           ),

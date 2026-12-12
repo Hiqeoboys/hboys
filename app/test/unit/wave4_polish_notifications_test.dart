@@ -578,11 +578,11 @@ void main() {
       expect(manifest, isNot(contains('@drawable/ic_notification')));
 
       expect(
-        StartupGateScreen.splashAssetPath,
-        'assets/brand/splash_screen.jpeg',
+        StartupGateScreen.logoAssetPath,
+        'assets/brand/logo_light_transparent.png',
       );
       expect(
-        File(StartupGateScreen.splashAssetPath).existsSync(),
+        File(StartupGateScreen.logoAssetPath).existsSync(),
         isTrue,
       );
     });

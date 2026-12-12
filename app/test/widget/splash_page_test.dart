@@ -75,11 +75,13 @@ void main() {
     expect(overlay.value.systemNavigationBarIconBrightness, Brightness.light);
 
     final image = tester.widget<Image>(find.byType(Image));
-    expect(image.fit, BoxFit.cover);
+    expect(image.fit, BoxFit.contain);
+    expect(image.width, StartupGateScreen.logoExtent);
+    expect(image.height, StartupGateScreen.logoExtent);
     expect(image.image, isA<AssetImage>());
     expect(
       (image.image as AssetImage).assetName,
-      StartupGateScreen.splashAssetPath,
+      StartupGateScreen.logoAssetPath,
     );
 
     expect(initialized, 1);
