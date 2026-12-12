@@ -3,11 +3,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nama_app/design/theme_mode_controller.dart';
 
 void main() {
-  test('bawaan adalah Alpine Frost (terang)', () async {
+  test('bawaan adalah Obsidian (gelap)', () async {
     final controller = ThemeModeController(store: InMemoryThemeModeStore());
-    expect(controller.mode, ThemeMode.light);
+    expect(controller.mode, ThemeMode.dark);
     await controller.load();
-    expect(controller.mode, ThemeMode.light);
+    expect(controller.mode, ThemeMode.dark);
   });
 
   test('pilihan disimpan dan pendengar diberi tahu', () async {
@@ -16,13 +16,13 @@ void main() {
     int notifications = 0;
     controller.addListener(() => notifications++);
 
-    await controller.setMode(ThemeMode.dark);
-    expect(controller.mode, ThemeMode.dark);
-    expect(store.mode, ThemeMode.dark);
+    await controller.setMode(ThemeMode.light);
+    expect(controller.mode, ThemeMode.light);
+    expect(store.mode, ThemeMode.light);
     expect(store.writes, 1);
     expect(notifications, 1);
 
-    await controller.setMode(ThemeMode.dark);
+    await controller.setMode(ThemeMode.light);
     expect(store.writes, 1, reason: 'nilai sama tidak ditulis ulang');
     expect(notifications, 1);
   });
@@ -38,8 +38,8 @@ void main() {
     expect(themeModeFromName('light'), ThemeMode.light);
     expect(themeModeFromName('dark'), ThemeMode.dark);
     expect(themeModeFromName('system'), ThemeMode.system);
-    expect(themeModeFromName(null), ThemeMode.light);
-    expect(themeModeFromName('acak'), ThemeMode.light);
+    expect(themeModeFromName(null), ThemeMode.dark);
+    expect(themeModeFromName('acak'), ThemeMode.dark);
     expect(ThemeMode.dark.name, 'dark');
   });
 }

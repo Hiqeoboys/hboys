@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nama_app/core/config/supabase_config.dart';
+import 'package:nama_app/core/config/hiqeo_api_config.dart';
 import 'package:nama_app/core/utils/safe_url_launcher.dart';
 import 'package:nama_app/features/safety/application/sos_action_service.dart';
 
@@ -56,26 +56,25 @@ void main() {
     });
   });
 
-  group('SupabaseConfig.parseEnvString', () {
-    test('ignores secret keys and private Mapbox/Supabase tokens', () {
-      SupabaseConfig.parseEnvString('''
+  group('HiqeoApiConfig.parseEnvString', () {
+    test('ignores secret keys and private Mapbox tokens', () {
+      HiqeoApiConfig.resetForTest();
+      HiqeoApiConfig.parseEnvString('''
 R2_SECRET_ACCESS_KEY=supersecret
 R2_ACCESS_KEY_ID=access123
-SUPABASE_SERVICE_ROLE_KEY=eyJhbGciOiJIUzI1NiJ9.secret
+JWT_SECRET=eyJhbGciOiJIUzI1NiJ9.secret
 WEBHOOK_SECRET=whsec_123
 FIREBASE_PRIVATE_KEY=-----BEGIN PRIVATE KEY-----
 MAPBOX_ACCESS_TOKEN=sk.eyJ1Ijoic2VjcmV0In0.abc
-SUPABASE_ANON_KEY=sb_secret_not_allowed
+HIQEO_API_BASE_URL=https://api.hiqeo.app/
 ''');
-      expect(SupabaseConfig.mapboxAccessToken, isNot(startsWith('sk.')));
-      expect(SupabaseConfig.legacyAnonKey, isNot(startsWith('sb_secret_')));
+      expect(HiqeoApiConfig.mapboxAccessToken, isNot(startsWith('sk.')));
+      expect(HiqeoApiConfig.apiBaseUrl, 'https://api.hiqeo.app');
 
-      SupabaseConfig.parseEnvString('''
+      HiqeoApiConfig.parseEnvString('''
 MAPBOX_ACCESS_TOKEN=pk.eyJ1IjoicHVibGljIn0.xyz
-SUPABASE_ANON_KEY=sb_publishable_public_123
 ''');
-      expect(SupabaseConfig.mapboxAccessToken, 'pk.eyJ1IjoicHVibGljIn0.xyz');
-      expect(SupabaseConfig.legacyAnonKey, 'sb_publishable_public_123');
+      expect(HiqeoApiConfig.mapboxAccessToken, 'pk.eyJ1IjoicHVibGljIn0.xyz');
     });
   });
 }

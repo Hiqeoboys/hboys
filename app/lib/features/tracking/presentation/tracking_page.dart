@@ -521,12 +521,6 @@ class _TrackingViewState extends State<TrackingView>
     return maxEle.round().toString();
   }
 
-  String _distanceDotString(TrackingStatus? status, bool hasFix) {
-    if (!hasFix || status == null) return '0.0';
-    final km = (status.distanceM / 1000.0).clamp(0.0, 9999.0);
-    return km.toStringAsFixed(1);
-  }
-
   @override
   Widget build(BuildContext context) {
     final prism = HiqeoPrismTheme.of(context);
@@ -547,27 +541,23 @@ class _TrackingViewState extends State<TrackingView>
         !recording &&
         !paused;
 
-    final hasValidFix =
-        status != null && (status.hasValidFix || status.pointCount > 0);
-    final searchingGps = (recording || paused) && !hasValidFix;
-
     final now = widget.nowUtc ?? DateTime.now().toUtc();
-    final fixStale = status?.lastValidFixAtUtc != null &&
-        isFixStale(status!.lastValidFixAtUtc, now);
+    final joggingMetrics =
+        JoggingDisplayMetrics.fromStatus(status, nowUtc: now);
+    final hasValidFix = joggingMetrics.hasValidFix;
+    final searchingGps = (recording || paused) && !hasValidFix;
+    final fixStale = joggingMetrics.isFixStaleNow;
 
-    final paceRaw = (hasValidFix && status.isMoving && !fixStale)
-        ? formatPaceValue(status.paceSecPerKm)
-        : '--:--';
-    final pace = paceRaw == '\u2014' ? '--:--' : paceRaw;
-    final vertical = (hasValidFix && !fixStale && status.verticalSpeedMph != null)
-        ? status.verticalSpeedMph!.round().clamp(-3000, 3000).toString()
+    final pace = joggingMetrics.paceText;
+    final vertical = (hasValidFix && !fixStale && status?.verticalSpeedMph != null)
+        ? status!.verticalSpeedMph!.round().clamp(-3000, 3000).toString()
         : '0';
 
-    final timer = formatTimer(status?.movingSeconds ?? 0);
+    final timer = joggingMetrics.timerText;
     final isJogging = _isJogging;
     final showJoggingGpsOverlay = isJogging && recording && !hasValidFix;
     final maxElevDigits = _maxElevationDigits(status);
-    final distDotText = _distanceDotString(status, hasValidFix);
+    final distDotText = joggingMetrics.distanceKmText;
 
     final String heroCaption;
     if (searchingGps) {

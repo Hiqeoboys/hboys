@@ -283,7 +283,14 @@ class AppDatabase extends _$AppDatabase {
               mountain_id TEXT,
               max_elevation_m REAL,
               calories_kcal REAL,
-              steps INTEGER
+              steps INTEGER,
+              trail_distance_m REAL,
+              start_distance_m REAL,
+              summit_distance_m REAL,
+              start_tolerance_m REAL,
+              summit_tolerance_m REAL,
+              leaderboard_eligible INTEGER NOT NULL DEFAULT 0,
+              source TEXT NOT NULL DEFAULT 'hiqeo'
             )
           ''');
           final metaCols =
@@ -351,6 +358,24 @@ class AppDatabase extends _$AppDatabase {
                 'ALTER TABLE session_metadata ADD COLUMN steps INTEGER',
               );
             } catch (_) {}
+          }
+          for (final colDef in const <String>[
+            'trail_distance_m REAL',
+            'start_distance_m REAL',
+            'summit_distance_m REAL',
+            'start_tolerance_m REAL',
+            'summit_tolerance_m REAL',
+            'leaderboard_eligible INTEGER NOT NULL DEFAULT 0',
+            "source TEXT NOT NULL DEFAULT 'hiqeo'",
+          ]) {
+            final colName = colDef.split(' ').first;
+            if (!metaColNames.contains(colName)) {
+              try {
+                await customStatement(
+                  'ALTER TABLE session_metadata ADD COLUMN $colDef',
+                );
+              } catch (_) {}
+            }
           }
           try {
             await customStatement(

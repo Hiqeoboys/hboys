@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import '../../infrastructure/supabase/supabase_services.dart';
+import '../../infrastructure/api/hiqeo_backend_services.dart';
 import '../kartu/application/kartu_exporter.dart';
 import 'domain/cloud_backup.dart';
 import 'domain/gpx_export.dart';
@@ -13,7 +13,7 @@ import 'infrastructure/device_sharing.dart';
 import 'infrastructure/local_plus_stores.dart';
 import 'infrastructure/open_meteo_route_weather.dart';
 import 'infrastructure/plus_local_caches.dart';
-import 'infrastructure/supabase_cloud_backup_service.dart';
+import 'infrastructure/hiqeo_cloud_backup_service.dart';
 
 /// Sumber data untuk layar Plus D2–D9.
 abstract final class PlusContentDependencies {
@@ -35,8 +35,8 @@ abstract final class PlusContentDependencies {
   static RouteWeatherCache get weatherCache =>
       const SharedPreferencesRouteWeatherCache();
 
-  static CloudBackupRepository cloudBackup() => SupabaseServices.isAvailable
-      ? SupabaseCloudBackupService.instance
+  static CloudBackupRepository cloudBackup() => HiqeoBackendServices.isAvailable
+      ? HiqeoCloudBackupService.instance
       : SharedPreferencesCloudBackupRepository();
 
   static GpxExporter get gpxExporter => const DeviceGpxExporter();

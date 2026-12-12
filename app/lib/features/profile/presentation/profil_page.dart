@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../../core/config/supabase_config.dart';
+import '../../../core/config/hiqeo_api_config.dart';
 import '../../../core/ui/prism/prism.dart';
 import '../../../design/layout.dart';
 import '../../../design/theme_mode_controller.dart';
@@ -13,13 +13,14 @@ import '../../../design/tokens.dart';
 import '../../../design/widgets/account_badges.dart';
 import '../../../design/widgets/fullscreen_avatar_viewer_page.dart';
 import '../../../design/widgets/hiqeo_button.dart';
+import '../../../design/widgets/hiqeo_page_header.dart';
 import '../../../infrastructure/auth/active_account_scope.dart';
 import '../../../infrastructure/cache/avatar_disk_cache.dart';
 import '../../../infrastructure/database/app_database.dart';
 import '../../../infrastructure/database/database_connection.dart';
 import '../../../infrastructure/database/repositories/drift_tracking_repository.dart';
 import '../../../infrastructure/power/power_profile_controller.dart';
-import '../../../infrastructure/supabase/supabase_services.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../../auth/application/account_controller.dart';
 import '../../auth/domain/auth_service.dart';
 import '../../auth/domain/username_policy.dart';
@@ -82,12 +83,12 @@ class _ProfilPageState extends State<ProfilPage> {
   void initState() {
     super.initState();
     final shared = widget.accountController == null
-        ? SupabaseServices.sharedAccountController
+        ? HiqeoBackendServices.sharedAccountController
         : null;
     _ownsAccount = widget.accountController == null && shared == null;
     _account = widget.accountController ??
         shared ??
-        SupabaseServices.createAccountController();
+        HiqeoBackendServices.createAccountController();
     _account.initialize();
     DriftTrackingRepository.historyRevision.addListener(_loadSummary);
     ActiveAccountScope.activeUserId.addListener(_onAccountChanged);
@@ -230,8 +231,10 @@ class _ProfilPageState extends State<ProfilPage> {
   @override
   Widget build(BuildContext context) {
     final bottomInset = AppLayout.bottomInset(context);
-    return SafeArea(
-      bottom: false,
+    return Material(
+      type: MaterialType.transparency,
+      child: SafeArea(
+        bottom: false,
       child: ListenableBuilder(
         listenable: _account,
         builder: (context, _) {
@@ -240,46 +243,40 @@ class _ProfilPageState extends State<ProfilPage> {
             key: const ValueKey<String>('profil-scroll-boundary'),
             child: ListView(
               clipBehavior: Clip.hardEdge,
-              padding: EdgeInsets.fromLTRB(
-                16,
-                24,
-                16,
-                bottomInset,
-              ),
+              padding: EdgeInsets.only(bottom: bottomInset),
               children: <Widget>[
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: <Widget>[
-                    Expanded(
-                      child: Text(
-                        'Profil',
-                        style: Theme.of(context).textTheme.displaySmall,
+                HiqeoTabHeader(
+                  title: 'Profil',
+                  trailing: Semantics(
+                    button: true,
+                    label: 'Buka Pengaturan',
+                    child: HiqeoTelemetrySurface(
+                      key: const ValueKey<String>('profil-settings-button'),
+                      borderRadius: 22,
+                      padding: const EdgeInsets.all(10),
+                      onTap: _openSettings,
+                      child: Icon(
+                        LucideIcons.settings,
+                        size: 20,
+                        color: HiqeoColors.of(context).textPrimary,
                       ),
                     ),
-                    Semantics(
-                      button: true,
-                      label: 'Buka Pengaturan',
-                      child: HiqeoTelemetrySurface(
-                        key: const ValueKey<String>('profil-settings-button'),
-                        borderRadius: 22,
-                        padding: const EdgeInsets.all(10),
-                        onTap: _openSettings,
-                        child: Icon(
-                          LucideIcons.settings,
-                          size: 20,
-                          color: HiqeoColors.of(context).textPrimary,
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-                const SizedBox(height: 20),
-                if (signedIn) ..._signedIn() else ..._guest(),
+                const SizedBox(height: 6),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: signedIn ? _signedIn() : _guest(),
+                  ),
+                ),
               ],
             ),
           );
         },
       ),
+    ),
     );
   }
 
@@ -288,7 +285,7 @@ class _ProfilPageState extends State<ProfilPage> {
     final theme = Theme.of(context);
     final enabled = _account.isConfigured && !_account.isBusy;
     final showApple = defaultTargetPlatform != TargetPlatform.android ||
-        SupabaseConfig.isAppleConfigured;
+        HiqeoApiConfig.isAppleConfigured;
 
     String? statusText;
     bool statusIsError = false;

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../../../core/utils/clock.dart';
 import '../../../infrastructure/power/power_profile_manager.dart';
 import '../domain/track_point.dart';
 import '../domain/tracking_diagnostics.dart';
@@ -86,6 +87,7 @@ class TrackingRuntime {
     required void Function(TrackingRuntimeUpdate update) onUpdate,
     required void Function(TrackingRuntimeError error) onError,
     PowerProfileManager? power,
+    Clock clock = const SystemClock(),
     this.batteryPollInterval = const Duration(minutes: 1),
     this.allowForegroundOnly = false,
   })  : _recording = recording,
@@ -93,7 +95,8 @@ class TrackingRuntime {
         _battery = battery,
         _onUpdate = onUpdate,
         _onError = onError,
-        _power = power ?? PowerProfileManager();
+        _power = power ?? PowerProfileManager(),
+        _clock = clock;
 
   final RecordingSession _recording;
   final TrackingLocationSource _location;
@@ -101,6 +104,7 @@ class TrackingRuntime {
   final void Function(TrackingRuntimeUpdate update) _onUpdate;
   final void Function(TrackingRuntimeError error) _onError;
   final PowerProfileManager _power;
+  final Clock _clock;
   final Duration batteryPollInterval;
   final bool allowForegroundOnly;
 
@@ -165,9 +169,12 @@ class TrackingRuntime {
   }
 
   void _enqueueFix(TrackPoint point) {
+    if (_stopped || _paused) return;
     _fixQueue = _fixQueue.then((_) async {
+      if (_stopped || _paused) return;
       try {
         await _recording.onFix(point);
+        if (_stopped || _paused) return;
         // Selalu kabari UI, juga untuk fix yang ditolak: hitungan diagnosa dan
         // umur fix harus tetap bergerak agar angka lama tidak tampak segar.
         _emit();
@@ -205,8 +212,8 @@ class TrackingRuntime {
     }
   }
 
-  /// Menghentikan aliran GPS tanpa menutup sesi. Waktu bergerak tidak
-  /// bertambah karena celah antar titik melebihi [AutoPauseDetector.maxGap].
+  /// Menghentikan aliran GPS sementara dan menjeda perhitungan waktu aktif/gerak,
+  /// jarak, elevasi, serta estimator hingga [resume] dipanggil.
   Future<void> pause() async {
     if (!_started || _stopped || _paused) return;
     _paused = true;
@@ -214,6 +221,8 @@ class TrackingRuntime {
     _gpsRetryTimer = null;
     await _subscription?.cancel();
     _subscription = null;
+    await _fixQueue;
+    _recording.pauseRecording(_clock.nowUtc());
     _emit();
   }
 
@@ -224,6 +233,7 @@ class TrackingRuntime {
 
   Future<void> resume() async {
     if (!_started || _stopped || !_paused) return;
+    _recording.resumeRecording(_clock.nowUtc());
     _paused = false;
     await _startLocation();
     _emit();

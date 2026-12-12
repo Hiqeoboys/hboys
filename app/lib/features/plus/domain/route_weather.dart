@@ -1,7 +1,7 @@
 /// Model cuaca rute, evaluasi peringatan keselamatan, & antarmuka sumbernya.
 ///
 /// Prakiraan real diambil langsung dari perangkat via Open-Meteo API tanpa
-/// kueri Supabase, lalu disimpan di cache lokal agar tetap bisa dibaca saat
+/// kueri database server, lalu disimpan di cache lokal agar tetap bisa dibaca saat
 /// offline di gunung.
 library;
 
@@ -105,6 +105,9 @@ List<RouteWeatherAlert> evaluateWeatherSafetyWarnings(
   RouteWeatherDay day, {
   double? currentSummitTempC,
   double? currentWindKmh,
+  int? currentRainPercent,
+  WeatherCondition? currentCondition,
+  int? currentWeatherCode,
 }) {
   final alerts = <RouteWeatherAlert>[];
   final coldestSummitC =
@@ -122,10 +125,13 @@ List<RouteWeatherAlert> evaluateWeatherSafetyWarnings(
     );
   }
 
-  final isThunderstorm = day.weatherCode != null && day.weatherCode! >= 95;
-  if (day.condition == WeatherCondition.heavyRain ||
+  final effectiveCode = currentWeatherCode ?? day.weatherCode;
+  final effectiveCondition = currentCondition ?? day.condition;
+  final effectiveRainPct = currentRainPercent ?? day.peakRainPercent;
+  final isThunderstorm = effectiveCode != null && effectiveCode >= 95;
+  if (effectiveCondition == WeatherCondition.heavyRain ||
       isThunderstorm ||
-      day.peakRainPercent >= 75) {
+      effectiveRainPct >= 75) {
     alerts.add(
       RouteWeatherAlert(
         id: 'storm',
@@ -133,7 +139,7 @@ List<RouteWeatherAlert> evaluateWeatherSafetyWarnings(
             ? 'Peringatan badai petir & hujan lebat'
             : 'Potensi hujan tinggi di jalur',
         message:
-            'Peluang hujan mencapai ${day.peakRainPercent}%. Hindari area terbuka '
+            'Peluang hujan mencapai $effectiveRainPct%. Hindari area terbuka '
             'punggung gunung saat awan gelap dan siapkan jas hujan waterproof.',
         severity: WeatherAlertSeverity.high,
       ),
@@ -368,6 +374,142 @@ class RouteWeatherDay {
   }
 }
 
+double _round1Weather(double v) => (v * 10.0).round() / 10.0;
+
+int _defaultWmoCodeForCondition(WeatherCondition cond) => switch (cond) {
+      WeatherCondition.clear => 0,
+      WeatherCondition.partlyCloudy => 2,
+      WeatherCondition.lightRain => 61,
+      WeatherCondition.rain => 63,
+      WeatherCondition.heavyRain => 65,
+    };
+
+/// Merangkum data prakiraan per jam pada jendela jam pendakian aktif
+/// (`06:00–17:00`, dengan bobot inti pagi-siang `06:00–14:00` = `1.2` dan
+/// sore `15:00–17:00` = `0.8`) agar peluang hujan, kondisi cuaca, suhu,
+/// dan angin hari besok/seterusnya representatif untuk pendakian gunung
+/// (bukan puncak ekstrem 1 jam dini hari/malam dari `daily.precipitation_probability_max`).
+RouteWeatherCurrentSummary? summarizeHikingWindow(
+  List<RouteWeatherHour> dayHours, {
+  double? basecampElevationM,
+  double? summitElevationM,
+}) {
+  if (dayHours.isEmpty) return null;
+
+  final activeWindow = <RouteWeatherHour>[
+    for (final h in dayHours)
+      if (h.timeLocal.hour >= 6 && h.timeLocal.hour <= 17) h,
+  ];
+  final samples = activeWindow.isNotEmpty ? activeWindow : dayHours;
+
+  double weightForHour(int hour) {
+    if (activeWindow.isEmpty) return 1.0;
+    return hour <= 14 ? 1.2 : 0.8;
+  }
+
+  var totalW = 0.0;
+  var tempSum = 0.0;
+  var rainSum = 0.0;
+  var windSum = 0.0;
+  var windW = 0.0;
+  var humSum = 0.0;
+  var humW = 0.0;
+  double? maxUv;
+
+  final condWeights = <WeatherCondition, double>{};
+  final codeWeightsByCond = <WeatherCondition, Map<int, double>>{};
+
+  for (final h in samples) {
+    final w = weightForHour(h.timeLocal.hour);
+    totalW += w;
+    tempSum += h.temperatureC * w;
+    rainSum += h.rainPercent * w;
+    if (h.windSpeedKmh != null) {
+      windSum += h.windSpeedKmh! * w;
+      windW += w;
+    }
+    if (h.humidityPercent != null) {
+      humSum += h.humidityPercent! * w;
+      humW += w;
+    }
+    if (h.uvIndex != null && (maxUv == null || h.uvIndex! > maxUv)) {
+      maxUv = h.uvIndex;
+    }
+    condWeights[h.condition] = (condWeights[h.condition] ?? 0.0) + w;
+    final code = h.weatherCode;
+    if (code != null) {
+      final byCode = codeWeightsByCond.putIfAbsent(
+        h.condition,
+        () => <int, double>{},
+      );
+      byCode[code] = (byCode[code] ?? 0.0) + w;
+    }
+  }
+
+  final safeW = totalW > 0 ? totalW : 1.0;
+  final summitTemp = _round1Weather(tempSum / safeW);
+  final rainPct = (rainSum / safeW).round().clamp(0, 100);
+
+  WeatherCondition chosenCond = samples.first.condition;
+  var bestCondW = -1.0;
+  for (final cond in WeatherCondition.values) {
+    final w = condWeights[cond] ?? 0.0;
+    // Pada bobot setara, pilih kondisi sedikit lebih waspada.
+    if (w > 0 && w >= bestCondW - 1e-6) {
+      bestCondW = w;
+      chosenCond = cond;
+    }
+  }
+
+  // Jaga konsistensi meteorologis antara peluang hujan jendela aktif & ikon kondisi.
+  if (rainPct < 20 &&
+      (chosenCond == WeatherCondition.rain ||
+          chosenCond == WeatherCondition.heavyRain)) {
+    chosenCond = (condWeights[WeatherCondition.lightRain] ?? 0.0) > 0
+        ? WeatherCondition.lightRain
+        : WeatherCondition.partlyCloudy;
+  } else if (rainPct >= 80 && chosenCond == WeatherCondition.clear) {
+    chosenCond = WeatherCondition.lightRain;
+  }
+
+  int? chosenCode;
+  final matchingCodes = codeWeightsByCond[chosenCond];
+  if (matchingCodes != null && matchingCodes.isNotEmpty) {
+    var bestCodeW = -1.0;
+    for (final entry in matchingCodes.entries) {
+      if (entry.value > bestCodeW ||
+          (entry.value == bestCodeW && (chosenCode == null || entry.key > chosenCode))) {
+        bestCodeW = entry.value;
+        chosenCode = entry.key;
+      }
+    }
+  } else {
+    chosenCode = _defaultWmoCodeForCondition(chosenCond);
+  }
+
+  double? basecampTemp;
+  if (basecampElevationM != null && summitElevationM != null) {
+    basecampTemp = _round1Weather(
+      adjustTempByLapseRate(
+        summitTemp,
+        refElevationM: summitElevationM,
+        targetElevationM: basecampElevationM,
+      ),
+    );
+  }
+
+  return RouteWeatherCurrentSummary(
+    summitTemperatureC: summitTemp,
+    rainPercent: rainPct,
+    condition: chosenCond,
+    basecampTemperatureC: basecampTemp,
+    windSpeedKmh: windW > 0 ? _round1Weather(windSum / windW) : null,
+    humidityPercent: humW > 0 ? (humSum / humW).round().clamp(0, 100) : null,
+    uvIndex: maxUv != null ? _round1Weather(maxUv) : null,
+    weatherCode: chosenCode,
+  );
+}
+
 class RouteWeatherCurrentSummary {
   const RouteWeatherCurrentSummary({
     required this.summitTemperatureC,
@@ -514,8 +656,51 @@ class RouteWeatherForecast {
     );
   }
 
-  /// Menghasilkan daftar pos untuk hari terpilih agar suhu & peluang hujan
-  /// per pos selalu konsisten secara logis dengan Hero Card & prakiraan jam.
+  /// Ringkasan representatif untuk hari ke-[dayIndex]:
+  /// - `dayIndex == 0`: jam saat ini (`currentSummaryAt`), 100% sinkron dengan Beranda.
+  /// - `dayIndex > 0`: diringkas dari jendela jam aktif pendakian (`06:00–17:00`)
+  ///   bila `dayHours` tersedia, atau jatuh ke nilai tersimpan jika data jam kosong.
+  RouteWeatherCurrentSummary daySummaryAt({
+    required int dayIndex,
+    required DateTime nowLocal,
+  }) {
+    if (dayIndex <= 0) return currentSummaryAt(nowLocal);
+    final day = days[dayIndex];
+    if (day.dayHours.isNotEmpty) {
+      final windowSummary = summarizeHikingWindow(
+        day.dayHours,
+        basecampElevationM: basecampElevationM,
+        summitElevationM: summitElevationM,
+      );
+      if (windowSummary != null) {
+        return RouteWeatherCurrentSummary(
+          summitTemperatureC: windowSummary.summitTemperatureC,
+          rainPercent: windowSummary.rainPercent,
+          condition: windowSummary.condition,
+          basecampTemperatureC:
+              windowSummary.basecampTemperatureC ?? day.basecampTemperatureC,
+          windSpeedKmh: windowSummary.windSpeedKmh ?? day.windSpeedKmh,
+          humidityPercent: windowSummary.humidityPercent ?? day.humidityPercent,
+          uvIndex: day.uvIndexMax ?? windowSummary.uvIndex,
+          weatherCode: windowSummary.weatherCode ?? day.weatherCode,
+        );
+      }
+    }
+    return RouteWeatherCurrentSummary(
+      summitTemperatureC: day.peakTemperatureC,
+      rainPercent: day.peakRainPercent,
+      condition: day.condition,
+      basecampTemperatureC: day.basecampTemperatureC,
+      windSpeedKmh: day.windSpeedKmh,
+      humidityPercent: day.humidityPercent,
+      uvIndex: day.uvIndexMax,
+      weatherCode: day.weatherCode,
+    );
+  }
+
+  /// Menghasilkan daftar pos untuk hari terpilih agar suhu, ikon, & peluang hujan
+  /// per pos selalu sinkron 100% dengan ringkasan gunung di hari tersebut
+  /// (baik hari ini maupun hari besok dan seterusnya).
   List<RouteWeatherPost> postsForDay({
     required int dayIndex,
     required DateTime nowLocal,
@@ -524,13 +709,14 @@ class RouteWeatherForecast {
       return const <RouteWeatherPost>[];
     }
     final day = days[dayIndex];
-    if (dayIndex > 0) return day.posts;
-    final hasHourly = next24Hours.isNotEmpty ||
-        currentSummitTempC != null ||
-        currentRainPercent != null;
+    final bool hasHourly = dayIndex == 0
+        ? (next24Hours.isNotEmpty ||
+            currentSummitTempC != null ||
+            currentRainPercent != null)
+        : day.dayHours.isNotEmpty;
     if (!hasHourly) return day.posts;
 
-    final summary = currentSummaryAt(nowLocal);
+    final summary = daySummaryAt(dayIndex: dayIndex, nowLocal: nowLocal);
     return List<RouteWeatherPost>.unmodifiable(<RouteWeatherPost>[
       for (var i = 0; i < day.posts.length; i++)
         () {

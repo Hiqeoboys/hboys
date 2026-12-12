@@ -12,7 +12,7 @@ import 'package:image/image.dart' as img;
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mbx;
 import 'package:path_provider/path_provider.dart';
 
-import '../../../core/config/supabase_config.dart';
+import '../../../core/config/hiqeo_api_config.dart';
 import '../../map/domain/track_geojson.dart';
 import '../domain/kartu_data.dart';
 
@@ -79,7 +79,7 @@ class KartuMapSnapshotService {
     required bool showEndpoints,
   }) async {
     if (points.isEmpty) return null;
-    final token = SupabaseConfig.mapboxAccessToken.trim();
+    final token = HiqeoApiConfig.mapboxAccessToken.trim();
     if (token.isEmpty) return null;
 
     final key = _cacheKey(

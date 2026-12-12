@@ -20,6 +20,12 @@ class DistanceCalculator {
 
   double get totalMeters => _total;
 
+  /// Memutus segmen jangkar jarak (mis. saat tracking dijeda manual) agar
+  /// perpindahan selama jeda tidak dihitung sebagai jarak garis lurus.
+  void breakSegment() {
+    _anchor = null;
+  }
+
   void add(TrackPoint p) {
     final anchor = _anchor;
     if (anchor == null) {

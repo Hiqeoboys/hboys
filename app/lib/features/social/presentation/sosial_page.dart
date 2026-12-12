@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../design/gooey/gooey_selector.dart';
 import '../../../design/tokens.dart';
+import '../../../design/widgets/hiqeo_page_header.dart';
 import '../../../infrastructure/notifications/push_notification_service.dart';
 import '../data/community_service.dart';
 import '../data/social_unread_store.dart';
@@ -107,8 +107,6 @@ class _SosialPageState extends State<SosialPage> {
   @override
   Widget build(BuildContext context) {
     final colors = HiqeoColors.of(context);
-    final prism = HiqeoPrismTheme.of(context);
-    final theme = Theme.of(context);
     final hasCommunityUnread = _unreadStore.hasAnyUnread;
 
     return SafeArea(
@@ -116,25 +114,15 @@ class _SosialPageState extends State<SosialPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
+          const HiqeoTabHeader(title: 'Sosial'),
           Padding(
             padding: const EdgeInsets.fromLTRB(
               HiqeoSpacing.lg,
-              14,
+              0,
               HiqeoSpacing.lg,
               12,
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Text(
-                  'Sosial',
-                  style: theme.textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    color: prism.textPrimary,
-                  ),
-                ),
-                const SizedBox(height: 14),
-                DecoratedBox(
+            child: DecoratedBox(
                   decoration: BoxDecoration(
                     color: colors.surface.withValues(alpha: 0.72),
                     borderRadius: BorderRadius.circular(HiqeoRadius.pill),
@@ -171,16 +159,18 @@ class _SosialPageState extends State<SosialPage> {
                             mainAxisSize: MainAxisSize.min,
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: <Widget>[
-                              Text(
-                                'Komunitas',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: itemState.selected
-                                      ? FontWeight.w700
-                                      : FontWeight.w600,
-                                  color: fg,
+                              Flexible(
+                                child: Text(
+                                  'Komunitas',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: itemState.selected
+                                        ? FontWeight.w700
+                                        : FontWeight.w600,
+                                    color: fg,
+                                  ),
                                 ),
                               ),
                               if (hasCommunityUnread) ...<Widget>[
@@ -227,8 +217,6 @@ class _SosialPageState extends State<SosialPage> {
                     ],
                   ),
                 ),
-              ],
-            ),
           ),
           Expanded(
             child: switch (_tab) {

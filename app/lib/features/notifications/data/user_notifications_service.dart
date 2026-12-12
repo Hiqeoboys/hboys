@@ -2,9 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../../../infrastructure/supabase/supabase_services.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 
 @immutable
 class UserNotificationItem {
@@ -124,10 +123,12 @@ class UserNotificationsService extends ChangeNotifier {
         isTesting: true,
       );
 
-  /// Pesan obrolan komunitas biasa tidak masuk ke inbox Beranda.
+  /// Pesan dan sebutan obrolan komunitas tidak masuk ke inbox Notifikasi in-app.
   static const Set<String> excludedChatTypes = <String>{
     'community_chat',
     'community_message',
+    'community_mention',
+    'group_chat',
   };
 
   static const String _badgeSeenKeyPrefix = 'hiqeo_notif_badge_seen_v1_';
@@ -145,12 +146,11 @@ class UserNotificationsService extends ChangeNotifier {
   String? _loadError;
   DateTime? _badgeSeenAtUtc;
   String? _loadedSeenOwnerKey;
-  RealtimeChannel? _channel;
+  StreamSubscription<Map<String, dynamic>>? _channel;
   String? _subscribedUserId;
   Timer? _rtReloadDebounce;
   bool _loadInFlight = false;
   bool _loadPending = false;
-  DateTime? _suppressUpdateEchoUntilUtc;
 
   List<UserNotificationItem> get items => _items;
   DateTime? get badgeSeenAtUtc => _badgeSeenAtUtc;
@@ -178,7 +178,7 @@ class UserNotificationsService extends ChangeNotifier {
 
   String _currentSeenKey() {
     if (_isTesting) return '${_badgeSeenKeyPrefix}test';
-    final uid = SupabaseServices.clientOrNull?.auth.currentUser?.id;
+    final uid = HiqeoBackendServices.currentUserIdOrNull;
     return '$_badgeSeenKeyPrefix${uid ?? 'local'}';
   }
 
@@ -232,8 +232,6 @@ class UserNotificationsService extends ChangeNotifier {
         text.contains('xmlhttprequest error');
   }
 
-  static const Duration _timeout = Duration(seconds: 9);
-
   Future<void> loadNotifications({int limit = 50}) async {
     await loadBadgeSeenState();
     if (_isTesting) {
@@ -243,9 +241,7 @@ class UserNotificationsService extends ChangeNotifier {
       }
       return;
     }
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) {
+    if (!HiqeoBackendServices.isSignedIn) {
       _items = const <UserNotificationItem>[];
       _loadError = null;
       notifyListeners();
@@ -262,21 +258,19 @@ class UserNotificationsService extends ChangeNotifier {
     _loadError = null;
     notifyListeners();
     try {
-      final rows = await client
-          .from('user_notifications')
-          .select()
-          .eq('user_id', user.id)
-          .order('created_at', ascending: false)
-          .limit(limit.clamp(1, 100))
-          .timeout(_timeout);
+      final res = await HiqeoBackendServices.apiClient.getJson(
+        '/v1/notifications',
+        query: <String, String>{'limit': '${limit.clamp(1, 100)}'},
+        cacheKey: 'user_notifications',
+      );
+      final rows = res['notifications'] as List? ?? const <dynamic>[];
       _items = _filterInboxItems(
-        rows.map<UserNotificationItem>(
-          (r) => UserNotificationItem.fromMap(Map<String, dynamic>.from(r)),
-        ),
+        rows.whereType<Map>().map<UserNotificationItem>(
+              (r) => UserNotificationItem.fromMap(Map<String, dynamic>.from(r)),
+            ),
       );
       _loadError = null;
     } catch (e) {
-      // Tetap aman saat offline; ekspos state galat hanya pada kegagalan online saat cache kosong.
       if (_items.isEmpty && !_isOfflineError(e)) {
         _loadError =
             'Notifikasi belum dapat dimuat dari server. Periksa koneksi lalu coba lagi.';
@@ -302,42 +296,22 @@ class UserNotificationsService extends ChangeNotifier {
 
   void ensureRealtimeSubscribed() {
     if (_isTesting) return;
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) return;
-    if (_subscribedUserId == user.id && _channel != null) return;
+    final uid = HiqeoBackendServices.currentUserIdOrNull;
+    if (!HiqeoBackendServices.isSignedIn || uid == null) return;
+    if (_subscribedUserId == uid && _channel != null) return;
 
     unawaited(disposeChannel());
-    _subscribedUserId = user.id;
-    final filter = PostgresChangeFilter(
-      type: PostgresChangeFilterType.eq,
-      column: 'user_id',
-      value: user.id,
-    );
-    _channel = client
-        .channel('hiqeo_user_notifications_${user.id}')
-        .onPostgresChanges(
-          event: PostgresChangeEvent.insert,
-          schema: 'public',
-          table: 'user_notifications',
-          filter: filter,
-          callback: (_) => _scheduleRealtimeReload(),
-        )
-        .onPostgresChanges(
-          event: PostgresChangeEvent.update,
-          schema: 'public',
-          table: 'user_notifications',
-          filter: filter,
-          callback: (_) {
-            final suppressUntil = _suppressUpdateEchoUntilUtc;
-            if (suppressUntil != null &&
-                DateTime.now().toUtc().isBefore(suppressUntil)) {
-              return;
-            }
-            _scheduleRealtimeReload();
-          },
-        )
-        .subscribe();
+    _subscribedUserId = uid;
+    _channel = HiqeoBackendServices.wsClient.events.listen((event) {
+      final kind = event['event']?.toString();
+      if (kind == 'sos' ||
+          kind == 'sos_nearby' ||
+          kind == 'friendship' ||
+          kind == 'emergency_contact' ||
+          kind == 'notification') {
+        _scheduleRealtimeReload();
+      }
+    });
   }
 
   Future<void> markAsRead(String notificationId) async {
@@ -351,21 +325,11 @@ class UserNotificationsService extends ChangeNotifier {
         .toList(growable: false);
     notifyListeners();
 
-    if (_isTesting) return;
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) return;
-    _suppressUpdateEchoUntilUtc = nowUtc.add(const Duration(seconds: 3));
+    if (_isTesting || !HiqeoBackendServices.isSignedIn) return;
     try {
-      await client
-          .from('user_notifications')
-          .update(<String, dynamic>{
-            'is_read': true,
-            'read_at': nowUtc.toIso8601String(),
-          })
-          .eq('id', notificationId)
-          .eq('user_id', user.id)
-          .timeout(_timeout);
+      await HiqeoBackendServices.apiClient.postJson(
+        '/v1/notifications/$notificationId/read',
+      );
     } catch (_) {}
   }
 
@@ -380,26 +344,10 @@ class UserNotificationsService extends ChangeNotifier {
         .toList(growable: false);
     await markBadgeSeen();
 
-    if (_isTesting) return;
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) return;
-    _suppressUpdateEchoUntilUtc = nowUtc.add(const Duration(seconds: 3));
+    if (_isTesting || !HiqeoBackendServices.isSignedIn) return;
     try {
-      await client.rpc('mark_all_notifications_read').timeout(_timeout);
-    } catch (_) {
-      try {
-        await client
-            .from('user_notifications')
-            .update(<String, dynamic>{
-              'is_read': true,
-              'read_at': nowUtc.toIso8601String(),
-            })
-            .eq('user_id', user.id)
-            .eq('is_read', false)
-            .timeout(_timeout);
-      } catch (_) {}
-    }
+      await HiqeoBackendServices.apiClient.postJson('/v1/notifications/read-all');
+    } catch (_) {}
   }
 
   Future<void> disposeChannel() async {
@@ -410,7 +358,7 @@ class UserNotificationsService extends ChangeNotifier {
     _subscribedUserId = null;
     if (ch != null) {
       try {
-        await SupabaseServices.clientOrNull?.removeChannel(ch);
+        await ch.cancel();
       } catch (_) {}
     }
   }

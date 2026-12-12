@@ -339,8 +339,9 @@ class _StatusCard extends StatelessWidget {
         return 'Masa tenggang sudah habis. Riwayat, data, peta unduhan, dan '
             'ekspor tetap bisa dipakai; hanya fitur Plus yang berhenti.';
       case PlusAccessState.free:
-        return 'Plus menambah cuaca rute, estimasi, analitik, dan rekap '
-            'tahunan. Fitur inti serta peta offline tetap gratis.';
+        return 'Paket Gratis mencakup maksimal 1 peta offline dan 3x impor '
+            'Strava. Hiqeo Plus membuka peta offline & impor Strava tanpa '
+            'batas, cuaca rute, estimasi, analitik, dan rekap tahunan.';
     }
   }
 

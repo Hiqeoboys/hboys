@@ -6,11 +6,13 @@ import CoreMedia
 import Flutter
 import Photos
 import UIKit
+import UniformTypeIdentifiers
 import UserNotifications
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, CNContactPickerDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, CNContactPickerDelegate, UIDocumentPickerDelegate {
   private var pendingContactResult: FlutterResult?
+  private var pendingActivityFileResult: FlutterResult?
   private var sosHardwareHandler: SosHardwareHandler?
 
   override func application(
@@ -97,6 +99,64 @@ import UserNotifications
     callback?(nil)
   }
 
+  private func presentActivityFilePicker(result: @escaping FlutterResult) {
+    guard pendingActivityFileResult == nil, let presenter = topViewController() else {
+      result(nil)
+      return
+    }
+    pendingActivityFileResult = result
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data, .xml, .item], asCopy: true)
+    picker.delegate = self
+    picker.allowsMultipleSelection = false
+    presenter.present(picker, animated: true)
+  }
+
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    let callback = pendingActivityFileResult
+    pendingActivityFileResult = nil
+    guard let url = urls.first else {
+      callback?(nil)
+      return
+    }
+    DispatchQueue.global(qos: .userInitiated).async {
+      let accessGranted = url.startAccessingSecurityScopedResource()
+      defer {
+        if accessGranted { url.stopAccessingSecurityScopedResource() }
+      }
+      let maxBytes = 20 * 1024 * 1024
+      let knownSize = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+      var boundedBytes: Data? = nil
+      if knownSize <= maxBytes {
+        if let handle = try? FileHandle(forReadingFrom: url) {
+          defer { try? handle.close() }
+          var buffer = Data()
+          while buffer.count <= maxBytes {
+            let chunk = handle.readData(ofLength: 65536)
+            if chunk.isEmpty { break }
+            buffer.append(chunk)
+          }
+          if !buffer.isEmpty && buffer.count <= maxBytes {
+            boundedBytes = buffer
+          }
+        }
+      }
+      let name = url.lastPathComponent
+      DispatchQueue.main.async {
+        guard let bytes = boundedBytes, !bytes.isEmpty else {
+          callback?(nil)
+          return
+        }
+        callback?(["name": name, "bytes": FlutterStandardTypedData(bytes: bytes)])
+      }
+    }
+  }
+
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    let callback = pendingActivityFileResult
+    pendingActivityFileResult = nil
+    callback?(nil)
+  }
+
   private func handleMediaCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
     case "getAppVersion":
@@ -159,6 +219,9 @@ import UserNotifications
           result(saved)
         }
       }
+
+    case "pickActivityFile":
+      presentActivityFilePicker(result: result)
 
     default:
       result(FlutterMethodNotImplemented)
@@ -291,7 +354,9 @@ import UserNotifications
     if let path = filePath, !path.isEmpty {
       sourceUrl = URL(fileURLWithPath: path)
     } else if let data = bytes, !data.isEmpty {
-      let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+      let rawBase = (name as NSString).lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+      let safeName = (rawBase.isEmpty || rawBase == "." || rawBase == "..") ? "Hiqeo_media" : rawBase
+      let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(safeName)
       do {
         try data.write(to: tmp, options: .atomic)
         tempUrlToClean = tmp

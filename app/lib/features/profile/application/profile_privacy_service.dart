@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../../infrastructure/supabase/supabase_services.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 
 /// Visibilitas statistik dan riwayat aktivitas pada profil publik pendaki.
 enum ProfileStatsVisibility {
@@ -37,7 +37,7 @@ enum ProfileStatsVisibility {
 }
 
 /// Layanan pembaca & penyimpan privasi statistik (`profiles.stats_visibility`)
-/// ke Supabase beserta cache lokal `SharedPreferences`.
+/// ke Fastify API beserta cache lokal `SharedPreferences`.
 class ProfilePrivacyService {
   ProfilePrivacyService._();
 
@@ -50,7 +50,7 @@ class ProfilePrivacyService {
 
   Future<ProfileStatsVisibility> loadCached({String? userId}) async {
     try {
-      final uid = userId ?? SupabaseServices.clientOrNull?.auth.currentUser?.id;
+      final uid = userId ?? HiqeoBackendServices.currentUserIdOrNull;
       final prefs = await SharedPreferences.getInstance();
       return ProfileStatsVisibility.fromDbValue(prefs.getString(_cacheKey(uid)));
     } catch (_) {
@@ -66,22 +66,18 @@ class ProfilePrivacyService {
   }
 
   Future<ProfileStatsVisibility> syncFromServer() async {
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) {
-      return loadCached(userId: user?.id);
+    final uid = HiqeoBackendServices.currentUserIdOrNull;
+    if (!HiqeoBackendServices.isSignedIn || uid == null) {
+      return loadCached(userId: uid);
     }
     try {
-      final row = await client
-          .from('profiles')
-          .select('stats_visibility')
-          .eq('id', user.id)
-          .maybeSingle();
-      if (row != null && row['stats_visibility'] != null) {
+      final res = await HiqeoBackendServices.apiClient.getJson('/v1/profiles/me');
+      final row = res['profile'];
+      if (row is Map && row['stats_visibility'] != null) {
         final parsed = ProfileStatsVisibility.fromDbValue(
           row['stats_visibility']?.toString(),
         );
-        await _writeCache(user.id, parsed);
+        await _writeCache(uid, parsed);
         return parsed;
       }
     } catch (e) {
@@ -89,19 +85,18 @@ class ProfilePrivacyService {
         debugPrint('ProfilePrivacyService.syncFromServer failed: $e');
       }
     }
-    return loadCached(userId: user.id);
+    return loadCached(userId: uid);
   }
 
   Future<void> saveVisibility(ProfileStatsVisibility next) async {
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) {
+    final uid = HiqeoBackendServices.currentUserIdOrNull;
+    if (!HiqeoBackendServices.isSignedIn || uid == null) {
       throw StateError('Masuk akun terlebih dahulu untuk mengubah privasi.');
     }
-    await client
-        .from('profiles')
-        .update(<String, dynamic>{'stats_visibility': next.dbValue})
-        .eq('id', user.id);
-    await _writeCache(user.id, next);
+    await HiqeoBackendServices.apiClient.patchJson(
+      '/v1/profiles/me',
+      body: <String, Object?>{'stats_visibility': next.dbValue},
+    );
+    await _writeCache(uid, next);
   }
 }

@@ -106,7 +106,7 @@ String? _pickTrimmedString(Object? value) {
   return (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
 }
 
-/// Resolves normalized avatar tier metadata from any Supabase profile/RPC row.
+/// Resolves normalized avatar tier metadata from any backend profile row.
 ({HiqeoAvatarBorderTier tier, bool hasPlusRim, String? canonicalPlanId})
     resolveAvatarTierFromRemoteRow(
   Map<String, dynamic> row, {

@@ -80,7 +80,7 @@ void main() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
   });
 
-  testWidgets('menampilkan petunjuk setup bila Supabase belum dikonfigurasi',
+  testWidgets('menampilkan petunjuk setup bila backend Hiqeo belum dikonfigurasi',
       (tester) async {
     final auth = FakeAuthService(isConfigured: false);
     final controller = buildController(auth: auth);

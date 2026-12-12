@@ -77,6 +77,7 @@ class MountainPack {
   MountainPack copyWith({
     MountainDownloadStatus? status,
     double? progress,
+    int? sizeMb,
     int? version,
     int? downloadedVersion,
     String? failureReason,
@@ -87,7 +88,7 @@ class MountainPack {
       province: province,
       elevationM: elevationM,
       trailCount: trailCount,
-      sizeMb: sizeMb,
+      sizeMb: sizeMb ?? this.sizeMb,
       package: package,
       status: status ?? this.status,
       progress: progress ?? this.progress,

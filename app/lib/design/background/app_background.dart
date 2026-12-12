@@ -159,6 +159,10 @@ class _AppBackgroundState extends State<AppBackground>
 
   double _currentIntensity = 1.0;
   double _targetIntensity = 1.0;
+  double _intensityStart = 1.0;
+  VoidCallback? _intensityListener;
+  double _resetStart = 0.0;
+  VoidCallback? _resetListener;
 
   bool _isDrifting = false;
   bool _isScrolling = false;
@@ -206,6 +210,22 @@ class _AppBackgroundState extends State<AppBackground>
     _evaluateDriftConditions();
   }
 
+  void _detachIntensityListener() {
+    final prev = _intensityListener;
+    if (prev != null) {
+      _intensityAnimationController.removeListener(prev);
+      _intensityListener = null;
+    }
+  }
+
+  void _detachResetListener() {
+    final prev = _resetListener;
+    if (prev != null) {
+      _resetAnimationController.removeListener(prev);
+      _resetListener = null;
+    }
+  }
+
   @override
   void didUpdateWidget(AppBackground oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -217,23 +237,29 @@ class _AppBackgroundState extends State<AppBackground>
       if (newTarget != _targetIntensity) {
         _targetIntensity = newTarget;
         _intensityAnimationController.stop();
-        final start = _currentIntensity;
-        final curve = CurvedAnimation(
-          parent: _intensityAnimationController,
-          curve: Curves.easeOutCubic,
-        );
+        _detachIntensityListener();
+        _intensityStart = _currentIntensity;
         void listener() {
+          if (!mounted) return;
+          final t = Curves.easeOutCubic.transform(
+            _intensityAnimationController.value,
+          );
           setState(() {
             _currentIntensity =
-                ui.lerpDouble(start, _targetIntensity, curve.value) ??
+                ui.lerpDouble(_intensityStart, _targetIntensity, t) ??
                     _targetIntensity;
           });
         }
 
-        curve.addListener(listener);
+        _intensityListener = listener;
+        _intensityAnimationController.addListener(listener);
         _intensityAnimationController.forward(from: 0.0).then((_) {
-          curve.removeListener(listener);
-          _intensityAnimationController.reset();
+          if (_intensityListener == listener) {
+            _detachIntensityListener();
+          }
+          if (mounted) {
+            _intensityAnimationController.reset();
+          }
         });
       }
       _evaluateDriftConditions();
@@ -343,28 +369,33 @@ class _AppBackgroundState extends State<AppBackground>
     if (current == 0.0) return;
 
     _resetAnimationController.stop();
+    _detachResetListener();
     _resetAnimationController.reset();
-    final anim = Tween<double>(begin: current, end: 0.0).animate(
-      CurvedAnimation(
-        parent: _resetAnimationController,
-        curve: Curves.easeOutCubic,
-      ),
-    );
+    _resetStart = current;
 
     void resetListener() {
-      _driftNotifier.value = anim.value;
+      if (!mounted) return;
+      final t = Curves.easeOutCubic.transform(_resetAnimationController.value);
+      _driftNotifier.value = ui.lerpDouble(_resetStart, 0.0, t) ?? 0.0;
     }
 
-    anim.addListener(resetListener);
+    _resetListener = resetListener;
+    _resetAnimationController.addListener(resetListener);
     _resetAnimationController.forward().then((_) {
-      anim.removeListener(resetListener);
-      _driftNotifier.value = 0.0;
+      if (_resetListener == resetListener) {
+        _detachResetListener();
+      }
+      if (mounted) {
+        _driftNotifier.value = 0.0;
+      }
     });
   }
 
   @override
   void dispose() {
     _scrollResumeTimer?.cancel();
+    _detachIntensityListener();
+    _detachResetListener();
     WidgetsBinding.instance.removeObserver(this);
     _driftAnimationController.dispose();
     _resetAnimationController.dispose();

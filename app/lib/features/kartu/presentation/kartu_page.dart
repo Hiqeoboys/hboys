@@ -8,7 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/brand/app_brand.dart';
-import '../../../core/config/supabase_config.dart';
+import '../../../core/config/hiqeo_api_config.dart';
 import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../design/widgets/hiqeo_back_button.dart';
 import '../../../infrastructure/database/app_database.dart';
@@ -81,7 +81,7 @@ class _KartuPageState extends State<KartuPage> {
 
   bool _canShowLive3dMap(KartuData data) =>
       data.hasRealGeoPoints &&
-      SupabaseConfig.mapboxAccessToken.trim().isNotEmpty &&
+      HiqeoApiConfig.mapboxAccessToken.trim().isNotEmpty &&
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS);

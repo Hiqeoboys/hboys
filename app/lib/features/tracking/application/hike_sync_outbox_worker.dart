@@ -4,22 +4,25 @@ import 'dart:math' as math;
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/monitoring/sentry_service.dart';
 import '../../../core/utils/connectivity_utils.dart';
+import '../../../infrastructure/api/hiqeo_api_client.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../../../infrastructure/database/app_database.dart';
 import '../../../infrastructure/database/database_connection.dart';
 import '../../../infrastructure/database/repositories/drift_tracking_repository.dart';
 import '../../../infrastructure/location/pedometer_step_counter.dart';
-import '../../../infrastructure/supabase/supabase_services.dart';
 import '../../map/domain/mountain_pack_data.dart';
 import '../../plus/domain/cloud_backup_bundle.dart';
-import '../../plus/infrastructure/supabase_cloud_backup_service.dart';
+import '../../plus/infrastructure/hiqeo_cloud_backup_service.dart';
+import '../../trails/data/gpx_loader.dart';
 import '../domain/calorie_estimator.dart';
+import '../domain/leaderboard_eligibility.dart';
 import '../domain/motion_estimators.dart';
 import '../domain/track_point.dart';
 import '../domain/tracking_session.dart';
+import 'active_hike_session_store.dart';
 
 /// Menghasilkan UUID v4 acak RFC 4122 menggunakan RNG kriptografis.
 String generateLocalUuid([math.Random? random]) {
@@ -42,6 +45,23 @@ typedef HikeRemoteUpsertFn = Future<void> Function(
 typedef HikeRemoteFetchFn = Future<List<Map<String, dynamic>>> Function(
   String userId,
 );
+
+/// Ringkasan hasil sinkronisasi outbox untuk umpan balik UI yang akurat.
+class HikeSyncFlushResult {
+  const HikeSyncFlushResult({
+    required this.syncedCount,
+    required this.pendingCount,
+    required this.failedCount,
+    this.errorMessage,
+  });
+
+  final int syncedCount;
+  final int pendingCount;
+  final int failedCount;
+  final String? errorMessage;
+
+  bool get hasFailure => errorMessage != null && errorMessage!.isNotEmpty;
+}
 
 /// Outbox & hydration worker untuk riwayat pendakian & jogging (offline-first).
 ///
@@ -81,7 +101,7 @@ class HikeSyncOutboxWorker {
 
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
   Timer? _retryTimer;
-  bool _flushing = false;
+  Future<HikeSyncFlushResult>? _activeFlushFuture;
   bool _pulling = false;
   bool _needsAnotherPass = false;
   int _consecutiveFailures = 0;
@@ -129,8 +149,7 @@ class HikeSyncOutboxWorker {
   DriftTrackingRepository _openDefaultRepo(AppDatabase db) =>
       DriftTrackingRepository(
         db,
-        ownerUserIdProvider: () =>
-            SupabaseServices.clientOrNull?.auth.currentUser?.id,
+        ownerUserIdProvider: () => HiqeoBackendServices.currentUserIdOrNull,
       );
 
   /// Mengembalikan jumlah sesi pendakian lokal yang masih berstatus `pending`.
@@ -145,7 +164,7 @@ class HikeSyncOutboxWorker {
         ownedDb = openAppDatabase(file);
         repo = _openDefaultRepo(ownedDb);
       }
-      final pending = await repo.pendingSyncSessions();
+      final pending = await repo.pendingSyncSessions(includeFailed: true);
       return pending.where((s) => !s.isJogging).length;
     } catch (_) {
       return 0;
@@ -157,110 +176,293 @@ class HikeSyncOutboxWorker {
     }
   }
 
-  /// Mendorong seluruh sesi `pending` ke Supabase secara idempoten.
+  /// Mendorong seluruh sesi `pending` ke API Hiqeo secara idempoten.
   Future<int> flushPending({
     DriftTrackingRepository? repositoryOverride,
   }) async {
-    if (_flushing) {
-      _needsAnotherPass = true;
-      return 0;
-    }
-    _flushing = true;
-    var syncedTotal = 0;
+    final result = await flushPendingDetailed(
+      repositoryOverride: repositoryOverride,
+    );
+    return result.syncedCount;
+  }
 
+  /// Mengulang sinkronisasi secara paksa termasuk sesi berstatus `failed`
+  /// (dipicu saat user mengetuk tombol Coba Lagi pada banner).
+  Future<HikeSyncFlushResult> retryAllPendingAndFailed({
+    DriftTrackingRepository? repositoryOverride,
+  }) =>
+      flushPendingDetailed(
+        repositoryOverride: repositoryOverride,
+        includeFailed: true,
+      );
+
+  /// Menjalankan push outbox dan mengembalikan ringkasan status sinkronisasi.
+  Future<HikeSyncFlushResult> flushPendingDetailed({
+    DriftTrackingRepository? repositoryOverride,
+    bool includeFailed = false,
+  }) async {
+    final existing = _activeFlushFuture;
+    if (existing != null) {
+      _needsAnotherPass = true;
+      final prev = await existing;
+      if (!includeFailed) {
+        return prev;
+      }
+      final activeAfter = _activeFlushFuture;
+      if (activeAfter != null) {
+        return await activeAfter;
+      }
+    }
+
+    final future = _runFlushPass(
+      repositoryOverride: repositoryOverride,
+      includeFailed: includeFailed,
+    );
+    _activeFlushFuture = future;
     try {
-      do {
-        _needsAnotherPass = false;
-        if (!await _isOnline()) break;
-        if (_remoteUpsert == null &&
-            SupabaseServices.clientOrNull?.auth.currentUser == null) {
+      return await future;
+    } finally {
+      if (identical(_activeFlushFuture, future)) {
+        _activeFlushFuture = null;
+      }
+    }
+  }
+
+  Future<HikeSyncFlushResult> _runFlushPass({
+    DriftTrackingRepository? repositoryOverride,
+    required bool includeFailed,
+  }) async {
+    var syncedTotal = 0;
+    var pendingRemaining = 0;
+    var failedRemaining = 0;
+    String? latestError;
+    var shouldIncludeFailed = includeFailed;
+
+    do {
+      _needsAnotherPass = false;
+      if (!await _isOnline()) {
+        latestError = 'Perangkat sedang offline. Sinkronisasi akan berjalan otomatis saat terhubung.';
+        break;
+      }
+      if (_remoteUpsert == null) {
+        await HiqeoBackendServices.apiClient.initializeFromStorage();
+        if (!HiqeoBackendServices.isSignedIn) {
           break;
         }
-
-        AppDatabase? ownedDb;
-        var repo = repositoryOverride ?? _repository;
-        var hadFailure = false;
-        try {
-          if (repo == null) {
-            final file = await defaultAppDatabaseFile();
-            ownedDb = openAppDatabase(file);
-            repo = _openDefaultRepo(ownedDb);
+        final fresh = await HiqeoBackendServices.apiClient
+            .ensureFreshAccessToken(minRemaining: const Duration(seconds: 90));
+        if (!fresh) {
+          latestError = HiqeoBackendServices.isSignedIn
+              ? 'Token akses gagal diperbarui. Periksa koneksi lalu coba lagi.'
+              : 'Sesi masuk berakhir. Silakan masuk kembali untuk sinkronisasi.';
+          lastSyncError = latestError;
+          if (HiqeoBackendServices.isSignedIn) {
+            _consecutiveFailures++;
+            _scheduleRetry();
           }
+          break;
+        }
+      }
 
-          final pending = await repo.pendingSyncSessions();
-          if (pending.isEmpty) {
+      AppDatabase? ownedDb;
+      var repo = repositoryOverride ?? _repository;
+      var hadFailure = false;
+      try {
+        if (repo == null) {
+          final file = await defaultAppDatabaseFile();
+          ownedDb = openAppDatabase(file);
+          repo = _openDefaultRepo(ownedDb);
+        }
+
+        if (_remoteUpsert == null && HiqeoBackendServices.isSignedIn) {
+          await repo.claimUnownedCompletedSessions();
+        }
+        if (shouldIncludeFailed) {
+          await repo.resetFailedToPending();
+          shouldIncludeFailed = false;
+        }
+
+        final pending = await repo.pendingSyncSessions();
+        if (pending.isEmpty) {
+          final allUnfinished =
+              await repo.pendingSyncSessions(includeFailed: true);
+          failedRemaining = allUnfinished
+              .where((s) => s.syncStatus == TrackingSession.syncStatusFailed)
+              .length;
+          pendingRemaining = allUnfinished.length - failedRemaining;
+          if (allUnfinished.isEmpty) {
             _consecutiveFailures = 0;
             _retryTimer?.cancel();
             _retryTimer = null;
             lastSyncError = null;
-            continue;
           }
+          continue;
+        }
 
-          final upsert = _remoteUpsert ??
-              (TrackingSession s, List<TrackPoint> pts) =>
-                  _defaultSupabaseUpsert(s, pts, repo!);
+        final upsert = _remoteUpsert ??
+            (TrackingSession s, List<TrackPoint> pts) =>
+                _defaultRemoteUpsert(s, pts, repo!);
 
-          for (final session in pending) {
-            try {
-              final pts = await repo.points(session.id);
-              await upsert(session, pts);
-              await repo.markSessionSynced(
-                session.id,
-                localUuid: session.effectiveLocalUuid,
-              );
-              syncedTotal++;
-              lastSyncError = null;
-            } catch (error, stackTrace) {
-              hadFailure = true;
-              lastSyncError = error.toString();
-              if (kDebugMode) {
-                debugPrint('HikeSyncOutboxWorker flush failed: $error');
+        for (final session in pending) {
+          try {
+            final pts = await repo.points(session.id);
+            final hydrated = await _backfillEligibilityIfNeeded(
+              session,
+              pts,
+              repo,
+            );
+            await upsert(hydrated, pts);
+            await repo.markSessionSynced(
+              hydrated.id,
+              localUuid: hydrated.effectiveLocalUuid,
+            );
+            syncedTotal++;
+            lastSyncError = null;
+          } catch (error, stackTrace) {
+            hadFailure = true;
+            if (error is HiqeoApiException) {
+              latestError = error.message.isNotEmpty
+                  ? error.message
+                  : 'Gagal mengirim sesi (${error.statusCode}).';
+              final isPermanentValidation = error.statusCode >= 400 &&
+                  error.statusCode < 500 &&
+                  error.statusCode != 401 &&
+                  error.statusCode != 403 &&
+                  error.statusCode != 408 &&
+                  error.statusCode != 429;
+              if (isPermanentValidation) {
+                await repo.markSessionFailed(
+                  session.id,
+                  localUuid: session.effectiveLocalUuid,
+                );
               }
-              unawaited(
-                HiqeoMonitoring.captureException(
-                  error,
-                  stackTrace,
-                  context: 'tracking_outbox.flush_session',
-                  extras: <String, Object?>{
-                    'session_id': session.id,
-                    'local_uuid': session.effectiveLocalUuid,
-                  },
-                ),
-              );
+            } else {
+              latestError = error.toString();
             }
-          }
-
-          if (hadFailure) {
-            _consecutiveFailures++;
-            _scheduleRetry();
-          } else {
-            _consecutiveFailures = 0;
-            _retryTimer?.cancel();
-            _retryTimer = null;
-          }
-        } catch (error, stackTrace) {
-          lastSyncError = error.toString();
-          _consecutiveFailures++;
-          _scheduleRetry();
-          unawaited(
-            HiqeoMonitoring.captureException(
-              error,
-              stackTrace,
-              context: 'tracking_outbox.flush_pending',
-            ),
-          );
-        } finally {
-          if (ownedDb != null) {
-            DriftTrackingRepository.unregisterDatabase(ownedDb);
-            await ownedDb.close();
+            lastSyncError = latestError;
+            if (kDebugMode) {
+              debugPrint('HikeSyncOutboxWorker flush failed: $error');
+            }
+            unawaited(
+              HiqeoMonitoring.captureException(
+                error,
+                stackTrace,
+                context: 'tracking_outbox.flush_session',
+                extras: <String, Object?>{
+                  'session_id': session.id,
+                  'local_uuid': session.effectiveLocalUuid,
+                },
+              ),
+            );
           }
         }
-      } while (_needsAnotherPass);
-    } finally {
-      _flushing = false;
-    }
 
-    return syncedTotal;
+        final allAfter = await repo.pendingSyncSessions(includeFailed: true);
+        failedRemaining = allAfter
+            .where((s) => s.syncStatus == TrackingSession.syncStatusFailed)
+            .length;
+        pendingRemaining = allAfter.length - failedRemaining;
+
+        if (hadFailure) {
+          _consecutiveFailures++;
+          _scheduleRetry();
+        } else {
+          _consecutiveFailures = 0;
+          _retryTimer?.cancel();
+          _retryTimer = null;
+          lastSyncError = null;
+          latestError = null;
+        }
+      } catch (error, stackTrace) {
+        latestError = error is HiqeoApiException && error.message.isNotEmpty
+            ? error.message
+            : error.toString();
+        lastSyncError = latestError;
+        _consecutiveFailures++;
+        _scheduleRetry();
+        unawaited(
+          HiqeoMonitoring.captureException(
+            error,
+            stackTrace,
+            context: 'tracking_outbox.flush_pending',
+          ),
+        );
+      } finally {
+        if (ownedDb != null) {
+          DriftTrackingRepository.unregisterDatabase(ownedDb);
+          await ownedDb.close();
+        }
+      }
+    } while (_needsAnotherPass);
+
+    return HikeSyncFlushResult(
+      syncedCount: syncedTotal,
+      pendingCount: pendingRemaining,
+      failedCount: failedRemaining,
+      errorMessage: latestError,
+    );
+  }
+
+  Future<TrackingSession> _backfillEligibilityIfNeeded(
+    TrackingSession session,
+    List<TrackPoint> points,
+    DriftTrackingRepository repo,
+  ) async {
+    if (session.isJogging ||
+        session.isStravaImport ||
+        session.leaderboardEligible ||
+        session.trailDistanceM != null ||
+        points.length < 2) {
+      return session;
+    }
+    final hasMountainContext =
+        (session.mountainId?.trim().isNotEmpty ?? false) ||
+            (session.mountainName?.trim().isNotEmpty ?? false) ||
+            (session.trailId?.trim().isNotEmpty ?? false);
+    if (!hasMountainContext) return session;
+    try {
+      final candidate = ActiveHikeSession(
+        isActiveHike: false,
+        mountainId: session.mountainId ?? '',
+        mountainName: session.mountainName ?? '',
+        routeId: session.trailId,
+        trailName: session.trailName,
+        mode: ActiveHikeMode.ascent,
+        startedAtUtc: session.startedAtUtc,
+        isRecording: false,
+      );
+      final target = await resolveActiveHikeTarget(candidate);
+      final gpxPath = target?.trail?.gpxAssetPath ?? target?.package.gpxAssetPath;
+      if (gpxPath == null || gpxPath.trim().isEmpty) return session;
+      final route = await GpxLoader.loadAsset(
+        gpxPath.trim(),
+        id: target?.trail?.id ?? session.trailId ?? '',
+        defaultName: target?.trail?.name ?? session.trailName ?? session.mountainName ?? '',
+      );
+      if (route.isEmpty) return session;
+      final eligibility = evaluateLeaderboardEligibility(
+        route: route,
+        recordedPoints: points,
+        trackedDistanceM: session.distanceM,
+      );
+      final updated = session.copyWith(
+        mountainId: session.mountainId ?? target?.package.id,
+        mountainName: session.mountainName ?? target?.package.name,
+        trailId: session.trailId ?? target?.trail?.id,
+        trailName: session.trailName ?? target?.trail?.name,
+        reachedSummit: session.reachedSummit || eligibility.reachedFinalSummit,
+        trailDistanceM: eligibility.trailDistanceM,
+        startDistanceM: eligibility.startDistanceM,
+        summitDistanceM: eligibility.summitDistanceM,
+        startToleranceM: eligibility.startToleranceM,
+        summitToleranceM: eligibility.summitToleranceM,
+        leaderboardEligible: eligibility.isEligible,
+      );
+      await repo.saveSession(updated);
+      return updated;
+    } catch (_) {
+      return session;
+    }
   }
 
   /// Menarik seluruh riwayat pendakian & jogging milik akun aktif dari
@@ -274,9 +476,9 @@ class HikeSyncOutboxWorker {
     if (!await _isOnline()) return 0;
 
     final userId =
-        userIdOverride ?? SupabaseServices.clientOrNull?.auth.currentUser?.id;
+        userIdOverride ?? HiqeoBackendServices.currentUserIdOrNull;
     if (userId == null || userId.trim().isEmpty) return 0;
-    if (_remoteFetch == null && SupabaseServices.clientOrNull == null) {
+    if (_remoteFetch == null && !HiqeoBackendServices.isAvailable) {
       return 0;
     }
 
@@ -296,7 +498,7 @@ class HikeSyncOutboxWorker {
 
       final remoteRows = _remoteFetch != null
           ? await _remoteFetch(userId)
-          : await _defaultSupabaseFetch(userId);
+          : await _defaultRemoteFetch();
       if (remoteRows.isEmpty) return 0;
 
       final localSessions = await repo.watchSessions().first;
@@ -591,8 +793,11 @@ class HikeSyncOutboxWorker {
       reachedSummit: !isJogging && raw['reached_summit'] == true,
       mountainId: rawMountainId,
       mountainName: resolvedMountainName,
-      trailName: isJogging ? null : raw['trail_name']?.toString(),
+      trailName: (isJogging && raw['source']?.toString() != TrackingSession.sourceStrava)
+          ? null
+          : raw['trail_name']?.toString(),
       activityType: activity,
+      source: TrackingSession.normalizeSource(raw['source']?.toString()),
       ownerUserId: ownerUserId,
       localUuid:
           (localUuid != null && localUuid.isNotEmpty) ? localUuid : effectiveId,
@@ -608,6 +813,19 @@ class HikeSyncOutboxWorker {
               ? rawCalories
               : null,
       steps: (rawSteps != null && rawSteps >= 0) ? rawSteps : null,
+      trailDistanceM:
+          isJogging ? null : (raw['trail_distance_m'] as num?)?.toDouble(),
+      startDistanceM:
+          isJogging ? null : (raw['start_distance_m'] as num?)?.toDouble(),
+      summitDistanceM:
+          isJogging ? null : (raw['summit_distance_m'] as num?)?.toDouble(),
+      startToleranceM:
+          isJogging ? null : (raw['start_tolerance_m'] as num?)?.toDouble(),
+      summitToleranceM:
+          isJogging ? null : (raw['summit_tolerance_m'] as num?)?.toDouble(),
+      leaderboardEligible: !isJogging &&
+          raw['source']?.toString() != TrackingSession.sourceStrava &&
+          raw['leaderboard_eligible'] == true,
     );
   }
 
@@ -621,33 +839,13 @@ class HikeSyncOutboxWorker {
     }
   }
 
-  Future<List<Map<String, dynamic>>> _defaultSupabaseFetch(
-      String userId) async {
-    final client = SupabaseServices.clientOrNull;
-    if (client == null) return const <Map<String, dynamic>>[];
-    const fullColumns =
-        'id, local_uuid, user_id, activity_type, mountain_id, mountain_name, '
-        'trail_id, trail_name, started_at, ended_at, distance_m, '
-        'elevation_gain_m, elevation_loss_m, max_elevation_m, moving_seconds, '
-        'calories, steps, avg_pace_sec_per_km, '
-        'reached_summit, route_points, route_polyline_b64';
-    dynamic rows;
-    try {
-      rows = await client
-          .from('hike_sessions')
-          .select(fullColumns)
-          .eq('user_id', userId)
-          .order('started_at', ascending: false)
-          .timeout(const Duration(seconds: 12));
-    } on PostgrestException catch (e) {
-      if (e.code != 'PGRST204' && e.code != '42703') rethrow;
-      rows = await client
-          .from('hike_sessions')
-          .select('*')
-          .eq('user_id', userId)
-          .order('started_at', ascending: false)
-          .timeout(const Duration(seconds: 12));
-    }
+  Future<List<Map<String, dynamic>>> _defaultRemoteFetch() async {
+    if (!HiqeoBackendServices.isSignedIn) return const <Map<String, dynamic>>[];
+    final res = await HiqeoBackendServices.apiClient.getJson(
+      '/v1/hikes',
+      cacheKey: 'hike_sessions_history',
+    );
+    final rows = res['items'];
     if (rows is! List) return const <Map<String, dynamic>>[];
     return <Map<String, dynamic>>[
       for (final item in rows)
@@ -655,15 +853,13 @@ class HikeSyncOutboxWorker {
     ];
   }
 
-  Future<void> _defaultSupabaseUpsert(
+  Future<void> _defaultRemoteUpsert(
     TrackingSession session,
     List<TrackPoint> points,
     DriftTrackingRepository repo,
   ) async {
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) {
-      throw StateError('Sesi akun Supabase tidak aktif.');
+    if (!HiqeoBackendServices.isSignedIn) {
+      throw StateError('Sesi akun belum aktif.');
     }
 
     final routePolylineB64 = encodeSimplifiedRoutePolyline(points)?.gzipBase64;
@@ -710,9 +906,9 @@ class HikeSyncOutboxWorker {
       if (maxEle == null || alt > maxEle) maxEle = alt;
     }
 
-    final corePayload = <String, dynamic>{
+    final payload = <String, Object?>{
       'id': localId,
-      'user_id': user.id,
+      'local_uuid': localId,
       'mountain_name': _resolveMountainName(session),
       'trail_name': session.isJogging ? null : session.trailName,
       'started_at': session.startedAtUtc.toUtc().toIso8601String(),
@@ -723,13 +919,11 @@ class HikeSyncOutboxWorker {
       'elevation_gain_m': session.elevationGainM,
       'elevation_loss_m': session.elevationLossM,
       'moving_seconds': session.movingSeconds,
-      'reached_summit': session.isJogging ? false : session.reachedSummit,
-    };
-
-    final extendedPayload = <String, dynamic>{
-      ...corePayload,
-      'local_uuid': localId,
+      'reached_summit': (session.isJogging || session.isStravaImport)
+          ? false
+          : session.reachedSummit,
       'activity_type': session.activityType,
+      'source': session.source,
       if (!session.isJogging && session.mountainId?.trim().isNotEmpty == true)
         'mountain_id': session.mountainId!.trim(),
       if (!session.isJogging && session.trailId?.trim().isNotEmpty == true)
@@ -742,26 +936,29 @@ class HikeSyncOutboxWorker {
         'avg_pace_sec_per_km': double.parse(avgPaceSecPerKm.toStringAsFixed(2)),
       if (resolvedCalories != null) 'calories': resolvedCalories,
       if (resolvedSteps != null) 'steps': resolvedSteps,
+      if (!session.isJogging && session.trailDistanceM != null)
+        'trail_distance_m': session.trailDistanceM,
+      if (!session.isJogging && session.startDistanceM != null)
+        'start_distance_m': session.startDistanceM,
+      if (!session.isJogging && session.summitDistanceM != null)
+        'summit_distance_m': session.summitDistanceM,
+      if (!session.isJogging && session.startToleranceM != null)
+        'start_tolerance_m': session.startToleranceM,
+      if (!session.isJogging && session.summitToleranceM != null)
+        'summit_tolerance_m': session.summitToleranceM,
+      if (!session.isJogging && !session.isStravaImport)
+        'leaderboard_eligible': session.leaderboardEligible,
       if (compactRoutePoints != null) 'route_points': compactRoutePoints,
       if (routePolylineB64 != null) 'route_polyline_b64': routePolylineB64,
     };
 
-    try {
-      await client
-          .from('hike_sessions')
-          .upsert(extendedPayload, onConflict: 'id')
-          .timeout(const Duration(seconds: 12));
-    } on PostgrestException catch (e) {
-      if (e.code != 'PGRST204' && e.code != '42703') rethrow;
-      // Fallback kompatibel bila tabel remote belum menjalankan migrasi kolom baru.
-      await client
-          .from('hike_sessions')
-          .upsert(corePayload, onConflict: 'id')
-          .timeout(const Duration(seconds: 12));
-    }
+    await HiqeoBackendServices.apiClient.postJson(
+      '/v1/hikes/sync',
+      body: payload,
+    );
 
     unawaited(
-      SupabaseCloudBackupService.instance.backupSingleSessionIfAllowed(
+      HiqeoCloudBackupService.instance.backupSingleSessionIfAllowed(
         session,
         repo,
       ),

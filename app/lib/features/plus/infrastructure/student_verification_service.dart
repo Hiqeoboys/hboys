@@ -1,9 +1,7 @@
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../../../infrastructure/supabase/supabase_services.dart';
+import '../../../infrastructure/api/hiqeo_api_client.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 
 @immutable
 class StudentVerificationRecord {
@@ -30,7 +28,8 @@ class StudentVerificationRecord {
   bool get isApproved => status == 'approved';
   bool get isPending => status == 'pending';
   bool get isRejected => status == 'rejected';
-  bool get isAcademicEmail => verificationMethod == 'academic_email';
+  bool get isAcademicEmail => verificationMethod == 'academic_email' ||
+      verificationMethod == 'academic_email_otp';
 
   static StudentVerificationRecord? tryParse(Object? raw) {
     if (raw is! Map) return null;
@@ -115,12 +114,11 @@ abstract interface class StudentVerificationRepository {
   });
 }
 
-class SupabaseStudentVerificationRepository
+class HiqeoStudentVerificationRepository
     implements StudentVerificationRepository {
-  SupabaseStudentVerificationRepository({SupabaseClient? client})
-      : _injectedClient = client;
+  HiqeoStudentVerificationRepository({HiqeoApiClient? apiClient})
+      : _injectedApi = apiClient;
 
-  static const String _bucket = 'student-verifications';
   static const int maxFileBytes = 5 * 1024 * 1024;
   static const Set<String> _allowedExtensions = <String>{
     'jpg',
@@ -129,80 +127,54 @@ class SupabaseStudentVerificationRepository
     'webp',
   };
 
-  final SupabaseClient? _injectedClient;
+  final HiqeoApiClient? _injectedApi;
 
-  SupabaseClient _requireClient() {
-    final client = _injectedClient ?? SupabaseServices.clientOrNull;
-    if (client == null || client.auth.currentUser == null) {
+  HiqeoApiClient get _api => _injectedApi ?? HiqeoBackendServices.apiClient;
+
+  void _requireSignedIn() {
+    if (!_api.isConfigured || !_api.hasSession) {
       throw const StudentVerificationException(
         code: 'AUTH_REQUIRED',
         message: 'Masuk ke akun Hiqeo terlebih dahulu sebelum verifikasi.',
       );
     }
-    return client;
   }
 
   @override
   Future<StudentVerificationRecord?> fetchLatest() async {
-    final client = _injectedClient ?? SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) return null;
-
+    if (!_api.isConfigured || !_api.hasSession) return null;
     try {
-      final row = await client
-          .from('student_verifications')
-          .select(
-            'id, status, verification_method, institution_name, academic_email_domain, rejection_reason, created_at, reviewed_at',
-          )
-          .eq('user_id', user.id)
-          .order('created_at', ascending: false)
-          .limit(1)
-          .maybeSingle();
-      if (row == null) return null;
-      return StudentVerificationRecord.tryParse(row);
-    } on PostgrestException catch (error) {
-      if (error.code == '42703' ||
-          error.message.toLowerCase().contains('verification_method')) {
-        // Fallback when server migration for verification_method is not applied yet.
-        final row = await client
-            .from('student_verifications')
-            .select(
-              'id, status, institution_name, rejection_reason, created_at, reviewed_at',
-            )
-            .eq('user_id', user.id)
-            .order('created_at', ascending: false)
-            .limit(1)
-            .maybeSingle();
-        return row == null ? null : StudentVerificationRecord.tryParse(row);
-      }
-      throw const StudentVerificationException(
-        code: 'FETCH_FAILED',
-        message: 'Status verifikasi belum dapat dimuat. Periksa koneksi internet.',
+      final res = await _api.getJson(
+        '/v1/plus/student-verification',
+        cacheKey: 'student_verification_latest',
       );
-    } catch (_) {
-      throw const StudentVerificationException(
-        code: 'FETCH_FAILED',
-        message: 'Status verifikasi belum dapat dimuat. Periksa koneksi internet.',
-      );
+      return StudentVerificationRecord.tryParse(res['latest']);
+    } on HiqeoApiException catch (e) {
+      throw StudentVerificationException(code: e.code, message: e.message);
     }
   }
 
   @override
   Future<AcademicOtpRequestResult> requestAcademicOtp(String email) async {
-    final client = _requireClient();
-    final data = await _invokeVerifyEmailFunction(
-      client,
-      <String, dynamic>{
-        'action': 'request-otp',
-        'email': email.trim().toLowerCase(),
-      },
-    );
-    return AcademicOtpRequestResult(
-      domain: data['domain']?.toString() ?? '',
-      category: data['category']?.toString() ?? 'university',
-      expiresInSeconds: _asInt(data['expires_in_seconds']) ?? 600,
-      cooldownSeconds: _asInt(data['cooldown_seconds']) ?? 60,
-    );
+    _requireSignedIn();
+    try {
+      final res = await _api.postJson(
+        '/v1/plus/student-verification/otp/request',
+        body: <String, Object?>{'email': email.trim().toLowerCase()},
+      );
+      return AcademicOtpRequestResult(
+        domain: res['domain']?.toString() ?? '',
+        category: res['category']?.toString() ?? 'university',
+        expiresInSeconds: (res['expiresInSec'] as num?)?.toInt() ?? 600,
+        cooldownSeconds: (res['cooldownSeconds'] as num?)?.toInt() ?? 60,
+      );
+    } on HiqeoApiException catch (e) {
+      throw StudentVerificationException(
+        code: e.code,
+        message: e.message,
+        suggestManual: e.statusCode == 400,
+      );
+    }
   }
 
   @override
@@ -210,26 +182,27 @@ class SupabaseStudentVerificationRepository
     required String email,
     required String otp,
   }) async {
-    final client = _requireClient();
-    final data = await _invokeVerifyEmailFunction(
-      client,
-      <String, dynamic>{
-        'action': 'confirm-otp',
-        'email': email.trim().toLowerCase(),
-        'otp': otp.trim(),
-      },
-    );
-    final domain = data['academic_email_domain']?.toString().trim() ?? '';
-    final reviewedRaw = data['verified_at']?.toString();
-    return StudentVerificationRecord(
-      id: data['verification_id']?.toString() ?? '',
-      status: data['status']?.toString() ?? 'approved',
-      verificationMethod: 'academic_email',
-      institutionName: domain,
-      academicEmailDomain: domain.isEmpty ? null : domain,
-      reviewedAtUtc:
-          reviewedRaw != null ? DateTime.tryParse(reviewedRaw)?.toUtc() : null,
-    );
+    _requireSignedIn();
+    try {
+      final res = await _api.postJson(
+        '/v1/plus/student-verification/otp/confirm',
+        body: <String, Object?>{
+          'email': email.trim().toLowerCase(),
+          'otp': otp.trim(),
+        },
+      );
+      final domain = res['domain']?.toString() ?? '';
+      return StudentVerificationRecord(
+        id: 'otp-${DateTime.now().millisecondsSinceEpoch}',
+        status: 'approved',
+        verificationMethod: 'academic_email_otp',
+        institutionName: domain,
+        academicEmailDomain: domain,
+        reviewedAtUtc: DateTime.now().toUtc(),
+      );
+    } on HiqeoApiException catch (e) {
+      throw StudentVerificationException(code: e.code, message: e.message);
+    }
   }
 
   @override
@@ -241,9 +214,7 @@ class SupabaseStudentVerificationRepository
     required String fileExtension,
     required String contentType,
   }) async {
-    final client = _requireClient();
-    final user = client.auth.currentUser!;
-
+    _requireSignedIn();
     final cleanName = fullName.trim();
     final cleanInstitution = institutionName.trim();
     final cleanStudentId = studentIdNumber?.trim();
@@ -283,166 +254,50 @@ class SupabaseStudentVerificationRepository
           : 'image/jpeg',
     };
 
-    final objectPath =
-        '${user.id}/${DateTime.now().millisecondsSinceEpoch}_ktm.$safeExt';
-
     try {
-      await client.storage.from(_bucket).uploadBinary(
-            objectPath,
-            fileBytes,
-            fileOptions: FileOptions(
-              contentType: safeMime,
-              upsert: false,
-            ),
-          );
-    } catch (_) {
-      throw const StudentVerificationException(
-        code: 'UPLOAD_FAILED',
-        message: 'Gagal mengunggah foto kartu. Periksa internet lalu coba lagi.',
+      final presign = await _api.postJson(
+        '/v1/plus/student-verification/ktm-upload-url',
+        body: <String, Object?>{
+          'contentType': safeMime,
+          'bytes': fileBytes.length,
+        },
       );
-    }
+      final uploadUrl = presign['uploadUrl']?.toString() ?? '';
+      final objectKey = presign['objectKey']?.toString() ?? '';
+      final rawHeaders = presign['headers'] as Map? ?? const <String, dynamic>{};
+      final headers = rawHeaders.map((k, v) => MapEntry(k.toString(), v.toString()));
 
-    try {
-      final inserted = await client
-          .from('student_verifications')
-          .insert(<String, dynamic>{
-            'user_id': user.id,
-            'full_name': cleanName.length > 120
-                ? cleanName.substring(0, 120)
-                : cleanName,
-            'institution_name': cleanInstitution,
-            if (cleanStudentId != null && cleanStudentId.isNotEmpty)
-              'student_id_number': cleanStudentId.length > 64
-                  ? cleanStudentId.substring(0, 64)
-                  : cleanStudentId,
-            'document_bucket': _bucket,
-            'document_path': objectPath,
-            'status': 'pending',
-            'verification_method': 'manual_ktm',
-          })
-          .select(
-            'id, status, verification_method, institution_name, academic_email_domain, rejection_reason, created_at, reviewed_at',
-          )
-          .single();
+      await _api.uploadBytesPut(
+        uploadUrl: uploadUrl,
+        bytes: fileBytes,
+        headers: headers,
+      );
 
-      final parsed = StudentVerificationRecord.tryParse(inserted);
-      if (parsed == null) {
-        throw const StudentVerificationException(
-          code: 'SUBMIT_FAILED',
-          message: 'Pengajuan tersimpan namun respons tidak lengkap.',
-        );
-      }
-      return parsed;
+      final submitRes = await _api.postJson(
+        '/v1/plus/student-verification/manual',
+        body: <String, Object?>{
+          'fullName': cleanName.length > 120 ? cleanName.substring(0, 120) : cleanName,
+          'institutionName': cleanInstitution,
+          if (cleanStudentId != null && cleanStudentId.isNotEmpty)
+            'studentIdNumber': cleanStudentId.length > 64
+                ? cleanStudentId.substring(0, 64)
+                : cleanStudentId,
+          'documentPath': objectKey,
+        },
+      );
+      final parsed = StudentVerificationRecord.tryParse(submitRes['verification']);
+      if (parsed != null) return parsed;
+      return StudentVerificationRecord(
+        id: 'ktm-${DateTime.now().millisecondsSinceEpoch}',
+        status: 'pending',
+        verificationMethod: 'manual_ktm',
+        institutionName: cleanInstitution,
+        createdAtUtc: DateTime.now().toUtc(),
+      );
     } on StudentVerificationException {
       rethrow;
-    } on PostgrestException catch (error) {
-      if (error.code == '42703' ||
-          error.message.toLowerCase().contains('verification_method')) {
-        // Legacy table fallback when verification_method column is not yet added.
-        final inserted = await client
-            .from('student_verifications')
-            .insert(<String, dynamic>{
-              'user_id': user.id,
-              'full_name': cleanName.length > 120
-                  ? cleanName.substring(0, 120)
-                  : cleanName,
-              'institution_name': cleanInstitution,
-              if (cleanStudentId != null && cleanStudentId.isNotEmpty)
-                'student_id_number': cleanStudentId.length > 64
-                    ? cleanStudentId.substring(0, 64)
-                    : cleanStudentId,
-              'document_bucket': _bucket,
-              'document_path': objectPath,
-              'status': 'pending',
-            })
-            .select(
-              'id, status, institution_name, rejection_reason, created_at, reviewed_at',
-            )
-            .single();
-        final parsed = StudentVerificationRecord.tryParse(inserted);
-        if (parsed != null) return parsed;
-      }
-      throw const StudentVerificationException(
-        code: 'SUBMIT_FAILED',
-        message: 'Pengajuan KTM gagal dikirim. Periksa internet lalu coba lagi.',
-      );
-    } catch (_) {
-      throw const StudentVerificationException(
-        code: 'SUBMIT_FAILED',
-        message: 'Pengajuan KTM gagal dikirim. Periksa internet lalu coba lagi.',
-      );
+    } on HiqeoApiException catch (e) {
+      throw StudentVerificationException(code: e.code, message: e.message);
     }
-  }
-
-  Future<Map<String, dynamic>> _invokeVerifyEmailFunction(
-    SupabaseClient client,
-    Map<String, dynamic> body,
-  ) async {
-    try {
-      final response = await client.functions.invoke(
-        'verify-academic-email',
-        body: body,
-      );
-      final parsed = _asJsonMap(response.data);
-      if (parsed == null) {
-        throw const StudentVerificationException(
-          code: 'INVALID_RESPONSE',
-          message: 'Respons server tidak valid. Coba lagi.',
-        );
-      }
-      if (parsed['ok'] != true && parsed['error'] != null) {
-        throw _mapErrorMap(parsed);
-      }
-      return parsed;
-    } on StudentVerificationException {
-      rethrow;
-    } on FunctionException catch (error) {
-      final map = _asJsonMap(error.details);
-      if (map != null) {
-        throw _mapErrorMap(map);
-      }
-      throw const StudentVerificationException(
-        code: 'FUNCTION_ERROR',
-        message:
-            'Layanan verifikasi email sedang sibuk. Coba lagi atau gunakan upload KTM.',
-        suggestManual: true,
-      );
-    } catch (_) {
-      throw const StudentVerificationException(
-        code: 'NETWORK_ERROR',
-        message: 'Gagal terhubung ke server. Periksa internet lalu coba lagi.',
-      );
-    }
-  }
-
-  StudentVerificationException _mapErrorMap(Map<String, dynamic> map) {
-    final code = map['error']?.toString().trim() ?? 'SERVER_ERROR';
-    final msg = map['message']?.toString().trim();
-    return StudentVerificationException(
-      code: code,
-      message: (msg != null && msg.isNotEmpty)
-          ? msg
-          : 'Verifikasi gagal diproses. Silakan coba lagi.',
-      suggestManual: map['suggest_manual'] == true,
-      retryAfterSeconds: _asInt(map['retry_after_seconds']),
-      remainingAttempts: _asInt(map['remaining_attempts']),
-    );
-  }
-
-  static Map<String, dynamic>? _asJsonMap(Object? raw) {
-    if (raw is Map) return Map<String, dynamic>.from(raw);
-    if (raw is String && raw.trim().isNotEmpty) {
-      try {
-        final decoded = jsonDecode(raw);
-        if (decoded is Map) return Map<String, dynamic>.from(decoded);
-      } catch (_) {}
-    }
-    return null;
-  }
-
-  static int? _asInt(Object? raw) {
-    if (raw is int) return raw;
-    if (raw is num) return raw.toInt();
-    return null;
   }
 }

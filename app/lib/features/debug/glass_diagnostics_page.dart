@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mapbox;
 
-import '../../core/config/supabase_config.dart';
+import '../../core/config/hiqeo_api_config.dart';
 import '../../design/glass/glass_surface.dart';
 import '../../design/tokens.dart';
 import '../../design/widgets/line_icons.dart';
@@ -47,7 +47,7 @@ class _GlassDiagnosticsPageState extends State<GlassDiagnosticsPage> {
   bool get _canRenderLiveMapbox {
     if (kIsWeb) return false;
     if (!Platform.isAndroid && !Platform.isIOS) return false;
-    return SupabaseConfig.mapboxAccessToken.isNotEmpty;
+    return HiqeoApiConfig.mapboxAccessToken.isNotEmpty;
   }
 
   @override

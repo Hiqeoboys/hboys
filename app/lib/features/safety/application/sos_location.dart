@@ -33,6 +33,24 @@ class DeviceSosLocationProvider implements SosLocationProvider {
 
   final Duration currentFixTimeout;
 
+  static bool isValidCoordinate(
+    double lat,
+    double lon, {
+    double? accuracyM,
+  }) {
+    if (!lat.isFinite || !lon.isFinite) return false;
+    if (lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0) {
+      return false;
+    }
+    if (lat.abs() < 0.0001 && lon.abs() < 0.0001) return false;
+    if (accuracyM != null) {
+      if (!accuracyM.isFinite || accuracyM < 0 || accuracyM > 1500.0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   @override
   Future<SosFix?> locate() async {
     try {
@@ -41,7 +59,12 @@ class DeviceSosLocationProvider implements SosLocationProvider {
         final latest = await tracking.latestRecordedPoint();
         if (latest != null &&
             DateTime.now().toUtc().difference(latest.timestampUtc).abs() <=
-                const Duration(minutes: 2)) {
+                const Duration(minutes: 2) &&
+            isValidCoordinate(
+              latest.lat,
+              latest.lon,
+              accuracyM: latest.accuracyM,
+            )) {
           return SosFix(
             lat: latest.lat,
             lon: latest.lon,
@@ -65,7 +88,13 @@ class DeviceSosLocationProvider implements SosLocationProvider {
               timeLimit: currentFixTimeout,
             ),
           );
-          return _fromPosition(position);
+          if (isValidCoordinate(
+            position.latitude,
+            position.longitude,
+            accuracyM: position.accuracy,
+          )) {
+            return _fromPosition(position);
+          }
         }
       }
     } catch (e) {
@@ -74,7 +103,20 @@ class DeviceSosLocationProvider implements SosLocationProvider {
 
     try {
       final lastKnown = await Geolocator.getLastKnownPosition();
-      if (lastKnown != null) return _fromPosition(lastKnown);
+      if (lastKnown != null) {
+        final age = DateTime.now()
+            .toUtc()
+            .difference(lastKnown.timestamp.toUtc())
+            .abs();
+        if (age <= const Duration(minutes: 5) &&
+            isValidCoordinate(
+              lastKnown.latitude,
+              lastKnown.longitude,
+              accuracyM: lastKnown.accuracy,
+            )) {
+          return _fromPosition(lastKnown);
+        }
+      }
     } catch (e) {
       debugPrint('[SOS Location] getLastKnownPosition failed: $e');
     }
@@ -90,6 +132,6 @@ class DeviceSosLocationProvider implements SosLocationProvider {
             : null,
       );
 
-  static int _accuracy(double meters) =>
-      meters.isFinite && meters >= 0 ? meters.round() : 0;
+  static int? _accuracy(double meters) =>
+      meters.isFinite && meters >= 0 ? meters.round() : null;
 }

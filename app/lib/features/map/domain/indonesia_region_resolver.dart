@@ -1,3 +1,15 @@
+/// Zona waktu standar Indonesia untuk estimasi sunrise/sunset & jadwal pendakian.
+enum IndonesiaTimeZone {
+  wib('WIB', 7),
+  wita('WITA', 8),
+  wit('WIT', 9);
+
+  const IndonesiaTimeZone(this.label, this.offsetHours);
+
+  final String label;
+  final int offsetHours;
+}
+
 class _RegionBox {
   const _RegionBox({
     required this.south,
@@ -409,5 +421,53 @@ class IndonesiaRegionResolver {
       return normalizedDesc;
     }
     return 'Indonesia';
+  }
+
+  /// Menentukan zona waktu Indonesia (`WIB` +7, `WITA` +8, `WIT` +9)
+  /// berdasarkan provinsi atau koordinat geografis gunung.
+  static IndonesiaTimeZone resolveTimeZone({
+    required double longitude,
+    double? latitude,
+    String? province,
+  }) {
+    final normalized = normalizeProvince(province);
+    switch (normalized) {
+      case 'Maluku':
+      case 'Maluku Utara':
+      case 'Papua':
+      case 'Papua Barat':
+      case 'Papua Barat Daya':
+      case 'Papua Tengah':
+      case 'Papua Pegunungan':
+      case 'Papua Selatan':
+        return IndonesiaTimeZone.wit;
+      case 'Bali':
+      case 'Nusa Tenggara Barat':
+      case 'Nusa Tenggara Timur':
+      case 'Kalimantan Selatan':
+      case 'Kalimantan Timur':
+      case 'Kalimantan Utara':
+      case 'Sulawesi Utara':
+      case 'Gorontalo':
+      case 'Sulawesi Tengah':
+      case 'Sulawesi Barat':
+      case 'Sulawesi Selatan':
+      case 'Sulawesi Tenggara':
+        return IndonesiaTimeZone.wita;
+      default:
+        if (normalized != null) {
+          return IndonesiaTimeZone.wib;
+        }
+    }
+    if (!longitude.isFinite) return IndonesiaTimeZone.wib;
+    if (longitude >= 127.8) return IndonesiaTimeZone.wit;
+    if (longitude >= 114.6 ||
+        (latitude != null &&
+            latitude.isFinite &&
+            latitude < -7.9 &&
+            longitude >= 114.4)) {
+      return IndonesiaTimeZone.wita;
+    }
+    return IndonesiaTimeZone.wib;
   }
 }

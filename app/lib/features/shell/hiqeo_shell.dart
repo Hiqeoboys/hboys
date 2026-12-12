@@ -17,8 +17,8 @@ import '../../design/widgets/nav_bar_visibility.dart';
 import '../../infrastructure/notifications/fcm_notification_service.dart';
 import '../../infrastructure/notifications/push_notification_overlay.dart';
 import '../../infrastructure/power/power_profile_controller.dart';
-import '../../infrastructure/supabase/app_presence_service.dart';
-import '../../infrastructure/supabase/supabase_services.dart';
+import '../../infrastructure/api/app_presence_service.dart';
+import '../../infrastructure/api/hiqeo_backend_services.dart';
 import '../auth/application/account_controller.dart';
 import '../map/data/mountain_trail_guide_repository.dart';
 import '../notifications/data/user_notifications_service.dart';
@@ -88,9 +88,9 @@ class HiqeoShell extends StatefulWidget {
   static void ensurePostStartupSync({bool hasLocalSession = false}) {
     if (_postStartupSyncStarted) return;
     _postStartupSyncStarted = true;
-    final available = SupabaseServices.isAvailable;
+    final available = HiqeoBackendServices.isAvailable;
     if (hasLocalSession || available) {
-      SupabaseServices.startBackgroundAccountSync();
+      HiqeoBackendServices.startBackgroundAccountSync();
       AppPresenceService.instance.start();
     }
     if (available) {
@@ -103,6 +103,12 @@ class HiqeoShell extends StatefulWidget {
       unawaited(HikeSyncOutboxWorker.instance.syncBidirectional());
       unawaited(PlusDependencies.controller.refreshRemote());
       unawaited(PushNotificationService.instance.initialize());
+      if (!HiqeoBackendServices.isSignedIn) {
+        unawaited(
+          PushNotificationService.instance
+              .registerAnonymousDeviceIfPermitted(requestPermissions: false),
+        );
+      }
     }
   }
 
@@ -150,10 +156,10 @@ class _HiqeoShellState extends State<HiqeoShell> with WidgetsBindingObserver {
       unawaited(_power.refresh());
     }
     _account =
-        widget.accountController ?? SupabaseServices.sharedAccountController;
+        widget.accountController ?? HiqeoBackendServices.sharedAccountController;
     _account?.addListener(_checkProfileOnboardingRedirect);
     HiqeoShell.ensurePostStartupSync(
-      hasLocalSession: SupabaseServices.hasLocalSession,
+      hasLocalSession: HiqeoBackendServices.hasLocalSession,
     );
     UserNotificationsService.instance.ensureRealtimeSubscribed();
     if (widget.accountController != null) {

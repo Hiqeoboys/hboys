@@ -8,7 +8,6 @@ import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../../core/ui/prism/hiqeo_prism_theme.dart';
@@ -22,12 +21,12 @@ import '../../../design/widgets/hiqeo_state_view.dart';
 import '../../../design/widgets/nav_bar_visibility.dart';
 import '../../../design/widgets/persistent_avatar_image.dart';
 import '../../../design/widgets/persistent_media_image.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../../../infrastructure/cache/hiqeo_media_cache_service.dart';
 import '../../../infrastructure/cache/public_profile_cache_service.dart';
 import '../../../infrastructure/network/hiqeo_http_overrides.dart';
 import '../../../infrastructure/notifications/fcm_notification_service.dart';
 import '../../../infrastructure/storage/media_url_normalizer.dart';
-import '../../../infrastructure/supabase/supabase_services.dart';
 import 'chat_media_preview_page.dart';
 import 'chat_mute_sheet.dart';
 import 'chat_room_chrome.dart';
@@ -68,7 +67,7 @@ class CommunityChatPage extends StatefulWidget {
 
   final CommunitySummary community;
 
-  /// Opsional untuk uji widget tanpa jaringan Supabase.
+  /// Opsional untuk uji widget tanpa jaringan API.
   final List<CommunityMessage>? initialMessages;
   final bool? hasFullSocialOverride;
   final String? currentUserIdOverride;
@@ -110,7 +109,7 @@ class _CommunityChatPageState extends State<CommunityChatPage>
   bool _loadingOlderMessages = false;
   DateTime? _firstEnteredAtUtc;
   String? _error;
-  RealtimeChannel? _channel;
+  StreamSubscription<Map<String, dynamic>>? _channel;
 
   static final math.Random _rtRandom = math.Random();
   Timer? _topToastTimer;
@@ -148,8 +147,7 @@ class _CommunityChatPageState extends State<CommunityChatPage>
   final ValueNotifier<int> _pendingNewMessages = ValueNotifier<int>(0);
 
   String? get _currentUserId =>
-      widget.currentUserIdOverride ??
-      SupabaseServices.clientOrNull?.auth.currentUser?.id;
+      widget.currentUserIdOverride ?? HiqeoBackendServices.currentUserIdOrNull;
 
   bool get _isOwner => _community.isOwner(_currentUserId);
 
@@ -233,7 +231,8 @@ class _CommunityChatPageState extends State<CommunityChatPage>
     final channel = _channel;
     _channel = null;
     if (channel != null) {
-      unawaited(SupabaseServices.clientOrNull?.removeChannel(channel));
+      unawaited(channel.cancel());
+      HiqeoBackendServices.wsClient.unsubscribeCommunity(_community.id);
     }
   }
 
@@ -1089,7 +1088,7 @@ class _CommunityChatPageState extends State<CommunityChatPage>
   }
 
   Future<bool> _sendText(String rawText) async {
-    final text = rawText.trim();
+    final text = deduplicateCommunityMentions(rawText).trim();
     if (text.isEmpty || _sendingNotifier.value) return false;
     final replyId = _replyingToNotifier.value?.id;
     final mentionedIds = resolveMentionedUserIds(text, _communityMembers);
@@ -1164,8 +1163,13 @@ class _CommunityChatPageState extends State<CommunityChatPage>
     if (submission == null || !mounted) return;
 
     final rawCaption = submission.caption?.trim();
+    final dedupedCaption = rawCaption == null
+        ? null
+        : deduplicateCommunityMentions(rawCaption).trim();
     final effectiveCaption =
-        (rawCaption != null && rawCaption.isNotEmpty) ? rawCaption : null;
+        (dedupedCaption != null && dedupedCaption.isNotEmpty)
+            ? dedupedCaption
+            : null;
     final mentionedIds = effectiveCaption == null
         ? const <String>[]
         : resolveMentionedUserIds(effectiveCaption, _communityMembers);
@@ -4244,6 +4248,7 @@ class _CommunityChatComposer extends StatefulWidget {
 class _CommunityChatComposerState extends State<_CommunityChatComposer> {
   final TextEditingController _textController = TextEditingController();
   MentionQueryMatch? _activeMentionMatch;
+  bool _normalizingMention = false;
   final ValueNotifier<List<CommunityMemberEntry>> _mentionSuggestionsNotifier =
       ValueNotifier<List<CommunityMemberEntry>>(
     const <CommunityMemberEntry>[],
@@ -4274,13 +4279,25 @@ class _CommunityChatComposerState extends State<_CommunityChatComposer> {
   }
 
   void _onTextChanged() {
+    if (_normalizingMention) return;
+    final sanitized = sanitizeComposerMentionInput(_textController.value);
+    if (sanitized.text != _textController.text) {
+      _normalizingMention = true;
+      _textController.value = sanitized;
+      _normalizingMention = false;
+    }
     final match = extractActiveMentionQuery(_textController.value);
+    final alreadyMentioned = extractMentionedUsernames(
+      _textController.text,
+      excludeTokenStart: match?.startOffset,
+    );
     final nextSuggestions = match == null
         ? const <CommunityMemberEntry>[]
         : filterCommunityMentions(
             widget.members,
             match.query,
             excludeUserId: widget.currentUserId,
+            excludeUsernames: alreadyMentioned,
           );
     final current = _mentionSuggestionsNotifier.value;
     final prevIds = current.map((e) => e.userId).toList(growable: false);
@@ -4301,13 +4318,31 @@ class _CommunityChatComposerState extends State<_CommunityChatComposer> {
     final text = _textController.text;
     final username = member.username.trim().replaceFirst(RegExp(r'^@+'), '');
     if (username.isEmpty) return;
-    final insertion = '@$username ';
     final start = (match != null && match.startOffset <= text.length)
         ? match.startOffset
         : text.length;
     final end = (match != null && match.endOffset <= text.length)
         ? match.endOffset
         : text.length;
+    final alreadyMentioned = extractMentionedUsernames(
+      text,
+      excludeTokenStart: match?.startOffset,
+    );
+    if (alreadyMentioned.contains(username.toLowerCase())) {
+      // Hapus draf `@query` duplikat tanpa memasukkan mention ganda.
+      final cleaned = text.replaceRange(start, end, '');
+      _normalizingMention = true;
+      _textController.value = TextEditingValue(
+        text: cleaned,
+        selection: TextSelection.collapsed(offset: start.clamp(0, cleaned.length)),
+      );
+      _normalizingMention = false;
+      _activeMentionMatch = null;
+      _mentionSuggestionsNotifier.value = const <CommunityMemberEntry>[];
+      widget.focusNode.requestFocus();
+      return;
+    }
+    final insertion = '@$username ';
     final nextText = text.replaceRange(start, end, insertion);
     final nextCursor = start + insertion.length;
     _textController.value = TextEditingValue(
@@ -4320,8 +4355,8 @@ class _CommunityChatComposerState extends State<_CommunityChatComposer> {
   }
 
   Future<void> _handleSend() async {
-    final raw = _textController.text;
-    if (raw.trim().isEmpty || widget.sendingListenable.value) return;
+    final raw = deduplicateCommunityMentions(_textController.text).trim();
+    if (raw.isEmpty || widget.sendingListenable.value) return;
     final sent = await widget.onSendText(raw);
     if (sent && mounted) {
       _textController.clear();

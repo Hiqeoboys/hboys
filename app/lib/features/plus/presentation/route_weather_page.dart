@@ -19,7 +19,7 @@ import 'widgets/plus_widgets.dart';
 /// D2 Cuaca Rute.
 ///
 /// Mengambil prakiraan nyata langsung dari perangkat via Open-Meteo API
-/// (`https://api.open-meteo.com/v1/forecast`, 0 kueri Supabase) dan
+/// (`https://api.open-meteo.com/v1/forecast`) dan
 /// menyimpannya di cache lokal agar tetap terbaca saat offline di gunung.
 class RouteWeatherPage extends StatefulWidget {
   const RouteWeatherPage({
@@ -443,8 +443,10 @@ class _DayContent extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = HiqeoColors.of(context);
     final theme = Theme.of(context);
-    final currentSummary =
-        dayIndex == 0 ? forecast.currentSummaryAt(nowLocal) : null;
+    final activeSummary = forecast.daySummaryAt(
+      dayIndex: dayIndex,
+      nowLocal: nowLocal,
+    );
     final upcoming24h = dayIndex == 0
         ? forecast.upcoming24HoursAt(nowLocal)
         : day.dayHours;
@@ -452,22 +454,23 @@ class _DayContent extends StatelessWidget {
       dayIndex: dayIndex,
       nowLocal: nowLocal,
     );
-    final heroTempC =
-        currentSummary?.summitTemperatureC ?? day.peakTemperatureC;
-    final heroRainPct = currentSummary?.rainPercent ?? day.peakRainPercent;
-    final heroCondition = currentSummary?.condition ?? day.condition;
+    final heroTempC = activeSummary.summitTemperatureC;
+    final heroRainPct = activeSummary.rainPercent;
+    final heroCondition = activeSummary.condition;
     final basecampTemp =
-        currentSummary?.basecampTemperatureC ?? day.basecampTemperatureC;
+        activeSummary.basecampTemperatureC ?? day.basecampTemperatureC;
 
     final alerts = evaluateWeatherSafetyWarnings(
       day,
-      currentSummitTempC: currentSummary?.summitTemperatureC,
-      currentWindKmh: currentSummary?.windSpeedKmh,
+      currentSummitTempC: activeSummary.summitTemperatureC,
+      currentWindKmh: activeSummary.windSpeedKmh,
+      currentRainPercent: activeSummary.rainPercent,
+      currentCondition: activeSummary.condition,
+      currentWeatherCode: activeSummary.weatherCode,
     );
-    final displayWind = currentSummary?.windSpeedKmh ?? day.windSpeedKmh;
-    final displayHumidity =
-        currentSummary?.humidityPercent ?? day.humidityPercent;
-    final displayUv = currentSummary?.uvIndex ?? day.uvIndexMax;
+    final displayWind = activeSummary.windSpeedKmh ?? day.windSpeedKmh;
+    final displayHumidity = activeSummary.humidityPercent ?? day.humidityPercent;
+    final displayUv = activeSummary.uvIndex ?? day.uvIndexMax;
     final hasMetrics = displayWind != null ||
         displayHumidity != null ||
         displayUv != null ||
@@ -799,7 +802,7 @@ class _DayContent extends StatelessWidget {
                 if (i > 0) Divider(color: colors.hairline, height: 1),
                 _PostRow(
                   post: displayPosts[i],
-                  dayWeatherCode: currentSummary?.weatherCode ?? day.weatherCode,
+                  dayWeatherCode: activeSummary.weatherCode ?? day.weatherCode,
                 ),
               ],
               const SizedBox(height: HiqeoSpacing.sm),

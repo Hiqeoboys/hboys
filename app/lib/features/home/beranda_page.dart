@@ -15,7 +15,7 @@ import '../../infrastructure/auth/active_account_scope.dart';
 import '../../infrastructure/database/app_database.dart';
 import '../../infrastructure/database/database_connection.dart';
 import '../../infrastructure/database/repositories/drift_tracking_repository.dart';
-import '../../infrastructure/supabase/supabase_services.dart';
+import '../../infrastructure/api/hiqeo_backend_services.dart';
 import '../auth/application/account_controller.dart';
 import '../auth/domain/username_policy.dart';
 import '../kartu/domain/kartu_data.dart';
@@ -67,7 +67,7 @@ class BerandaPage extends StatefulWidget {
     this.featureSet = kHomeFeatureSet,
   });
 
-  /// Disuntikkan untuk uji; produksi memakai layanan Supabase yang tersedia.
+  /// Disuntikkan untuk uji; produksi memakai layanan backend Hiqeo yang tersedia.
   final AccountController? accountController;
 
   /// Disuntikkan untuk uji; produksi membuka basis data perangkat.
@@ -159,12 +159,12 @@ class _BerandaPageState extends State<BerandaPage> {
   void initState() {
     super.initState();
     final shared = widget.accountController == null
-        ? SupabaseServices.sharedAccountController
+        ? HiqeoBackendServices.sharedAccountController
         : null;
     _ownsAccount = widget.accountController == null && shared == null;
     _account = widget.accountController ??
         shared ??
-        SupabaseServices.createAccountController();
+        HiqeoBackendServices.createAccountController();
     _account.initialize();
     _planStore = widget.groupHikePlanStore ?? GroupHikePlanStore.instance;
     unawaited(_planStore.load());

@@ -8,7 +8,7 @@ import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../core/ui/prism/hiqeo_user_avatar.dart';
 import '../../../design/tokens.dart';
 import '../../../design/widgets/account_badges.dart';
-import '../../../design/widgets/hiqeo_back_button.dart';
+import '../../../design/widgets/hiqeo_page_header.dart';
 import '../../../design/widgets/hiqeo_state_view.dart';
 import '../../../infrastructure/cache/public_profile_cache_service.dart';
 import '../../profile/presentation/other_user_profile_page.dart';
@@ -185,19 +185,13 @@ class _FriendsPageState extends State<FriendsPage> {
     final prism = HiqeoPrismTheme.of(context);
     return Scaffold(
       backgroundColor: prism.canvasColor,
-      extendBodyBehindAppBar: true,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        leading: const HiqeoBackButton(inAppBar: true),
-        leadingWidth: HiqeoBackButton.appBarWidth,
-        title: const Text('Daftar teman'),
-      ),
+      appBar: const HiqeoSubpageHeader(title: 'Daftar Teman'),
       body: Stack(
         fit: StackFit.expand,
         children: <Widget>[
           const Positioned.fill(child: HiqeoMicroDotGrid()),
           SafeArea(
+            top: false,
             child: RefreshIndicator(
               onRefresh: _service.refresh,
               child: _service.isLoading && friends.isEmpty && incoming.isEmpty

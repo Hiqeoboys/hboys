@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:geo_utils/geo_utils.dart';
+
 import '../../../core/utils/clock.dart';
 import '../../../infrastructure/location/shared_location_service.dart';
 import '../../tracking/application/tracking_controller.dart';
@@ -99,7 +101,9 @@ class RecoveryGuidanceService {
     }
 
     if (initialTrail != null) {
-      _cachedTrail = List<TrackPoint>.from(initialTrail);
+      _cachedTrail = _sanitizeTrail(<TrackPoint>[...initialTrail]);
+    } else {
+      _cachedTrail = const <TrackPoint>[];
     }
 
     // Pinjam lease lokasi agar stream GPS latar depan aktif
@@ -239,9 +243,12 @@ class RecoveryGuidanceService {
     _checkingPositionTimer?.cancel();
     _headingProvider?.updateGpsFix(fix);
 
-    if (_cachedTrail.isEmpty ||
-        _cachedTrail.last.timestampUtc != fix.timestampUtc) {
-      _cachedTrail = [..._cachedTrail, fix];
+    if (fix.accuracyM <= _engine.config.trailMaxAccuracyM &&
+        !_isSpikeAgainstLast(fix, _cachedTrail)) {
+      if (_cachedTrail.isEmpty ||
+          _cachedTrail.last.timestampUtc != fix.timestampUtc) {
+        _cachedTrail = [..._cachedTrail, fix];
+      }
     }
 
     final isFirstResolution = _currentState is GuidanceCheckingPosition ||
@@ -258,31 +265,80 @@ class RecoveryGuidanceService {
     _emitState(nextState);
   }
 
+  /// Menggabungkan titik rekaman lokal (termasuk hasil background/layar mati)
+  /// yang sudah lolos filter akurasi & anti-lonjakan ke dalam jejak backtrack.
+  void syncRecordedTrail(List<TrackPoint> recordedPoints) {
+    if (!_running || recordedPoints.isEmpty) return;
+    final merged = _sanitizeTrail(<TrackPoint>[
+      ...recordedPoints,
+      ..._cachedTrail,
+    ]);
+    if (merged.length == _cachedTrail.length && _cachedTrail.isNotEmpty) {
+      final sameTail =
+          merged.last.timestampUtc == _cachedTrail.last.timestampUtc;
+      if (sameTail) return;
+    }
+    _cachedTrail = merged;
+    if (_engine.isOffRoute || _currentState is GuidanceStraightLine) {
+      final fix = _locationService.freshPoint ??
+          _locationService.lastValidPoint ??
+          _locationService.state.point ??
+          _lastValidFix;
+      if (fix != null) {
+        final nextState = _engine.update(
+          fix: fix,
+          recordedTrail: _cachedTrail,
+          nowUtc: _clock.nowUtc(),
+          allowStaleFix: true,
+        );
+        _emitState(nextState);
+      }
+    }
+  }
+
+  List<TrackPoint> _sanitizeTrail(List<TrackPoint> raw) {
+    if (raw.isEmpty) return const <TrackPoint>[];
+    final sorted = List<TrackPoint>.from(raw)
+      ..sort((a, b) => a.timestampUtc.compareTo(b.timestampUtc));
+    final maxAcc = _engine.config.trailMaxAccuracyM;
+    final out = <TrackPoint>[];
+    for (final pt in sorted) {
+      if (!pt.lat.isFinite || !pt.lon.isFinite) continue;
+      if (pt.accuracyM > maxAcc) continue;
+      if (out.isNotEmpty) {
+        final prev = out.last;
+        if (prev.timestampUtc == pt.timestampUtc &&
+            (prev.lat - pt.lat).abs() < 1e-7 &&
+            (prev.lon - pt.lon).abs() < 1e-7) {
+          continue;
+        }
+        if (_isSpikeAgainstLast(pt, out)) continue;
+      }
+      out.add(pt);
+    }
+    return out;
+  }
+
+  bool _isSpikeAgainstLast(TrackPoint candidate, List<TrackPoint> trail) {
+    if (trail.isEmpty) return false;
+    final prev = trail.last;
+    final distM = distanceMeters(prev.position, candidate.position);
+    final dtSec =
+        candidate.timestampUtc.difference(prev.timestampUtc).inMilliseconds /
+            1000.0;
+    if (dtSec > 0 && dtSec <= 10.0 && distM > 80.0 && (distM / dtSec) > 15.0) {
+      return true;
+    }
+    return false;
+  }
+
   Future<void> _refreshTrailCache() async {
     try {
       final points = _trailPointsProvider != null
           ? await _trailPointsProvider()
           : await _trackingController.currentTrackPoints();
-      if (!_running) return;
-      if (points.isNotEmpty &&
-          (_cachedTrail.isEmpty || points.length > _cachedTrail.length)) {
-        _cachedTrail = points;
-        if (_engine.isOffRoute) {
-          final fix = _locationService.freshPoint ??
-              _locationService.lastValidPoint ??
-              _locationService.state.point ??
-              _lastValidFix;
-          if (fix != null) {
-            final nextState = _engine.update(
-              fix: fix,
-              recordedTrail: _cachedTrail,
-              nowUtc: _clock.nowUtc(),
-              allowStaleFix: true,
-            );
-            _emitState(nextState);
-          }
-        }
-      }
+      if (!_running || points.isEmpty) return;
+      syncRecordedTrail(points);
     } catch (_) {}
   }
 

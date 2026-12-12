@@ -98,13 +98,18 @@ class DriftTrackingRepository implements TrackingRepository {
 
   Future<void> _upsertMetadata(TrackingSession session) async {
     final activityType = TrackingSession.normalizeActivityType(session.activityType);
+    final source = TrackingSession.normalizeSource(session.source);
+    final isStrava = source == TrackingSession.sourceStrava;
+    final preserveTitle = !session.isJogging || isStrava;
     final owner = _normalizeOwner(session.ownerUserId) ?? _activeOwner();
     final localUuid = session.localUuid?.trim().isNotEmpty == true
         ? session.localUuid!.trim()
         : null;
-    final syncStatus = session.syncStatus == TrackingSession.syncStatusSynced
-        ? TrackingSession.syncStatusSynced
-        : TrackingSession.syncStatusPending;
+    final syncStatus = switch (session.syncStatus) {
+      TrackingSession.syncStatusSynced => TrackingSession.syncStatusSynced,
+      TrackingSession.syncStatusFailed => TrackingSession.syncStatusFailed,
+      _ => TrackingSession.syncStatusPending,
+    };
     final mountainId = session.mountainId?.trim().isNotEmpty == true
         ? session.mountainId!.trim()
         : null;
@@ -122,25 +127,38 @@ class DriftTrackingRepository implements TrackingRepository {
             : null;
     final rawSteps = session.steps;
     final steps = rawSteps != null && rawSteps >= 0 ? rawSteps : null;
+    double? finitePositive(double? v) =>
+        !session.isJogging && v != null && v.isFinite && v >= 0 ? v : null;
+    final trailDistanceM = finitePositive(session.trailDistanceM);
+    final startDistanceM = finitePositive(session.startDistanceM);
+    final summitDistanceM = finitePositive(session.summitDistanceM);
+    final startToleranceM = finitePositive(session.startToleranceM);
+    final summitToleranceM = finitePositive(session.summitToleranceM);
+    final leaderboardEligible =
+        (!session.isJogging && !isStrava && session.leaderboardEligible) ? 1 : 0;
     try {
       await _db.customStatement(
         '''
         INSERT INTO session_metadata (
           session_id, reached_summit, mountain_name, trail_name, activity_type,
-          owner_user_id, local_uuid, sync_status, mountain_id, max_elevation_m,
-          calories_kcal, steps
+          source, owner_user_id, local_uuid, sync_status, mountain_id,
+          max_elevation_m, calories_kcal, steps, trail_distance_m,
+          start_distance_m, summit_distance_m, start_tolerance_m,
+          summit_tolerance_m, leaderboard_eligible
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(session_id) DO UPDATE SET
-          reached_summit = CASE WHEN excluded.activity_type = 'jogging' THEN 0 WHEN excluded.reached_summit = 1 THEN 1 ELSE session_metadata.reached_summit END,
+          reached_summit = CASE WHEN excluded.activity_type = 'jogging' OR excluded.source = 'strava' THEN 0 WHEN excluded.reached_summit = 1 THEN 1 ELSE session_metadata.reached_summit END,
           mountain_name = CASE WHEN excluded.activity_type = 'jogging' THEN NULL ELSE COALESCE(excluded.mountain_name, session_metadata.mountain_name) END,
-          trail_name = CASE WHEN excluded.activity_type = 'jogging' THEN NULL ELSE COALESCE(excluded.trail_name, session_metadata.trail_name) END,
+          trail_name = CASE WHEN excluded.activity_type = 'jogging' AND excluded.source != 'strava' THEN NULL ELSE COALESCE(excluded.trail_name, session_metadata.trail_name) END,
           activity_type = CASE WHEN excluded.activity_type = 'jogging' THEN 'jogging' ELSE session_metadata.activity_type END,
+          source = COALESCE(NULLIF(excluded.source, ''), session_metadata.source),
           owner_user_id = COALESCE(excluded.owner_user_id, session_metadata.owner_user_id),
           local_uuid = COALESCE(session_metadata.local_uuid, excluded.local_uuid),
           sync_status = CASE
             WHEN excluded.sync_status = 'synced' THEN 'synced'
-            ELSE COALESCE(session_metadata.sync_status, excluded.sync_status, 'pending')
+            WHEN excluded.sync_status IN ('pending', 'failed') THEN excluded.sync_status
+            ELSE COALESCE(session_metadata.sync_status, 'pending')
           END,
           mountain_id = COALESCE(excluded.mountain_id, session_metadata.mountain_id),
           max_elevation_m = CASE
@@ -152,14 +170,21 @@ class DriftTrackingRepository implements TrackingRepository {
             ELSE session_metadata.max_elevation_m
           END,
           calories_kcal = COALESCE(excluded.calories_kcal, session_metadata.calories_kcal),
-          steps = COALESCE(excluded.steps, session_metadata.steps)
+          steps = COALESCE(excluded.steps, session_metadata.steps),
+          trail_distance_m = CASE WHEN excluded.activity_type = 'jogging' THEN NULL ELSE COALESCE(excluded.trail_distance_m, session_metadata.trail_distance_m) END,
+          start_distance_m = CASE WHEN excluded.activity_type = 'jogging' THEN NULL ELSE COALESCE(excluded.start_distance_m, session_metadata.start_distance_m) END,
+          summit_distance_m = CASE WHEN excluded.activity_type = 'jogging' THEN NULL ELSE COALESCE(excluded.summit_distance_m, session_metadata.summit_distance_m) END,
+          start_tolerance_m = CASE WHEN excluded.activity_type = 'jogging' THEN NULL ELSE COALESCE(excluded.start_tolerance_m, session_metadata.start_tolerance_m) END,
+          summit_tolerance_m = CASE WHEN excluded.activity_type = 'jogging' THEN NULL ELSE COALESCE(excluded.summit_tolerance_m, session_metadata.summit_tolerance_m) END,
+          leaderboard_eligible = CASE WHEN excluded.activity_type = 'jogging' OR excluded.source = 'strava' THEN 0 WHEN excluded.leaderboard_eligible = 1 THEN 1 ELSE session_metadata.leaderboard_eligible END
         ''',
         <Object?>[
           session.id,
-          session.isJogging ? 0 : (session.reachedSummit ? 1 : 0),
+          (session.isJogging || isStrava) ? 0 : (session.reachedSummit ? 1 : 0),
           session.isJogging ? null : session.mountainName,
-          session.isJogging ? null : session.trailName,
+          preserveTitle ? session.trailName : null,
           activityType,
+          source,
           owner,
           localUuid,
           syncStatus,
@@ -167,6 +192,12 @@ class DriftTrackingRepository implements TrackingRepository {
           maxElevationM,
           caloriesKcal,
           steps,
+          trailDistanceM,
+          startDistanceM,
+          summitDistanceM,
+          startToleranceM,
+          summitToleranceM,
+          leaderboardEligible,
         ],
       );
     } catch (_) {
@@ -179,8 +210,10 @@ class DriftTrackingRepository implements TrackingRepository {
       final rows = await _db
           .customSelect(
             'SELECT session_id, reached_summit, mountain_name, trail_name, '
-            'activity_type, owner_user_id, local_uuid, sync_status, '
-            'mountain_id, max_elevation_m, calories_kcal, steps '
+            'activity_type, source, owner_user_id, local_uuid, sync_status, '
+            'mountain_id, max_elevation_m, calories_kcal, steps, '
+            'trail_distance_m, start_distance_m, summit_distance_m, '
+            'start_tolerance_m, summit_tolerance_m, leaderboard_eligible '
             'FROM session_metadata',
           )
           .get();
@@ -193,6 +226,9 @@ class DriftTrackingRepository implements TrackingRepository {
             activityType: TrackingSession.normalizeActivityType(
               row.readNullable<String>('activity_type'),
             ),
+            source: TrackingSession.normalizeSource(
+              row.readNullable<String>('source'),
+            ),
             ownerUserId: _normalizeOwner(row.readNullable<String>('owner_user_id')),
             localUuid: row.readNullable<String>('local_uuid'),
             syncStatus: row.readNullable<String>('sync_status') ??
@@ -201,6 +237,13 @@ class DriftTrackingRepository implements TrackingRepository {
             maxElevationM: row.readNullable<double>('max_elevation_m'),
             caloriesKcal: row.readNullable<double>('calories_kcal'),
             steps: row.readNullable<int>('steps'),
+            trailDistanceM: row.readNullable<double>('trail_distance_m'),
+            startDistanceM: row.readNullable<double>('start_distance_m'),
+            summitDistanceM: row.readNullable<double>('summit_distance_m'),
+            startToleranceM: row.readNullable<double>('start_tolerance_m'),
+            summitToleranceM: row.readNullable<double>('summit_tolerance_m'),
+            leaderboardEligible:
+                (row.readNullable<int>('leaderboard_eligible') ?? 0) == 1,
           ),
       };
     } catch (_) {
@@ -213,8 +256,10 @@ class DriftTrackingRepository implements TrackingRepository {
       final row = await _db
           .customSelect(
             'SELECT reached_summit, mountain_name, trail_name, activity_type, '
-            'owner_user_id, local_uuid, sync_status, mountain_id, '
-            'max_elevation_m, calories_kcal, steps '
+            'source, owner_user_id, local_uuid, sync_status, mountain_id, '
+            'max_elevation_m, calories_kcal, steps, trail_distance_m, '
+            'start_distance_m, summit_distance_m, start_tolerance_m, '
+            'summit_tolerance_m, leaderboard_eligible '
             'FROM session_metadata WHERE session_id = ?',
             variables: <Variable<Object>>[Variable.withString(sessionId)],
           )
@@ -227,6 +272,9 @@ class DriftTrackingRepository implements TrackingRepository {
         activityType: TrackingSession.normalizeActivityType(
           row.readNullable<String>('activity_type'),
         ),
+        source: TrackingSession.normalizeSource(
+          row.readNullable<String>('source'),
+        ),
         ownerUserId: _normalizeOwner(row.readNullable<String>('owner_user_id')),
         localUuid: row.readNullable<String>('local_uuid'),
         syncStatus: row.readNullable<String>('sync_status') ??
@@ -235,27 +283,139 @@ class DriftTrackingRepository implements TrackingRepository {
         maxElevationM: row.readNullable<double>('max_elevation_m'),
         caloriesKcal: row.readNullable<double>('calories_kcal'),
         steps: row.readNullable<int>('steps'),
+        trailDistanceM: row.readNullable<double>('trail_distance_m'),
+        startDistanceM: row.readNullable<double>('start_distance_m'),
+        summitDistanceM: row.readNullable<double>('summit_distance_m'),
+        startToleranceM: row.readNullable<double>('start_tolerance_m'),
+        summitToleranceM: row.readNullable<double>('summit_tolerance_m'),
+        leaderboardEligible:
+            (row.readNullable<int>('leaderboard_eligible') ?? 0) == 1,
       );
     } catch (_) {
       return null;
     }
   }
 
-  /// Mengembalikan sesi selesai yang masih berstatus `pending` pada outbox lokal.
-  Future<List<TrackingSession>> pendingSyncSessions() async {
+  /// Mengembalikan sesi selesai yang masih menunggu atau gagal sinkronisasi.
+  ///
+  /// Sesi impor Strava disinkronkan melalui endpoint `/v1/strava/import`,
+  /// sehingga tidak pernah ikut antrean `/v1/hikes/sync`.
+  Future<List<TrackingSession>> pendingSyncSessions({
+    bool includeFailed = false,
+  }) async {
     final all = await watchSessions().first;
     final pending = all
         .where(
           (s) =>
               s.status == TrackingSessionStatus.completed &&
-              s.syncStatus != TrackingSession.syncStatusSynced,
+              !s.isStravaImport &&
+              s.syncStatus != TrackingSession.syncStatusSynced &&
+              (includeFailed || s.syncStatus != TrackingSession.syncStatusFailed),
         )
         .toList(growable: false)
       ..sort((a, b) => a.startedAtUtc.compareTo(b.startedAtUtc));
     return pending;
   }
 
-  /// Menandai sesi sudah tersinkron ke Supabase TANPA menghapus salinan lokal.
+  /// Menyimpan sesi hasil impor Strava beserta titik rutenya secara atomik.
+  Future<void> saveImportedSession(
+    TrackingSession session,
+    List<TrackPoint> points,
+  ) async {
+    await _db.transaction(() async {
+      await _dao.upsertSession(
+        SessionsCompanion.insert(
+          id: session.id,
+          startedAtUtc: session.startedAtUtc.toUtc(),
+          endedAtUtc: Value(session.endedAtUtc?.toUtc()),
+          groupId: Value(session.groupId),
+          trailId: Value(session.trailId),
+          distanceM: Value(session.distanceM),
+          movingSeconds: Value(session.movingSeconds),
+          elevationGainM: Value(session.elevationGainM),
+          elevationLossM: Value(session.elevationLossM),
+          status: Value(session.status.name),
+        ),
+      );
+      await _upsertMetadata(session);
+      await clearPoints(session.id);
+      for (final point in points) {
+        await addPoint(session.id, point);
+      }
+    });
+    notifyExternalChange();
+  }
+
+  /// Mengaitkan sesi selesai tanpa pemilik (`NULL` / `'guest'`) atau tanpa baris
+  /// `session_metadata` ke akun aktif saat sinkronisasi berjalan.
+  Future<void> claimUnownedCompletedSessions() async {
+    final active = _activeOwner();
+    if (active == null) return;
+    try {
+      await _db.customStatement(
+        '''
+        INSERT OR IGNORE INTO session_metadata (
+          session_id, reached_summit, activity_type, source,
+          owner_user_id, local_uuid, sync_status, leaderboard_eligible
+        )
+        SELECT s.id, 0, 'hiking', 'hiqeo', ?, s.id, 'pending', 0
+        FROM sessions s
+        LEFT JOIN session_metadata m ON m.session_id = s.id
+        WHERE s.status = 'completed' AND m.session_id IS NULL
+        ''',
+        <Object?>[active],
+      );
+      await _db.customStatement(
+        '''
+        UPDATE session_metadata
+        SET owner_user_id = ?
+        WHERE (owner_user_id IS NULL OR TRIM(owner_user_id) = '' OR LOWER(TRIM(owner_user_id)) = 'guest')
+          AND source != 'strava'
+        ''',
+        <Object?>[active],
+      );
+    } catch (_) {}
+  }
+
+  /// Mengembalikan sesi `failed` milik akun aktif ke status `pending` untuk retry manual.
+  Future<void> resetFailedToPending() async {
+    final active = _activeOwner();
+    if (active == null) return;
+    try {
+      await _db.customStatement(
+        '''
+        UPDATE session_metadata
+        SET sync_status = 'pending'
+        WHERE owner_user_id = ?
+          AND sync_status = 'failed'
+        ''',
+        <Object?>[active],
+      );
+      notifyExternalChange();
+    } catch (_) {}
+  }
+
+  /// Menandai sesi gagal permanen agar tidak menghambat sesi valid berikutnya,
+  /// namun tetap terlihat di banner Retry hingga dicoba ulang user.
+  Future<void> markSessionFailed(
+    String sessionId, {
+    String? localUuid,
+  }) async {
+    try {
+      await _db.customStatement(
+        '''
+        UPDATE session_metadata
+        SET sync_status = 'failed',
+            local_uuid = COALESCE(local_uuid, ?)
+        WHERE session_id = ?
+        ''',
+        <Object?>[localUuid, sessionId],
+      );
+      notifyExternalChange();
+    } catch (_) {}
+  }
+
+  /// Menandai sesi sudah tersinkron ke server TANPA menghapus salinan lokal.
   Future<void> markSessionSynced(
     String sessionId, {
     DateTime? syncedAtUtc,
@@ -394,6 +554,7 @@ class DriftTrackingRepository implements TrackingRepository {
         mountainName: meta?.mountainName,
         trailName: meta?.trailName,
         activityType: meta?.activityType ?? TrackingSession.activityHiking,
+        source: meta?.source ?? TrackingSession.sourceHiqeo,
         ownerUserId: meta?.ownerUserId,
         localUuid: meta?.localUuid,
         syncStatus: meta?.syncStatus ?? TrackingSession.syncStatusPending,
@@ -401,6 +562,12 @@ class DriftTrackingRepository implements TrackingRepository {
         maxElevationM: meta?.maxElevationM,
         caloriesKcal: meta?.caloriesKcal,
         steps: meta?.steps,
+        trailDistanceM: meta?.trailDistanceM,
+        startDistanceM: meta?.startDistanceM,
+        summitDistanceM: meta?.summitDistanceM,
+        startToleranceM: meta?.startToleranceM,
+        summitToleranceM: meta?.summitToleranceM,
+        leaderboardEligible: meta?.leaderboardEligible ?? false,
       );
 
   TrackPoint _toPoint(TrackPointRow row) => TrackPoint(
@@ -425,6 +592,7 @@ class _SessionMeta {
     this.mountainName,
     this.trailName,
     this.activityType = TrackingSession.activityHiking,
+    this.source = TrackingSession.sourceHiqeo,
     this.ownerUserId,
     this.localUuid,
     this.syncStatus = TrackingSession.syncStatusPending,
@@ -432,12 +600,19 @@ class _SessionMeta {
     this.maxElevationM,
     this.caloriesKcal,
     this.steps,
+    this.trailDistanceM,
+    this.startDistanceM,
+    this.summitDistanceM,
+    this.startToleranceM,
+    this.summitToleranceM,
+    this.leaderboardEligible = false,
   });
 
   final bool reachedSummit;
   final String? mountainName;
   final String? trailName;
   final String activityType;
+  final String source;
   final String? ownerUserId;
   final String? localUuid;
   final String syncStatus;
@@ -445,4 +620,10 @@ class _SessionMeta {
   final double? maxElevationM;
   final double? caloriesKcal;
   final int? steps;
+  final double? trailDistanceM;
+  final double? startDistanceM;
+  final double? summitDistanceM;
+  final double? startToleranceM;
+  final double? summitToleranceM;
+  final bool leaderboardEligible;
 }

@@ -102,7 +102,7 @@ class HiqeoMonitoring {
   static final RegExp _jwtRegex = RegExp(
     r'eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+',
   );
-  static final RegExp _supabaseKeyRegex = RegExp(
+  static final RegExp _legacyKeyRegex = RegExp(
     r'\b(?:sb_secret|sbp)_[A-Za-z0-9_-]+',
   );
   static final RegExp _discordWebhookRegex = RegExp(
@@ -550,7 +550,7 @@ class HiqeoMonitoring {
     var out = input;
     out = out.replaceAll(_bearerRegex, 'Bearer $_redacted');
     out = out.replaceAll(_jwtRegex, '[REDACTED_JWT]');
-    out = out.replaceAll(_supabaseKeyRegex, '[REDACTED_SECRET]');
+    out = out.replaceAll(_legacyKeyRegex, '[REDACTED_SECRET]');
     out = out.replaceAll(_discordWebhookRegex, '[REDACTED_WEBHOOK]');
     out = out.replaceAll(_telegramBotRegex, '[REDACTED_BOT_TOKEN]');
     out = out.replaceAllMapped(

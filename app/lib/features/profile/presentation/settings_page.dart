@@ -7,7 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../../../core/config/supabase_config.dart';
+import '../../../core/config/hiqeo_api_config.dart';
 import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../core/utils/safe_url_launcher.dart';
 import '../../../design/background/app_background.dart';

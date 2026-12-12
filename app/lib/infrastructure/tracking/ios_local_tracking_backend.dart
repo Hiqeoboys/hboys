@@ -61,6 +61,7 @@ class IosLocalTrackingBackend implements TrackingBackend {
       recording: recording,
       location: _locationSource,
       battery: _batteryReader ?? DeviceBatteryReader(),
+      clock: _clock,
       onUpdate: (update) {
         final status = TrackingStatus.fromRuntimeUpdate(update);
         _lastStatus = status;

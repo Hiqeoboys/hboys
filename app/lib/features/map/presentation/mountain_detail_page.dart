@@ -9,7 +9,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../core/ui/prism/dot_matrix_text.dart';
 import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../design/widgets/hiqeo_back_button.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../../plus/application/plus_navigation.dart';
+import '../../plus/application/plus_scope.dart';
+import '../../plus/plus_dependencies.dart';
+import '../../plus/presentation/widgets/piko_plus_gateway_sheet.dart';
 import '../../trails/data/gpx_loader.dart';
 import '../../trails/domain/track_route.dart';
 import '../application/offline_pack_service.dart';
@@ -99,7 +103,19 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
     });
     _listenProgress();
     unawaited(_checkInitialStatus());
+    unawaited(_refreshAccurateSizeEstimate());
     unawaited(_loadTrailGuideFor(initialTrail));
+  }
+
+  Future<void> _refreshAccurateSizeEstimate() async {
+    try {
+      final est = await _offlineService.estimatePackSize(_pack);
+      if (!mounted || _isDownloading) return;
+      setState(() {
+        _totalBytes = est.totalBytes;
+        _pack = _pack.copyWith(sizeMb: est.sizeMb);
+      });
+    } catch (_) {}
   }
 
   @override
@@ -110,6 +126,9 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
       _selectedTrailId = _pack.package.trails.isNotEmpty
           ? _pack.package.trails.first.id
           : null;
+      _listenProgress();
+      unawaited(_checkInitialStatus());
+      unawaited(_refreshAccurateSizeEstimate());
       unawaited(_loadTrailGuideFor(_primaryTrail));
     }
   }
@@ -220,6 +239,22 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
     bool ignoreMobileData = false,
     String? trailId,
   }) async {
+    final plus = PlusScope.maybeOf(context) ?? PlusDependencies.controller;
+    final isSignedIn = HiqeoBackendServices.isSignedIn;
+    final effectiveHasPlus = isSignedIn && plus.hasPlus;
+    final allowed = await _offlineService.canDownloadMoreForPlan(
+      hasPlus: effectiveHasPlus,
+      packId: _pack.id,
+    );
+    if (!allowed) {
+      if (!mounted) return;
+      await showPikoOfflineLimitGateway(
+        context,
+        isSignedIn: isSignedIn,
+        mountainName: _pack.name,
+      );
+      return;
+    }
     if (trailId != null) {
       final trailChanged = _selectedTrailId != trailId;
       _selectedTrailId = trailId;
@@ -254,9 +289,10 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
     if (!ignoreMobileData &&
         check == PreDownloadCheckResult.mobileDataWarning) {
       final proceed = await _showMobileDataConfirmationDialog();
-      if (proceed != true) return;
+      if (proceed != true || !mounted) return;
     }
 
+    if (!mounted) return;
     setState(() {
       _isDownloading = true;
       _isPaused = false;
@@ -268,7 +304,28 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
     });
 
     try {
-      await _offlineService.startDownload(_pack, ignoreMobileData: true);
+      final plus = PlusScope.maybeOf(context) ?? PlusDependencies.controller;
+      final effectiveHasPlus = HiqeoBackendServices.isSignedIn && plus.hasPlus;
+      await _offlineService.startDownload(
+        _pack,
+        ignoreMobileData: true,
+        hasPlus: effectiveHasPlus,
+      );
+    } on OfflineMapLimitReachedException {
+      if (!mounted) return;
+      setState(() {
+        _isDownloading = false;
+        _isPaused = false;
+        _pack = _pack.copyWith(
+          status: MountainDownloadStatus.notDownloaded,
+          progress: 0.0,
+        );
+      });
+      await showPikoOfflineLimitGateway(
+        context,
+        isSignedIn: HiqeoBackendServices.isSignedIn,
+        mountainName: _pack.name,
+      );
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -286,12 +343,44 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
   Future<void> _handlePauseResume() async {
     unawaited(HapticFeedback.lightImpact());
     if (_isPaused) {
+      final plus = PlusScope.maybeOf(context) ?? PlusDependencies.controller;
+      final isSignedIn = HiqeoBackendServices.isSignedIn;
+      final effectiveHasPlus = isSignedIn && plus.hasPlus;
+      final allowed = await _offlineService.canDownloadMoreForPlan(
+        hasPlus: effectiveHasPlus,
+        packId: _pack.id,
+      );
+      if (!allowed) {
+        if (!mounted) return;
+        await showPikoOfflineLimitGateway(
+          context,
+          isSignedIn: isSignedIn,
+          mountainName: _pack.name,
+        );
+        return;
+      }
+      if (!mounted) return;
       setState(() {
         _isPaused = false;
         _isDownloading = true;
       });
       try {
-        await _offlineService.startDownload(_pack, ignoreMobileData: true);
+        await _offlineService.startDownload(
+          _pack,
+          ignoreMobileData: true,
+          hasPlus: effectiveHasPlus,
+        );
+      } on OfflineMapLimitReachedException {
+        if (!mounted) return;
+        setState(() {
+          _isDownloading = false;
+          _isPaused = true;
+        });
+        await showPikoOfflineLimitGateway(
+          context,
+          isSignedIn: HiqeoBackendServices.isSignedIn,
+          mountainName: _pack.name,
+        );
       } catch (e) {
         if (!mounted) return;
         setState(() {
@@ -621,8 +710,9 @@ class _MountainDetailPageState extends State<MountainDetailPage> {
     final heroGainM = (activeTrail?.elevationGainM ?? 0.0).round();
     final pct = (_progressFraction * 100).clamp(0, 100).round();
     final completedMb = (_completedBytes / (1024 * 1024)).toStringAsFixed(1);
-    final totalMb =
-        _totalBytes > 0 ? (_totalBytes / (1024 * 1024)).round() : _pack.sizeMb;
+    final totalMb = _totalBytes > 0
+        ? (_totalBytes / (1024 * 1024)).toStringAsFixed(1)
+        : _pack.sizeMb.toStringAsFixed(1);
 
     return Scaffold(
       backgroundColor: prism.canvasColor,
@@ -1019,7 +1109,7 @@ class _TrailActionCard extends StatelessWidget {
   final double progressFraction;
   final int progressPct;
   final String completedMb;
-  final int totalMb;
+  final String totalMb;
   final String? errorMessage;
   final HiqeoPrismTheme prism;
   final VoidCallback onDownload;

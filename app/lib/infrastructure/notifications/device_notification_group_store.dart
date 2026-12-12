@@ -150,8 +150,10 @@ class DeviceNotificationGroupStore {
 
   static const String _roomPrefix = 'hiqeo_notif_room_';
   static const String _indexKey = 'hiqeo_notif_group_index_v1';
+  static const String _globalSeenKey = 'hiqeo_notif_seen_global_v1';
   static const int _maxRecentMessages = 10;
   static const int _maxSeenIds = 40;
+  static const int _maxGlobalSeenIds = 60;
 
   NotificationPrefsLoader? _customPrefsLoader;
 
@@ -395,6 +397,26 @@ class DeviceNotificationGroupStore {
     } catch (_) {}
   }
 
+  /// Memeriksa secara atomik lintas isolate apakah `dedupKey` sudah pernah
+  /// ditampilkan sebagai notifikasi perangkat. Mengembalikan `true` jika duplikat.
+  Future<bool> hasSeenAndMarkGlobal(String dedupKey) async {
+    final clean = dedupKey.trim();
+    if (clean.isEmpty) return false;
+    try {
+      final prefs = await _openFreshPrefs();
+      final seen = List<String>.from(
+        prefs.getStringList(_globalSeenKey) ?? const <String>[],
+      );
+      if (seen.contains(clean)) return true;
+      seen.add(clean);
+      while (seen.length > _maxGlobalSeenIds) {
+        seen.removeAt(0);
+      }
+      await prefs.setStringList(_globalSeenKey, seen);
+    } catch (_) {}
+    return false;
+  }
+
   /// Menghapus seluruh antrean notifikasi yang tersimpan (mis. saat logout).
   Future<void> clearAll() async {
     try {
@@ -404,6 +426,7 @@ class DeviceNotificationGroupStore {
         await prefs.remove(key);
       }
       await prefs.remove(_indexKey);
+      await prefs.remove(_globalSeenKey);
     } catch (_) {}
   }
 }

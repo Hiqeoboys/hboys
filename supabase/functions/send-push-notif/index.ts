@@ -1192,21 +1192,6 @@ serve(async (req: Request) => {
           sent_at: String(record.created_at ?? ""),
         });
 
-        for (const uid of mentionRecipients) {
-          inboxRows.push({
-            user_id: uid,
-            type: "community_mention",
-            title: mentionTitle,
-            body: mentionBody,
-            actor_id: UUID_RE.test(senderId) ? senderId : null,
-            target_id: communityId,
-            room_type: "community",
-            room_id: communityId,
-            message_id: messageId || null,
-            data: mentionData,
-          });
-        }
-
         const mentionPushIds = mentionRecipients.filter(
           (uid) => !isUserMuted(mutes, uid),
         );

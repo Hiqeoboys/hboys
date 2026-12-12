@@ -10,7 +10,7 @@ import '../../../core/monitoring/sentry_service.dart';
 import '../../../core/utils/clock.dart';
 import '../../../infrastructure/database/app_database.dart';
 import '../../../infrastructure/database/database_connection.dart';
-import '../../../infrastructure/supabase/supabase_services.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../../trails/domain/track_route.dart';
 import '../domain/map_package.dart';
 import '../domain/mountain_trail_guide.dart';
@@ -24,7 +24,7 @@ typedef TrailGuideDeltaFetcher = Future<List<MountainTrailGuide>> Function(
 );
 
 /// Repository informasi jalur gunung berbasis cache offline-first:
-/// memori reaktif -> SQLite (`cached_mountain_trail_guides`) -> Supabase.
+/// memori reaktif -> SQLite (`cached_mountain_trail_guides`) -> Fastify API.
 class MountainTrailGuideRepository {
   MountainTrailGuideRepository({
     AppDatabase? database,
@@ -44,14 +44,6 @@ class MountainTrailGuideRepository {
   static const String _syncedAtPrefKey = 'hiqeo_trail_guides_synced_at_v1';
   static const String _deltaCursorPrefKey =
       'hiqeo_trail_guides_delta_cursor_v1';
-  static const String _remoteSelectColumns =
-      'trail_id, mountain_name, route_name, gpx_filename, distance_km, '
-      'max_elevation_m, elevation_gain_m, estimated_ascent_minutes, '
-      'estimated_descent_minutes, waypoint_names, gpx_synced_at, '
-      'trail_status, trail_status_note, difficulty_level, beginner_friendly, '
-      'htm_estimate, htm_note, booking_type, booking_url, booking_label, '
-      'guide_policy, requirements, water_source_info, facilities_info, '
-      'safety_notes, verified_at, updated_at';
 
   final AppDatabase? _injectedDb;
   final TrailGuideRemoteFetcher _remoteFetcher;
@@ -537,37 +529,41 @@ class MountainTrailGuideRepository {
     String trailId,
   ) async {
     final cleanId = trailId.trim();
-    if (cleanId.isEmpty) return null;
-    final client = SupabaseServices.clientOrNull;
-    if (client == null) return null;
+    if (cleanId.isEmpty || !HiqeoBackendServices.isAvailable) return null;
 
-    final row = await client
-        .from('mountain_trail_guides')
-        .select(_remoteSelectColumns)
-        .eq('trail_id', cleanId)
-        .maybeSingle()
-        .timeout(const Duration(seconds: 6));
-    if (row == null) return null;
-    return MountainTrailGuide.fromRemoteJson(Map<String, dynamic>.from(row));
+    final res = await HiqeoBackendServices.apiClient.getJson(
+      '/v1/catalog/mountains/$cleanId',
+      cacheKey: 'trail_guide_$cleanId',
+      cacheTtl: const Duration(hours: 24),
+      auth: false,
+    );
+    final raw = res['trail'];
+    if (raw is! Map) return null;
+    return MountainTrailGuide.fromRemoteJson(Map<String, dynamic>.from(raw));
   }
 
   static Future<List<MountainTrailGuide>> _defaultDeltaFetcher(
     DateTime? sinceUtc,
   ) async {
-    final client = SupabaseServices.clientOrNull;
-    if (client == null) return const <MountainTrailGuide>[];
+    if (!HiqeoBackendServices.isAvailable) return const <MountainTrailGuide>[];
 
-    var query =
-        client.from('mountain_trail_guides').select(_remoteSelectColumns);
-    if (sinceUtc != null) {
-      query = query.gt('updated_at', sinceUtc.toUtc().toIso8601String());
-    }
-    final rows = await query
-        .order('updated_at', ascending: true)
-        .timeout(const Duration(seconds: 6));
+    final res = await HiqeoBackendServices.apiClient.getJson(
+      '/v1/catalog/mountains',
+      query: sinceUtc == null
+          ? null
+          : <String, String>{
+              'updated_after': sinceUtc.toUtc().toIso8601String(),
+            },
+      cacheKey: sinceUtc == null ? 'trail_guides_all' : null,
+      cacheTtl: const Duration(hours: 12),
+      auth: false,
+    );
+    final rows = res['trails'];
+    if (rows is! List) return const <MountainTrailGuide>[];
     return <MountainTrailGuide>[
       for (final row in rows)
-        MountainTrailGuide.fromRemoteJson(Map<String, dynamic>.from(row)),
+        if (row is Map)
+          MountainTrailGuide.fromRemoteJson(Map<String, dynamic>.from(row)),
     ];
   }
 }

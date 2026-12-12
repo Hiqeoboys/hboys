@@ -10,7 +10,7 @@ import '../../../core/ui/prism/prism.dart';
 import '../../../design/tokens.dart';
 import '../../../design/widgets/hiqeo_button.dart';
 import '../../../design/widgets/line_icons.dart';
-import '../../../infrastructure/supabase/supabase_services.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../../auth/application/account_controller.dart';
 import '../application/plus_navigation.dart';
 import '../domain/academic_email_validator.dart';
@@ -59,10 +59,10 @@ class _StudentVerificationPageState extends State<StudentVerificationPage> {
   final TextEditingController _studentIdController = TextEditingController();
 
   late final StudentVerificationRepository _repo =
-      widget.repository ?? SupabaseStudentVerificationRepository();
+      widget.repository ?? HiqeoStudentVerificationRepository();
 
   AccountController? get _account =>
-      widget.accountController ?? SupabaseServices.sharedAccountController;
+      widget.accountController ?? HiqeoBackendServices.sharedAccountController;
 
   _VerificationMode _mode = _VerificationMode.academicEmail;
   StudentVerificationRecord? _record;
@@ -298,7 +298,7 @@ class _StudentVerificationPageState extends State<StudentVerificationPage> {
       if (!mounted) return;
       if (picked != null &&
           picked.bytes.length >
-              SupabaseStudentVerificationRepository.maxFileBytes) {
+              HiqeoStudentVerificationRepository.maxFileBytes) {
         setState(() {
           _pickingImage = false;
           _manualError =

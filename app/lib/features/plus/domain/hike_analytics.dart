@@ -376,14 +376,11 @@ LatLng? routeCenter(List<LatLng> points) {
   return LatLng(lat / points.length, lon / points.length);
 }
 
-/// Perkiraan matahari terbenam lokal dengan rumus NOAA sederhana.
-///
-/// Akurasi beberapa menit; nilai selalu ditampilkan sebagai "perkiraan".
-/// Null berarti matahari tidak terbenam pada tanggal itu (kutub).
-DateTime? estimatedSunset({
+({DateTime? sunrise, DateTime? sunset}) _estimateSolarTimes({
   required DateTime dateLocal,
   required double latitude,
   required double longitude,
+  int? utcOffsetHours,
 }) {
   final date = DateTime(dateLocal.year, dateLocal.month, dateLocal.day);
   final dayOfYear = date.difference(DateTime(date.year)).inDays + 1;
@@ -394,17 +391,54 @@ DateTime? estimatedSunset({
   final cosHourAngle = (math.sin(-0.833 * math.pi / 180) -
           math.sin(latitudeRad) * math.sin(declinationRad)) /
       (math.cos(latitudeRad) * math.cos(declinationRad));
-  if (cosHourAngle < -1 || cosHourAngle > 1) return null;
+  if (cosHourAngle < -1 || cosHourAngle > 1) {
+    return (sunrise: null, sunset: null);
+  }
   final hourAngleDeg = math.acos(cosHourAngle) * 180 / math.pi;
 
   final b = 2 * math.pi * (dayOfYear - 81) / 364;
   final equationOfTimeMinutes =
       9.87 * math.sin(2 * b) - 7.53 * math.cos(b) - 1.5 * math.sin(b);
-  final offsetHours = dateLocal.timeZoneOffset.inMinutes / 60;
+  final offsetHours =
+      utcOffsetHours?.toDouble() ?? (dateLocal.timeZoneOffset.inMinutes / 60);
   final solarNoonHours =
       12 - equationOfTimeMinutes / 60 - (longitude - 15 * offsetHours) / 15;
+  final sunriseHours = solarNoonHours - hourAngleDeg / 15;
   final sunsetHours = solarNoonHours + hourAngleDeg / 15;
-  final minutes = (sunsetHours * 60).round();
-  return DateTime(date.year, date.month, date.day)
-      .add(Duration(minutes: minutes));
+  final baseDay = DateTime(date.year, date.month, date.day);
+  return (
+    sunrise: baseDay.add(Duration(minutes: (sunriseHours * 60).round())),
+    sunset: baseDay.add(Duration(minutes: (sunsetHours * 60).round())),
+  );
 }
+
+/// Perkiraan matahari terbit lokal (NOAA) sesuai koordinat & zona waktu gunung.
+DateTime? estimatedSunrise({
+  required DateTime dateLocal,
+  required double latitude,
+  required double longitude,
+  int? utcOffsetHours,
+}) =>
+    _estimateSolarTimes(
+      dateLocal: dateLocal,
+      latitude: latitude,
+      longitude: longitude,
+      utcOffsetHours: utcOffsetHours,
+    ).sunrise;
+
+/// Perkiraan matahari terbenam lokal dengan rumus NOAA sederhana.
+///
+/// Akurasi beberapa menit; nilai selalu ditampilkan sebagai "perkiraan".
+/// Null berarti matahari tidak terbenam pada tanggal itu (kutub).
+DateTime? estimatedSunset({
+  required DateTime dateLocal,
+  required double latitude,
+  required double longitude,
+  int? utcOffsetHours,
+}) =>
+    _estimateSolarTimes(
+      dateLocal: dateLocal,
+      latitude: latitude,
+      longitude: longitude,
+      utcOffsetHours: utcOffsetHours,
+    ).sunset;

@@ -2,10 +2,10 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
-import '../supabase/supabase_services.dart';
+import '../api/hiqeo_backend_services.dart';
 import 'media_url_normalizer.dart';
 
-/// Jenis unggahan yang diizinkan Edge Function `r2-presign`.
+/// Jenis unggahan yang diizinkan `/v1/media/presign`.
 enum R2Kind {
   avatar('avatar'),
   communityAvatar('community-avatar'),
@@ -28,7 +28,7 @@ typedef R2PutCall = Future<int> Function(
 /// bertanda tangan dari Edge Function `r2-presign`.
 class R2Uploader {
   R2Uploader({R2PresignCall? presign, R2PutCall? put})
-      : _presign = presign ?? _supabasePresign,
+      : _presign = presign ?? _defaultPresign,
         _put = put ?? _httpPut;
 
   static final R2Uploader instance = R2Uploader();
@@ -72,17 +72,26 @@ class R2Uploader {
     return publicUrl;
   }
 
-  static Future<Map<String, dynamic>> _supabasePresign(
+  static Future<Map<String, dynamic>> _defaultPresign(
     Map<String, dynamic> body,
   ) async {
-    final client = SupabaseServices.clientOrNull;
-    if (client == null || client.auth.currentUser == null) {
+    if (!HiqeoBackendServices.isSignedIn) {
       throw StateError('Masuk akun dan pastikan internet aktif.');
     }
-    final res = await client.functions.invoke('r2-presign', body: body);
-    final data = res.data;
-    if (data is! Map) throw StateError('Respons izin unggah tidak valid.');
-    return Map<String, dynamic>.from(data);
+    final bytes = (body['size'] as num?)?.toInt() ??
+        (body['contentLength'] as num?)?.toInt() ??
+        (body['bytes'] as num?)?.toInt() ??
+        0;
+    return HiqeoBackendServices.apiClient.postJson(
+      '/v1/media/presign',
+      body: <String, Object?>{
+        'kind': body['kind']?.toString() ?? 'community-media',
+        'contentType': body['contentType']?.toString() ?? 'image/webp',
+        'bytes': bytes,
+        if (body['communityId'] != null)
+          'communityId': body['communityId'].toString(),
+      },
+    );
   }
 
   static Future<int> _httpPut(

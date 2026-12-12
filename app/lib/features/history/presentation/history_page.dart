@@ -18,6 +18,7 @@ import '../../analytics/presentation/widgets/sport_science_charts.dart';
 import '../../kartu/domain/kartu_data.dart';
 import '../../profile/application/body_metrics_store.dart';
 import '../../profile/domain/profile_summary.dart';
+import '../../strava/presentation/strava_import_sheet.dart';
 import '../../tracking/domain/calorie_estimator.dart';
 import '../../tracking/domain/motion_estimators.dart';
 import '../../tracking/domain/track_point.dart';
@@ -223,11 +224,71 @@ class _HistoryPageState extends State<HistoryPage> {
                       Expanded(
                         child: Text(
                           'Riwayat',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.headlineSmall?.copyWith(
                             fontSize: 22,
                             fontWeight: FontWeight.w800,
                             letterSpacing: -0.4,
                             color: prism.textPrimary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        fit: FlexFit.loose,
+                        child: Material(
+                          color: prism.cardSurface,
+                          shape: StadiumBorder(
+                            side: BorderSide(color: prism.cardBorderSubtle),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            key: const ValueKey<String>(
+                              'history-import-strava-btn',
+                            ),
+                            customBorder: const StadiumBorder(),
+                            onTap: () => unawaited(
+                              showStravaImportSheet(
+                                context,
+                                repository: _repo is DriftTrackingRepository
+                                    ? _repo as DriftTrackingRepository
+                                    : null,
+                              ).then((_) {
+                                if (mounted) unawaited(_reloadOnce());
+                              }),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Icon(
+                                    LucideIcons.upload,
+                                    size: 14,
+                                    color: prism.isDark
+                                        ? const Color(0xFFFF8A5B)
+                                        : const Color(0xFFC23800),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      'Impor Strava',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: prism.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -392,16 +453,25 @@ class _HistoryPageState extends State<HistoryPage> {
         ? '${formatElevationValue(session.maxElevationM!)} mdpl'
         : '+${formatElevationValue(canonicalSessionElevationGain(session))} m';
 
-    final title = isJogging
-        ? 'Jogging'
-        : (session.mountainName?.trim().isNotEmpty == true
-            ? session.mountainName!
-            : 'Pendakian');
-    final subtitle = isJogging
-        ? 'Lari & kebugaran'
-        : (session.trailName?.trim().isNotEmpty == true
+    final isStrava = session.isStravaImport;
+    final title = isStrava
+        ? (session.trailName?.trim().isNotEmpty == true
             ? session.trailName!
-            : 'Jalur pendakian');
+            : (session.mountainName?.trim().isNotEmpty == true
+                ? session.mountainName!
+                : (isJogging ? 'Jogging Strava' : 'Aktivitas Strava')))
+        : (isJogging
+            ? 'Jogging'
+            : (session.mountainName?.trim().isNotEmpty == true
+                ? session.mountainName!
+                : 'Pendakian'));
+    final subtitle = isStrava
+        ? 'Impor dari Strava'
+        : (isJogging
+            ? 'Lari & kebugaran'
+            : (session.trailName?.trim().isNotEmpty == true
+                ? session.trailName!
+                : 'Jalur pendakian'));
 
     final pillBg = prism.isDark
         ? Colors.white.withValues(alpha: 0.08)
@@ -423,27 +493,71 @@ class _HistoryPageState extends State<HistoryPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: <Widget>[
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: pillBg,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  isJogging ? 'JOGGING' : 'HIKING',
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 1.0,
-                    color: prism.textSecondary,
-                  ),
+              Expanded(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: <Widget>[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: pillBg,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        isJogging ? 'JOGGING' : 'HIKING',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.0,
+                          color: prism.textSecondary,
+                        ),
+                      ),
+                    ),
+                    if (isStrava)
+                      Container(
+                        key: ValueKey<String>(
+                          'history-strava-badge-${session.id}',
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: (prism.isDark
+                                  ? const Color(0xFFFF8A5B)
+                                  : const Color(0xFFC23800))
+                              .withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: (prism.isDark
+                                    ? const Color(0xFFFF8A5B)
+                                    : const Color(0xFFC23800))
+                                .withValues(alpha: 0.45),
+                          ),
+                        ),
+                        child: Text(
+                          'STRAVA',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.8,
+                            color: prism.isDark
+                                ? const Color(0xFFFF8A5B)
+                                : const Color(0xFFC23800),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
               Text(
                 _formatDate(session.startedAtUtc),
                 style: TextStyle(
@@ -650,11 +764,15 @@ class _HistoryDetailPageState extends State<HistoryDetailPage> {
 
     final distKm = (s.distanceM / 1000).clamp(0.0, 999.0);
     final dateUpper = (kartu?.dateLabel ?? '').toUpperCase();
-    final headerTitle = isJogging
-        ? 'Detail Jogging'
-        : (s.mountainName?.trim().isNotEmpty == true
-            ? s.mountainName!
-            : 'Detail Pendakian');
+    final headerTitle = s.isStravaImport
+        ? (s.trailName?.trim().isNotEmpty == true
+            ? s.trailName!
+            : (isJogging ? 'Jogging Strava' : 'Aktivitas Strava'))
+        : (isJogging
+            ? 'Detail Jogging'
+            : (s.mountainName?.trim().isNotEmpty == true
+                ? s.mountainName!
+                : 'Detail Pendakian'));
     final geoPoints = _resolveGeoPoints();
 
     return Scaffold(
@@ -710,9 +828,11 @@ class _HistoryDetailPageState extends State<HistoryDetailPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
                           Text(
-                            isJogging
-                                ? 'CATATAN JOGGING'
-                                : '${(s.trailName ?? 'Pendakian').toUpperCase()} · $dateUpper',
+                            s.isStravaImport
+                                ? 'STRAVA IMPORT · ${(s.trailName ?? (isJogging ? 'Lari' : 'Pendakian')).toUpperCase()} · $dateUpper'
+                                : (isJogging
+                                    ? 'CATATAN JOGGING'
+                                    : '${(s.trailName ?? 'Pendakian').toUpperCase()} · $dateUpper'),
                             style: TextStyle(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w700,
@@ -1003,12 +1123,16 @@ class _SummaryRow extends StatelessWidget {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: <Widget>[
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w500,
-            color: prism.textSecondary,
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+              color: prism.textSecondary,
+            ),
           ),
         ),
         const SizedBox(width: 12),

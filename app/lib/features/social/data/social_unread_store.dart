@@ -4,8 +4,8 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../../../infrastructure/notifications/push_notification_service.dart';
-import '../../../infrastructure/supabase/supabase_services.dart';
 
 /// Membandingkan dua ruang obrolan berdasarkan aktivitas/pesan terbaru
 /// (`lastMessageAtUtc DESC NULLS LAST`, lalu fallback `createdAtUtc DESC`).
@@ -253,10 +253,7 @@ class SocialUnreadStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  static const Duration _timeout = Duration(seconds: 8);
-
-  static String? _defaultUserId() =>
-      SupabaseServices.clientOrNull?.auth.currentUser?.id;
+  static String? _defaultUserId() => HiqeoBackendServices.currentUserIdOrNull;
 
   String _scopedRoomKey(String prefix, String roomId) {
     final uid = _currentUserIdProvider()?.trim();
@@ -272,24 +269,20 @@ class SocialUnreadStore extends ChangeNotifier {
     required DateTime lastReadAtUtc,
     String? lastMessageId,
   }) async {
-    final client = SupabaseServices.clientOrNull;
-    if (client == null || client.auth.currentUser == null) return;
+    if (!HiqeoBackendServices.isSignedIn || roomKind != 'community') return;
     if (!RegExp(
       r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
     ).hasMatch(roomId)) {
       return;
     }
     try {
-      await client.rpc(
-        'mark_room_read',
-        params: <String, dynamic>{
-          'p_room_kind': roomKind,
-          'p_room_id': roomId,
-          'p_last_read_at': lastReadAtUtc.toUtc().toIso8601String(),
+      await HiqeoBackendServices.apiClient.postJson(
+        '/v1/communities/$roomId/read',
+        body: <String, Object?>{
           if (lastMessageId != null && lastMessageId.isNotEmpty)
-            'p_last_read_message_id': lastMessageId,
+            'messageId': lastMessageId,
         },
-      ).timeout(_timeout);
+      );
     } catch (_) {}
   }
 
@@ -297,43 +290,37 @@ class SocialUnreadStore extends ChangeNotifier {
     required String roomKind,
     required String roomId,
   }) async {
-    if (roomKind != 'community') return null;
-    final client = SupabaseServices.clientOrNull;
-    final uid = client?.auth.currentUser?.id;
-    if (client == null || uid == null || uid.isEmpty) return null;
-    if (!RegExp(
-      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
-    ).hasMatch(roomId)) {
-      return null;
-    }
+    if (roomKind != 'community' || !HiqeoBackendServices.isSignedIn) return null;
     try {
-      final row = await client
-          .from('community_room_visits')
-          .select('last_read_at, last_read_message_id')
-          .eq('community_id', roomId)
-          .eq('user_id', uid)
-          .maybeSingle()
-          .timeout(_timeout);
-      if (row == null) return null;
-      final rawReadAt = row['last_read_at']?.toString() ?? '';
-      final readAtUtc = DateTime.tryParse(rawReadAt)?.toUtc();
-      final rawMsgId = row['last_read_message_id']?.toString().trim();
-      return RoomReadCursor(
-        lastReadAtUtc: readAtUtc,
-        lastReadMessageId:
-            (rawMsgId != null && rawMsgId.isNotEmpty) ? rawMsgId : null,
-      );
+      final res = await HiqeoBackendServices.apiClient
+          .getJson('/v1/communities/latest-unread');
+      final items = res['items'] as List? ?? const <dynamic>[];
+      for (final item in items) {
+        if (item is Map && item['room_id']?.toString() == roomId) {
+          final rawReadAt = item['last_read_at']?.toString() ?? '';
+          final rawMsgId = item['last_read_message_id']?.toString().trim();
+          return RoomReadCursor(
+            lastReadAtUtc: DateTime.tryParse(rawReadAt)?.toUtc(),
+            lastReadMessageId:
+                (rawMsgId != null && rawMsgId.isNotEmpty) ? rawMsgId : null,
+          );
+        }
+      }
+      return null;
     } catch (_) {
       return null;
     }
   }
 
   static Future<List<Map<String, dynamic>>> _defaultFetcher() async {
-    final client = SupabaseServices.clientOrNull;
-    if (client == null || client.auth.currentUser == null) {
+    if (!HiqeoBackendServices.isSignedIn) {
       return const <Map<String, dynamic>>[];
     }
-    final raw = await client.rpc('social_latest_messages').timeout(_timeout);
+    final res = await HiqeoBackendServices.apiClient.getJson(
+      '/v1/communities/latest-unread',
+      cacheKey: 'social_latest_unread',
+    );
+    final raw = res['items'];
     if (raw is! List) return const <Map<String, dynamic>>[];
     return raw
         .whereType<Map>()

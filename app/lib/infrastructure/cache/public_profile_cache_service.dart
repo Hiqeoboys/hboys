@@ -12,7 +12,7 @@ import '../../features/auth/domain/username_policy.dart';
 import '../database/app_database.dart';
 import '../database/database_connection.dart';
 import '../storage/media_url_normalizer.dart';
-import '../supabase/supabase_services.dart';
+import '../api/hiqeo_backend_services.dart';
 import 'avatar_disk_cache.dart';
 
 @immutable
@@ -518,63 +518,44 @@ class PublicProfileCacheService extends ChangeNotifier {
   static Future<List<PublicProfile>> _defaultRemoteFetcher(
     List<String> userIds,
   ) async {
-    final client = SupabaseServices.clientOrNull;
-    if (client == null || client.auth.currentUser == null || userIds.isEmpty) {
+    if (!HiqeoBackendServices.isSignedIn || userIds.isEmpty) {
       return const <PublicProfile>[];
     }
     try {
-      final raw = await client.rpc(
-        'get_public_profiles',
-        params: <String, dynamic>{'p_user_ids': userIds},
+      final raw = await HiqeoBackendServices.apiClient.postJson(
+        '/v1/profiles/batch',
+        body: <String, dynamic>{'userIds': userIds},
       );
-      if (raw is List) {
-        return raw.whereType<Map>().map((row) {
-          final r = Map<String, dynamic>.from(row);
-          final rawLastSeen = r['last_seen_at']?.toString();
-          final tierInfo = resolveAvatarTierFromRemoteRow(r);
-          return PublicProfile(
-            userId: r['id']?.toString() ?? '',
-            username: r['username']?.toString(),
-            fullName: r['full_name']?.toString(),
-            avatarUrl: MediaUrlNormalizer.normalize(r['avatar_url']?.toString()),
-            lastSeenAtUtc: rawLastSeen != null
-                ? DateTime.tryParse(rawLastSeen)?.toUtc()
-                : null,
-            isOfficial: r['is_official'] == true,
-            hasPlusRim: tierInfo.hasPlusRim,
-            plusPlanId: tierInfo.canonicalPlanId,
-            updatedAtUtc: DateTime.now().toUtc(),
-          );
-        }).where((p) => p.userId.isNotEmpty).toList(growable: false);
-      }
+      final rawProfiles = raw['profiles'];
+      final List<dynamic> list =
+          rawProfiles is List ? rawProfiles : const <dynamic>[];
+      return list
+          .whereType<Map>()
+          .map((row) {
+            final r = Map<String, dynamic>.from(row);
+            final rawLastSeen = r['last_seen_at']?.toString();
+            final tierInfo = resolveAvatarTierFromRemoteRow(r);
+            return PublicProfile(
+              userId: r['id']?.toString() ?? '',
+              username: r['username']?.toString(),
+              fullName: r['full_name']?.toString(),
+              avatarUrl: MediaUrlNormalizer.normalize(
+                r['avatar_url']?.toString(),
+              ),
+              lastSeenAtUtc: rawLastSeen != null
+                  ? DateTime.tryParse(rawLastSeen)?.toUtc()
+                  : null,
+              isOfficial: r['is_official'] == true,
+              hasPlusRim: tierInfo.hasPlusRim,
+              plusPlanId: tierInfo.canonicalPlanId,
+              updatedAtUtc: DateTime.now().toUtc(),
+            );
+          })
+          .where((p) => p.userId.isNotEmpty)
+          .toList(growable: false);
     } catch (_) {
-      // Fallback bila RPC belum dimigrasi: hanya membaca profil yang diizinkan RLS.
-      final rows = await client
-          .from('profiles')
-          .select(
-            'id, username, full_name, avatar_url, last_seen_at, '
-            'is_official, is_plus, plus_plan_id, plus_expires_at',
-          )
-          .inFilter('id', userIds);
-      return rows.map((r) {
-        final rawLastSeen = r['last_seen_at']?.toString();
-        final tierInfo = resolveAvatarTierFromRemoteRow(r);
-        return PublicProfile(
-          userId: r['id']?.toString() ?? '',
-          username: r['username']?.toString(),
-          fullName: r['full_name']?.toString(),
-          avatarUrl: MediaUrlNormalizer.normalize(r['avatar_url']?.toString()),
-          lastSeenAtUtc: rawLastSeen != null
-              ? DateTime.tryParse(rawLastSeen)?.toUtc()
-              : null,
-          isOfficial: r['is_official'] == true,
-          hasPlusRim: tierInfo.hasPlusRim,
-          plusPlanId: tierInfo.canonicalPlanId,
-          updatedAtUtc: DateTime.now().toUtc(),
-        );
-      }).where((p) => p.userId.isNotEmpty).toList(growable: false);
+      return const <PublicProfile>[];
     }
-    return const <PublicProfile>[];
   }
 
   void clearMemory() {

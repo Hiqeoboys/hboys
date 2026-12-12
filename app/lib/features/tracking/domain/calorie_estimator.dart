@@ -64,6 +64,11 @@ class KcalAccumulator {
 
   double get kcalPerKg => _kcalPerKg;
 
+  /// Memutus akumulasi waktu saat tracking dijeda manual.
+  void breakSegment() {
+    _lastT = null;
+  }
+
   /// [speedMps] `null` berarti kecepatan belum diketahui (tidak menambah).
   void add({
     required DateTime t,

@@ -5,8 +5,13 @@ import '../../../design/typography.dart';
 import '../../../design/widgets/hiqeo_button.dart';
 import '../../../design/widgets/hiqeo_sheet.dart';
 import '../../../design/widgets/line_icons.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
+import '../../plus/application/plus_scope.dart';
+import '../../plus/plus_dependencies.dart';
+import '../../plus/presentation/widgets/piko_plus_gateway_sheet.dart';
 import '../application/offline_download_controller.dart';
 import '../application/offline_map_service.dart';
+import '../application/offline_pack_service.dart';
 import '../domain/map_package.dart';
 
 /// Membuka sheet pengelolaan paket offline di atas layar peta.
@@ -190,17 +195,17 @@ class _PackCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Row(
+                    Wrap(
+                      spacing: HiqeoSpacing.sm,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: <Widget>[
-                        Expanded(
-                          child: Text(
-                            package.name,
-                            style: theme.textTheme.titleMedium,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                        Text(
+                          package.name,
+                          style: theme.textTheme.titleMedium,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                        const SizedBox(width: HiqeoSpacing.sm),
                         _VerifiedBadge(verified: package.verified),
                       ],
                     ),
@@ -388,7 +393,7 @@ class _SelectedPackage extends StatelessWidget {
                     _ => 'Unduh paket',
                   },
             onPressed: mapAvailable && controller.canDownload
-                ? controller.download
+                ? () => _onDownloadTap(context)
                 : null,
           ),
           Align(
@@ -402,6 +407,29 @@ class _SelectedPackage extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _onDownloadTap(BuildContext context) async {
+    final pkg = controller.package;
+    if (pkg != null) {
+      final plus = PlusScope.maybeOf(context) ?? PlusDependencies.controller;
+      final isSignedIn = HiqeoBackendServices.isSignedIn;
+      final effectiveHasPlus = isSignedIn && plus.hasPlus;
+      final allowed = await OfflinePackService.instance.canDownloadMoreForPlan(
+        hasPlus: effectiveHasPlus,
+        packId: pkg.id,
+      );
+      if (!allowed) {
+        if (!context.mounted) return;
+        await showPikoOfflineLimitGateway(
+          context,
+          isSignedIn: isSignedIn,
+          mountainName: pkg.name,
+        );
+        return;
+      }
+    }
+    await controller.download();
   }
 }
 

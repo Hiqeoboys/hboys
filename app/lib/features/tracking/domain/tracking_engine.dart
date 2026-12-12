@@ -75,6 +75,9 @@ class TrackingEngine {
   final TrackingDiagnostics diagnostics = TrackingDiagnostics();
 
   DateTime? _startedAt;
+  DateTime? _pausedAt;
+  DateTime? _lastResumedAt;
+  Duration _pausedDuration = Duration.zero;
   TrackPoint? _prev;
   LatLng? _lastElevationAnchor;
   bool _hasElevationBaseline = false;
@@ -83,9 +86,74 @@ class TrackingEngine {
   /// Potret terbaru dari fix valid terakhir (`null` bila belum ada fix valid).
   TrackingSnapshot? get latestSnapshot => _latest;
 
+  bool get isManuallyPaused => _pausedAt != null;
+  Duration get pausedDuration => _pausedDuration;
+
+  /// Durasi aktif sejak mulai tanpa menghitung waktu saat dijeda manual.
+  Duration activeElapsedAt(DateTime nowUtc) {
+    final started = _startedAt;
+    if (started == null) return Duration.zero;
+    final effectiveNow = _pausedAt ?? nowUtc.toUtc();
+    final raw = effectiveNow.difference(started) - _pausedDuration;
+    return raw.isNegative ? Duration.zero : raw;
+  }
+
+  /// Menjeda engine secara manual dan memutus seluruh estimator gerak/jarak/elevasi.
+  void pause(DateTime nowUtc) {
+    if (_pausedAt != null) return;
+    final utc = nowUtc.toUtc();
+    _pausedAt = utc;
+    _autoPause.onManualPause();
+    _distance.breakSegment();
+    _elevation.breakSegment();
+    _filter.breakSegment();
+    _kcal.breakSegment();
+    _altitude.breakSegment();
+    _pace.breakSegment();
+    _vertical.breakSegment();
+    _grade.breakSegment();
+    _lastElevationAnchor = null;
+    _prev = null;
+    final prev = _latest;
+    if (prev != null) {
+      _latest = TrackingSnapshot(
+        distanceM: _distance.totalMeters,
+        movingTime: _autoPause.movingTime,
+        elapsed: activeElapsedAt(utc),
+        gainM: _elevation.gainMeters,
+        lossM: _elevation.lossMeters,
+        isMoving: false,
+        lastPoint: prev.lastPoint,
+        paceSecPerKm: null,
+        averagePaceSecPerKm: prev.averagePaceSecPerKm,
+        verticalSpeedMph: 0,
+        kcalPerKg: _kcal.kcalPerKg,
+      );
+    }
+  }
+
+  /// Melanjutkan engine setelah jeda manual dan mencatat akumulasi durasi jeda.
+  void resume(DateTime nowUtc) {
+    final pausedAt = _pausedAt;
+    if (pausedAt == null) return;
+    final utc = nowUtc.toUtc();
+    final dt = utc.difference(pausedAt);
+    if (dt > Duration.zero) {
+      _pausedDuration += dt;
+    }
+    _pausedAt = null;
+    _lastResumedAt = utc;
+  }
+
   /// Memproses satu titik mentah. Fix yang tidak melewati movement gate
   /// (`jitter` / diam) membekukan jarak, waktu bergerak, dan elevasi total.
   TrackingSnapshot? onFix(TrackPoint raw) {
+    if (_pausedAt != null) return null;
+    final lastResumedAt = _lastResumedAt;
+    if (lastResumedAt != null &&
+        raw.timestampUtc.toUtc().isBefore(lastResumedAt)) {
+      return null;
+    }
     final reason = _filter.evaluate(raw);
     diagnostics.record(raw, reason);
     if (reason != null && reason != FixRejectReason.jitter) return null;
@@ -119,7 +187,7 @@ class TrackingEngine {
         _latest = TrackingSnapshot(
           distanceM: _distance.totalMeters,
           movingTime: _autoPause.movingTime,
-          elapsed: t.difference(_startedAt!),
+          elapsed: activeElapsedAt(t),
           gainM: _elevation.gainMeters,
           lossM: _elevation.lossMeters,
           isMoving: _autoPause.isMoving,
@@ -151,7 +219,7 @@ class TrackingEngine {
       _latest = TrackingSnapshot(
         distanceM: _distance.totalMeters,
         movingTime: _autoPause.movingTime,
-        elapsed: t.difference(_startedAt!),
+        elapsed: activeElapsedAt(t),
         gainM: _elevation.gainMeters,
         lossM: _elevation.lossMeters,
         isMoving: false,
@@ -245,7 +313,7 @@ class TrackingEngine {
     final snapshot = TrackingSnapshot(
       distanceM: distance,
       movingTime: _autoPause.movingTime,
-      elapsed: t.difference(_startedAt!),
+      elapsed: activeElapsedAt(t),
       gainM: _elevation.gainMeters,
       lossM: _elevation.lossMeters,
       isMoving: moving,

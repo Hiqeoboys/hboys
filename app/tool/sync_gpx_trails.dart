@@ -147,7 +147,11 @@ List<TrackRoutePoint> _buildPreviewCurve(
 
 List<File> _discoverGpxFiles() {
   final filesByNameLower = <String, File>{};
-  for (final dirPath in const <String>['assets/routes', 'assets/gpx']) {
+  for (final dirPath in const <String>[
+    'assets/routes',
+    'assets/gpx',
+    '../data_pipeline/gpx',
+  ]) {
     final dir = Directory(dirPath);
     if (!dir.existsSync()) continue;
     final entries = dir

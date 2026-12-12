@@ -14,7 +14,7 @@ import '../../../design/widgets/hiqeo_back_button.dart';
 import '../../../design/widgets/hiqeo_button.dart';
 import '../../../design/widgets/hiqeo_state_view.dart';
 import '../../../infrastructure/cache/public_profile_cache_service.dart';
-import '../../../infrastructure/supabase/supabase_services.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../../auth/domain/username_policy.dart';
 import '../../history/presentation/history_fullscreen_map_page.dart';
 import '../../history/presentation/widgets/history_route_tile_preview.dart';
@@ -240,7 +240,7 @@ class _OtherUserProfilePageState extends State<OtherUserProfilePage> {
 
     final resolvedTier = _resolveDisplayTier(profile);
 
-    final currentUid = SupabaseServices.clientOrNull?.auth.currentUser?.id;
+    final currentUid = HiqeoBackendServices.currentUserIdOrNull;
     final isOwnProfile = (profile?.isOwner == true) ||
         (currentUid != null && currentUid == widget.userId);
     final canViewStats = profile == null ? true : profile.canViewStats;

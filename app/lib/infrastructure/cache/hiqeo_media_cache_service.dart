@@ -6,9 +6,9 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../../core/config/supabase_config.dart';
+import '../../core/config/hiqeo_api_config.dart';
 import '../storage/media_url_normalizer.dart';
-import '../supabase/supabase_services.dart';
+import '../api/hiqeo_backend_services.dart';
 
 typedef MediaHttpFetcher = Future<({int statusCode, Uint8List bytes})>
     Function(Uri uri);
@@ -575,14 +575,13 @@ class HiqeoMediaCacheService {
       }
     }
 
-    final jwt = SupabaseServices.clientOrNull?.auth.currentSession?.accessToken;
-    final baseUrl = SupabaseConfig.url;
-    final apiKey = SupabaseConfig.effectiveKey;
-    if (jwt == null || jwt.isEmpty || baseUrl.isEmpty || apiKey.isEmpty) {
+    final jwt = HiqeoBackendServices.apiClient.accessToken;
+    final baseUrl = HiqeoApiConfig.apiBaseUrl;
+    if (jwt == null || jwt.isEmpty || baseUrl.isEmpty) {
       return (statusCode: 0, bytes: Uint8List(0));
     }
 
-    final fnUri = Uri.tryParse('$baseUrl/functions/v1/r2-presign');
+    final fnUri = Uri.tryParse('$baseUrl/v1/media/proxy');
     if (fnUri == null) return (statusCode: 0, bytes: Uint8List(0));
 
     final client = HttpClient()
@@ -594,11 +593,9 @@ class HiqeoMediaCacheService {
       req.headers.set(HttpHeaders.connectionHeader, 'close');
       req.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
       req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $jwt');
-      req.headers.set('apikey', apiKey);
       req.add(
         utf8.encode(
           jsonEncode(<String, dynamic>{
-            'action': 'proxy',
             'objectKey': objectKey,
           }),
         ),
@@ -633,23 +630,17 @@ class HiqeoMediaCacheService {
       }
     }
 
-    final client = SupabaseServices.clientOrNull;
-    if (client == null || client.auth.currentSession == null) return null;
+    if (!HiqeoBackendServices.isSignedIn) return null;
     try {
-      final res = await client.functions
-          .invoke(
-            'r2-presign',
-            body: <String, dynamic>{
-              'action': 'get-url',
-              'objectKey': objectKey,
-            },
+      final data = await HiqeoBackendServices.apiClient
+          .postJson(
+            '/v1/media/get-url',
+            body: <String, dynamic>{'objectKey': objectKey},
           )
           .timeout(_directTimeout);
-      if (res.status < 200 || res.status >= 300) return null;
-      final data = res.data;
-      if (data is Map) {
-        return MediaUrlNormalizer.normalize(data['downloadUrl']?.toString());
-      }
+      return MediaUrlNormalizer.normalize(
+        (data['downloadUrl'] ?? data['url'])?.toString(),
+      );
     } catch (_) {}
     return null;
   }

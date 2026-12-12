@@ -26,6 +26,13 @@ class ElevationProcessor {
   double get gainMeters => _gain;
   double get lossMeters => _loss;
 
+  /// Mengakhiri referensi elevasi sementara (mis. saat jeda manual) tanpa
+  /// menghapus total tanjakan/turunan yang sudah terkumpul.
+  void breakSegment() {
+    _reference = null;
+    _refDistanceM = null;
+  }
+
   void add(double altitudeM, {double? cumulativeDistanceM}) {
     final ref = _reference;
     if (ref == null) {

@@ -8,7 +8,7 @@ import 'package:nama_app/infrastructure/cache/public_profile_cache_service.dart'
 import 'package:nama_app/infrastructure/notifications/push_notification_service.dart';
 import 'package:nama_app/infrastructure/storage/media_url_normalizer.dart';
 import 'package:nama_app/infrastructure/storage/r2_media_service.dart';
-import 'package:nama_app/infrastructure/supabase/app_presence_service.dart';
+import 'package:nama_app/infrastructure/api/app_presence_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {

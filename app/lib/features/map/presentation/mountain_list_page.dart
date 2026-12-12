@@ -8,6 +8,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../design/background/app_background.dart';
 import '../../../design/layout.dart';
+import '../../../design/widgets/hiqeo_page_header.dart';
 import '../data/mountain_catalog_repository.dart';
 import '../data/mountain_trail_guide_repository.dart';
 import '../domain/mountain_pack.dart';
@@ -176,9 +177,7 @@ class _MountainListPageState extends State<MountainListPage>
   Widget build(BuildContext context) {
     super.build(context);
     final prism = HiqeoPrismTheme.of(context);
-    final theme = Theme.of(context);
     final hasBackdrop = AppBackgroundScope.maybeOf(context) != null;
-    final safeTop = MediaQuery.paddingOf(context).top;
     final bottomInset = AppLayout.bottomInset(context);
 
     final allPacks = _repository.packs;
@@ -201,18 +200,10 @@ class _MountainListPageState extends State<MountainListPage>
         controller: _scrollController,
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: <Widget>[
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(20, safeTop + 14, 20, 14),
-              child: Text(
-                'Peta Gunung',
-                style: theme.textTheme.headlineMedium?.copyWith(
-                  fontSize: 30,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.6,
-                  color: prism.textPrimary,
-                ),
-              ),
+          const SliverToBoxAdapter(
+            child: HiqeoTabHeader(
+              title: 'Peta Gunung',
+              includeSafeTop: true,
             ),
           ),
 

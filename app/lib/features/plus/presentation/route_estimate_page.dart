@@ -614,6 +614,46 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             const PlusOverline('Estimasi waktu & logistik'),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: <Widget>[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: colors.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(HiqeoRadius.pill),
+                  ),
+                  child: Text(
+                    plan.campRest > Duration.zero
+                        ? 'Mode Camp & Sunrise (${plan.timeZoneLabel})'
+                        : (plan.isCampMountain
+                            ? 'Lintas Gunung (${plan.timeZoneLabel})'
+                            : 'Mode Tektok (${plan.timeZoneLabel})'),
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colors.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                if (plan.intermediatePostCount > 0)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: colors.surface,
+                      borderRadius: BorderRadius.circular(HiqeoRadius.pill),
+                      border: Border.all(color: colors.hairline),
+                    ),
+                    child: Text(
+                      '${plan.intermediatePostCount} pos · 20 mnt jeda/pos',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
             const SizedBox(height: HiqeoSpacing.md),
             Row(
               children: <Widget>[
@@ -622,7 +662,8 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
                     key: const ValueKey<String>('estimate-ascent-value'),
                     label: 'Estimasi naik',
                     value: formatDuration(plan.ascentTotal.inSeconds),
-                    detail: 'Tiba ${formatClock(plan.summitArrivalLocal)}',
+                    detail:
+                        'Jalan ${formatDuration(plan.ascentMoving.inSeconds)} · Jeda ${formatDuration(plan.ascentBreaks.inSeconds)}',
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -631,7 +672,9 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
                     key: const ValueKey<String>('estimate-descent-value'),
                     label: 'Estimasi turun',
                     value: formatDuration(plan.descent.inSeconds),
-                    detail: 'Tanpa istirahat panjang',
+                    detail: plan.descentBreaks > Duration.zero
+                        ? 'Termasuk jeda ${formatDuration(plan.descentBreaks.inSeconds)}'
+                        : 'Tanpa istirahat panjang',
                   ),
                 ),
               ],
@@ -644,7 +687,7 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
                     key: const ValueKey<String>('estimate-total-value'),
                     label: 'Total pulang-pergi',
                     value: formatDuration(plan.totalRoundTrip.inSeconds),
-                    detail: 'Kembali ${formatClock(plan.returnBasecampLocal)}',
+                    detail: 'Kembali ${formatClock(plan.returnBasecampLocal)} ${plan.timeZoneLabel}',
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -653,12 +696,23 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
                     label: 'Istirahat puncak',
                     value: formatDuration(plan.summitRest.inSeconds),
                     detail: plan.sunsetLocal == null
-                        ? 'Termasuk istirahat'
+                        ? 'Foto & isi energi'
                         : 'Terbenam ${formatClock(plan.sunsetLocal!)}',
                   ),
                 ),
               ],
             ),
+            if (plan.campRest > Duration.zero &&
+                plan.summitAttackDepartLocal != null) ...<Widget>[
+              const SizedBox(height: 10),
+              PlusNotice(
+                icon: HiqeoIcons.clock,
+                text:
+                    'Istirahat camp ${formatDuration(plan.campRest.inSeconds)} · '
+                    'Summit attack ${formatClock(plan.summitAttackDepartLocal!)} ${plan.timeZoneLabel} '
+                    'agar tiba puncak menjelang sunrise ${formatClock(plan.summitArrivalLocal)} ${plan.timeZoneLabel}.',
+              ),
+            ],
             const SizedBox(height: HiqeoSpacing.md),
             Divider(color: colors.hairline, height: 1),
             const SizedBox(height: HiqeoSpacing.md),
@@ -1146,13 +1200,15 @@ class _PostEtaRow extends StatelessWidget {
     final theme = Theme.of(context);
     final tint = item.isSummit
         ? colors.warningText
-        : (item.isReturn ? colors.textSecondary : colors.primary);
+        : (item.isCampPoint
+            ? colors.primary
+            : (item.isReturn ? colors.textSecondary : colors.primary));
     final details = <String>[
       if (item.elevationM != null)
         '${groupDigits(item.elevationM!.round())} mdpl',
       if (!item.isReturn && item.distanceFromStartM > 0)
         formatKm(item.distanceFromStartM),
-      if (item.isReturn) 'Selesai pulang-pergi',
+      if (item.note != null && item.note!.isNotEmpty) item.note!,
     ];
 
     return IntrinsicHeight(

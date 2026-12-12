@@ -28,7 +28,7 @@ class _ResolvedMountainTarget {
 }
 
 /// Mengambil prakiraan cuaca gunung langsung dari Open-Meteo API
-/// (`https://api.open-meteo.com/v1/forecast`, tanpa API key & 0 kueri Supabase)
+/// (`https://api.open-meteo.com/v1/forecast`, tanpa API key & beban database)
 /// lalu mengoreksi suhu puncak & per pos menggunakan lapse rate `-0,65°C / 100 m`.
 class OpenMeteoRouteWeatherRepository implements RouteWeatherRepository {
   OpenMeteoRouteWeatherRepository({
@@ -385,10 +385,10 @@ class OpenMeteoRouteWeatherRepository implements RouteWeatherRepository {
         targetElevationM: basecampElevationM,
       );
 
-      final rainPct =
+      final rawRainPct =
           (d < dailyRainMax.length ? (dailyRainMax[d] ?? 0) : 0).clamp(0, 100);
-      final code = d < dailyCodes.length ? dailyCodes[d] : null;
-      final condition = WeatherConditionLabel.fromWmoCode(code);
+      final rawCode = d < dailyCodes.length ? dailyCodes[d] : null;
+      final rawCondition = WeatherConditionLabel.fromWmoCode(rawCode);
       final windMax = d < dailyWindMax.length ? dailyWindMax[d] : null;
       final uvMax = d < dailyUvMax.length ? dailyUvMax[d] : null;
       final sunrise =
@@ -404,6 +404,24 @@ class OpenMeteoRouteWeatherRepository implements RouteWeatherRepository {
           ? null
           : (humidities.reduce((a, b) => a + b) / humidities.length).round();
 
+      final windowSummary = summarizeHikingWindow(
+        dayHoursFull,
+        basecampElevationM: basecampElevationM,
+        summitElevationM: summitElevationM,
+      );
+
+      final effectiveSummitTemp =
+          windowSummary?.summitTemperatureC ?? _round1(summitMax);
+      final effectiveBasecampTemp =
+          windowSummary?.basecampTemperatureC ?? _round1(basecampMax);
+      final rainPct =
+          (windowSummary?.rainPercent ?? rawRainPct).clamp(0, 100);
+      final condition = windowSummary?.condition ?? rawCondition;
+      final code = windowSummary?.weatherCode ?? rawCode;
+      final effectiveWind =
+          windowSummary?.windSpeedKmh ?? (windMax != null ? _round1(windMax) : null);
+      final effectiveHumidity = windowSummary?.humidityPercent ?? avgHumidity;
+
       final effectiveChartHours = chartHours.isNotEmpty
           ? chartHours
           : (dayHoursFull.isNotEmpty
@@ -411,10 +429,11 @@ class OpenMeteoRouteWeatherRepository implements RouteWeatherRepository {
               : <RouteWeatherHour>[
                   RouteWeatherHour(
                     timeLocal: dayDate.add(const Duration(hours: 9)),
-                    temperatureC: _round1(summitMax),
+                    temperatureC: effectiveSummitTemp,
                     rainPercent: rainPct,
                     condition: condition,
-                    windSpeedKmh: windMax != null ? _round1(windMax) : null,
+                    windSpeedKmh: effectiveWind,
+                    weatherCode: code,
                   ),
                 ]);
 
@@ -425,12 +444,12 @@ class OpenMeteoRouteWeatherRepository implements RouteWeatherRepository {
             altitudeM: posts[pIdx].elevationM,
             temperatureC: _round1(
               adjustTempByLapseRate(
-                rawMax ?? fallbackModelTemp,
-                refElevationM: modelElev,
+                effectiveSummitTemp,
+                refElevationM: summitElevationM,
                 targetElevationM: posts[pIdx].elevationM,
               ),
             ),
-            rainPercent: rainPct.clamp(0, 100),
+            rainPercent: rainPct,
             condition: condition,
             weatherCode: code,
           ),
@@ -439,17 +458,17 @@ class OpenMeteoRouteWeatherRepository implements RouteWeatherRepository {
       days.add(
         RouteWeatherDay(
           dateLocal: dayDate,
-          peakTemperatureC: _round1(summitMax),
+          peakTemperatureC: effectiveSummitTemp,
           peakRainPercent: rainPct,
           condition: condition,
           hours: List<RouteWeatherHour>.unmodifiable(effectiveChartHours),
           posts: List<RouteWeatherPost>.unmodifiable(dayPosts),
           dayHours: List<RouteWeatherHour>.unmodifiable(dayHoursFull),
-          basecampTemperatureC: _round1(basecampMax),
+          basecampTemperatureC: effectiveBasecampTemp,
           minTemperatureC: _round1(summitMin),
           maxTemperatureC: _round1(summitMax),
-          windSpeedKmh: windMax != null ? _round1(windMax) : null,
-          humidityPercent: avgHumidity,
+          windSpeedKmh: effectiveWind,
+          humidityPercent: effectiveHumidity,
           uvIndexMax: uvMax != null ? _round1(uvMax) : null,
           sunriseLocal: sunrise,
           sunsetLocal: sunset,

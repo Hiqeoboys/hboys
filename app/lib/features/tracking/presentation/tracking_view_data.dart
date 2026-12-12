@@ -1,4 +1,5 @@
 import '../../../infrastructure/power/power_profile_manager.dart';
+import '../application/tracking_status.dart';
 import '../domain/elevation_profile.dart';
 import '../domain/track_point.dart';
 
@@ -17,6 +18,69 @@ String formatTimer(int seconds) {
 String formatDistanceValue(double meters) {
   final km = meters / 1000;
   return _decimal(km, 1);
+}
+
+/// Formatter jarak jogging 2 angka di belakang koma memakai pemisah koma (`0,05`).
+String formatJoggingDistanceKm(double meters) {
+  final safeMeters = meters.isFinite && meters > 0 ? meters : 0.0;
+  final km = (safeMeters / 1000.0).clamp(0.0, 9999.0);
+  return _decimal(km, 2);
+}
+
+/// Sumber kebenaran tunggal untuk waktu bergerak, jarak, dan pace Jogging
+/// baik di halaman Tracking Jogging maupun di notifikasi foreground service Android.
+class JoggingDisplayMetrics {
+  const JoggingDisplayMetrics({
+    required this.movingSeconds,
+    required this.timerText,
+    required this.hasValidFix,
+    required this.isFixStaleNow,
+    required this.distanceKmText,
+    required this.distanceWithUnit,
+    required this.paceText,
+    required this.paceWithUnit,
+  });
+
+  factory JoggingDisplayMetrics.fromStatus(
+    TrackingStatus? status, {
+    DateTime? nowUtc,
+    int? movingSecondsOverride,
+  }) {
+    final effectiveMoving =
+        movingSecondsOverride ?? status?.movingSeconds ?? 0;
+    final hasFix =
+        status != null && (status.hasValidFix || status.pointCount > 0);
+    final stale = status?.lastValidFixAtUtc != null &&
+        isFixStale(
+          status!.lastValidFixAtUtc,
+          nowUtc ?? DateTime.now().toUtc(),
+        );
+    final distMeters = hasFix ? status.distanceM : 0.0;
+    final distKm = formatJoggingDistanceKm(distMeters);
+    final rawPace = (hasFix && status.isMoving && !stale)
+        ? formatPaceValue(status.paceSecPerKm)
+        : '--:--';
+    final paceText = rawPace == '\u2014' ? '--:--' : rawPace;
+    return JoggingDisplayMetrics(
+      movingSeconds: effectiveMoving < 0 ? 0 : effectiveMoving,
+      timerText: formatTimer(effectiveMoving),
+      hasValidFix: hasFix,
+      isFixStaleNow: stale,
+      distanceKmText: distKm,
+      distanceWithUnit: '$distKm km',
+      paceText: paceText,
+      paceWithUnit: '$paceText /km',
+    );
+  }
+
+  final int movingSeconds;
+  final String timerText;
+  final bool hasValidFix;
+  final bool isFixStaleNow;
+  final String distanceKmText;
+  final String distanceWithUnit;
+  final String paceText;
+  final String paceWithUnit;
 }
 
 String formatElevationValue(double meters) => _grouped(meters.round());

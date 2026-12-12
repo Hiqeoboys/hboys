@@ -76,14 +76,151 @@ MentionQueryMatch? extractActiveMentionQuery(TextEditingValue value) {
   return null;
 }
 
-/// Menyaring hanya anggota yang SUDAH bergabung di komunitas ([members]).
+final RegExp _kCommunityMentionTokenRegex =
+    RegExp(r'(?:^|\s)(@([A-Za-z0-9_.]{2,32}))(?=$|[\s.,!?;:)\]])');
+
+int _mentionAtOffset(RegExpMatch match) {
+  final full = match.group(0) ?? '';
+  final atRel = full.indexOf('@');
+  return atRel >= 0 ? match.start + atRel : match.start;
+}
+
+/// Mengekstrak himpunan username (lowercase, tanpa `@`) yang sudah disebut
+/// pada [text], opsional mengecualikan token aktif pada [excludeTokenStart].
+Set<String> extractMentionedUsernames(
+  String text, {
+  int? excludeTokenStart,
+}) {
+  if (text.isEmpty) return const <String>{};
+  final result = <String>{};
+  for (final match in _kCommunityMentionTokenRegex.allMatches(text)) {
+    final atOffset = _mentionAtOffset(match);
+    if (excludeTokenStart != null && atOffset == excludeTokenStart) {
+      continue;
+    }
+    final username = match.group(2)?.toLowerCase();
+    if (username != null && username.isNotEmpty) {
+      result.add(username);
+    }
+  }
+  return result;
+}
+
+/// Menghapus penyebutan `@username` duplikat pada [text] (maksimal 1x per
+/// username dalam satu pesan, mempertahankan spasi dan baris tetap rapi).
+String deduplicateCommunityMentions(String text) {
+  if (text.isEmpty) return text;
+  final rangesToRemove = <(int start, int end)>[];
+  final seen = <String>{};
+
+  for (final match in _kCommunityMentionTokenRegex.allMatches(text)) {
+    final username = match.group(2)?.toLowerCase();
+    if (username == null || username.isEmpty) continue;
+    if (seen.add(username)) continue;
+    final atOffset = _mentionAtOffset(match);
+    rangesToRemove.add((atOffset, match.end));
+  }
+  if (rangesToRemove.isEmpty) return text;
+
+  final buf = StringBuffer();
+  var cursor = 0;
+  for (final (rmStart, rmEnd) in rangesToRemove) {
+    var start = rmStart;
+    var end = rmEnd;
+    // Hapus satu spasi tetangga agar tidak meninggalkan spasi ganda.
+    if (end < text.length && text[end] == ' ') {
+      end += 1;
+    } else if (start > cursor && text[start - 1] == ' ') {
+      start -= 1;
+    }
+    if (start > cursor) {
+      buf.write(text.substring(cursor, start));
+    }
+    cursor = end;
+  }
+  if (cursor < text.length) {
+    buf.write(text.substring(cursor));
+  }
+  return buf.toString();
+}
+
+/// Mencegah pengetikan `@username` ganda saat token duplikat selesai diketik
+/// (spasi/tanda baca atau pindah kursor), sambil membiarkan token aktif saat
+/// user masih mengetik sebelum selesai.
+TextEditingValue sanitizeComposerMentionInput(TextEditingValue value) {
+  final text = value.text;
+  if (text.isEmpty) return value;
+  final activeMatch = extractActiveMentionQuery(value);
+  final activeStart = activeMatch?.startOffset;
+  final sel = value.selection;
+  final cursorOffset = sel.isValid ? sel.baseOffset : text.length;
+
+  final removals = <(int start, int end)>[];
+  final seen = <String>{};
+
+  for (final match in _kCommunityMentionTokenRegex.allMatches(text)) {
+    final atOffset = _mentionAtOffset(match);
+    final tokenEnd = match.end;
+    final username = match.group(2)?.toLowerCase();
+    if (username == null || username.isEmpty) continue;
+    // Jangan ganggu token yang sedang aktif diketik tepat di depan kursor.
+    final isCurrentlyTyping = activeStart != null && atOffset == activeStart;
+    if (isCurrentlyTyping) continue;
+    if (seen.add(username)) continue;
+    removals.add((atOffset, tokenEnd));
+  }
+  if (removals.isEmpty) return value;
+
+  final buf = StringBuffer();
+  var readIdx = 0;
+  var newCursor = cursorOffset;
+  var deltaBeforeCursor = 0;
+
+  for (final (rmStart, rmEnd) in removals) {
+    var start = rmStart;
+    var end = rmEnd;
+    if (end < text.length && text[end] == ' ') {
+      end += 1;
+    } else if (start > readIdx && text[start - 1] == ' ') {
+      start -= 1;
+    }
+    if (start > readIdx) {
+      buf.write(text.substring(readIdx, start));
+    }
+    if (cursorOffset >= end) {
+      deltaBeforeCursor -= (end - start);
+    } else if (cursorOffset > start) {
+      deltaBeforeCursor -= (cursorOffset - start);
+    }
+    readIdx = end;
+  }
+  if (readIdx < text.length) {
+    buf.write(text.substring(readIdx));
+  }
+
+  final nextText = buf.toString();
+  newCursor = (cursorOffset + deltaBeforeCursor).clamp(0, nextText.length);
+  return value.copyWith(
+    text: nextText,
+    selection: TextSelection.collapsed(offset: newCursor),
+    composing: TextRange.empty,
+  );
+}
+
+/// Menyaring hanya anggota yang SUDAH bergabung di komunitas ([members]) dan
+/// mengecualikan anggota yang sudah disebut pada draf pesan saat ini.
 List<CommunityMemberEntry> filterCommunityMentions(
   List<CommunityMemberEntry> members,
   String query, {
   String? excludeUserId,
+  Set<String> excludeUsernames = const <String>{},
   int limit = 6,
 }) {
   final q = query.trim().replaceFirst(RegExp(r'^@+'), '').toLowerCase();
+  final excludedLower = excludeUsernames
+      .map((u) => u.trim().replaceFirst(RegExp(r'^@+'), '').toLowerCase())
+      .where((u) => u.isNotEmpty)
+      .toSet();
   final seen = <String>{};
   final result = <CommunityMemberEntry>[];
 
@@ -91,6 +228,7 @@ List<CommunityMemberEntry> filterCommunityMentions(
     if (m.userId.isEmpty || m.userId == excludeUserId) continue;
     final cleanUsername = m.username.trim().replaceFirst(RegExp(r'^@+'), '');
     if (cleanUsername.isEmpty) continue;
+    if (excludedLower.contains(cleanUsername.toLowerCase())) continue;
     if (!seen.add(m.userId)) continue;
 
     final matches = q.isEmpty ||

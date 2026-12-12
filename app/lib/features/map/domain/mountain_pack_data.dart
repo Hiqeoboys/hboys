@@ -13,6 +13,8 @@ import 'generated_gpx_catalog.g.dart';
 import 'indonesia_region_resolver.dart';
 import 'map_package.dart';
 import 'mountain_pack.dart';
+import 'offline_map_size_estimator.dart';
+import 'trail_geojson_registry.dart';
 
 export '../../trails/domain/gpx_trail_parser.dart' show ParsedGpxFileName;
 
@@ -169,21 +171,8 @@ class MountainPackData {
     return _slugify(s);
   }
 
-  static const Map<String, int> _preferredSizeMb = <String, int>{
-    'ciremai': 42,
-    'gede': 46,
-    'kerinci': 54,
-    'merbabu': 58,
-    'pangrango': 52,
-    'prau': 28,
-    'rinjani': 74,
-    'sindoro': 44,
-    'slamet': 48,
-    'sumbing': 56,
-  };
-
-  /// Daftar seluruh paket gunung lokal hasil sinkronisasi otomatis dari
-  /// `assets/gpx/` (memuat bounding box Mapbox offline & kurva awal tiap jalur).
+  /// Daftar seluruh paket gunung yang disinkronkan dengan katalog GPX &
+  /// kalkulasi ukuran multi-layer deterministik tanpa angka statis.
   static List<MountainPack> createDefaultPacks({
     Set<String> downloadedIds = const <String>{},
   }) {
@@ -231,18 +220,25 @@ class MountainPackData {
             );
           }
 
-          const padDeg = 0.018;
+          const padDeg = 0.008;
           final bounds = GeoBounds(
             south: south - padDeg,
             west: west - padDeg,
             north: north + padDeg,
             east: east + padDeg,
           );
-          final sizeMb = _preferredSizeMb[mId] ??
-              (((bounds.north - bounds.south) * (bounds.east - bounds.west)) *
-                      18000)
-                  .round()
-                  .clamp(24, 90);
+          final preliminary = _buildMountain(
+            id: mId,
+            name: first.mountainName,
+            province: province,
+            elevationM: maxEle,
+            sizeMb: 24,
+            bounds: bounds,
+            trails: trails,
+            isDownloaded: downloadedIds.contains(mId),
+          );
+          final geom = TrailGeoJsonRegistry.resolveCorridorFallbackSync(preliminary);
+          final sizeMb = OfflineMapSizeEstimator.estimateForGeometry(geom).sizeMb;
 
           return _buildMountain(
             id: mId,
@@ -250,7 +246,7 @@ class MountainPackData {
             province: province,
             elevationM: maxEle,
             sizeMb: sizeMb,
-            bounds: bounds,
+            bounds: geom.bounds,
             trails: trails,
             isDownloaded: downloadedIds.contains(mId),
           );
@@ -558,8 +554,8 @@ class MountainPackData {
         }
       }
 
-      // Margin kecil (~1,8 km) mengelilingi seluruh jalur gunung untuk offline tiles.
-      const padDeg = 0.018;
+      // Margin ketat (~800 m) untuk fallback non-GeoJSON agar unduhan tidak boros kuota.
+      const padDeg = 0.0075;
       final bounds =
           (minLat != null && maxLat != null && minLon != null && maxLon != null)
               ? GeoBounds(
@@ -576,12 +572,22 @@ class MountainPackData {
                     east: 110.1,
                   ));
 
-      final estimatedMb = group.sizeMb > 0 && group.fallbackBounds != null
-          ? group.sizeMb
-          : (((bounds.north - bounds.south) * (bounds.east - bounds.west)) *
-                  18000)
-              .round()
-              .clamp(24, 90);
+      final preliminaryPack = _buildMountain(
+        id: group.id,
+        name: group.name,
+        province: group.province,
+        elevationM: computedMaxElevation,
+        sizeMb: group.sizeMb,
+        bounds: bounds,
+        trails: hydratedTrails,
+        isDownloaded: group.isDownloaded,
+      );
+      final resolvedGeom = await TrailGeoJsonRegistry.resolveGeometryForPack(
+        preliminaryPack,
+        bundle: bundle,
+      );
+      final estimatedMb =
+          OfflineMapSizeEstimator.estimateForGeometry(resolvedGeom).sizeMb;
 
       hydrated.add(
         _buildMountain(
@@ -590,7 +596,7 @@ class MountainPackData {
           province: group.province,
           elevationM: computedMaxElevation,
           sizeMb: estimatedMb,
-          bounds: bounds,
+          bounds: resolvedGeom.bounds,
           trails: hydratedTrails,
           isDownloaded: group.isDownloaded,
         ),

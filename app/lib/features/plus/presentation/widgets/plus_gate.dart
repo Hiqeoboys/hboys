@@ -98,8 +98,9 @@ class PlusLockedView extends StatelessWidget {
                 requireFullPlan
                     ? 'Fitur ini tersedia khusus pelanggan Paket Mahasiswa atau '
                         'Paket Tahunan.'
-                    : 'Semua fitur inti tetap gratis. Plus hanya menambah cuaca '
-                        'rute, estimasi, analitik, rekap, dan cadangan cloud.',
+                    : 'Fitur inti tetap gratis (maks. 1 peta offline & 3x impor '
+                        'Strava). Plus membuka unduhan & impor tanpa batas, '
+                        'cuaca rute, estimasi, analitik, rekap, dan cloud.',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: colors.textSecondary,
                 ),

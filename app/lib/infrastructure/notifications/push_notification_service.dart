@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' show Color;
 
 import 'package:firebase_core/firebase_core.dart';
@@ -16,7 +17,7 @@ import '../../features/safety/domain/sos_radius_guard.dart';
 import '../../features/social/data/chat_mute_service.dart';
 import '../../features/social/data/social_unread_store.dart';
 import '../storage/media_url_normalizer.dart';
-import '../supabase/supabase_services.dart';
+import '../api/hiqeo_backend_services.dart';
 import 'device_notification_group_store.dart';
 import 'notification_avatar_helper.dart';
 
@@ -209,26 +210,40 @@ class InAppPushNotification {
       _ => rawType,
     };
 
-    final rawTarget = _nonEmpty(normalized['target_id']);
+    final rawTarget =
+        _nonEmpty(normalized['target_id']) ?? _nonEmpty(normalized['targetId']);
     final communityId = _nonEmpty(normalized['community_id']) ??
+        _nonEmpty(normalized['communityId']) ??
+        _nonEmpty(normalized['room_id']) ??
+        _nonEmpty(normalized['roomId']) ??
         ((canonicalType == 'community_chat' ||
                 canonicalType == 'community_mention' ||
                 canonicalType == 'community_message_deleted')
             ? rawTarget
             : null);
-    final inviteId = _nonEmpty(normalized['invite_id']);
+    final inviteId =
+        _nonEmpty(normalized['invite_id']) ?? _nonEmpty(normalized['inviteId']);
     final sosId = _nonEmpty(normalized['sos_id']) ??
+        _nonEmpty(normalized['sosId']) ??
         ((canonicalType == 'sos' || canonicalType == 'sos_nearby')
             ? rawTarget
             : null);
-    final messageId = _nonEmpty(normalized['message_id']);
-    final roomName = _nonEmpty(normalized['room_name']);
-    final roomAvatarUrl =
-        MediaUrlNormalizer.normalize(_nonEmpty(normalized['room_avatar_url']));
-    final senderId = _nonEmpty(normalized['sender_id']);
-    final senderName = _nonEmpty(normalized['sender_name']);
-    final senderAvatarUrl =
-        MediaUrlNormalizer.normalize(_nonEmpty(normalized['sender_avatar_url']));
+    final messageId = _nonEmpty(normalized['message_id']) ??
+        _nonEmpty(normalized['messageId']);
+    final roomName =
+        _nonEmpty(normalized['room_name']) ?? _nonEmpty(normalized['roomName']);
+    final roomAvatarUrl = MediaUrlNormalizer.normalize(
+      _nonEmpty(normalized['room_avatar_url']) ??
+          _nonEmpty(normalized['roomAvatarUrl']),
+    );
+    final senderId =
+        _nonEmpty(normalized['sender_id']) ?? _nonEmpty(normalized['senderId']);
+    final senderName = _nonEmpty(normalized['sender_name']) ??
+        _nonEmpty(normalized['senderName']);
+    final senderAvatarUrl = MediaUrlNormalizer.normalize(
+      _nonEmpty(normalized['sender_avatar_url']) ??
+          _nonEmpty(normalized['senderAvatarUrl']),
+    );
     final targetId = rawTarget ?? communityId ?? sosId;
 
     final defaultRoute = switch (canonicalType) {
@@ -260,7 +275,8 @@ class InAppPushNotification {
         _nonEmpty(normalized['body']) ??
         'Ketuk untuk membuka.';
 
-    var resolvedMessageText = _nonEmpty(normalized['message_text']);
+    var resolvedMessageText = _nonEmpty(normalized['message_text']) ??
+        _nonEmpty(normalized['messageText']);
     if (resolvedMessageText == null) {
       if (senderName != null && resolvedBody.startsWith('$senderName: ')) {
         resolvedMessageText =
@@ -269,7 +285,8 @@ class InAppPushNotification {
         resolvedMessageText = resolvedBody;
       }
     }
-    final sentAtRaw = _nonEmpty(normalized['sent_at']);
+    final sentAtRaw =
+        _nonEmpty(normalized['sent_at']) ?? _nonEmpty(normalized['sentAt']);
     final sentAtUtc = sentAtRaw != null
         ? DateTime.tryParse(sentAtRaw)?.toUtc()
         : null;
@@ -396,6 +413,15 @@ class PushNotificationService {
   @visibleForTesting
   Future<void> Function(int id)? cancelNotificationForTesting;
 
+  /// Hook opsional untuk uji unit registrasi perangkat SOS anonim tanpa jaringan.
+  @visibleForTesting
+  Future<void> Function(Map<String, dynamic> payload)?
+      anonymousRegisterOverrideForTesting;
+
+  /// Hook opsional untuk menyediakan token FCM di unit test tanpa Firebase SDK.
+  @visibleForTesting
+  Future<String?> Function()? tokenProviderOverrideForTesting;
+
   /// Sinyal navigasi mendalam ke ruang komunitas saat notifikasi diketuk.
   final ValueNotifier<SocialNavigationIntent?> pendingSocialIntent =
       ValueNotifier<SocialNavigationIntent?>(null);
@@ -406,6 +432,8 @@ class PushNotificationService {
 
   static const String _lastRegisteredTokenPrefKey = 'hiqeo_last_fcm_reg_v1';
   static const String _subscribedTopicsPrefKey = 'hiqeo_fcm_topics_v1';
+  static const String _activePushUidPrefKey = 'hiqeo_active_push_uid_v1';
+  static const String _anonDeviceIdPrefKey = 'hiqeo_anon_device_id_v1';
 
   bool _firebaseInitialized = false;
   bool _messagingWired = false;
@@ -568,8 +596,13 @@ class PushNotificationService {
       FirebaseMessaging.onMessageOpenedApp.listen(_handleTapRemoteMessage);
       messaging.onTokenRefresh.listen((token) {
         _currentToken = token;
-        unawaited(_persistToken(token));
+        if (HiqeoBackendServices.isSignedIn) {
+          unawaited(_persistToken(token));
+        } else {
+          unawaited(registerAnonymousDeviceIfPermitted(requestPermissions: false));
+        }
       });
+      unawaited(_unsubscribeLegacyCommunityTopics());
 
       final initial = await messaging.getInitialMessage();
       if (initial != null) {
@@ -646,9 +679,9 @@ class PushNotificationService {
   /// Memastikan token FCM telah terdaftar dan tersimpan di server untuk sesi
   /// aktif saat ini tanpa memunculkan dialog izin ulang secara agresif.
   Future<void> ensureTokenRegistered() async {
-    final user = SupabaseServices.clientOrNull?.auth.currentUser;
-    if (user == null) return;
-    if (_persistedTokenUserId == user.id &&
+    final userId = HiqeoBackendServices.currentUserIdOrNull;
+    if (userId == null) return;
+    if (_persistedTokenUserId == userId &&
         _persistedTokenValue != null &&
         _persistedTokenValue!.isNotEmpty) {
       return;
@@ -656,35 +689,169 @@ class PushNotificationService {
     await registerForCurrentUser(requestPermissions: false);
   }
 
+  Future<String> getOrCreateAnonymousDeviceId() async {
+    final prefs = await SharedPreferences.getInstance();
+    final existing = prefs.getString(_anonDeviceIdPrefKey)?.trim();
+    if (existing != null && existing.isNotEmpty) return existing;
+
+    final rng = _secureRandom();
+    String hex(int count) {
+      final sb = StringBuffer();
+      for (var i = 0; i < count; i++) {
+        sb.write(rng.nextInt(16).toRadixString(16));
+      }
+      return sb.toString();
+    }
+
+    final generated =
+        '${hex(8)}-${hex(4)}-4${hex(3)}-a${hex(3)}-${hex(12)}';
+    await prefs.setString(_anonDeviceIdPrefKey, generated);
+    return generated;
+  }
+
+  static math.Random _secureRandom() {
+    try {
+      return math.Random.secure();
+    } catch (_) {
+      return math.Random();
+    }
+  }
+
+  /// Mendaftarkan token FCM + koordinat perangkat ke backend agar pengguna
+  /// anonim (belum login) tetap menerima peringatan SOS terdekat radius 5 km.
+  Future<void> registerAnonymousDeviceIfPermitted({
+    double? lat,
+    double? lon,
+    bool requestPermissions = false,
+  }) async {
+    if (HiqeoBackendServices.isSignedIn) return;
+    if (!HiqeoBackendServices.isAvailable &&
+        anonymousRegisterOverrideForTesting == null) {
+      return;
+    }
+
+    String? token;
+    final tokenOverride = tokenProviderOverrideForTesting;
+    if (tokenOverride != null) {
+      token = (await tokenOverride())?.trim();
+    } else {
+      await initialize();
+      if (!_firebaseInitialized) return;
+      try {
+        final messaging = FirebaseMessaging.instance;
+        if (requestPermissions) {
+          final settings = await messaging.requestPermission(
+            alert: true,
+            badge: true,
+            sound: true,
+          );
+          if (settings.authorizationStatus == AuthorizationStatus.denied) {
+            return;
+          }
+          if (!kIsWeb && Platform.isAndroid) {
+            final androidPlugin = _localNotifications
+                .resolvePlatformSpecificImplementation<
+                    AndroidFlutterLocalNotificationsPlugin>();
+            await androidPlugin?.requestNotificationsPermission();
+          }
+        } else {
+          final settings = await messaging.getNotificationSettings();
+          if (settings.authorizationStatus == AuthorizationStatus.denied) {
+            return;
+          }
+        }
+        token = ((await messaging.getToken()) ?? _currentToken)?.trim();
+      } catch (e) {
+        if (kDebugMode) {
+          debugPrint('[FCM] anon getToken failed: $e');
+        }
+        return;
+      }
+    }
+
+    if (token == null || token.isEmpty) return;
+    _currentToken = token;
+
+    final deviceId = await getOrCreateAnonymousDeviceId();
+    final hasValidCoords =
+        lat != null && lon != null && isValidGeoCoord(lat, lon);
+    final coords = hasValidCoords
+        ? (lat: lat, lon: lon)
+        : await _resolveDeviceCoords();
+
+    final platform = !kIsWeb && Platform.isIOS ? 'ios' : 'android';
+    final payload = <String, dynamic>{
+      'device_id': deviceId,
+      'fcm_token': token,
+      'platform': platform,
+      if (coords != null && isValidGeoCoord(coords.lat, coords.lon)) ...<String, dynamic>{
+        'lat': coords.lat,
+        'lon': coords.lon,
+      },
+    };
+
+    try {
+      if (anonymousRegisterOverrideForTesting != null) {
+        await anonymousRegisterOverrideForTesting!(payload);
+        return;
+      }
+      await HiqeoBackendServices.apiClient.postJson(
+        '/v1/presence/anonymous-device',
+        body: payload,
+        auth: false,
+      );
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[FCM] registerAnonymousDeviceIfPermitted failed: $e');
+      }
+    }
+  }
+
   /// Dipanggil setelah pengguna berhasil login: meminta izin notifikasi,
-  /// mengambil token FCM, dan menyimpannya ke `profiles.fcm_token` +
-  /// `user_fcm_tokens`.
+  /// mengambil token FCM, dan menyimpannya ke backend Hiqeo.
   Future<void> registerForCurrentUser({bool requestPermissions = true}) async {
     await initialize();
-    if (!_firebaseInitialized) return;
-    final client = SupabaseServices.clientOrNull;
-    if (client == null || client.auth.currentUser == null) return;
+    unawaited(_unsubscribeLegacyCommunityTopics());
+    if (!HiqeoBackendServices.isSignedIn) {
+      await registerAnonymousDeviceIfPermitted(
+        requestPermissions: requestPermissions,
+      );
+      return;
+    }
+    final activeUid = HiqeoBackendServices.currentUserIdOrNull?.trim();
+    if (activeUid != null && activeUid.isNotEmpty) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_activePushUidPrefKey, activeUid);
+      } catch (_) {}
+    }
+    if (!_firebaseInitialized && tokenProviderOverrideForTesting == null) return;
     try {
-      final messaging = FirebaseMessaging.instance;
-      if (requestPermissions) {
-        final settings = await messaging.requestPermission(
-          alert: true,
-          badge: true,
-          sound: true,
-        );
-        if (kDebugMode) {
-          debugPrint(
-            '[FCM] permission status: ${settings.authorizationStatus}',
+      String? token;
+      if (tokenProviderOverrideForTesting != null) {
+        token = await tokenProviderOverrideForTesting!();
+      } else {
+        final messaging = FirebaseMessaging.instance;
+        if (requestPermissions) {
+          final settings = await messaging.requestPermission(
+            alert: true,
+            badge: true,
+            sound: true,
           );
+          if (kDebugMode) {
+            debugPrint(
+              '[FCM] permission status: ${settings.authorizationStatus}',
+            );
+          }
+          if (!kIsWeb && Platform.isAndroid) {
+            final androidPlugin = _localNotifications
+                .resolvePlatformSpecificImplementation<
+                    AndroidFlutterLocalNotificationsPlugin>();
+            await androidPlugin?.requestNotificationsPermission();
+          }
         }
-        if (!kIsWeb && Platform.isAndroid) {
-          final androidPlugin = _localNotifications
-              .resolvePlatformSpecificImplementation<
-                  AndroidFlutterLocalNotificationsPlugin>();
-          await androidPlugin?.requestNotificationsPermission();
-        }
+        token = (await messaging.getToken()) ?? _currentToken;
       }
-      final token = (await messaging.getToken()) ?? _currentToken;
       if (token == null || token.isEmpty) {
         debugPrint('[FCM] getToken returned empty; belum bisa simpan token');
         return;
@@ -711,27 +878,18 @@ class PushNotificationService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_lastRegisteredTokenPrefKey);
+      await prefs.remove(_activePushUidPrefKey);
     } catch (_) {}
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) return;
-    try {
-      await client
-          .from('profiles')
-          .update(<String, dynamic>{'fcm_token': null})
-          .eq('id', user.id);
-    } catch (e) {
-      debugPrint('[FCM] clear profiles.fcm_token failed: $e');
-    }
+    final userId = HiqeoBackendServices.currentUserIdOrNull;
+    if (!HiqeoBackendServices.isSignedIn || userId == null) return;
     if (token != null && token.isNotEmpty) {
       try {
-        await client
-            .from('user_fcm_tokens')
-            .delete()
-            .eq('user_id', user.id)
-            .eq('token', token);
+        await HiqeoBackendServices.apiClient.deleteJson(
+          '/v1/notifications/fcm-token',
+          body: <String, dynamic>{'token': token},
+        );
       } catch (e) {
-        debugPrint('[FCM] delete user_fcm_tokens failed: $e');
+        debugPrint('[FCM] delete fcm-token failed: $e');
       }
     }
   }
@@ -740,55 +898,45 @@ class PushNotificationService {
   Future<void> removeCurrentToken() => clearTokenForCurrentUser();
 
   Future<void> _persistToken(String token) async {
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) return;
-    final registrationKey = '${user.id}:$token';
-    if (_persistedTokenUserId == user.id && _persistedTokenValue == token) {
-      return;
-    }
+    final userId = HiqeoBackendServices.currentUserIdOrNull;
+    if (!HiqeoBackendServices.isSignedIn || userId == null) return;
+    final registrationKey = '$userId:$token';
+    String? anonDeviceId;
     try {
       final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_activePushUidPrefKey, userId);
+      anonDeviceId = prefs.getString(_anonDeviceIdPrefKey)?.trim();
+      if (_persistedTokenUserId == userId &&
+          _persistedTokenValue == token &&
+          prefs.getString(_lastRegisteredTokenPrefKey) == registrationKey) {
+        return;
+      }
       if (prefs.getString(_lastRegisteredTokenPrefKey) == registrationKey) {
-        _persistedTokenUserId = user.id;
+        _persistedTokenUserId = userId;
         _persistedTokenValue = token;
         return;
       }
     } catch (_) {}
 
-    final platform = Platform.isIOS ? 'ios' : 'android';
-    var wroteProfile = false;
-    var wroteTokenTable = false;
+    final platform = !kIsWeb && Platform.isIOS ? 'ios' : 'android';
     try {
-      await client
-          .from('profiles')
-          .update(<String, dynamic>{'fcm_token': token})
-          .eq('id', user.id);
-      wroteProfile = true;
-    } catch (e) {
-      debugPrint('[FCM] profiles.fcm_token update failed: $e');
-    }
-    try {
-      await client.from('user_fcm_tokens').upsert(
-        <String, dynamic>{
-          'user_id': user.id,
+      await HiqeoBackendServices.apiClient.postJson(
+        '/v1/notifications/fcm-token',
+        body: <String, dynamic>{
           'token': token,
           'platform': platform,
-          'updated_at': DateTime.now().toUtc().toIso8601String(),
+          if (anonDeviceId != null && anonDeviceId.isNotEmpty)
+            'device_id': anonDeviceId,
         },
-        onConflict: 'user_id,token',
       );
-      wroteTokenTable = true;
-    } catch (e) {
-      debugPrint('[FCM] user_fcm_tokens upsert failed: $e');
-    }
-    if (wroteProfile || wroteTokenTable) {
-      _persistedTokenUserId = user.id;
+      _persistedTokenUserId = userId;
       _persistedTokenValue = token;
       try {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString(_lastRegisteredTokenPrefKey, registrationKey);
       } catch (_) {}
+    } catch (e) {
+      debugPrint('[FCM] persist fcm-token failed: $e');
     }
   }
 
@@ -814,39 +962,28 @@ class PushNotificationService {
     } catch (_) {}
   }
 
-  Future<void> subscribeCommunityTopic(String communityId) async {
-    final clean = communityId.trim();
-    if (clean.isEmpty || kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) {
-      return;
-    }
-    await initializeFirebase();
-    if (!_firebaseInitialized) return;
+  /// Pengiriman pesan komunitas kini selalu tertarget per-anggota di server,
+  /// sehingga langganan topic FCM lama dibersihkan agar tidak membocorkan mute/self notif.
+  Future<void> _unsubscribeLegacyCommunityTopics() async {
     await _ensureTopicsLoaded();
-    final topic = communityTopicName(clean);
-    if (_subscribedCommunityTopics.contains(topic)) return;
-    try {
-      await FirebaseMessaging.instance.subscribeToTopic(topic);
-      _subscribedCommunityTopics.add(topic);
-      unawaited(_saveSubscribedTopics());
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint('[FCM] subscribeToTopic($topic) failed: $e');
-      }
-    }
+    if (_subscribedCommunityTopics.isEmpty) return;
+    await _clearCommunityTopicsOnSignOut();
+  }
+
+  Future<void> subscribeCommunityTopic(String communityId) async {
+    // Sengaja no-op karena dispatch komunitas kini memakai token FCM tertarget per anggota.
   }
 
   Future<void> unsubscribeCommunityTopic(String communityId) async {
     final clean = communityId.trim();
-    if (clean.isEmpty || kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) {
-      return;
-    }
-    await initializeFirebase();
-    if (!_firebaseInitialized) return;
+    if (clean.isEmpty) return;
     await _ensureTopicsLoaded();
     final topic = communityTopicName(clean);
-    try {
-      await FirebaseMessaging.instance.unsubscribeFromTopic(topic);
-    } catch (_) {}
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS) && _firebaseInitialized) {
+      try {
+        await FirebaseMessaging.instance.unsubscribeFromTopic(topic);
+      } catch (_) {}
+    }
     if (_subscribedCommunityTopics.remove(topic)) {
       unawaited(_saveSubscribedTopics());
     }
@@ -856,12 +993,8 @@ class PushNotificationService {
     required String communityId,
     required bool isJoined,
     required bool isMuted,
-  }) {
-    if (isJoined && !isMuted) {
-      return subscribeCommunityTopic(communityId);
-    }
-    return unsubscribeCommunityTopic(communityId);
-  }
+  }) =>
+      unsubscribeCommunityTopic(communityId);
 
   Future<void> _clearCommunityTopicsOnSignOut() async {
     if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) {
@@ -884,12 +1017,36 @@ class PushNotificationService {
     } catch (_) {}
   }
 
-  bool _isSelfAuthoredRemoteMessage(InAppPushNotification notif) {
-    final currentUid = SupabaseServices.clientOrNull?.auth.currentUser?.id;
+  /// Memeriksa apakah notifikasi dikirim oleh akun pengguna saat ini, termasuk
+  /// saat berjalan di background isolate FCM dengan membaca UID tersimpan dari SharedPreferences.
+  Future<bool> _isSelfAuthoredRemoteMessageAsync(
+    InAppPushNotification notif, {
+    bool forceReloadPrefs = false,
+  }) async {
     final senderId = notif.senderId?.trim();
+    if (senderId == null || senderId.isEmpty) return false;
+
+    var currentUid = HiqeoBackendServices.currentUserIdOrNull?.trim();
+    if (currentUid == null || currentUid.isEmpty) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        if (forceReloadPrefs) {
+          try {
+            await prefs.reload();
+          } catch (_) {}
+        }
+        currentUid = prefs.getString(_activePushUidPrefKey)?.trim() ??
+            prefs.getString('hiqeo_chat_mutes_active_uid_v2')?.trim();
+        if (currentUid == null || currentUid.isEmpty) {
+          final reg = prefs.getString(_lastRegisteredTokenPrefKey)?.trim();
+          if (reg != null && reg.contains(':')) {
+            currentUid = reg.split(':').first.trim();
+          }
+        }
+      } catch (_) {}
+    }
     return currentUid != null &&
         currentUid.isNotEmpty &&
-        senderId != null &&
         senderId == currentUid;
   }
 
@@ -929,9 +1086,19 @@ class PushNotificationService {
     return result.isAllowed;
   }
 
+  String _dedupKeyFor(InAppPushNotification notif) {
+    final mid = notif.messageId?.trim() ?? '';
+    if (mid.isNotEmpty) return '${notif.type}:msg:$mid';
+    final sid = notif.sosId?.trim() ?? '';
+    if (sid.isNotEmpty && (notif.type == 'sos' || notif.type == 'sos_nearby')) {
+      return '${notif.type}:sos:$sid';
+    }
+    return '';
+  }
+
   Future<void> _handleForegroundRemoteMessage(RemoteMessage message) async {
     final notif = _toNotification(message);
-    if (_isSelfAuthoredRemoteMessage(notif)) return;
+    if (await _isSelfAuthoredRemoteMessageAsync(notif)) return;
     if (!await shouldDeliverNearbySos(notif)) return;
     if (notif.type == 'community_message_deleted') {
       await handleRemoteMessageDeleted(notif);
@@ -942,15 +1109,16 @@ class PushNotificationService {
       // Tetap perbarui daftar komunitas secara senyap tanpa pop-up/suara bila bisu.
       unawaited(SocialUnreadStore.instance.refresh());
     }
-    if (notif.type == 'community_mention' ||
-        notif.type == 'friend_request' ||
+    if (notif.type == 'friend_request' ||
         notif.type == 'emergency_contact_request' ||
         notif.isUrgent) {
       unawaited(UserNotificationsService.instance.loadNotifications());
     }
     await ChatMuteService.instance.ensureLoaded();
     if (shouldShowForegroundBanner(notif)) {
-      if (!_foregroundCtrl.isClosed) _foregroundCtrl.add(notif);
+      if (notif.type != 'community_mention' && !_foregroundCtrl.isClosed) {
+        _foregroundCtrl.add(notif);
+      }
       await showLocalNotification(notif);
     }
   }
@@ -964,7 +1132,9 @@ class PushNotificationService {
     }
     await ChatMuteService.instance.ensureLoaded(forceReload: true);
     final notif = _toNotification(message);
-    if (_isSelfAuthoredRemoteMessage(notif)) return;
+    if (await _isSelfAuthoredRemoteMessageAsync(notif, forceReloadPrefs: true)) {
+      return;
+    }
     if (!await shouldDeliverNearbySos(notif)) return;
     if (await isSuppressedByMuteAsync(notif, forceReloadPrefs: true)) {
       return;
@@ -1092,7 +1262,7 @@ class PushNotificationService {
       styleInformation: messagingStyle,
       subText: '${state.unreadCount} pesan baru',
       number: state.unreadCount,
-      groupKey: 'hiqeo_room_${state.roomType}_${state.roomId}',
+      autoCancel: true,
       silent: silentUpdate,
       onlyAlertOnce: silentUpdate,
       playSound: !silentUpdate,
@@ -1131,13 +1301,37 @@ class PushNotificationService {
     } catch (_) {}
   }
 
+  static int _deterministicNonRoomId(InAppPushNotification notif) {
+    final key = (notif.messageId?.trim().isNotEmpty == true)
+        ? notif.messageId!.trim()
+        : (notif.sosId?.trim().isNotEmpty == true)
+            ? '${notif.type}:${notif.sosId!.trim()}'
+            : '${notif.type}:${notif.route}:${notif.targetId ?? ''}:${notif.title}:${notif.body}';
+    var hash = 0x811c9dc5;
+    for (var i = 0; i < key.length; i++) {
+      hash ^= key.codeUnitAt(i);
+      hash = (hash * 0x01000193) & 0x7fffffff;
+    }
+    // Rentang khusus 50.000..99.999 agar konsisten di semua vendor Android dan tidak bentrok dengan serviceId 4101.
+    return 50000 + (hash % 50000);
+  }
+
   /// Menampilkan notifikasi sistem OS Android/iOS dengan ikon monokrom putih
   /// (`ic_stat_hiqeo`), aksen `#242B40`, `MessagingStyleInformation`
   /// berkelompok per ruang (`"Nama · N pesan baru"`), dan avatar melingkar.
   Future<void> showLocalNotification(InAppPushNotification notif) async {
+    if (await _isSelfAuthoredRemoteMessageAsync(notif, forceReloadPrefs: true)) {
+      return;
+    }
     if (await isSuppressedByMuteAsync(notif)) return;
     if (notif.type == 'community_message_deleted') {
       await handleRemoteMessageDeleted(notif);
+      return;
+    }
+    final dedupKey = _dedupKeyFor(notif);
+    if (dedupKey.isNotEmpty &&
+        await DeviceNotificationGroupStore.instance
+            .hasSeenAndMarkGlobal(dedupKey)) {
       return;
     }
     if (!_localNotifReady && showNotificationForTesting == null) {
@@ -1215,13 +1409,14 @@ class PushNotificationService {
         notif.body,
         contentTitle: notif.title,
       ),
+      autoCancel: true,
       playSound: true,
       enableVibration: true,
       category: isUrgent
           ? AndroidNotificationCategory.alarm
           : AndroidNotificationCategory.social,
     );
-    final nid = notif.id.hashCode & 0x7fffffff;
+    final nid = _deterministicNonRoomId(notif);
     final payload = notif.toPayloadJson();
     final details = NotificationDetails(
       android: androidDetails,
@@ -1310,10 +1505,16 @@ class PushNotificationService {
   }
 
   @visibleForTesting
+  Future<void> handleForegroundRemoteMessageForTesting(
+    RemoteMessage message,
+  ) =>
+      _handleForegroundRemoteMessage(message);
+
+  @visibleForTesting
   void emitForegroundForTesting(InAppPushNotification notif) {
     if (!shouldShowForegroundBanner(notif)) return;
     unawaited(showLocalNotification(notif));
-    if (!_foregroundCtrl.isClosed) {
+    if (notif.type != 'community_mention' && !_foregroundCtrl.isClosed) {
       _foregroundCtrl.add(notif);
     }
   }

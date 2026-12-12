@@ -8,7 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/monitoring/sentry_service.dart';
 import '../../../core/utils/connectivity_utils.dart';
-import '../../../infrastructure/supabase/supabase_services.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 
 @immutable
 class PendingSosSyncItem {
@@ -138,7 +138,7 @@ class PendingSosSyncItem {
 /// Antrean sinkronisasi SOS otomatis berbasis `SharedPreferences`.
 ///
 /// Menyimpan kejadian SOS yang dipicu saat perangkat offline, lalu segera
-/// mengunggahnya ke Supabase `sos_events` begitu sinyal internet kembali agar
+/// mengunggahnya ke `/v1/sos/activate` begitu sinyal internet kembali agar
 /// kontak darurat online segera menerima push notification prioritas tinggi.
 class SosOfflineQueueService extends ChangeNotifier {
   SosOfflineQueueService._({
@@ -229,23 +229,69 @@ class SosOfflineQueueService extends ChangeNotifier {
     _items.add(item);
     notifyListeners();
     await _save();
+    _scheduleBackoffRetry();
+  }
+
+  Future<void> enqueueCancelOnly({
+    required String sosUuid,
+    required String authorId,
+    required DateTime cancelledAtUtc,
+  }) async {
+    await load();
+    final existingIdx = _items.indexWhere((e) => e.sosUuid == sosUuid);
+    if (existingIdx >= 0) {
+      await markCancelled(sosUuid, cancelledAtUtc);
+      return;
+    }
+    _recentlySyncedIds.remove(sosUuid);
+    final utc = cancelledAtUtc.toUtc();
+    _items.add(
+      PendingSosSyncItem(
+        sosUuid: sosUuid,
+        authorId: authorId,
+        categoryIndex: 9,
+        lat: 0,
+        lon: 0,
+        message: '',
+        createdAtUtc: utc,
+        queuedAtUtc: utc,
+        status: 'cancelled',
+        cancelledAtUtc: utc,
+        dbSynced: true,
+      ),
+    );
+    notifyListeners();
+    await _save();
+    _scheduleBackoffRetry();
   }
 
   Future<void> markCancelled(String sosUuid, DateTime cancelledAtUtc) async {
     await load();
     var updated = false;
-    _items = _items.map((item) {
-      if (item.sosUuid != sosUuid) return item;
+    final next = <PendingSosSyncItem>[];
+    for (final item in _items) {
+      if (item.sosUuid != sosUuid) {
+        next.add(item);
+        continue;
+      }
       updated = true;
-      return item.copyWith(
-        status: 'cancelled',
-        cancelledAtUtc: cancelledAtUtc.toUtc(),
-        dbSynced: false,
+      // Item yang belum sempat terunggah tidak perlu memicu /activate saat online.
+      if (!item.dbSynced) {
+        continue;
+      }
+      next.add(
+        item.copyWith(
+          status: 'cancelled',
+          cancelledAtUtc: cancelledAtUtc.toUtc(),
+          dbSynced: true,
+        ),
       );
-    }).toList();
+    }
+    _items = next;
     if (updated) {
       notifyListeners();
       await _save();
+      _scheduleBackoffRetry();
     }
   }
 
@@ -325,7 +371,7 @@ class SosOfflineQueueService extends ChangeNotifier {
           }
           continue;
         }
-        final res = await _uploadToSupabase(item);
+        final res = await _uploadToServer(item);
         if (res.done) {
           syncedCount++;
           _recentlySyncedIds.add(item.sosUuid);
@@ -365,12 +411,11 @@ class SosOfflineQueueService extends ChangeNotifier {
     }
   }
 
-  Future<({bool done, PendingSosSyncItem item})> _uploadToSupabase(
+  Future<({bool done, PendingSosSyncItem item})> _uploadToServer(
     PendingSosSyncItem item,
   ) async {
-    final client = SupabaseServices.clientOrNull;
-    final authUser = client?.auth.currentUser;
-    if (client == null || authUser == null) {
+    final uid = HiqeoBackendServices.currentUserIdOrNull;
+    if (!HiqeoBackendServices.isSignedIn || uid == null) {
       return (done: false, item: item);
     }
     final normalizedMode =
@@ -378,81 +423,66 @@ class SosOfflineQueueService extends ChangeNotifier {
     final cleanMsg = item.message.trim();
     final dbMessage =
         cleanMsg.length > 240 ? cleanMsg.substring(0, 240) : cleanMsg;
-    final payload = <String, dynamic>{
-      'id': item.sosUuid,
-      'author_id': authUser.id,
-      'sos_mode': normalizedMode,
-      if (item.localTimeHhmm != null && item.localTimeHhmm!.isNotEmpty)
-        'local_time_hhmm': item.localTimeHhmm,
-      'category': item.categoryIndex,
-      'lat': item.lat,
-      'lon': item.lon,
-      if (item.accuracyM != null) 'accuracy_m': item.accuracyM,
-      if (item.altitudeM != null) 'altitude_m': item.altitudeM,
-      if (item.batteryPercent != null) 'battery_pct': item.batteryPercent,
-      if (item.mountainName != null && item.mountainName!.trim().isNotEmpty)
-        'mountain_name': item.mountainName!.trim(),
-      'message': dbMessage,
-      'created_at': item.createdAtUtc.toUtc().toIso8601String(),
-      'status': item.status,
-      if (item.cancelledAtUtc != null)
-        'cancelled_at': item.cancelledAtUtc!.toUtc().toIso8601String(),
-    };
+
     var currentItem = item;
-    if (!currentItem.dbSynced) {
+    if (currentItem.status == 'cancelled') {
+      if (!currentItem.dbSynced) {
+        return (done: true, item: currentItem);
+      }
       try {
-        await client
-            .from('sos_events')
-            .upsert(payload, onConflict: 'id')
-            .timeout(const Duration(seconds: 8));
-        currentItem = currentItem.copyWith(dbSynced: true);
+        await HiqeoBackendServices.apiClient.postJson(
+          '/v1/sos/${currentItem.sosUuid}/cancel',
+        );
+        return (done: true, item: currentItem);
       } catch (error, stackTrace) {
         debugPrint(
-          '[SOS Queue] upsert sos_events failed for ${item.sosUuid}: '
-          '$error\n$stackTrace',
+          '[SOS Queue] /v1/sos/${currentItem.sosUuid}/cancel failed: $error',
         );
         unawaited(
           HiqeoMonitoring.captureException(
             error,
             stackTrace,
-            context: 'sos_queue.upsert_event',
-            extras: <String, Object?>{'sos_id': item.sosUuid},
+            context: 'sos_queue.cancel',
+            extras: <String, Object?>{'sos_id': currentItem.sosUuid},
           ),
         );
         return (done: false, item: currentItem);
       }
     }
 
-    if (currentItem.status == 'active') {
+    if (!currentItem.dbSynced) {
       try {
-        final pushRes = await client.functions
-            .invoke(
-              'send-push-notif',
-              body: <String, dynamic>{
-                'table': 'sos_events',
-                'type': 'INSERT',
-                'record': payload,
-              },
-            )
-            .timeout(const Duration(seconds: 8));
-        debugPrint(
-          '[SOS Queue] send-push-notif response (${currentItem.sosUuid}): '
-          '${pushRes.status} ${pushRes.data}',
+        await HiqeoBackendServices.apiClient.postJson(
+          '/v1/sos/activate',
+          body: <String, Object?>{
+            'id': item.sosUuid,
+            'sos_mode': normalizedMode,
+            if (item.localTimeHhmm != null && item.localTimeHhmm!.isNotEmpty)
+              'local_time_hhmm': item.localTimeHhmm,
+            'category': item.categoryIndex,
+            'lat': item.lat,
+            'lon': item.lon,
+            if (item.accuracyM != null) 'accuracy_m': item.accuracyM,
+            if (item.altitudeM != null) 'altitude_m': item.altitudeM,
+            if (item.batteryPercent != null)
+              'battery_pct': item.batteryPercent!.clamp(0, 100),
+            if (item.mountainName != null && item.mountainName!.trim().isNotEmpty)
+              'mountain_name': item.mountainName!.trim(),
+            'message': dbMessage,
+            'created_at': item.createdAtUtc.toUtc().toIso8601String(),
+          },
         );
-        if (pushRes.status >= 400) {
-          return (done: false, item: currentItem);
-        }
+        currentItem = currentItem.copyWith(dbSynced: true);
       } catch (error, stackTrace) {
         debugPrint(
-          '[SOS Queue] send-push-notif failed for ${currentItem.sosUuid}: '
-          '$error\n$stackTrace',
+          '[SOS Queue] /v1/sos/activate failed for ${item.sosUuid}: $error',
         );
         unawaited(
           HiqeoMonitoring.captureException(
             error,
             stackTrace,
-            context: 'sos_queue.send_push',
-            extras: <String, Object?>{'sos_id': currentItem.sosUuid},
+            context: 'sos_queue.activate',
+            extras: <String, Object?>{'sos_id': item.sosUuid},
           ),
         );
         return (done: false, item: currentItem);

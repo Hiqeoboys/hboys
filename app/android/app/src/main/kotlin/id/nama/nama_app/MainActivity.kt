@@ -20,6 +20,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.ContactsContract
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import id.nama.nama_app.media.HiqeoVideoCompressor
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -31,6 +32,7 @@ import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private var pendingContactResult: MethodChannel.Result? = null
+    private var pendingActivityFileResult: MethodChannel.Result? = null
     private var trackingNotificationChannel: MethodChannel? = null
     private var pendingTrackingNotificationTap: Boolean = false
     private var powerSaveReceiver: BroadcastReceiver? = null
@@ -41,6 +43,8 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val REQ_PICK_CONTACT = 4107
+        private const val REQ_PICK_ACTIVITY_FILE = 4108
+        private const val MAX_IMPORT_FILE_BYTES = 20 * 1024 * 1024
         private const val TRACKING_NOTIFICATION_CHANNEL = "id.nama.nama_app/tracking_notification"
         private const val INTENT_EXTRA_DATA = "intentData"
         private const val INTENT_VALUE_NOTIFICATION_PRESSED = "onNotificationPressed"
@@ -210,6 +214,24 @@ class MainActivity : FlutterActivity() {
                     "getAppVersion" -> {
                         result.success(readAppVersionMarker())
                     }
+                    "pickActivityFile" -> {
+                        if (pendingActivityFileResult != null) {
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                        }
+                        try {
+                            pendingActivityFileResult = result
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, REQ_PICK_ACTIVITY_FILE)
+                        } catch (_: ActivityNotFoundException) {
+                            pendingActivityFileResult = null
+                            result.success(null)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -324,6 +346,57 @@ class MainActivity : FlutterActivity() {
 
     @Deprecated("Dipakai untuk kompatibilitas FlutterActivity")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQ_PICK_ACTIVITY_FILE) {
+            val callback = pendingActivityFileResult
+            pendingActivityFileResult = null
+            if (callback == null) return
+            if (resultCode != Activity.RESULT_OK || data?.data == null) {
+                callback.success(null)
+                return
+            }
+            val uri = data.data!!
+            mediaExecutor.execute {
+                var displayName = "aktivitas.gpx"
+                try {
+                    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) {
+                                val rawName = cursor.getString(idx)
+                                if (!rawName.isNullOrBlank()) displayName = rawName
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+                val fileBytes = try {
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        val out = ByteArrayOutputStream()
+                        val buf = ByteArray(16384)
+                        var total = 0
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            total += read
+                            if (total > MAX_IMPORT_FILE_BYTES) {
+                                return@use null
+                            }
+                            out.write(buf, 0, read)
+                        }
+                        out.toByteArray()
+                    }
+                } catch (_: Exception) {
+                    null
+                }
+                mainHandler.post {
+                    if (fileBytes == null) {
+                        callback.success(null)
+                    } else {
+                        callback.success(mapOf("name" to displayName, "bytes" to fileBytes))
+                    }
+                }
+            }
+            return
+        }
         if (requestCode == REQ_PICK_CONTACT) {
             val callback = pendingContactResult
             pendingContactResult = null

@@ -150,7 +150,10 @@ class GpsFilter {
         _smoothedSpeedMps = prevEma + speedEmaAlpha * (rawSpeed - prevEma);
       }
 
-      if (d < minMoveM || _smoothedSpeedMps! < movingSpeedMps) {
+      final slowValidMove =
+          d >= (minMoveM * 2.5) && moveImplicitSpeed <= maxSpeedMps;
+      if (!slowValidMove &&
+          (d < minMoveM || _smoothedSpeedMps! < movingSpeedMps)) {
         if (d < minMoveM) {
           _lastStationaryAt = p.timestampUtc;
         }
@@ -171,6 +174,17 @@ class GpsFilter {
 
   /// Kompatibilitas: mengembalikan titik bila diterima, `null` bila tidak.
   TrackPoint? accept(TrackPoint p) => evaluate(p) == null ? p : null;
+
+  /// Memutus segmen antar fix setelah jeda manual agar titik pertama pasca
+  /// lanjut tidak ditolak sebagai loncatan GPS maupun salah hitung EMA.
+  void breakSegment() {
+    _last = null;
+    _lastSeenAt = null;
+    _lastStationaryAt = null;
+    _jumpRejects = 0;
+    _accuracyRejects = 0;
+    _smoothedSpeedMps = null;
+  }
 
   void reset() {
     _last = null;

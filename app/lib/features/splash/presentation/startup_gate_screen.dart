@@ -8,7 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart';
 
 import '../../../core/brand/app_brand.dart';
-import '../../../core/config/supabase_config.dart';
+import '../../../core/config/hiqeo_api_config.dart';
 import '../../../design/app_theme.dart';
 import '../../../design/glass/glass_config.dart';
 import '../../../design/system_ui.dart';
@@ -20,7 +20,7 @@ import '../../../infrastructure/cache/media_cache_manager.dart';
 import '../../../infrastructure/cache/offline_account_cache.dart';
 import '../../../infrastructure/notifications/push_notification_overlay.dart';
 import '../../../infrastructure/notifications/push_notification_service.dart';
-import '../../../infrastructure/supabase/supabase_services.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../../../infrastructure/tracking/android_foreground_tracking_backend.dart';
 import '../../../infrastructure/tracking/tracking_foreground_service.dart';
 import '../../home/beranda_page.dart';
@@ -133,7 +133,7 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
     if (!mounted) return;
 
     // Keputusan navigasi cukup dari sesi lokal (offline-first, tanpa auth.getUser()).
-    final hasLocalSession = SupabaseServices.hasLocalSession;
+    final hasLocalSession = HiqeoBackendServices.hasLocalSession;
     ActiveHikeSession? restoredActiveHike;
     ({MountainMapPackage package, MapTrail? trail})? restoredTarget;
     var tappedTrackingNotification = false;
@@ -210,6 +210,18 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
           'initialDirection': restoredActiveHike.mode,
         },
       );
+      final initialUrgentPush =
+          PushNotificationService.instance.takePendingInitialTap();
+      if (initialUrgentPush != null && initialUrgentPush.isUrgent) {
+        final router = GoRouter.of(context);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          dispatchPushNavigation(
+            router,
+            initialUrgentPush,
+            dialogContext: router.routerDelegate.navigatorKey.currentContext,
+          );
+        });
+      }
     } else {
       context.go('/beranda');
       if (tappedTrackingNotification &&
@@ -273,16 +285,16 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
   Future<void> _initCoreServicesAndAccountCache() async {
     await MediaCacheManager.instance.ensureCacheUpToDate();
     await AvatarDiskCache.instance.init();
-    await SupabaseConfig.loadEnv();
-    final mapboxToken = SupabaseConfig.mapboxAccessToken;
+    await HiqeoApiConfig.loadEnv();
+    final mapboxToken = HiqeoApiConfig.mapboxAccessToken;
     if (mapboxToken.isNotEmpty &&
         !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.android ||
             defaultTargetPlatform == TargetPlatform.iOS)) {
       MapboxOptions.setAccessToken(mapboxToken);
     }
-    await SupabaseServices.initialize();
-    await SupabaseServices.warmUpLocalAccountCache();
+    await HiqeoBackendServices.initialize();
+    await HiqeoBackendServices.warmUpLocalAccountCache();
   }
 
   Future<void> _initFirebaseAndLocalNotifications() async {

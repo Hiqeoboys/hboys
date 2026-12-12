@@ -7,8 +7,6 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
-
 import '../../../core/monitoring/sentry_service.dart';
 import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../core/ui/prism/hiqeo_user_avatar.dart';
@@ -19,8 +17,8 @@ import '../../../design/widgets/hiqeo_state_view.dart';
 import '../../../core/utils/connectivity_utils.dart';
 import '../../../infrastructure/auth/active_account_scope.dart';
 import '../../../infrastructure/cache/public_profile_cache_service.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../../../infrastructure/database/repositories/drift_tracking_repository.dart';
-import '../../../infrastructure/supabase/supabase_services.dart';
 import '../../auth/presentation/account_page.dart';
 import '../../plus/application/plus_navigation.dart';
 import '../../plus/application/plus_scope.dart';
@@ -204,6 +202,7 @@ class SocialLeaderboardTab extends StatefulWidget {
 class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
   static const String _cachePrefix = 'hiqeo_leaderboard_cache_v1_';
   static const Duration _swrTtl = Duration(minutes: 20);
+  static int _cacheHistoryRevision = -1;
   static final Map<String, ({DateTime fetchedAtUtc, List<LeaderboardRowEntry> entries})>
       _memorySwrCache =
       <String, ({DateTime fetchedAtUtc, List<LeaderboardRowEntry> entries})>{};
@@ -213,15 +212,15 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
   List<LeaderboardRowEntry> _entries = const <LeaderboardRowEntry>[];
   _LeaderboardLoadState _loadState = _LeaderboardLoadState.loading;
   int _loadGeneration = 0;
-  bool _suppressNextHistoryReload = false;
+  int _suppressHistoryReloadDepth = 0;
   int _pendingHikingCount = 0;
   bool _retryingPendingSync = false;
+  String? _pendingSyncError;
   bool _showingCachedData = false;
   String? _cacheNoticeMessage;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
 
-  String? get _currentUserId =>
-      SupabaseServices.clientOrNull?.auth.currentUser?.id;
+  String? get _currentUserId => HiqeoBackendServices.currentUserIdOrNull;
 
   @override
   void initState() {
@@ -255,12 +254,12 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
   }
 
   void _onHistoryRevision() {
-    if (_suppressNextHistoryReload) {
-      _suppressNextHistoryReload = false;
+    if (_suppressHistoryReloadDepth > 0) {
       return;
     }
     if (!mounted || widget.fetchRankingsOverride != null) return;
     _memorySwrCache.clear();
+    _cacheHistoryRevision = DriftTrackingRepository.historyRevision.value;
     unawaited(_load(forceRefresh: true));
   }
 
@@ -344,43 +343,18 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
     } catch (_) {}
   }
 
-  Future<dynamic> _invokeLeaderboardRpc(
-    SupabaseClient client,
+  Future<dynamic> _fetchLeaderboardFromApi(
     LeaderboardCategory category,
     LeaderboardPeriod period,
   ) async {
-    try {
-      return await client.rpc(
-        'leaderboard_rankings',
-        params: <String, dynamic>{
-          'p_category': category.rpcKey,
-          'p_period': period.rpcKey,
-        },
-      ).timeout(const Duration(seconds: 10));
-    } on PostgrestException catch (e) {
-      if (e.code != 'PGRST202') rethrow;
-      return await client.rpc(
-        'leaderboard_rankings',
-        params: <String, dynamic>{
-          'p_metric': category == LeaderboardCategory.mountains
-              ? 'summits'
-              : category.rpcKey,
-          'p_period': period.rpcKey,
-        },
-      ).timeout(const Duration(seconds: 10));
-    }
-  }
-
-  bool _isAuthOrJwtError(Object error) {
-    if (error is PostgrestException) {
-      final code = error.code ?? '';
-      final msg = error.message.toLowerCase();
-      return code == 'PGRST301' ||
-          code == '28000' ||
-          msg.contains('jwt') ||
-          msg.contains('auth_required');
-    }
-    return false;
+    final res = await HiqeoBackendServices.apiClient.getJson(
+      '/v1/leaderboard',
+      query: <String, String>{
+        'category': category.rpcKey,
+        'period': period.rpcKey,
+      },
+    );
+    return res['entries'] ?? res['data'] ?? const <dynamic>[];
   }
 
   Future<void> _openAccount() async {
@@ -415,28 +389,54 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
         count = 0;
       }
     }
-    if (!mounted || _pendingHikingCount == count) return;
-    setState(() => _pendingHikingCount = count);
+    if (!mounted) return;
+    final nextError = count > 0 && widget.pendingHikingCountOverride == null
+        ? HikeSyncOutboxWorker.instance.lastSyncError
+        : null;
+    if (_pendingHikingCount == count && _pendingSyncError == nextError) return;
+    setState(() {
+      _pendingHikingCount = count;
+      _pendingSyncError = nextError;
+    });
   }
 
   Future<void> _retryPendingSync() async {
     if (_retryingPendingSync) return;
-    setState(() => _retryingPendingSync = true);
+    setState(() {
+      _retryingPendingSync = true;
+      _pendingSyncError = null;
+    });
+    String? syncError;
     try {
       final retryOverride = widget.retrySyncOverride;
       if (retryOverride != null) {
         await retryOverride();
       } else {
-        await HikeSyncOutboxWorker.instance
-            .flushPending()
-            .timeout(const Duration(seconds: 6));
+        final result = await HikeSyncOutboxWorker.instance
+            .retryAllPendingAndFailed()
+            .timeout(const Duration(seconds: 25));
+        syncError = result.errorMessage;
       }
-    } catch (_) {
+    } on TimeoutException {
+      syncError =
+          'Sinkronisasi melewati batas waktu. Periksa koneksi lalu coba lagi.';
+    } catch (e) {
+      syncError = 'Gagal menyinkronkan pendakian: $e';
     } finally {
       await _refreshPendingHikingCount();
       if (mounted) {
-        setState(() => _retryingPendingSync = false);
+        setState(() {
+          _retryingPendingSync = false;
+          if (syncError != null && syncError.isNotEmpty) {
+            _pendingSyncError = syncError;
+          }
+        });
       }
+    }
+    if (mounted && syncError != null && syncError.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(syncError)),
+      );
     }
     if (mounted) {
       await _load(forceRefresh: true);
@@ -449,6 +449,12 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
     final period = _period;
     final overrideFetcher = widget.fetchRankingsOverride;
     final swrKey = '${_currentUserId ?? 'anon'}_${category.rpcKey}_${period.rpcKey}';
+
+    final currentRevision = DriftTrackingRepository.historyRevision.value;
+    if (_cacheHistoryRevision != currentRevision) {
+      _memorySwrCache.clear();
+      _cacheHistoryRevision = currentRevision;
+    }
 
     if (!forceRefresh && overrideFetcher == null) {
       final swrHit = _memorySwrCache[swrKey];
@@ -463,6 +469,7 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
             _cacheNoticeMessage = null;
           });
         }
+        unawaited(_refreshPendingHikingCount());
         return;
       }
     }
@@ -525,8 +532,7 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
       return;
     }
 
-    final client = SupabaseServices.clientOrNull;
-    if (client == null) {
+    if (!HiqeoBackendServices.isAvailable) {
       final cached = await _readCache(category, period);
       if (!mounted || gen != _loadGeneration) return;
       if (cached.isNotEmpty) {
@@ -545,7 +551,7 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
       return;
     }
 
-    if (client.auth.currentUser == null) {
+    if (!HiqeoBackendServices.isSignedIn) {
       final cached = await _readCache(category, period);
       if (!mounted || gen != _loadGeneration) return;
       if (cached.isNotEmpty) {
@@ -566,30 +572,30 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
 
     try {
       // Pastikan pendakian puncak yang tercatat saat offline sudah terdorong dulu.
-      _suppressNextHistoryReload = true;
+      _suppressHistoryReloadDepth++;
       try {
         await HikeSyncOutboxWorker.instance
-            .flushPending()
-            .timeout(const Duration(seconds: 6));
+            .flushPendingDetailed()
+            .timeout(const Duration(seconds: 15));
       } catch (_) {
       } finally {
-        _suppressNextHistoryReload = false;
+        if (_suppressHistoryReloadDepth > 0) {
+          _suppressHistoryReloadDepth--;
+        }
       }
       await _refreshPendingHikingCount();
 
-      dynamic rows;
-      try {
-        rows = await _invokeLeaderboardRpc(client, category, period);
-      } catch (e) {
-        if (!_isAuthOrJwtError(e)) rethrow;
-        await client.auth.refreshSession().timeout(const Duration(seconds: 6));
-        rows = await _invokeLeaderboardRpc(client, category, period);
-      }
+      final rows = await _fetchLeaderboardFromApi(category, period);
       final parsed = _parseRows(rows, category);
-      _memorySwrCache[swrKey] = (
-        fetchedAtUtc: DateTime.now().toUtc(),
-        entries: parsed,
-      );
+      if (parsed.isNotEmpty) {
+        _memorySwrCache[swrKey] = (
+          fetchedAtUtc: DateTime.now().toUtc(),
+          entries: parsed,
+        );
+      } else {
+        // Jangan meng-cache hasil kosong agar pembukaan tab berikutnya langsung memeriksa ulang server.
+        _memorySwrCache.remove(swrKey);
+      }
       await _writeCache(category, period, parsed);
       unawaited(
         PublicProfileCacheService.instance.putAll(
@@ -666,7 +672,8 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
     return '${(entry.distanceM / 1000).toStringAsFixed(1)} km';
   }
 
-  Widget _buildPendingSyncBanner(HiqeoColors colors) => Semantics(
+  Widget _buildPendingSyncBanner(BuildContext context, HiqeoColors colors) =>
+      Semantics(
         liveRegion: true,
         container: true,
         child: HiqeoTelemetrySurface(
@@ -682,13 +689,34 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  '$_pendingHikingCount pendakian offline menunggu sinkronisasi',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: colors.textPrimary,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      '$_pendingHikingCount pendakian offline menunggu sinkronisasi',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                    if (_pendingSyncError != null &&
+                        _pendingSyncError!.trim().isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 2),
+                      Text(
+                        _pendingSyncError!,
+                        key: const ValueKey<String>('lb-pending-sync-error'),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
               const SizedBox(width: 6),
@@ -730,12 +758,12 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
     final bottomInset = AppLayout.bottomInset(context);
 
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: () => _load(forceRefresh: true),
       child: ListView(
         padding: EdgeInsets.fromLTRB(16, 10, 16, bottomInset + 24),
         children: <Widget>[
           if (_pendingHikingCount > 0) ...<Widget>[
-            _buildPendingSyncBanner(colors),
+            _buildPendingSyncBanner(context, colors),
             const SizedBox(height: 10),
           ],
           // 1. Kategori Leaderboard (Reset Tahunan)
@@ -745,42 +773,50 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
               children: <Widget>[
                 for (final cat in LeaderboardCategory.values) ...<Widget>[
                   Expanded(
-                    child: GestureDetector(
-                      key: ValueKey('lb-cat-${cat.rpcKey}'),
-                      onTap: () {
-                        if (_category == cat) return;
-                        setState(() => _category = cat);
-                        unawaited(_load());
-                      },
-                      child: Container(
-                        constraints: const BoxConstraints(minHeight: 54),
-                        alignment: Alignment.center,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: _category == cat
-                              ? colors.primary
-                              : colors.surface,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
+                    child: Semantics(
+                      button: true,
+                      selected: _category == cat,
+                      label: cat.label,
+                      child: GestureDetector(
+                        key: ValueKey('lb-cat-${cat.rpcKey}'),
+                        onTap: () {
+                          if (_category == cat) return;
+                          setState(() => _category = cat);
+                          unawaited(_load());
+                        },
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 54),
+                          alignment: Alignment.center,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
                             color: _category == cat
                                 ? colors.primary
-                                : colors.hairline,
+                                : colors.surface,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: _category == cat
+                                  ? colors.primary
+                                  : colors.hairline,
+                            ),
                           ),
-                        ),
-                        child: Text(
-                          cat.label,
-                          textAlign: TextAlign.center,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: _category == cat
-                                ? colors.onPrimary
-                                : colors.textPrimary,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              cat.label,
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: _category == cat
+                                    ? colors.onPrimary
+                                    : colors.textPrimary,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -901,102 +937,255 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
                   'Belum ada data peringkat. Selesaikan pendakian pertamamu untuk masuk papan peringkat!',
             )
           else
-            for (final entry in _entries)
+            for (var idx = 0; idx < _entries.length; idx++)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: HiqeoTelemetrySurface(
-                  borderRadius: 20,
+                child: _buildLeaderboardEntryCard(
+                  context,
+                  _entries[idx],
+                  colors,
+                  isTopCrown: idx == 0 && _entries[idx].rank == 1,
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLeaderboardEntryCard(
+    BuildContext context,
+    LeaderboardRowEntry entry,
+    HiqeoColors colors, {
+    required bool isTopCrown,
+  }) {
+    final VoidCallback? onTap = entry.userId.isEmpty
+        ? null
+        : () => Navigator.of(context, rootNavigator: true).push(
+              MaterialPageRoute<void>(
+                builder: (_) => OtherUserProfilePage(
+                  userId: entry.userId,
+                  initialName: entry.displayName,
+                  initialUsername: entry.username,
+                  initialAvatarUrl: entry.avatarUrl,
+                ),
+              ),
+            );
+    final isOfficial = entry.isOfficial ||
+        PublicProfileCacheService.instance.resolveIsOfficial(
+          entry.userId,
+          usernameFallback: entry.username,
+        );
+
+    if (isTopCrown) {
+      return HiqeoGradientCard(
+        key: const ValueKey<String>('leaderboard-rank-1-card'),
+        palette: HiqeoMeshPaletteId.leaderboardCrown,
+        borderRadius: 20,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        onTap: onTap,
+        semanticLabel: 'Peringkat 1 ${entry.name}, ${_formatMetric(entry)}',
+        child: Builder(
+          builder: (cardCtx) {
+            final fg = HiqeoGradientCard.foregroundFor(cardCtx);
+            final chipFill = HiqeoGradientCard.chipFillFor(cardCtx);
+            final chipBorder = HiqeoGradientCard.chipBorderFor(cardCtx);
+            final isSelf = entry.userId == _currentUserId;
+            return Row(
+              children: <Widget>[
+                Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 12,
+                    horizontal: 8,
+                    vertical: 5,
                   ),
-                  backgroundColor: entry.userId == _currentUserId
-                      ? colors.primary.withValues(alpha: 0.10)
-                      : null,
-                  borderColor:
-                      entry.userId == _currentUserId ? colors.primary : null,
-                  onTap: entry.userId.isEmpty
-                      ? null
-                      : () => Navigator.of(context, rootNavigator: true).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => OtherUserProfilePage(
-                                userId: entry.userId,
-                                initialName: entry.displayName,
-                                initialUsername: entry.username,
-                                initialAvatarUrl: entry.avatarUrl,
-                              ),
-                            ),
-                          ),
+                  decoration: BoxDecoration(
+                    color: chipFill,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: chipBorder),
+                  ),
                   child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      SizedBox(
-                        width: 28,
-                        child: Text(
-                          '#${entry.rank}',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: entry.rank <= 3
-                                ? colors.primary
-                                : colors.textSecondary,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      HiqeoUserAvatar(
-                        key: ValueKey<String>(
-                          'leaderboard-avatar-${entry.userId}',
-                        ),
-                        userId: entry.userId,
-                        avatarUrl: entry.avatarUrl,
-                        displayName: entry.name,
-                        size: 38,
-                        hasPlusRimOverride: entry.hasPlusRim,
-                        plusPlanIdOverride: entry.plusPlanId,
-                        backgroundColor: colors.hairline,
-                        textColor: colors.textPrimary,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Row(
-                          children: <Widget>[
-                            Flexible(
-                              child: Text(
-                                entry.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: colors.textPrimary,
-                                ),
-                              ),
-                            ),
-                            if (entry.isOfficial ||
-                                PublicProfileCacheService.instance
-                                    .resolveIsOfficial(
-                                  entry.userId,
-                                  usernameFallback: entry.username,
-                                )) ...<Widget>[
-                              const SizedBox(width: 4),
-                              const OfficialVerifiedBadge(size: 15),
-                            ],
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
+                      Icon(LucideIcons.crown, size: 13, color: fg),
+                      const SizedBox(width: 4),
                       Text(
-                        _formatMetric(entry),
+                        '#1',
                         style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: colors.primary,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: fg,
                         ),
                       ),
                     ],
                   ),
                 ),
+                const SizedBox(width: 8),
+                HiqeoUserAvatar(
+                  key: ValueKey<String>(
+                    'leaderboard-avatar-${entry.userId}',
+                  ),
+                  userId: entry.userId,
+                  avatarUrl: entry.avatarUrl,
+                  displayName: entry.name,
+                  size: 38,
+                  hasPlusRimOverride: entry.hasPlusRim,
+                  plusPlanIdOverride: entry.plusPlanId,
+                  backgroundColor: chipFill,
+                  textColor: fg,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Wrap(
+                        spacing: 5,
+                        runSpacing: 3,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          Text(
+                            entry.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w800,
+                              color: fg,
+                            ),
+                          ),
+                          if (isOfficial) const OfficialVerifiedBadge(size: 15),
+                          if (isSelf)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: chipFill,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(color: chipBorder),
+                              ),
+                              child: Text(
+                                'Kamu',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: fg,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  fit: FlexFit.loose,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: chipFill,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: chipBorder),
+                    ),
+                    child: Text(
+                      _formatMetric(entry),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: fg,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+    }
+
+    return HiqeoTelemetrySurface(
+      borderRadius: 20,
+      padding: const EdgeInsets.symmetric(
+        horizontal: 14,
+        vertical: 12,
+      ),
+      backgroundColor: entry.userId == _currentUserId
+          ? colors.primary.withValues(alpha: 0.10)
+          : null,
+      borderColor: entry.userId == _currentUserId ? colors.primary : null,
+      onTap: onTap,
+      child: Row(
+        children: <Widget>[
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 28),
+            child: Text(
+              '#${entry.rank}',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: entry.rank <= 3 ? colors.primary : colors.textSecondary,
               ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          HiqeoUserAvatar(
+            key: ValueKey<String>(
+              'leaderboard-avatar-${entry.userId}',
+            ),
+            userId: entry.userId,
+            avatarUrl: entry.avatarUrl,
+            displayName: entry.name,
+            size: 38,
+            hasPlusRimOverride: entry.hasPlusRim,
+            plusPlanIdOverride: entry.plusPlanId,
+            backgroundColor: colors.hairline,
+            textColor: colors.textPrimary,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Row(
+              children: <Widget>[
+                Flexible(
+                  child: Text(
+                    entry.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                      color: colors.textPrimary,
+                    ),
+                  ),
+                ),
+                if (isOfficial) ...<Widget>[
+                  const SizedBox(width: 4),
+                  const OfficialVerifiedBadge(size: 15),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            fit: FlexFit.loose,
+            child: Text(
+              _formatMetric(entry),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: colors.primary,
+              ),
+            ),
+          ),
         ],
       ),
     );

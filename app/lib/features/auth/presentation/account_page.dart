@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../../../design/widgets/hiqeo_back_button.dart';
+import '../../../design/widgets/hiqeo_page_header.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -12,7 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../../core/config/supabase_config.dart';
+import '../../../core/config/hiqeo_api_config.dart';
 import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../core/ui/prism/hiqeo_user_avatar.dart';
 import '../../plus/application/plus_navigation.dart';
@@ -29,7 +29,7 @@ import '../../../design/widgets/line_icons.dart';
 import '../../../infrastructure/database/database_connection.dart';
 import '../../../infrastructure/storage/avatar_image_processor.dart';
 import '../../../infrastructure/storage/r2_uploader.dart';
-import '../../../infrastructure/supabase/supabase_services.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../application/account_controller.dart';
 import '../domain/auth_service.dart';
 import '../domain/username_policy.dart';
@@ -55,11 +55,11 @@ class AccountPage extends StatefulWidget {
     this.showLinkedAccountsCard = kShowLinkedAccountsCard,
   })  : _controller =
             controller ??
-                SupabaseServices.sharedAccountController ??
-                SupabaseServices.createAccountController(),
+                HiqeoBackendServices.sharedAccountController ??
+                HiqeoBackendServices.createAccountController(),
         _ownsController =
             controller == null &&
-                SupabaseServices.sharedAccountController == null;
+                HiqeoBackendServices.sharedAccountController == null;
 
   final AccountController _controller;
   final bool _ownsController;
@@ -460,19 +460,7 @@ class _AccountPageState extends State<AccountPage> {
       page: AppBackgroundPage.pengaturan,
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          leading: const HiqeoBackButton(inAppBar: true),
-          leadingWidth: HiqeoBackButton.appBarWidth,
-          title: Text(
-            'Akun',
-            style: theme.textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.w700,
-              color: colors.textPrimary,
-            ),
-          ),
-        ),
+        appBar: const HiqeoSubpageHeader(title: 'Akun'),
         body: SafeArea(
           bottom: false,
           child: ListenableBuilder(
@@ -1232,7 +1220,7 @@ class _AccountPageState extends State<AccountPage> {
     ThemeData theme,
   ) {
     final showApple = defaultTargetPlatform != TargetPlatform.android ||
-        SupabaseConfig.isAppleConfigured;
+        HiqeoApiConfig.isAppleConfigured;
     return HiqeoTelemetrySurface(
       borderRadius: 24,
       padding: const EdgeInsets.all(16),

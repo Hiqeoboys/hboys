@@ -111,24 +111,44 @@ class PlusAccess {
     final normalized = planId.trim().toLowerCase();
     return normalized == 'lifetime' ||
         normalized == 'founding' ||
-        normalized == 'ultima';
+        normalized == 'founder' ||
+        normalized == 'ultima' ||
+        normalized == 'plus_ultima' ||
+        normalized == 'hiqeo_ultima' ||
+        normalized == 'plus_lifetime' ||
+        normalized == 'hiqeo_lifetime' ||
+        normalized == 'plus_founding' ||
+        normalized == 'lifetime_ultima' ||
+        normalized == 'ultima_lifetime';
   }
 
   static bool isFullSocialPlan(String? planId) {
     if (planId == null) return false;
     final normalized = planId.trim().toLowerCase();
     return normalized == 'student_annual' ||
+        normalized == 'student_yearly' ||
+        normalized == 'student_monthly' ||
+        normalized == 'student_alam' ||
         normalized == 'mahasiswa' ||
+        normalized == 'mahasiswa_tahunan' ||
         normalized == 'student' ||
         normalized == 'pelajar' ||
+        normalized == 'pelajar_tahunan' ||
         normalized == 'plus_student' ||
         normalized == 'annual' ||
         normalized == 'tahunan' ||
         normalized == 'yearly' ||
         normalized == 'plus_annual' ||
-        normalized == 'lifetime' ||
-        normalized == 'founding' ||
-        normalized == 'ultima';
+        normalized == 'plus_yearly' ||
+        normalized == 'alam_annual' ||
+        normalized == 'alam_yearly' ||
+        normalized == 'hiqeo_annual' ||
+        normalized == 'pro_annual' ||
+        normalized == 'alam_monthly' ||
+        normalized == 'monthly' ||
+        normalized == 'plus_monthly' ||
+        normalized == 'pro_monthly' ||
+        isLifetimePlanId(normalized);
   }
 
   @override

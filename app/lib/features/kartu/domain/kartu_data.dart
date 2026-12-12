@@ -214,6 +214,12 @@ class KartuData {
       }
     }
 
+    final displayTitle = (session.mountainName?.trim().isNotEmpty == true)
+        ? session.mountainName
+        : (session.isStravaImport && session.trailName?.trim().isNotEmpty == true
+            ? session.trailName
+            : null);
+
     return KartuData(
       sessionId: session.id,
       startedAtUtc: session.startedAtUtc,
@@ -226,7 +232,7 @@ class KartuData {
       geoPoints: geoPoints,
       activityType: session.activityType,
       maxElevationM: maxAltitude,
-      mountainName: session.mountainName,
+      mountainName: displayTitle,
     );
   }
 

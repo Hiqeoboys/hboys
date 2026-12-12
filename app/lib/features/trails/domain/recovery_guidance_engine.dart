@@ -32,6 +32,9 @@ class RecoveryGuidanceEngine {
   double? _initialStraightLineDistM;
   int? _cachedAnchorIndex;
   TrackPoint? _cachedAnchorPoint;
+  List<LatLng>? _activeBacktrackSpine;
+  int _spineProgressIdx = 0;
+  double _spineCursorT = 0.0;
 
   bool get isOffRoute => _isOffRoute;
   double? get lastProgressDistanceM => _lastProgressDistanceM;
@@ -69,6 +72,9 @@ class RecoveryGuidanceEngine {
     _initialStraightLineDistM = null;
     _cachedAnchorIndex = null;
     _cachedAnchorPoint = null;
+    _activeBacktrackSpine = null;
+    _spineProgressIdx = 0;
+    _spineCursorT = 0.0;
   }
 
   /// Memproses satu fix GPS dan jejak terekam terbaru, lalu menghasilkan [GuidanceState].
@@ -125,6 +131,9 @@ class RecoveryGuidanceEngine {
         _initialStraightLineDistM = null;
         _cachedAnchorIndex = null;
         _cachedAnchorPoint = null;
+        _activeBacktrackSpine = null;
+        _spineProgressIdx = 0;
+        _spineCursorT = 0.0;
         return GuidanceOnRoute(distToRouteM);
       }
     } else if (!_isOffRoute) {
@@ -166,6 +175,9 @@ class RecoveryGuidanceEngine {
           _lastSegmentIndex = match.segmentIndex;
           _cachedAnchorIndex = null;
           _cachedAnchorPoint = null;
+          _activeBacktrackSpine = null;
+          _spineProgressIdx = 0;
+          _spineCursorT = 0.0;
           return const GuidanceReturned();
         }
       } else {
@@ -232,6 +244,9 @@ class RecoveryGuidanceEngine {
       // Anchor tidak ditemukan (tidak pernah dekat jalur utama) -> fallback garis lurus
       _cachedAnchorIndex = null;
       _cachedAnchorPoint = null;
+      _activeBacktrackSpine = null;
+      _spineProgressIdx = 0;
+      _spineCursorT = 0.0;
       return _buildStraightLineGuidance(
         currentPosition,
         distToRouteM,
@@ -239,31 +254,129 @@ class RecoveryGuidanceEngine {
       );
     }
 
-    // Bangun jejak mundur dari posisi sekarang sampai anchor
-    final rawGuidePoints = <LatLng>[
-      currentPosition,
-      for (var i = validPoints.length - 1; i >= anchorIndex; i--)
-        validPoints[i].position,
-    ];
+    // Inisialisasi tulang punggung jejak backtrack dari titik paling jauh
+    // menuju anchor agar saat pendaki menyusuri balik arah pulang tidak
+    // memutar kembali ke titik terdalam di hutan.
+    if (_activeBacktrackSpine == null || _activeBacktrackSpine!.length < 2) {
+      final rawSpinePoints = <LatLng>[
+        for (var i = validPoints.length - 1; i >= anchorIndex; i--)
+          validPoints[i].position,
+      ];
+      if (rawSpinePoints.isEmpty ||
+          distanceMeters(currentPosition, rawSpinePoints.first) > 2.0) {
+        rawSpinePoints.insert(0, currentPosition);
+      }
+      final resampledSpine = resamplePolyline(
+        rawSpinePoints,
+        intervalM: config.trailResampleM,
+      );
+      _activeBacktrackSpine = simplifyLatLngDouglasPeucker(
+        resampledSpine,
+        toleranceM: config.simplifyToleranceM,
+      );
+      _spineProgressIdx = 0;
+      _spineCursorT = 0.0;
+    }
 
-    // Resample tiap trailResampleM (5 m)
-    final resampledPath = resamplePolyline(
-      rawGuidePoints,
-      intervalM: config.trailResampleM,
-    );
-
-    // Sederhanakan dengan Douglas-Peucker (4 m)
-    final guidePath = simplifyLatLngDouglasPeucker(
-      resampledPath,
-      toleranceM: config.simplifyToleranceM,
-    );
-
-    if (guidePath.length < 2) {
+    var spine = _activeBacktrackSpine!;
+    if (spine.length < 2) {
+      _activeBacktrackSpine = null;
+      _spineProgressIdx = 0;
+      _spineCursorT = 0.0;
       return _buildStraightLineGuidance(
         currentPosition,
         distToRouteM,
         accuracyM: fix.accuracyM,
       );
+    }
+
+    // Proyeksikan posisi saat ini ke segmen-segmen spine mulai dari kursor maju.
+    ({int segIdx, double t, double distM, LatLng projected}) bestSegProj = (
+      segIdx: _spineProgressIdx.clamp(0, spine.length - 2),
+      t: 0.0,
+      distM: double.infinity,
+      projected: spine.first,
+    );
+    for (var i = _spineProgressIdx.clamp(0, spine.length - 2);
+        i < spine.length - 1;
+        i++) {
+      final segProj = _projectPointOntoSegment(
+        currentPosition,
+        spine[i],
+        spine[i + 1],
+      );
+      if (segProj.distanceM < bestSegProj.distM) {
+        bestSegProj = (
+          segIdx: i,
+          t: segProj.t,
+          distM: segProj.distanceM,
+          projected: segProj.projectedPoint,
+        );
+      }
+    }
+
+    // Hanya sambungkan pangkal spine bila pendaki TERUS menjauh ke luar di belakang
+    // pangkal spine (t == 0 pada segmen 0, jauh dari spine[0]) sebelum mulai pulang.
+    if (_spineProgressIdx == 0 &&
+        _spineCursorT <= 0.01 &&
+        bestSegProj.segIdx == 0 &&
+        bestSegProj.t <= 0.01 &&
+        bestSegProj.distM > 15.0) {
+      final extendedRaw = <LatLng>[currentPosition, ...spine];
+      final resampledExtended = resamplePolyline(
+        extendedRaw,
+        intervalM: config.trailResampleM,
+      );
+      spine = simplifyLatLngDouglasPeucker(
+        resampledExtended,
+        toleranceM: config.simplifyToleranceM,
+      );
+      _activeBacktrackSpine = spine;
+      bestSegProj = (
+        segIdx: 0,
+        t: 0.0,
+        distM: 0.0,
+        projected: spine.first,
+      );
+    } else if (bestSegProj.distM <= 40.0) {
+      if (bestSegProj.segIdx > _spineProgressIdx) {
+        _spineProgressIdx = bestSegProj.segIdx;
+        _spineCursorT = bestSegProj.t;
+      } else if (bestSegProj.segIdx == _spineProgressIdx &&
+          bestSegProj.t > _spineCursorT) {
+        _spineCursorT = bestSegProj.t;
+      }
+    }
+
+    final curSeg = _spineProgressIdx.clamp(0, spine.length - 2);
+    final nextVertexIdx = (_spineCursorT > 0.02 ||
+            distanceMeters(currentPosition, spine[curSeg]) < 4.0)
+        ? (curSeg + 1).clamp(1, spine.length - 1)
+        : curSeg;
+
+    var guidePath = <LatLng>[
+      currentPosition,
+      if (bestSegProj.distM > 40.0) bestSegProj.projected,
+      for (var i = nextVertexIdx; i < spine.length; i++) spine[i],
+    ];
+    if (guidePath.length >= 2 &&
+        distanceMeters(guidePath[0], guidePath[1]) < 1.5) {
+      guidePath = guidePath.sublist(1);
+    }
+
+    if (guidePath.length < 2) {
+      // Sudah mencapai ujung anchor awal namun masih sedikit di luar returnThreshold:
+      // lanjutkan memandu hingga tepi jalur GPX terdekat agar tidak turun ke garis lurus.
+      final routeMatch = _findClosestPointOnRoute(currentPosition);
+      if (distanceMeters(currentPosition, routeMatch.projectedPoint) >= 2.0) {
+        guidePath = <LatLng>[currentPosition, routeMatch.projectedPoint];
+      } else {
+        return _buildStraightLineGuidance(
+          currentPosition,
+          distToRouteM,
+          accuracyM: fix.accuracyM,
+        );
+      }
     }
 
     // Jejak yang bisa diikuti tersedia -> hapus status garis lurus
@@ -330,6 +443,9 @@ class RecoveryGuidanceEngine {
   }) {
     // Mode garis lurus aktif, hapus progres jejak mundur
     _initialRemainingTrailM = null;
+    _activeBacktrackSpine = null;
+    _spineProgressIdx = 0;
+    _spineCursorT = 0.0;
 
     final match = _findClosestPointOnRoute(currentPosition);
     final targetPoint = match.projectedPoint;
@@ -444,11 +560,11 @@ class RecoveryGuidanceEngine {
     return bestProj;
   }
 
-  _RouteProjection _projectOnSegment(
+  ({LatLng projectedPoint, double distanceM, double t})
+      _projectPointOntoSegment(
     LatLng p,
     LatLng a,
     LatLng b,
-    int segIdx,
   ) {
     const metersPerDegree = earthRadiusM * math.pi / 180.0;
     final cosLat = math.cos(p.lat * math.pi / 180.0);
@@ -471,14 +587,23 @@ class RecoveryGuidanceEngine {
       p.lat + projY / metersPerDegree,
       p.lon + (cosLat.abs() > 1e-6 ? projX / (cosLat * metersPerDegree) : 0.0),
     );
+    return (projectedPoint: projPoint, distanceM: distM, t: t);
+  }
 
+  _RouteProjection _projectOnSegment(
+    LatLng p,
+    LatLng a,
+    LatLng b,
+    int segIdx,
+  ) {
+    final segProj = _projectPointOntoSegment(p, a, b);
     final segStartDist = _cumulativeRouteDistancesM[segIdx];
     final segLen = distanceMeters(a, b);
-    final routeDistM = segStartDist + t * segLen;
+    final routeDistM = segStartDist + segProj.t * segLen;
 
     return _RouteProjection(
-      projectedPoint: projPoint,
-      distanceM: distM,
+      projectedPoint: segProj.projectedPoint,
+      distanceM: segProj.distanceM,
       routeDistanceM: routeDistM,
       segmentIndex: segIdx,
     );

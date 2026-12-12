@@ -10,7 +10,7 @@ class GuidanceConfig {
     this.returnDwell = const Duration(seconds: 3),
     this.lookaheadM = 25.0,
     this.targetReachedM = 12.0,
-    this.trailMaxAccuracyM = 30.0,
+    this.trailMaxAccuracyM = 35.0,
     this.trailResampleM = 5.0,
     this.simplifyToleranceM = 4.0,
     this.staleFixSeconds = 10,

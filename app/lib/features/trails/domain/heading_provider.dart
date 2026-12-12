@@ -53,7 +53,10 @@ class HeadingProvider {
   }) {
     final stream = compassStream ?? _defaultCompassStream();
     if (stream != null) {
-      _compassSubscription = stream.listen(_onCompassEvent);
+      _compassSubscription = stream.listen(
+        _onCompassEvent,
+        onError: (Object _, StackTrace __) {},
+      );
     }
   }
 
@@ -162,6 +165,10 @@ class HeadingProvider {
       _controller.add(reading);
     }
   }
+
+  void pause() => _compassSubscription?.pause();
+
+  void resume() => _compassSubscription?.resume();
 
   void dispose() {
     _compassSubscription?.cancel();

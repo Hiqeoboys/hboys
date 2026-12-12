@@ -10,7 +10,7 @@ import '../../../design/background/app_background.dart';
 import '../../../design/background/page_background.dart';
 import '../../../design/tokens.dart';
 import '../../../design/typography.dart';
-import '../../../design/widgets/hiqeo_back_button.dart';
+import '../../../design/widgets/hiqeo_page_header.dart';
 import '../domain/beginner_guide_data.dart';
 import '../domain/field_sketch_spec.dart';
 import 'widgets/field_sketch_stepper.dart';
@@ -85,13 +85,7 @@ class _BeginnerGuidePageState extends State<BeginnerGuidePage> {
       page: AppBackgroundPage.beranda,
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          leading: const HiqeoBackButton(inAppBar: true),
-          leadingWidth: HiqeoBackButton.appBarWidth,
-          title: const Text('Panduan pemula'),
-        ),
+        appBar: const HiqeoSubpageHeader(title: 'Panduan Pemula'),
         body: Column(
           children: <Widget>[
             // Bar filter bab

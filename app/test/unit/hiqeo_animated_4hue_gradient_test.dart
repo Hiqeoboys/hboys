@@ -95,25 +95,17 @@ void main() {
           seenDarkTuples[darkTupleKey] = id;
           seenLightTuples[lightTupleKey] = id;
 
-          // Aturan inversi warna & teks:
-          // Dark Mode -> surface cerah + tinta gelap (#0B1020 / #1E293B)
+          // Samakan Light Mode (Alpine Frost) dengan palette & ink Obsidian.
           expect(darkSpec.isBrightSurface, isTrue);
           expect(darkSpec.foregroundColor, const Color(0xFF0B1020));
           expect(darkSpec.secondaryForegroundColor, const Color(0xFF1E293B));
 
-          // Light Mode -> surface permata gelap + tinta putih (#F8FAFC / #CBD5E1)
-          expect(lightSpec.isBrightSurface, isFalse);
-          expect(lightSpec.foregroundColor, const Color(0xFFF8FAFC));
-          expect(lightSpec.secondaryForegroundColor, const Color(0xFFCBD5E1));
-
-          // Anchor gelap di Dark Mode harus jauh lebih cerah daripada Light Mode.
-          final darkAnchorLum = _relativeLuminance(darkSpec.colors.first);
-          final lightAnchorLum = _relativeLuminance(lightSpec.colors.first);
-          expect(
-            darkAnchorLum,
-            greaterThan(lightAnchorLum * 5.0),
-            reason: '${id.name} gagal aturan inversi Dark vs Light lum',
-          );
+          expect(lightSpec.isBrightSurface, isTrue);
+          expect(lightSpec.colors, darkSpec.colors);
+          expect(lightSpec.glowColor, darkSpec.glowColor);
+          expect(lightSpec.secondaryGlowColor, darkSpec.secondaryGlowColor);
+          expect(lightSpec.foregroundColor, const Color(0xFF0B1020));
+          expect(lightSpec.secondaryForegroundColor, const Color(0xFF1E293B));
 
           for (final hue in darkSpec.colors) {
             final lifted = _effectiveCardSurfaceTone(hue, isDarkMode: true);
@@ -130,14 +122,14 @@ void main() {
           }
 
           for (final hue in lightSpec.colors) {
-            final anchored = _effectiveCardSurfaceTone(hue, isDarkMode: false);
+            final liftedLight = _effectiveCardSurfaceTone(hue, isDarkMode: true);
             expect(
-              _contrastRatio(anchored, lightSpec.foregroundColor),
+              _contrastRatio(liftedLight, lightSpec.foregroundColor),
               greaterThanOrEqualTo(4.5),
               reason: '${id.name} light primary gagal AA pada $hue',
             );
             expect(
-              _contrastRatio(anchored, lightSpec.secondaryForegroundColor),
+              _contrastRatio(liftedLight, lightSpec.secondaryForegroundColor),
               greaterThanOrEqualTo(4.5),
               reason: '${id.name} light secondary gagal AA pada $hue',
             );
@@ -297,7 +289,7 @@ void main() {
           const Color(0xFF1E293B),
         );
 
-        // 2. Light Mode -> card permata gelap dengan tinta putih #F8FAFC / #CBD5E1.
+        // 2. Light Mode -> samakan surface & ink dengan Obsidian (#0B1020 / #1E293B).
         await tester.pumpWidget(
           MaterialApp(
             theme: hiqeoLightTheme,
@@ -334,11 +326,11 @@ void main() {
         await tester.pump(const Duration(milliseconds: 300));
         expect(
           tester.widget<Text>(find.text('Elevasi Maks')).style?.color,
-          const Color(0xFFF8FAFC),
+          const Color(0xFF0B1020),
         );
         expect(
           tester.widget<Text>(find.text('Cuaca Rute')).style?.color,
-          const Color(0xFFCBD5E1),
+          const Color(0xFF1E293B),
         );
 
         // 3. KartuCard dengan Reduce Motion (disableAnimations: true).

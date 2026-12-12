@@ -4,6 +4,8 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
+import '../../plus/plus_dependencies.dart';
 import '../application/offline_pack_service.dart';
 import '../domain/mountain_pack.dart';
 import '../domain/mountain_pack_data.dart';
@@ -173,7 +175,17 @@ class MountainCatalogRepository extends ChangeNotifier {
   Future<void> startDownload(
     String mountainId, {
     void Function(double progress)? onProgress,
+    bool? hasPlusOverride,
   }) async {
+    final effectiveHasPlus = hasPlusOverride ??
+        (HiqeoBackendServices.isSignedIn && PlusDependencies.controller.hasPlus);
+    final allowed = await _effectiveOfflineService.canDownloadMoreForPlan(
+      hasPlus: effectiveHasPlus,
+      packId: mountainId,
+    );
+    if (!allowed) {
+      throw const OfflineMapLimitReachedException();
+    }
     final online = await isOnline();
     if (!online) {
       throw StateError('Butuh internet untuk mengunduh');
@@ -211,6 +223,7 @@ class MountainCatalogRepository extends ChangeNotifier {
       await _effectiveOfflineService.startDownload(
         pack,
         ignoreMobileData: true,
+        hasPlus: effectiveHasPlus,
       );
       await markDownloaded(mountainId);
     } catch (e) {

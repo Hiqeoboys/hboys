@@ -61,7 +61,7 @@ Map<String, dynamic> _welirangOpenMeteoPayload(DateTime nowLocal) {
   final winds = <double>[];
   final uvs = <double>[];
 
-  for (var h = 0; h < 48; h++) {
+  for (var h = 0; h < 72; h++) {
     final t = day0.add(Duration(hours: h));
     times.add(t.toIso8601String());
     final isNowHour =
@@ -71,10 +71,24 @@ Map<String, dynamic> _welirangOpenMeteoPayload(DateTime nowLocal) {
         t.hour == nowLocal.hour;
     // At basecamp/model elevation 2001 m -> summit 3136 m drops by 7.38 C.
     // 13.4 C - 7.38 C = 6.02 C (6 C), overcast (2), 17% rain.
-    temps.add(isNowHour ? 13.4 : (h < 24 ? 14.0 : 20.4));
-    rains.add(isNowHour ? 17 : (h < 24 ? 14 : 100));
+    // Day 1 (besok): active hiking hours (06:00-17:00) are mild 28% Berawan (13 C summit),
+    // while 22:00 spikes to 100% thunderstorm (daily max 95% should NOT mislead hikers).
+    // Day 2 (lusa): active hiking hours are 35% Berawan (12 C summit) with 98% midnight spike.
+    final isNightSpike = t.hour == 22;
+    if (h < 24) {
+      temps.add(isNowHour ? 13.4 : 14.0);
+      rains.add(isNowHour ? 17 : 14);
+      codes.add(2);
+    } else if (h < 48) {
+      temps.add(isNightSpike ? 16.0 : 20.4);
+      rains.add(isNightSpike ? 100 : 28);
+      codes.add(isNightSpike ? 95 : 2);
+    } else {
+      temps.add(isNightSpike ? 15.0 : 19.4);
+      rains.add(isNightSpike ? 98 : 35);
+      codes.add(isNightSpike ? 95 : 2);
+    }
     hums.add(94);
-    codes.add(isNowHour ? 2 : (h < 24 ? 2 : 61));
     winds.add(1.0);
     uvs.add(0.0);
   }
@@ -83,10 +97,11 @@ Map<String, dynamic> _welirangOpenMeteoPayload(DateTime nowLocal) {
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   final day1 = day0.add(const Duration(days: 1));
+  final day2 = day0.add(const Duration(days: 2));
   return <String, dynamic>{
     'elevation': 2001.0,
     // Intentionally set different raw `current` and `daily` max values to prove
-    // hero card, Puncak chip, 24h strip[0], and Home card stay locked to current hour.
+    // hero card, Puncak chip, 24h strip[0], Home card, tomorrow, and Per pos stay locked to hiking hours.
     'current': <String, dynamic>{
       'temperature_2m': 20.4,
       'relative_humidity_2m': 94,
@@ -104,15 +119,23 @@ Map<String, dynamic> _welirangOpenMeteoPayload(DateTime nowLocal) {
       'uv_index': uvs,
     },
     'daily': <String, dynamic>{
-      'time': <String>[fmtDate(day0), fmtDate(day1)],
-      'temperature_2m_max': <double>[20.4, 21.4],
-      'temperature_2m_min': <double>[13.4, 14.4],
-      'precipitation_probability_max': <int>[100, 95],
-      'weather_code': <int>[61, 63],
-      'wind_speed_10m_max': <double>[12.0, 15.0],
-      'uv_index_max': <double>[5.0, 4.0],
-      'sunrise': <String>['${fmtDate(day0)}T05:02', '${fmtDate(day1)}T05:02'],
-      'sunset': <String>['${fmtDate(day0)}T17:35', '${fmtDate(day1)}T17:35'],
+      'time': <String>[fmtDate(day0), fmtDate(day1), fmtDate(day2)],
+      'temperature_2m_max': <double>[20.4, 21.4, 20.4],
+      'temperature_2m_min': <double>[13.4, 14.4, 13.4],
+      'precipitation_probability_max': <int>[100, 95, 98],
+      'weather_code': <int>[61, 95, 95],
+      'wind_speed_10m_max': <double>[12.0, 15.0, 14.0],
+      'uv_index_max': <double>[5.0, 4.0, 4.0],
+      'sunrise': <String>[
+        '${fmtDate(day0)}T05:02',
+        '${fmtDate(day1)}T05:02',
+        '${fmtDate(day2)}T05:02',
+      ],
+      'sunset': <String>[
+        '${fmtDate(day0)}T17:35',
+        '${fmtDate(day1)}T17:35',
+        '${fmtDate(day2)}T17:35',
+      ],
     },
   };
 }
@@ -360,7 +383,7 @@ void main() {
           findsOneWidget,
         );
 
-        // Switching to Day 1 shows Day 1's daily summary cleanly.
+        // Switching to Day 1 (Kamis) shows hiking-window summary (13 C / 28% / Berawan), NOT daily max 95% or 100%!
         await tester.tap(find.text('Kamis'));
         await tester.pumpAndSettle();
         final day1Hero =
@@ -368,11 +391,74 @@ void main() {
         final day1Dot = tester.widget<DotMatrixText>(
           find.descendant(of: day1Hero, matching: find.byType(DotMatrixText)),
         );
-        expect(day1Dot.text, '14');
+        expect(day1Dot.text, '13');
         expect(
-          find.descendant(of: day1Hero, matching: find.text('95%')),
+          find.descendant(of: day1Hero, matching: find.text('28%')),
           findsOneWidget,
         );
+        expect(
+          find.descendant(of: day1Hero, matching: find.text('95%')),
+          findsNothing,
+        );
+        // Per-pos on Day 1 stays 100% synchronized with Day 1's valid mountain hiking-window summary.
+        expect(find.text('Berawan · 28%'), findsNWidgets(2));
+        expect(find.text('20°C'), findsWidgets); // Basecamp (13.0 + 7.38 lapse = 20.4 C -> 20°C)
+
+        // Switching to Day 2 (Jumat) shows hiking-window 35% Berawan, NOT 98% daily max!
+        await tester.tap(find.text('Jumat'));
+        await tester.pumpAndSettle();
+        final day2Hero =
+            find.byKey(const ValueKey<String>('weather-hero-card'));
+        final day2Dot = tester.widget<DotMatrixText>(
+          find.descendant(of: day2Hero, matching: find.byType(DotMatrixText)),
+        );
+        expect(day2Dot.text, '12');
+        expect(
+          find.descendant(of: day2Hero, matching: find.text('35%')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: day2Hero, matching: find.text('98%')),
+          findsNothing,
+        );
+        expect(find.text('Berawan · 35%'), findsNWidgets(2));
+      },
+    );
+
+    test(
+      'summarizeHikingWindow weights 06:00-17:00 hiking hours, resists midnight/late-night 100% spike, and keeps postsForDay synchronized',
+      () {
+        final nowLocal = DateTime(2026, 12, 2, 8, 0);
+        final forecast = OpenMeteoRouteWeatherRepository.parseOpenMeteoForecast(
+          routeName: 'Gunung Merbabu - Via Suwanting',
+          cacheKey: 'trail:merbabu_suwanting',
+          json: _welirangOpenMeteoPayload(nowLocal),
+          nowLocal: nowLocal,
+          basecampElevationM: 2001,
+          summitElevationM: 3136,
+          posts: const <({String name, double elevationM})>[
+            (name: 'Basecamp', elevationM: 2001),
+            (name: 'Pos 2', elevationM: 2568),
+            (name: 'Puncak', elevationM: 3136),
+          ],
+        );
+
+        final day1Summary = forecast.daySummaryAt(dayIndex: 1, nowLocal: nowLocal);
+        expect(day1Summary.rainPercent, 28);
+        expect(day1Summary.condition, WeatherCondition.partlyCloudy);
+        expect(day1Summary.summitTemperatureC, 13.0);
+
+        final day1Posts = forecast.postsForDay(dayIndex: 1, nowLocal: nowLocal);
+        expect(day1Posts, hasLength(3));
+        for (final post in day1Posts) {
+          expect(post.rainPercent, day1Summary.rainPercent);
+          expect(post.condition, day1Summary.condition);
+          expect(post.weatherCode, day1Summary.weatherCode);
+        }
+        // Elevation temperature gradient: Basecamp > Pos 2 > Puncak.
+        expect(day1Posts[0].temperatureC, greaterThan(day1Posts[1].temperatureC));
+        expect(day1Posts[1].temperatureC, greaterThan(day1Posts[2].temperatureC));
+        expect(day1Posts[2].temperatureC, closeTo(day1Summary.summitTemperatureC, 0.1));
       },
     );
   });

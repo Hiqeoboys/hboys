@@ -14,13 +14,15 @@ import '../../../core/utils/safe_url_launcher.dart';
 import '../../../core/utils/uuid_utils.dart';
 import '../../../design/background/app_background.dart';
 import '../../../design/widgets/hiqeo_back_button.dart';
+import '../../../infrastructure/auth/active_account_scope.dart';
 import '../../../infrastructure/database/app_database.dart';
 import '../../../infrastructure/database/database_connection.dart';
 import '../../../infrastructure/database/repositories/drift_safety_repository.dart';
 import '../../../infrastructure/power/device_battery_reader.dart';
-import '../../../infrastructure/supabase/app_presence_service.dart';
-import '../../../infrastructure/supabase/supabase_services.dart';
+import '../../../infrastructure/api/app_presence_service.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../../preparation/application/packing_list_store.dart';
+import '../../tracking/application/active_hike_session_store.dart';
 import '../../tracking/application/tracking_controller.dart';
 import '../application/sos_action_service.dart';
 import '../application/sos_location.dart';
@@ -107,6 +109,7 @@ class SosPage extends StatefulWidget {
     this.urlLauncher,
     this.clock = const SystemClock(),
     this.showHoldHint = kShowSosHoldHint,
+    this.isHikeSessionActiveOverride,
   });
 
   final SafetyRepository? repository;
@@ -117,6 +120,9 @@ class SosPage extends StatefulWidget {
   final Future<bool> Function(Uri uri)? urlLauncher;
   final Clock clock;
   final bool showHoldHint;
+
+  /// Override khusus pengujian widget untuk mensimulasikan sesi mendaki/turun aktif.
+  final bool? isHikeSessionActiveOverride;
 
   @override
   State<SosPage> createState() => _SosPageState();
@@ -152,14 +158,31 @@ class _SosPageState extends State<SosPage> {
   String? _saveNotice;
   String? _notice;
   Object? _token;
+  DateTime? _previewFixCapturedAtUtc;
   bool _copiedCoords = false;
   Timer? _copiedResetTimer;
+  bool _hasActiveHikeSession = false;
+
+  bool get _canSwipeSos {
+    if (widget.isHikeSessionActiveOverride != null) {
+      return widget.isHikeSessionActiveOverride!;
+    }
+    final tracking = TrackingController.instance;
+    final activeAscentTracking =
+        (tracking.phase == TrackingPhase.recording ||
+                tracking.phase == TrackingPhase.paused) &&
+            !tracking.isJoggingSession;
+    return _hasActiveHikeSession || activeAscentTracking;
+  }
 
   @override
   void initState() {
     super.initState();
     _offlineQueue.addListener(_onQueueChanged);
+    TrackingController.instance.addListener(_onTrackingChanged);
+    ActiveHikeSessionStore.instance.addListener(_onHikeStoreChanged);
     unawaited(_offlineQueue.load());
+    unawaited(_refreshActiveHikeStatus());
     final injected = widget.repository;
     if (injected != null) {
       _repositoryFuture = Future<SafetyRepository?>.value(injected);
@@ -167,6 +190,38 @@ class _SosPageState extends State<SosPage> {
       _repositoryFuture = _openRepository();
     }
     unawaited(_loadTelemetryPreview());
+  }
+
+  void _onHikeStoreChanged() {
+    if (!mounted) return;
+    unawaited(_refreshActiveHikeStatus());
+  }
+
+  void _onTrackingChanged() {
+    if (!mounted) return;
+    unawaited(_refreshActiveHikeStatus());
+    setState(() {});
+  }
+
+  Future<void> _refreshActiveHikeStatus() async {
+    if (widget.isHikeSessionActiveOverride != null) return;
+    var active = false;
+    try {
+      final expectedOwner = ActiveAccountScope.currentUserId();
+      final cached = ActiveHikeSessionStore.instance.cached;
+      if (ActiveHikeSessionStore.matchesOwner(cached, expectedOwner)) {
+        active = true;
+      } else {
+        final loaded = await ActiveHikeSessionStore.instance.load(
+          expectedOwnerUserId: expectedOwner,
+        );
+        active = ActiveHikeSessionStore.matchesOwner(loaded, expectedOwner);
+      }
+    } catch (_) {}
+    if (!mounted || active == _hasActiveHikeSession) return;
+    setState(() {
+      _hasActiveHikeSession = active;
+    });
   }
 
   Future<void> _loadTelemetryPreview() async {
@@ -177,6 +232,7 @@ class _SosPageState extends State<SosPage> {
       debugPrint('[SOS Page] preview locate failed: $error');
     }
     if (fix != null) {
+      _previewFixCapturedAtUtc = widget.clock.nowUtc();
       unawaited(
         AppPresenceService.instance.syncDeviceLocation(
           lat: fix.lat,
@@ -211,7 +267,7 @@ class _SosPageState extends State<SosPage> {
   }
 
   String _resolveSenderName() {
-    final account = SupabaseServices.sharedAccountController;
+    final account = HiqeoBackendServices.sharedAccountController;
     final full = account?.profile?.fullName?.trim();
     if (full != null && full.isNotEmpty) return full;
     final uname = account?.profile?.username?.trim();
@@ -221,10 +277,18 @@ class _SosPageState extends State<SosPage> {
     return 'Pendaki';
   }
 
-  String? _resolveMountainName() =>
-      _sosOutcome?.mountainName ??
-      TrackingController.instance.activeMountainName ??
-      GroupHikePlanStore.instance.soloPlan?.mountainName;
+  String? _resolveMountainName() {
+    final cachedHike = ActiveHikeSessionStore.matchesOwner(
+      ActiveHikeSessionStore.instance.cached,
+      ActiveAccountScope.currentUserId(),
+    )
+        ? ActiveHikeSessionStore.instance.cached
+        : null;
+    return _sosOutcome?.mountainName ??
+        TrackingController.instance.activeMountainName ??
+        cachedHike?.mountainName ??
+        GroupHikePlanStore.instance.soloPlan?.mountainName;
+  }
 
   Future<void> _dialEmergency(String number) async {
     var launched = await widget.dialer.dial(number);
@@ -250,7 +314,7 @@ class _SosPageState extends State<SosPage> {
     if (phones.isEmpty) {
       final repo = await _repositoryFuture;
       if (repo != null) {
-        final uid = SupabaseServices.clientOrNull?.auth.currentUser?.id ??
+        final uid = HiqeoBackendServices.currentUserIdOrNull ??
             'perangkat-lokal';
         Future<List<EmergencyContact>> readGranted(String owner) async {
           try {
@@ -341,14 +405,14 @@ class _SosPageState extends State<SosPage> {
   void dispose() {
     _copiedResetTimer?.cancel();
     _offlineQueue.removeListener(_onQueueChanged);
+    TrackingController.instance.removeListener(_onTrackingChanged);
+    ActiveHikeSessionStore.instance.removeListener(_onHikeStoreChanged);
     _sosRingProgress.dispose();
     if (_active ||
         _sosOutcome?.flashlightActive == true ||
         _sosOutcome?.sirenActive == true) {
       unawaited(
-        _actionRunner.deactivate(
-          remoteSosId: _sosOutcome?.remoteSosId ?? _activeSosUuid,
-        ),
+        _actionRunner.deactivate(remoteSosId: null),
       );
     }
     final database = _database;
@@ -384,7 +448,7 @@ class _SosPageState extends State<SosPage> {
       _state == SosTriggerState.triggered;
 
   void _triggerSosFromSwipe() {
-    if (_active || _saving) return;
+    if (!_canSwipeSos || _active || _saving) return;
     final now = widget.clock.nowUtc();
     _token = Object();
     _cancelRequested = false;
@@ -404,7 +468,13 @@ class _SosPageState extends State<SosPage> {
     _activeSosUuid = sosUuid;
     setState(() {});
 
-    final fixFuture = _previewFix != null
+    final previewAge = _previewFixCapturedAtUtc == null
+        ? null
+        : now.difference(_previewFixCapturedAtUtc!).abs();
+    final previewIsFresh = _previewFix != null &&
+        previewAge != null &&
+        previewAge <= const Duration(seconds: 30);
+    final fixFuture = previewIsFresh
         ? Future<SosFix?>.value(_previewFix)
         : widget.locationProvider.locate();
     unawaited(
@@ -436,6 +506,7 @@ class _SosPageState extends State<SosPage> {
     if (!mounted || token != _token) return;
     if (located != null) {
       _previewFix = located;
+      _previewFixCapturedAtUtc = widget.clock.nowUtc();
     }
     if (_cancelRequested) {
       setState(() => _saving = false);
@@ -487,9 +558,7 @@ class _SosPageState extends State<SosPage> {
     if (!mounted || token != _token) {
       if (outcome.flashlightActive || outcome.sirenActive) {
         unawaited(
-          _actionRunner.deactivate(
-            remoteSosId: outcome.remoteSosId ?? sosUuid,
-          ),
+          _actionRunner.deactivate(remoteSosId: null),
         );
       }
       return;
@@ -717,7 +786,7 @@ class _SosPageState extends State<SosPage> {
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
                             color: _active
-                                ? HiqeoMeshPaletteSpec.lightModePrimaryInk
+                                ? const Color(0xFFF8FAFC)
                                 : prism.crimson,
                           ),
                         ),
@@ -742,8 +811,6 @@ class _SosPageState extends State<SosPage> {
                               final fg = HiqeoGradientCard.foregroundFor(cardCtx);
                               final fgSub = HiqeoGradientCard
                                   .secondaryForegroundFor(cardCtx);
-                              final isDark =
-                                  Theme.of(cardCtx).brightness == Brightness.dark;
                               return Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: <Widget>[
@@ -770,9 +837,9 @@ class _SosPageState extends State<SosPage> {
                                       vertical: 14,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: isDark
-                                          ? const Color(0x140B1020)
-                                          : const Color(0x2E1A060B),
+                                      color: HiqeoGradientCard.chipFillFor(
+                                        cardCtx,
+                                      ),
                                       borderRadius: BorderRadius.circular(18),
                                       border: Border.all(
                                         color: HiqeoGradientCard.chipBorderFor(
@@ -872,41 +939,92 @@ class _SosPageState extends State<SosPage> {
                                       ),
                                     ),
 
-                                  if (!_active)
+                                  if (!_active) ...<Widget>[
                                     SwipeToStartSlider(
                                       key: const ValueKey('sos-swipe-slider'),
                                       label: _saving
                                           ? 'Mengirim SOS...'
                                           : 'Geser untuk kirim SOS',
-                                      enabled: !_saving && !_cancelling,
+                                      enabled: !_saving &&
+                                          !_cancelling &&
+                                          _canSwipeSos,
                                       progressNotifier: _sosRingProgress,
                                       resetAfterComplete: false,
-                                      trackColor: isDark
+                                      trackColor: _canSwipeSos
                                           ? const Color(0x180B1020)
-                                          : const Color(0x36240810),
-                                      trackBorderColor: isDark
+                                          : const Color(0x120B1020),
+                                      trackBorderColor: _canSwipeSos
                                           ? const Color(0x380B1020)
-                                          : const Color(0x40FFFFFF),
+                                          : const Color(0x240B1020),
                                       labelColor: fg,
                                       thumbColor: fg,
-                                      thumbForegroundColor: isDark
-                                          ? const Color(0xFFFFF1F2)
-                                          : const Color(0xFFB82934),
-                                      thumbChild: Text(
-                                        'SOS',
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: isDark
-                                              ? const Color(0xFFFFF1F2)
-                                              : const Color(0xFFB82934),
+                                      thumbForegroundColor:
+                                          const Color(0xFFFFF1F2),
+                                      thumbChild: const FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Text(
+                                          'SOS',
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: Color(0xFFFFF1F2),
+                                          ),
                                         ),
                                       ),
                                       onCompleted: _triggerSosFromSwipe,
-                                    )
+                                    ),
+                                    if (!_canSwipeSos) ...<Widget>[
+                                      const SizedBox(height: 10),
+                                      Container(
+                                        key: const ValueKey<String>(
+                                          'sos-inactive-hike-notice',
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 9,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: HiqeoGradientCard.chipFillFor(
+                                            cardCtx,
+                                          ),
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                          border: Border.all(
+                                            color:
+                                                HiqeoGradientCard.chipBorderFor(
+                                              cardCtx,
+                                            ),
+                                          ),
+                                        ),
+                                        child: Row(
+                                          children: <Widget>[
+                                            Icon(
+                                              LucideIcons.lock,
+                                              size: 15,
+                                              color: fg,
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Text(
+                                                'Slider SOS hanya aktif saat sesi mendaki (melalui Siapkan Pendakian) atau turun sedang berlangsung.',
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: fg,
+                                                  height: 1.35,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ]
                                   else
-                                    SizedBox(
-                                      height: 54,
+                                    ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        minHeight: 54,
+                                      ),
                                       child: FilledButton(
                                         key: const ValueKey('sos-cancel'),
                                         onPressed: _cancelling
@@ -914,9 +1032,12 @@ class _SosPageState extends State<SosPage> {
                                             : () => unawaited(_cancelAndReset()),
                                         style: FilledButton.styleFrom(
                                           backgroundColor: fg,
-                                          foregroundColor: isDark
-                                              ? const Color(0xFFFFF1F2)
-                                              : const Color(0xFF182032),
+                                          foregroundColor:
+                                              const Color(0xFFFFF1F2),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 16,
+                                            vertical: 12,
+                                          ),
                                           shape: const StadiumBorder(),
                                           textStyle: const TextStyle(
                                             fontSize: 14,
@@ -927,6 +1048,7 @@ class _SosPageState extends State<SosPage> {
                                           _cancelling
                                               ? 'Membatalkan...'
                                               : 'Batalkan / Reset Status SOS',
+                                          textAlign: TextAlign.center,
                                         ),
                                       ),
                                     ),
@@ -963,25 +1085,28 @@ class _SosPageState extends State<SosPage> {
                               key: const ValueKey('sos-ring'),
                               progressListenable: _sosRingProgress,
                               size: 98,
-                              activeColor:
-                                  HiqeoMeshPaletteSpec.lightModePrimaryInk,
-                              inactiveColor: HiqeoMeshPaletteSpec
-                                  .lightModePrimaryInk
-                                  .withValues(alpha: 0.36),
+                              activeColor: const Color(0xFFF8FAFC),
+                              inactiveColor:
+                                  const Color(0xFFF8FAFC).withValues(alpha: 0.36),
                               strokeWidth: 1.8,
                               baseTickLength: 6.0,
                               maxAdditionalLength: 8.5,
                               semanticLabel: _active
                                   ? 'Lingkaran SOS aktif'
                                   : 'Lingkaran indikator geser SOS',
-                              centerChild: const Text(
-                                'SOS',
-                                style: TextStyle(
-                                  fontSize: 19,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 1.2,
-                                  color:
-                                      HiqeoMeshPaletteSpec.lightModePrimaryInk,
+                              centerChild: const Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 6),
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    'SOS',
+                                    style: TextStyle(
+                                      fontSize: 19,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 1.2,
+                                      color: Color(0xFFF8FAFC),
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
@@ -1016,9 +1141,19 @@ class _SosPageState extends State<SosPage> {
                                 onPressed: () => unawaited(
                                   _dialEmergency(kEmergencyNumberNational),
                                 ),
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 44),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 10,
+                                  ),
+                                ),
                                 icon:
                                     const Icon(LucideIcons.phoneCall, size: 16),
-                                label: const Text('Telepon 112'),
+                                label: const FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text('Telepon 112'),
+                                ),
                               ),
                             ),
                             const SizedBox(width: 10),
@@ -1028,9 +1163,19 @@ class _SosPageState extends State<SosPage> {
                                 onPressed: () => unawaited(
                                   _dialEmergency(kEmergencyNumberBasarnas),
                                 ),
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 44),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 10,
+                                  ),
+                                ),
                                 icon:
                                     const Icon(LucideIcons.lifeBuoy, size: 16),
-                                label: const Text('Basarnas 115'),
+                                label: const FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text('Basarnas 115'),
+                                ),
                               ),
                             ),
                           ],
@@ -1042,11 +1187,21 @@ class _SosPageState extends State<SosPage> {
                               child: OutlinedButton.icon(
                                 key: const ValueKey<String>('sos-open-sms'),
                                 onPressed: () => unawaited(_openEmergencySms()),
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 44),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 10,
+                                  ),
+                                ),
                                 icon: const Icon(
                                   LucideIcons.messageSquare,
                                   size: 16,
                                 ),
-                                label: const Text('SMS Darurat'),
+                                label: const FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text('SMS Darurat'),
+                                ),
                               ),
                             ),
                             const SizedBox(width: 10),
@@ -1054,16 +1209,26 @@ class _SosPageState extends State<SosPage> {
                               child: OutlinedButton.icon(
                                 key: const ValueKey<String>('sos-copy-coords'),
                                 onPressed: () => unawaited(_copyCoordinates()),
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 44),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 10,
+                                  ),
+                                ),
                                 icon: Icon(
                                   _copiedCoords
                                       ? LucideIcons.check
                                       : LucideIcons.copy,
                                   size: 16,
                                 ),
-                                label: Text(
-                                  _copiedCoords
-                                      ? 'Tersalin'
-                                      : 'Salin Koordinat',
+                                label: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    _copiedCoords
+                                        ? 'Tersalin'
+                                        : 'Salin Koordinat',
+                                  ),
                                 ),
                               ),
                             ),

@@ -10,7 +10,7 @@ import '../../../design/glass/glass_surface.dart';
 import '../../../design/tokens.dart';
 import '../../../design/widgets/hiqeo_button.dart';
 import '../../../design/widgets/line_icons.dart';
-import '../../../infrastructure/supabase/supabase_services.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../../auth/application/account_controller.dart';
 import '../../auth/presentation/account_page.dart';
 import '../application/plus_controller.dart';
@@ -50,7 +50,7 @@ class _PaywallPageState extends State<PaywallPage> {
   bool _studentVerifiedLocally = false;
 
   AccountController? get _account =>
-      widget.accountController ?? SupabaseServices.sharedAccountController;
+      widget.accountController ?? HiqeoBackendServices.sharedAccountController;
 
   bool get _isStudentVerified =>
       _studentVerifiedLocally || (_account?.profile?.isStudentVerified ?? false);
@@ -61,7 +61,7 @@ class _PaywallPageState extends State<PaywallPage> {
     final override = widget.isSignedInOverride;
     if (override != null) return override;
     if (_account?.user != null) return true;
-    return SupabaseServices.clientOrNull?.auth.currentUser != null;
+    return HiqeoBackendServices.isSignedIn;
   }
 
   @override
@@ -371,6 +371,13 @@ class _PaywallPageState extends State<PaywallPage> {
               heading:
                   'KEUNTUNGAN PAKET ${_shortTabLabel(selected).toUpperCase()}',
               benefits: _benefitsForPlan(selected.id, plus),
+            ),
+            const SizedBox(height: HiqeoSpacing.md),
+            PlusNotice(
+              key: const ValueKey<String>('paywall-free-comparison-note'),
+              icon: HiqeoIcons.map,
+              text:
+                  'Paket Gratis: maksimal 1 peta offline tersimpan & 3x impor riwayat Strava. Hiqeo Plus membuka keduanya tanpa batas.',
             ),
           ],
           const SizedBox(height: HiqeoSpacing.lg),
@@ -988,6 +995,11 @@ List<_PlanBenefit> _benefitsForPlan(String? planId, PlusController? plus) {
         title: 'Estimasi & Itinerary',
         subtitle: 'Kalkulasi waktu tempuh, air minum & kalori per pos',
       ),
+      _PlanBenefit(
+        title: 'Peta Offline & Impor Strava Tanpa Batas',
+        subtitle:
+            'Unduh banyak peta gunung dan impor riwayat Strava tanpa kuota (Gratis: 1 peta & 3x impor)',
+      ),
     ];
   }
 
@@ -1002,6 +1014,11 @@ List<_PlanBenefit> _benefitsForPlan(String? planId, PlusController? plus) {
       subtitle: isLifetime
           ? 'Aktif selamanya tanpa batas pendakian'
           : 'Aktif penuh selama 12 bulan tanpa batas pendakian',
+    ),
+    const _PlanBenefit(
+      title: 'Peta Offline & Impor Strava Tanpa Batas',
+      subtitle:
+          'Simpan peta gunung sebanyaknya dan impor Strava bebas kuota (Gratis: 1 peta & 3x impor)',
     ),
     const _PlanBenefit(
       title: 'Semua Fitur di Paket Starter',

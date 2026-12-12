@@ -70,7 +70,12 @@ class PowerProfileController extends ChangeNotifier {
   int? _levelPercent;
   bool _charging = false;
   bool _osPowerSaveMode;
+  bool _disposed = false;
   StreamSubscription<bool>? _osPowerSaveSub;
+
+  void _notifyIfAlive() {
+    if (!_disposed) notifyListeners();
+  }
 
   PowerProfile get profile => _manager.profile;
   int? get levelPercent => _levelPercent;
@@ -82,11 +87,13 @@ class PowerProfileController extends ChangeNotifier {
   /// Membaca baterai dan status hemat baterai OS, serta mulai mendengarkan
   /// broadcast `ACTION_POWER_SAVE_MODE_CHANGED`.
   Future<void> refresh() async {
+    if (_disposed) return;
     _ensureOsPowerSaveListener();
     var changed = false;
     try {
       final level = await _reader.levelPercent();
       final charging = await _reader.isCharging();
+      if (_disposed) return;
       final previousLevel = _levelPercent;
       final previousProfile = _manager.profile;
       _levelPercent = level;
@@ -100,24 +107,25 @@ class PowerProfileController extends ChangeNotifier {
     }
     try {
       final osSaver = await _osPowerSaveSource.isPowerSaveMode();
+      if (_disposed) return;
       if (osSaver != _osPowerSaveMode) {
         _osPowerSaveMode = osSaver;
         changed = true;
       }
     } catch (_) {}
     if (changed) {
-      notifyListeners();
+      _notifyIfAlive();
     }
   }
 
   void _ensureOsPowerSaveListener() {
-    if (_osPowerSaveSub != null) return;
+    if (_disposed || _osPowerSaveSub != null) return;
     try {
       _osPowerSaveSub = _osPowerSaveSource.changes().listen(
         (active) {
-          if (active == _osPowerSaveMode) return;
+          if (_disposed || active == _osPowerSaveMode) return;
           _osPowerSaveMode = active;
-          notifyListeners();
+          _notifyIfAlive();
         },
         onError: (_) {},
       );
@@ -126,6 +134,7 @@ class PowerProfileController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     unawaited(_osPowerSaveSub?.cancel());
     _osPowerSaveSub = null;
     super.dispose();

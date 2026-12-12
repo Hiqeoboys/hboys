@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/utils/clock.dart';
-import '../../../infrastructure/supabase/supabase_services.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../domain/plus_entitlement.dart';
 import '../domain/plus_plan.dart';
 import '../domain/plus_remote_config.dart';
@@ -171,7 +171,7 @@ class PlusController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Menyinkronkan status Hiqeo Plus dari profil Supabase ke cache lokal agar
+  /// Menyinkronkan status Hiqeo Plus dari profil akun ke cache lokal agar
   /// seluruh fitur Hiqeo Plus (termasuk masa tenggang 3 hari dan riwayat
   /// berakhir) tetap akurat secara offline.
   Future<void> syncAccountPlus({
@@ -211,7 +211,7 @@ class PlusController extends ChangeNotifier {
   }) async {
     final uid = userId ??
         _accountGrant?.userId ??
-        SupabaseServices.clientOrNull?.auth.currentUser?.id;
+        HiqeoBackendServices.currentUserIdOrNull;
     if (uid == null || uid.trim().isEmpty) return;
 
     await _loadCachedHistory(uid);
@@ -253,9 +253,12 @@ class PlusController extends ChangeNotifier {
   }
 
   Future<List<PlusSubscriptionHistoryEntry>?> _defaultFetchHistory() async {
-    final client = SupabaseServices.clientOrNull;
-    if (client == null || client.auth.currentUser == null) return null;
-    final raw = await client.rpc('my_subscription_history');
+    if (!HiqeoBackendServices.isSignedIn) return null;
+    final res = await HiqeoBackendServices.apiClient.getJson(
+      '/v1/plus/subscription-history',
+      cacheKey: 'plus_subscription_history',
+    );
+    final raw = res['items'];
     if (raw is! List) return const <PlusSubscriptionHistoryEntry>[];
     return raw
         .map(PlusSubscriptionHistoryEntry.tryParse)
@@ -393,7 +396,7 @@ class PlusController extends ChangeNotifier {
         }
         _payload = payload;
         final activeUid = _accountGrant?.userId ??
-            SupabaseServices.clientOrNull?.auth.currentUser?.id;
+            HiqeoBackendServices.currentUserIdOrNull;
         if (activeUid != null && activeUid.isNotEmpty) {
           try {
             final prefs = await SharedPreferences.getInstance();
@@ -527,7 +530,13 @@ class PlusController extends ChangeNotifier {
       }
     }
 
-    final next = _priorityOf(accountAccess.state) > _priorityOf(tokenAccess.state)
+    final accPriority = _priorityOf(accountAccess.state);
+    final tokPriority = _priorityOf(tokenAccess.state);
+    final next = (accPriority > tokPriority ||
+            (accPriority == tokPriority &&
+                (accountAccess.lifetime ||
+                    (accountAccess.hasFullSocialAccess &&
+                        !tokenAccess.hasFullSocialAccess))))
         ? accountAccess
         : tokenAccess;
 

@@ -49,6 +49,18 @@ class RecordingSession {
     _snapshot = null;
   }
 
+  void pauseRecording(DateTime nowUtc) {
+    _engine.pause(nowUtc);
+    final frozen = _engine.latestSnapshot;
+    if (frozen != null) {
+      _snapshot = frozen;
+    }
+  }
+
+  void resumeRecording(DateTime nowUtc) {
+    _engine.resume(nowUtc);
+  }
+
   static Future<RecordingSession> startNew({
     required TrackingRepository repository,
     required Clock clock,

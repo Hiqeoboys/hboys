@@ -452,6 +452,7 @@ class _EmergencyContactsSheetContentState
         userId: widget.ownerUserId,
         name: name,
         phoneE164: phoneE164,
+        channel: EmergencyContactChannel.whatsapp,
         createdAtUtc: now,
         consentStatus: EmergencyContactConsentStatus.granted,
         consentAtUtc: now,

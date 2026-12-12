@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:geo_utils/geo_utils.dart' show LatLng;
 
+import '../../map/domain/indonesia_region_resolver.dart';
 import '../../trails/domain/track_route.dart';
 import 'hike_analytics.dart';
 import 'plus_format.dart';
@@ -61,6 +62,11 @@ class PostEtaItem {
     this.elevationM,
     this.isSummit = false,
     this.isReturn = false,
+    this.shortRest = Duration.zero,
+    this.campRest = Duration.zero,
+    this.departLocal,
+    this.isCampPoint = false,
+    this.note,
   });
 
   final String name;
@@ -69,10 +75,34 @@ class PostEtaItem {
   final DateTime etaLocal;
   final bool isSummit;
   final bool isReturn;
+  final Duration shortRest;
+  final Duration campRest;
+  final DateTime? departLocal;
+  final bool isCampPoint;
+  final String? note;
 }
 
-/// Hasil kalkulator estimasi waktu & logistik pendakian berbasis Naismith's Rule
-/// + fungsi kemiringan Tobler (100% dihitung lokal tanpa beban database).
+class _RouteNode {
+  const _RouteNode({
+    required this.name,
+    required this.distanceM,
+    required this.elevationM,
+    required this.isIntermediatePost,
+    required this.isSummit,
+    required this.isCampCandidate,
+  });
+
+  final String name;
+  final double distanceM;
+  final double elevationM;
+  final bool isIntermediatePost;
+  final bool isSummit;
+  final bool isCampCandidate;
+}
+
+/// Hasil kalkulator estimasi waktu & logistik pendakian adaptif berbasis
+/// model segmen Naismith/Tobler, kelelahan elevasi (mdpl), jeda 20 mnt tiap pos,
+/// dan deteksi cerdas pendakian Tektok vs Camp / berburu sunrise (~05:30).
 class HikingPlanEstimate {
   const HikingPlanEstimate({
     required this.routeName,
@@ -99,6 +129,14 @@ class HikingPlanEstimate {
     required this.caloriesKcal,
     required this.postEtas,
     required this.gear,
+    this.isCampMountain = false,
+    this.campRest = Duration.zero,
+    this.summitAttackDepartLocal,
+    this.sunriseLocal,
+    this.timeZoneLabel = 'WIB',
+    this.descentMoving = Duration.zero,
+    this.descentBreaks = Duration.zero,
+    this.intermediatePostCount = 0,
   });
 
   final String routeName;
@@ -125,6 +163,223 @@ class HikingPlanEstimate {
   final int caloriesKcal;
   final List<PostEtaItem> postEtas;
   final List<String> gear;
+  final bool isCampMountain;
+  final Duration campRest;
+  final DateTime? summitAttackDepartLocal;
+  final DateTime? sunriseLocal;
+  final String timeZoneLabel;
+  final Duration descentMoving;
+  final Duration descentBreaks;
+  final int intermediatePostCount;
+
+  static const Duration _postShortRest = Duration(minutes: 20);
+
+  static bool _looksLikeBasecamp(String name) {
+    final lower = name.toLowerCase();
+    return lower.contains('basecamp') ||
+        lower.contains('base camp') ||
+        lower.contains('registrasi') ||
+        lower.contains('loket') ||
+        lower.contains('gerbang') ||
+        lower.contains('pintu masuk') ||
+        lower.contains('start');
+  }
+
+  static bool _looksLikeSummit(String name, String? symbol) {
+    final lower = name.toLowerCase();
+    final sym = symbol?.toLowerCase() ?? '';
+    return lower.contains('puncak') ||
+        lower.contains('summit') ||
+        lower.contains('top') ||
+        lower.contains('kawah') ||
+        sym.contains('summit');
+  }
+
+  static bool _looksLikeCampCandidate(String name) {
+    final lower = name.toLowerCase();
+    return lower.contains('camp') ||
+        lower.contains('kemah') ||
+        lower.contains('tenda') ||
+        lower.contains('shelter') ||
+        lower.contains('sabana') ||
+        lower.contains('plawangan') ||
+        lower.contains('pelawangan') ||
+        lower.contains('alun') ||
+        lower.contains('kali mati') ||
+        lower.contains('kalimati') ||
+        lower.contains('rakum') ||
+        lower.contains('ranukumbolo') ||
+        lower.contains('pos terakhir');
+  }
+
+  static double _altitudeFatigueMultiplier(double midElevM) {
+    if (midElevM <= 2200) return 1.0;
+    if (midElevM <= 3000) {
+      return 1.0 + ((midElevM - 2200.0) / 800.0) * 0.16;
+    }
+    return 1.16 + (((midElevM - 3000.0) / 1000.0) * 0.24).clamp(0.0, 0.36);
+  }
+
+  static Duration _segmentAscentDuration(
+    _RouteNode a,
+    _RouteNode b, {
+    required double speedFactor,
+  }) {
+    final segDistM = math.max(50.0, b.distanceM - a.distanceM);
+    final segDistKm = segDistM / 1000.0;
+    final deltaEle = b.elevationM - a.elevationM;
+    final gainM = math.max(0.0, deltaEle);
+    final lossM = math.max(0.0, -deltaEle);
+    final grade = (deltaEle / segDistM).clamp(-0.6, 0.6);
+
+    final naismithHours =
+        (segDistKm / 4.2) + (gainM / 480.0) + (lossM / 1200.0);
+    final toblerSpeedKmh =
+        (5.2 * math.exp(-3.5 * (grade + 0.05).abs())).clamp(0.45, 5.5);
+    final toblerHours = segDistKm / toblerSpeedKmh;
+    final baseHours = (naismithHours * 0.55) + (toblerHours * 0.45);
+
+    final steepMultiplier = grade > 0.22
+        ? 1.0 + ((grade - 0.22) * 1.15).clamp(0.0, 0.45)
+        : 1.0;
+    final midElevM = (a.elevationM + b.elevationM) * 0.5;
+    final altMultiplier = _altitudeFatigueMultiplier(midElevM);
+
+    final seconds = (baseHours * steepMultiplier * altMultiplier / speedFactor * 3600)
+        .round()
+        .clamp(180, 43200);
+    return Duration(seconds: seconds);
+  }
+
+  static Duration _segmentDescentDuration(
+    _RouteNode upper,
+    _RouteNode lower, {
+    required HikingPace pace,
+    required CarrierLoad load,
+  }) {
+    final segDistM = math.max(50.0, (upper.distanceM - lower.distanceM).abs());
+    final segDistKm = segDistM / 1000.0;
+    final dropM = math.max(0.0, upper.elevationM - lower.elevationM);
+    final reclimbM = math.max(0.0, lower.elevationM - upper.elevationM);
+    final downhillGrade = -(dropM / segDistM).clamp(0.0, 0.6);
+
+    // Laju turun lebih cepat daripada naik namun ditahan saat gradien sangat curam (>25%).
+    final toblerDownKmh =
+        (5.6 * math.exp(-3.5 * (downhillGrade + 0.05).abs())).clamp(0.75, 5.8);
+    final baseDownHours =
+        (segDistKm / toblerDownKmh) * 0.65 + (dropM / 1100.0) * 0.35 + (reclimbM / 500.0);
+    final absGrade = (dropM / segDistM).clamp(0.0, 0.6);
+    final steepBraking = absGrade > 0.25
+        ? 1.0 + ((absGrade - 0.25) * 1.40).clamp(0.0, 0.55)
+        : 1.0;
+    final descentSpeedFactor =
+        pace.speedFactor * load.speedMultiplier.clamp(0.78, 1.0);
+    final seconds = (baseDownHours * steepBraking / descentSpeedFactor * 3600)
+        .round()
+        .clamp(120, 28800);
+    return Duration(seconds: seconds);
+  }
+
+  static List<_RouteNode> _buildAscentNodes({
+    required double safeDistM,
+    required double basecampElevationM,
+    required double summitElevationM,
+    required List<TrackWaypoint> waypoints,
+  }) {
+    final nodes = <_RouteNode>[
+      _RouteNode(
+        name: 'Basecamp',
+        distanceM: 0,
+        elevationM: basecampElevationM,
+        isIntermediatePost: false,
+        isSummit: false,
+        isCampCandidate: false,
+      ),
+    ];
+
+    final sortedWps = List<TrackWaypoint>.from(waypoints)
+      ..sort((a, b) => a.distanceFromStartM.compareTo(b.distanceFromStartM));
+
+    var prevDist = 0.0;
+    var prevEle = basecampElevationM;
+    final intermediate = <_RouteNode>[];
+    String summitName = 'Puncak';
+
+    for (var i = 0; i < sortedWps.length; i++) {
+      final wp = sortedWps[i];
+      final rawDist = wp.distanceFromStartM.clamp(0.0, safeDistM);
+      if (_looksLikeBasecamp(wp.name) && rawDist < math.min(250.0, safeDistM * 0.08)) {
+        continue;
+      }
+      final isSummit = _looksLikeSummit(wp.name, wp.symbol) &&
+          (i == sortedWps.length - 1 || rawDist >= safeDistM * 0.85);
+      if (isSummit) {
+        summitName = wp.name;
+        continue;
+      }
+      if (rawDist >= safeDistM - 60.0) {
+        continue;
+      }
+      final clampedDist = math.max(rawDist, prevDist + 60.0);
+      if (clampedDist >= safeDistM - 40.0) continue;
+      final interpEle = basecampElevationM +
+          ((summitElevationM - basecampElevationM) * (clampedDist / safeDistM));
+      final ele = wp.elevationM != null && wp.elevationM!.isFinite
+          ? math.max(wp.elevationM!, prevEle - 120.0)
+          : math.max(prevEle, interpEle);
+      prevDist = clampedDist;
+      prevEle = ele;
+      intermediate.add(
+        _RouteNode(
+          name: wp.name,
+          distanceM: clampedDist,
+          elevationM: ele,
+          isIntermediatePost: true,
+          isSummit: false,
+          isCampCandidate: _looksLikeCampCandidate(wp.name),
+        ),
+      );
+    }
+
+    if (intermediate.isEmpty) {
+      final synthCount = safeDistM < 3500
+          ? 1
+          : safeDistM < 6500
+              ? 2
+              : safeDistM < 10000
+                  ? 3
+                  : 4;
+      for (var i = 1; i <= synthCount; i++) {
+        final frac = i / (synthCount + 1);
+        final d = safeDistM * frac;
+        final ele =
+            basecampElevationM + (summitElevationM - basecampElevationM) * frac;
+        intermediate.add(
+          _RouteNode(
+            name: 'Pos $i',
+            distanceM: d,
+            elevationM: ele,
+            isIntermediatePost: true,
+            isSummit: false,
+            isCampCandidate: i == synthCount,
+          ),
+        );
+      }
+    }
+
+    nodes.addAll(intermediate);
+    nodes.add(
+      _RouteNode(
+        name: summitName,
+        distanceM: safeDistM,
+        elevationM: summitElevationM,
+        isIntermediatePost: false,
+        isSummit: true,
+        isCampCandidate: false,
+      ),
+    );
+    return nodes;
+  }
 
   static HikingPlanEstimate calculate({
     required String routeName,
@@ -144,32 +399,10 @@ class HikingPlanEstimate {
     final effectiveGainM = elevationGainM > 0
         ? elevationGainM
         : math.max(100.0, summitElevationM - basecampElevationM);
-    final distanceKm = safeDistM / 1000.0;
-    final grade = (effectiveGainM / safeDistM).clamp(0.0, 0.6);
-
-    // Kombinasi Naismith's Rule + Tobler Hiking Function:
-    // Naismith: distanceKm/5 + gainM/600 jam
-    // Tobler uphill: 6 * exp(-3.5 * |grade + 0.05|) km/jam
-    final naismithHours = (distanceKm / 5.0) + (effectiveGainM / 600.0);
-    final toblerSpeedKmh = 6.0 * math.exp(-3.5 * (grade + 0.05).abs());
-    final toblerHours =
-        toblerSpeedKmh > 0.2 ? distanceKm / toblerSpeedKmh : naismithHours;
-    final baseAscentHours = (naismithHours * 0.5) + (toblerHours * 0.5);
-
-    final effectiveFactor = pace.speedFactor * load.speedMultiplier;
-    final ascentMovingSec =
-        (baseAscentHours / effectiveFactor * 3600).round().clamp(600, 86400);
-    final ascentMoving = Duration(seconds: ascentMovingSec);
-    final breakMins = ((ascentMovingSec / 3600.0) * 10).round().clamp(5, 180);
-    final ascentBreaks = Duration(minutes: breakMins);
-    final ascentTotal = ascentMoving + ascentBreaks;
-
-    // Turun sedikit lebih lambat pada jalur sangat terjal atau carrier berat.
-    final descentRatio = ((0.62 + grade.clamp(0.0, 0.35) * 0.30) /
-            load.speedMultiplier.clamp(0.80, 1.0))
-        .clamp(0.55, 0.85);
-    final descent = Duration(seconds: (ascentMovingSec * descentRatio).round());
-    final totalRoundTrip = ascentTotal + summitRest + descent;
+    final effectiveSummitM = math.max(
+      summitElevationM,
+      basecampElevationM + effectiveGainM,
+    );
 
     final start = DateTime(
       startLocal.year,
@@ -178,110 +411,214 @@ class HikingPlanEstimate {
       startLocal.hour,
       startLocal.minute,
     );
-    final summitArrival = start.add(ascentTotal);
+
+    final tz = centerCoord != null
+        ? IndonesiaRegionResolver.resolveTimeZone(
+            longitude: centerCoord.lon,
+            latitude: centerCoord.lat,
+          )
+        : IndonesiaTimeZone.wib;
+
+    final nodes = _buildAscentNodes(
+      safeDistM: safeDistM,
+      basecampElevationM: basecampElevationM,
+      summitElevationM: effectiveSummitM,
+      waypoints: waypoints,
+    );
+
+    final effectiveFactor = pace.speedFactor * load.speedMultiplier;
+    final segmentAscentMoving = <Duration>[
+      for (var i = 1; i < nodes.length; i++)
+        _segmentAscentDuration(
+          nodes[i - 1],
+          nodes[i],
+          speedFactor: effectiveFactor,
+        ),
+    ];
+    final ascentMoving = Duration(
+      seconds: segmentAscentMoving.fold<int>(0, (s, d) => s + d.inSeconds),
+    );
+    final intermediateCount = nodes.where((n) => n.isIntermediatePost).length;
+    final baselineAscentWithShortBreaks = ascentMoving +
+        Duration(minutes: _postShortRest.inMinutes * intermediateCount);
+
+    // Bedakan gunung pendek/tektok vs gunung camp/tinggi secara cerdas.
+    final isCampMountain =
+        (effectiveSummitM >= 2700 && safeDistM >= 4500) ||
+            (safeDistM >= 7000 && effectiveGainM >= 1000) ||
+            baselineAscentWithShortBreaks >=
+                const Duration(hours: 5, minutes: 30);
+
+    // Simulasi jadwal awal naik tanpa camp panjang untuk mengevaluasi waktu tiba.
+    final initialArrivals = <DateTime>[start];
+    var cursor = start;
+    for (var i = 1; i < nodes.length; i++) {
+      cursor = cursor.add(segmentAscentMoving[i - 1]);
+      initialArrivals.add(cursor);
+      if (nodes[i].isIntermediatePost) {
+        cursor = cursor.add(_postShortRest);
+      }
+    }
+
+    int? campNodeIndex;
+    Duration campRest = Duration.zero;
+    DateTime? summitAttackDepart;
+    DateTime? sunriseLocal;
+
+    if (isCampMountain && intermediateCount >= 1) {
+      var candidateIdx = nodes.length - 2; // Default: pos terakhir sebelum puncak
+      for (var i = nodes.length - 2; i >= 1; i--) {
+        if (nodes[i].isCampCandidate) {
+          candidateIdx = i;
+          break;
+        }
+      }
+
+      final campArrival = initialArrivals[candidateIdx];
+      final naiveSummitArrival = initialArrivals.last;
+
+      // Hitung durasi summit attack dari camp ke puncak (termasuk rest pos antara jika ada).
+      var attackSeconds = 0;
+      for (var i = candidateIdx + 1; i < nodes.length; i++) {
+        attackSeconds += segmentAscentMoving[i - 1].inSeconds;
+        if (nodes[i].isIntermediatePost) {
+          attackSeconds += _postShortRest.inSeconds;
+        }
+      }
+      final attackDuration = Duration(seconds: attackSeconds);
+
+      final campHitsEveningOrNight =
+          (campArrival.hour >= 15 || campArrival.hour < 3) ||
+              ((naiveSummitArrival.hour >= 20 || naiveSummitArrival.hour < 4) &&
+                  campArrival.hour >= 13);
+
+      if (campHitsEveningOrNight) {
+        final morningDate = campArrival.hour >= 12
+            ? DateTime(
+                campArrival.year,
+                campArrival.month,
+                campArrival.day + 1,
+              )
+            : DateTime(campArrival.year, campArrival.month, campArrival.day);
+        final computedSunrise = centerCoord == null
+            ? null
+            : estimatedSunrise(
+                dateLocal: morningDate,
+                latitude: centerCoord.lat,
+                longitude: centerCoord.lon,
+                utcOffsetHours: tz.offsetHours,
+              );
+        sunriseLocal = computedSunrise ??
+            DateTime(morningDate.year, morningDate.month, morningDate.day, 5, 30);
+
+        // Target tiba di puncak tepat menjelang sunrise (~05:30 waktu lokal).
+        final targetSummitArrival = computedSunrise != null
+            ? computedSunrise.subtract(const Duration(minutes: 5))
+            : sunriseLocal;
+        final plannedDepart = targetSummitArrival.subtract(attackDuration);
+        final diffCamp = plannedDepart.difference(campArrival);
+
+        if (diffCamp >= const Duration(minutes: 90) &&
+            diffCamp <= const Duration(hours: 15)) {
+          campNodeIndex = candidateIdx;
+          campRest = diffCamp;
+          summitAttackDepart = plannedDepart;
+        }
+      }
+    }
+
+    // Susun jadwal final per pos setelah menyisipkan istirahat 20 mnt tiap pos & camp (bila ada).
+    final postEtas = <PostEtaItem>[];
+    var finalCursor = start;
+    var totalAscentShortBreakSeconds = 0;
+    for (var i = 0; i < nodes.length; i++) {
+      final node = nodes[i];
+      if (i > 0) {
+        finalCursor = finalCursor.add(segmentAscentMoving[i - 1]);
+      }
+      final etaAtNode = finalCursor;
+      var nodeShortRest = Duration.zero;
+      var nodeCampRest = Duration.zero;
+      DateTime? depart;
+      String? note;
+
+      if (i == campNodeIndex) {
+        nodeCampRest = campRest;
+        finalCursor = finalCursor.add(campRest);
+        depart = finalCursor;
+        note = 'Camp · Summit attack ${formatClock(depart)} ${tz.label}';
+      } else if (node.isIntermediatePost) {
+        nodeShortRest = _postShortRest;
+        totalAscentShortBreakSeconds += _postShortRest.inSeconds;
+        finalCursor = finalCursor.add(_postShortRest);
+        depart = finalCursor;
+        note = 'Istirahat ${_postShortRest.inMinutes} mnt';
+      }
+
+      postEtas.add(
+        PostEtaItem(
+          name: node.name,
+          distanceFromStartM: node.distanceM,
+          elevationM: node.elevationM,
+          etaLocal: etaAtNode,
+          isSummit: node.isSummit,
+          shortRest: nodeShortRest,
+          campRest: nodeCampRest,
+          departLocal: depart,
+          isCampPoint: i == campNodeIndex,
+          note: note,
+        ),
+      );
+    }
+
+    final ascentBreaks = Duration(seconds: totalAscentShortBreakSeconds);
+    final summitArrival = finalCursor;
+    final ascentTotal = ascentMoving + ascentBreaks + campRest;
+
+    // Hitung waktu turun per segmen + istirahat proporsional di pos saat turun.
+    var descentMovingSeconds = 0;
+    for (var i = nodes.length - 1; i >= 1; i--) {
+      descentMovingSeconds += _segmentDescentDuration(
+        nodes[i],
+        nodes[i - 1],
+        pace: pace,
+        load: load,
+      ).inSeconds;
+    }
+    final descentMoving = Duration(seconds: descentMovingSeconds);
+    final descentRestPerPostMin = intermediateCount == 0
+        ? 0
+        : (descentMovingSeconds / intermediateCount > 5400 ? 15 : 10);
+    final descentBreaks = Duration(
+      minutes: (descentRestPerPostMin * intermediateCount).clamp(0, 90),
+    );
+    final descent = descentMoving + descentBreaks;
+    final totalRoundTrip = ascentTotal + summitRest + descent;
     final returnBasecamp = start.add(totalRoundTrip);
+
+    if (sunriseLocal == null && centerCoord != null) {
+      sunriseLocal = estimatedSunrise(
+        dateLocal: summitArrival,
+        latitude: centerCoord.lat,
+        longitude: centerCoord.lon,
+        utcOffsetHours: tz.offsetHours,
+      );
+    }
 
     final sunset = centerCoord == null
         ? null
         : estimatedSunset(
-            dateLocal: start,
+            dateLocal: returnBasecamp,
             latitude: centerCoord.lat,
             longitude: centerCoord.lon,
+            utcOffsetHours: tz.offsetHours,
           );
-    final turnAround =
-        sunset?.subtract(descent).subtract(const Duration(minutes: 45));
+    final turnAround = campRest > Duration.zero
+        ? null
+        : sunset?.subtract(descent).subtract(const Duration(minutes: 45));
     final fits = sunset == null
         ? null
         : !returnBasecamp.isAfter(sunset.add(const Duration(minutes: 15)));
-
-    // Kebutuhan air (liter dibulatkan ke 0,5 L terdekat) & kalori (kkal kelipatan 50)
-    final activeHours = (ascentTotal.inMinutes + descent.inMinutes) / 60.0;
-    final rawLiters = (activeHours * 0.55 * load.waterMultiplier) +
-        (effectiveGainM / 1000.0 * 0.30);
-    final waterLiters = ((rawLiters * 2.0).ceil() / 2.0).clamp(1.5, 12.0);
-    final rawKcal =
-        (activeHours * 340.0 + effectiveGainM * 0.42) * load.calorieMultiplier;
-    final caloriesKcal = ((rawKcal / 50.0).round() * 50).clamp(300, 12000);
-
-    // Susun estimasi waktu per pos dari GPX waypoints jika tersedia.
-    final postEtas = <PostEtaItem>[
-      PostEtaItem(
-        name: 'Basecamp',
-        distanceFromStartM: 0,
-        elevationM: basecampElevationM,
-        etaLocal: start,
-      ),
-    ];
-
-    if (waypoints.isNotEmpty) {
-      var lastFrac = 0.0;
-      var hasSummitWp = false;
-      final totalAscentSec = ascentTotal.inSeconds;
-      final gainDenom = math.max(1.0, summitElevationM - basecampElevationM);
-
-      for (var i = 0; i < waypoints.length; i++) {
-        final wp = waypoints[i];
-        final isLast = i == waypoints.length - 1;
-        final lowerName = wp.name.toLowerCase();
-        final looksLikeSummit = lowerName.contains('puncak') ||
-            lowerName.contains('summit') ||
-            (wp.symbol?.toLowerCase().contains('summit') ?? false);
-        final dFrac = (wp.distanceFromStartM / safeDistM).clamp(0.0, 1.0);
-        final eFrac = wp.elevationM != null
-            ? ((wp.elevationM! - basecampElevationM) / gainDenom)
-                .clamp(0.0, 1.0)
-            : dFrac;
-        var combined = (dFrac * 0.45 + eFrac * 0.55).clamp(0.05, 1.0);
-        if (combined <= lastFrac) {
-          combined = math.min(1.0, lastFrac + 0.05);
-        }
-        if (isLast && looksLikeSummit) {
-          combined = 1.0;
-          hasSummitWp = true;
-        }
-        lastFrac = combined;
-        postEtas.add(
-          PostEtaItem(
-            name: wp.name,
-            distanceFromStartM: wp.distanceFromStartM,
-            elevationM: wp.elevationM,
-            etaLocal: start.add(
-              Duration(seconds: (totalAscentSec * combined).round()),
-            ),
-            isSummit: looksLikeSummit,
-          ),
-        );
-      }
-      if (!hasSummitWp) {
-        postEtas.add(
-          PostEtaItem(
-            name: 'Puncak',
-            distanceFromStartM: safeDistM,
-            elevationM: summitElevationM,
-            etaLocal: summitArrival,
-            isSummit: true,
-          ),
-        );
-      }
-    } else {
-      postEtas.addAll(<PostEtaItem>[
-        PostEtaItem(
-          name: 'Pos Tengah',
-          distanceFromStartM: safeDistM * 0.55,
-          elevationM: (basecampElevationM + summitElevationM) / 2.0,
-          etaLocal: start.add(
-            Duration(seconds: (ascentTotal.inSeconds * 0.55).round()),
-          ),
-        ),
-        PostEtaItem(
-          name: 'Puncak',
-          distanceFromStartM: safeDistM,
-          elevationM: summitElevationM,
-          etaLocal: summitArrival,
-          isSummit: true,
-        ),
-      ]);
-    }
 
     postEtas.add(
       PostEtaItem(
@@ -290,15 +627,35 @@ class HikingPlanEstimate {
         elevationM: basecampElevationM,
         etaLocal: returnBasecamp,
         isReturn: true,
+        note: 'Total PP ${formatDuration(totalRoundTrip.inSeconds)}',
       ),
     );
+
+    // Logistik air & kalori menyesuaikan total durasi bergerak + bermalam camp.
+    final activeMovingHours =
+        (ascentMoving.inMinutes + descentMoving.inMinutes) / 60.0;
+    final campExtraWater = campRest > Duration.zero ? 1.5 : 0.0;
+    final rawLiters = (activeMovingHours * 0.55 * load.waterMultiplier) +
+        (effectiveGainM / 1000.0 * 0.30) +
+        campExtraWater;
+    final waterLiters = ((rawLiters * 2.0).ceil() / 2.0).clamp(1.5, 14.0);
+    final campExtraKcal = campRest > Duration.zero ? 700.0 : 0.0;
+    final rawKcal = (activeMovingHours * 340.0 + effectiveGainM * 0.42) *
+            load.calorieMultiplier +
+        campExtraKcal;
+    final caloriesKcal = ((rawKcal / 50.0).round() * 50).clamp(300, 14000);
 
     final formattedWater = formatDecimal(waterLiters);
     final gear = <String>[
       'Air minum min. $formattedWater liter & elektrolit',
       'Bekal logistik ±${groupDigits(caloriesKcal)} kkal',
       'Headlamp + baterai cadangan',
-      'Jaket insulasi & jas hujan',
+      if (campRest > Duration.zero || isCampMountain) ...<String>[
+        'Tenda gunung, sleeping bag & matras',
+        'Kompor portable & logistik camp malam/sarapan',
+        'Jaket tebal / insulasi untuk suhu dini hari puncak',
+      ] else
+        'Jaket insulasi & jas hujan',
       'P3K pribadi & peluit darurat',
       if (safeDistM >= 7000)
         'Trekking pole untuk kurangi beban lutut saat turun',
@@ -311,7 +668,7 @@ class HikingPlanEstimate {
       distanceM: safeDistM,
       elevationGainM: effectiveGainM,
       basecampElevationM: basecampElevationM,
-      summitElevationM: summitElevationM,
+      summitElevationM: effectiveSummitM,
       pace: pace,
       load: load,
       startLocal: start,
@@ -330,6 +687,14 @@ class HikingPlanEstimate {
       caloriesKcal: caloriesKcal,
       postEtas: List<PostEtaItem>.unmodifiable(postEtas),
       gear: List<String>.unmodifiable(gear),
+      isCampMountain: isCampMountain,
+      campRest: campRest,
+      summitAttackDepartLocal: summitAttackDepart,
+      sunriseLocal: sunriseLocal,
+      timeZoneLabel: tz.label,
+      descentMoving: descentMoving,
+      descentBreaks: descentBreaks,
+      intermediatePostCount: intermediateCount,
     );
   }
 
@@ -339,20 +704,40 @@ class HikingPlanEstimate {
       ..writeln(
         'Jarak naik: ${formatKm(distanceM)} · Tanjakan: +${groupDigits(elevationGainM.round())} m',
       )
+      ..writeln(
+        'Mode: ${campRest > Duration.zero ? 'Camp / Sunrise' : (isCampMountain ? 'Tektok / Lintas Gunung' : 'Tektok')} · Zona: $timeZoneLabel',
+      )
       ..writeln('Kecepatan: ${pace.label} · Beban: ${load.label}')
-      ..writeln('Mulai: ${formatClock(startLocal)}')
+      ..writeln('Mulai: ${formatClock(startLocal)} $timeZoneLabel')
       ..writeln(
-          'Tiba puncak: ${formatClock(summitArrivalLocal)} (${formatDuration(ascentTotal.inSeconds)})')
-      ..writeln('Turun: ${formatDuration(descent.inSeconds)}')
+        'Naik total: ${formatDuration(ascentTotal.inSeconds)} (jalan ${formatDuration(ascentMoving.inSeconds)}, istirahat pos ${formatDuration(ascentBreaks.inSeconds)})',
+      );
+    if (campRest > Duration.zero && summitAttackDepartLocal != null) {
+      buffer.writeln(
+        'Istirahat camp/tidur: ${formatDuration(campRest.inSeconds)} (berangkat summit attack ${formatClock(summitAttackDepartLocal!)} $timeZoneLabel)',
+      );
+    }
+    buffer
       ..writeln(
-          'Total pulang-pergi: ${formatDuration(totalRoundTrip.inSeconds)} (kembali ${formatClock(returnBasecampLocal)})');
+        'Tiba puncak: ${formatClock(summitArrivalLocal)} $timeZoneLabel · Istirahat puncak: ${formatDuration(summitRest.inSeconds)}',
+      )
+      ..writeln(
+        'Turun: ${formatDuration(descent.inSeconds)} (jalan ${formatDuration(descentMoving.inSeconds)}, istirahat pos ${formatDuration(descentBreaks.inSeconds)})',
+      )
+      ..writeln(
+        'Total pulang-pergi: ${formatDuration(totalRoundTrip.inSeconds)} (kembali ${formatClock(returnBasecampLocal)} $timeZoneLabel)',
+      );
     if (postEtas.isNotEmpty) {
       buffer.writeln('\nEstimasi waktu per pos:');
       for (final item in postEtas) {
         final elev = item.elevationM != null
             ? ' (${groupDigits(item.elevationM!.round())} mdpl)'
             : '';
-        buffer.writeln('- ${item.name}$elev: ${formatClock(item.etaLocal)}');
+        final noteSuffix =
+            item.note != null && item.note!.isNotEmpty ? ' · ${item.note}' : '';
+        buffer.writeln(
+          '- ${item.name}$elev: ${formatClock(item.etaLocal)} $timeZoneLabel$noteSuffix',
+        );
       }
     }
     buffer
@@ -365,8 +750,9 @@ class HikingPlanEstimate {
       }
     }
     if (sunsetLocal != null) {
-      buffer
-          .writeln('\nPerkiraan matahari terbenam: ${formatClock(sunsetLocal!)}');
+      buffer.writeln(
+        '\nPerkiraan matahari terbenam: ${formatClock(sunsetLocal!)} $timeZoneLabel',
+      );
     }
     return buffer.toString().trimRight();
   }

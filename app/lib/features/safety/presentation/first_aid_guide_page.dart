@@ -7,7 +7,7 @@ import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../design/background/app_background.dart';
 import '../../../design/background/page_background.dart';
 import '../../../design/tokens.dart';
-import '../../../design/widgets/hiqeo_back_button.dart';
+import '../../../design/widgets/hiqeo_page_header.dart';
 import '../../../design/widgets/hiqeo_state_view.dart';
 import '../../guides/domain/field_sketch_spec.dart';
 import '../../guides/presentation/widgets/field_sketch_stepper.dart';
@@ -72,39 +72,30 @@ class _FirstAidGuidePageState extends State<FirstAidGuidePage> {
       page: AppBackgroundPage.beranda,
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          leading: const HiqeoBackButton(inAppBar: true),
-          leadingWidth: HiqeoBackButton.appBarWidth,
-          title: const Text('Panduan keselamatan & survival'),
-          actions: <Widget>[
-            Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: TextButton(
-                key: const ValueKey<String>('p3k-sos-button'),
-                onPressed: () => context.push('/sos'),
-                style: TextButton.styleFrom(
-                  foregroundColor: colors.warningText,
-                  backgroundColor: colors.warning.withValues(alpha: 0.12),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 6,
-                  ),
-                  minimumSize: const Size(56, 44),
-                  tapTargetSize: MaterialTapTargetSize.padded,
-                  shape: const StadiumBorder(),
-                ),
-                child: const Text(
-                  'SOS',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.5,
-                  ),
-                ),
+        appBar: HiqeoSubpageHeader(
+          title: 'Panduan Keselamatan',
+          trailing: TextButton(
+            key: const ValueKey<String>('p3k-sos-button'),
+            onPressed: () => context.push('/sos'),
+            style: TextButton.styleFrom(
+              foregroundColor: colors.warningText,
+              backgroundColor: colors.warning.withValues(alpha: 0.12),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 6,
+              ),
+              minimumSize: const Size(56, 44),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              shape: const StadiumBorder(),
+            ),
+            child: const Text(
+              'SOS',
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.5,
               ),
             ),
-          ],
+          ),
         ),
         body: Column(
           children: <Widget>[
@@ -459,9 +450,7 @@ class _FirstAidTopicCard extends StatelessWidget {
                               fontSize: 10.5,
                               fontWeight: FontWeight.w800,
                               letterSpacing: 0.7,
-                              color: topic.isSurvivalChapter
-                                  ? prism.emerald
-                                  : prism.textSecondary,
+                              color: prism.emerald,
                             ),
                           ),
                           const SizedBox(height: 3),

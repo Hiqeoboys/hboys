@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 
-import '../supabase/supabase_services.dart';
+import '../api/hiqeo_backend_services.dart';
 
 /// Ruang isolasi akun aktif di perangkat.
 ///
@@ -26,7 +26,7 @@ class ActiveAccountScope {
     final fromScope = _normalize(activeUserId.value);
     if (fromScope != null) return fromScope;
     try {
-      return _normalize(SupabaseServices.clientOrNull?.auth.currentUser?.id);
+      return _normalize(HiqeoBackendServices.currentUserIdOrNull);
     } catch (_) {
       return null;
     }

@@ -112,8 +112,14 @@ class KartuCard extends StatelessWidget {
     return km.toStringAsFixed(1);
   }
 
-  String get _headerContext =>
-      data.isJogging ? 'HIQEO · JOGGING' : data.mountainTitle.toUpperCase();
+  String? get _customActivityTitle {
+    final trimmed = data.mountainName?.trim();
+    return (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
+  }
+
+  String get _headerContext => data.isJogging
+      ? (_customActivityTitle?.toUpperCase() ?? 'HIQEO · JOGGING')
+      : data.mountainTitle.toUpperCase();
 
   List<TerrainRoutePoint>? _terrainPoints() {
     if (data.hasRealGeoPoints) {
@@ -184,9 +190,17 @@ class KartuCard extends StatelessWidget {
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: <Color>[
-                  Colors.black.withValues(alpha: topScrimAlpha),
-                  Colors.black.withValues(alpha: 0.14),
-                  Colors.black.withValues(alpha: bottomScrimAlpha),
+                  Colors.black.withValues(
+                    alpha: photoBytes == null
+                        ? (topScrimAlpha < 0.56 ? 0.56 : topScrimAlpha)
+                        : topScrimAlpha,
+                  ),
+                  Colors.black.withValues(alpha: photoBytes == null ? 0.42 : 0.14),
+                  Colors.black.withValues(
+                    alpha: photoBytes == null
+                        ? (bottomScrimAlpha < 0.80 ? 0.80 : bottomScrimAlpha)
+                        : bottomScrimAlpha,
+                  ),
                 ],
                 stops: const <double>[0.0, 0.45, 1.0],
               ),
@@ -409,9 +423,11 @@ class KartuCard extends StatelessWidget {
                   ),
                 ),
               ] else ...<Widget>[
-                const Text(
-                  'Rute Jogging',
-                  style: TextStyle(
+                Text(
+                  _customActivityTitle ?? 'Rute Jogging',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
                     fontSize: 22,
                     fontWeight: FontWeight.w800,
                     color: _ink,
@@ -566,7 +582,7 @@ class KartuCard extends StatelessWidget {
                         Expanded(
                           child: Text(
                             data.isJogging
-                                ? 'Aktivitas Jogging'
+                                ? (_customActivityTitle ?? 'Aktivitas Jogging')
                                 : data.mountainTitle,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -625,7 +641,7 @@ class KartuCard extends StatelessWidget {
                     children: <Widget>[
                       Text(
                         data.isJogging
-                            ? 'HIQEO · JOGGING'
+                            ? (_customActivityTitle ?? 'HIQEO · JOGGING')
                             : data.mountainTitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -682,7 +698,9 @@ class KartuCard extends StatelessWidget {
                 child: Align(
                   alignment: Alignment.bottomLeft,
                   child: Text(
-                    data.isJogging ? 'JOGGING' : data.mountainTitle,
+                    data.isJogging
+                        ? (_customActivityTitle ?? 'JOGGING')
+                        : data.mountainTitle,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(

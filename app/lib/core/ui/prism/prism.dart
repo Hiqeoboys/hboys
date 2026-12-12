@@ -8,4 +8,5 @@ export 'hiqeo_prism_theme.dart';
 export 'hiqeo_user_avatar.dart';
 export 'live_pace_tick_gauge.dart';
 export 'mountain_terrain_3d_view.dart';
+export 'piko_companion.dart';
 export 'swipe_to_start_slider.dart';

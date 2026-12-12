@@ -5,7 +5,7 @@ ThemeMode themeModeFromName(String? name) => switch (name) {
       'light' => ThemeMode.light,
       'dark' => ThemeMode.dark,
       'system' => ThemeMode.system,
-      _ => ThemeMode.light,
+      _ => ThemeMode.dark,
     };
 
 /// Penyimpanan pilihan tampilan. Diabstraksi supaya bisa diuji tanpa plugin.
@@ -33,7 +33,7 @@ class SharedPreferencesThemeModeStore implements ThemeModeStore {
 }
 
 class InMemoryThemeModeStore implements ThemeModeStore {
-  InMemoryThemeModeStore([this.mode = ThemeMode.light]);
+  InMemoryThemeModeStore([this.mode = ThemeMode.dark]);
 
   ThemeMode mode;
   int writes = 0;
@@ -60,12 +60,12 @@ class ThemeModeController extends ChangeNotifier {
   static final ThemeModeController instance = ThemeModeController();
 
   final ThemeModeStore _store;
-  ThemeMode _mode = ThemeMode.light;
+  ThemeMode _mode = ThemeMode.dark;
   bool _loaded = false;
 
   ThemeMode get mode => _mode;
 
-  /// Bawaan aplikasi adalah Terang (Alpine Frost) sampai pengguna memilih sendiri.
+  /// Bawaan aplikasi adalah Gelap (Obsidian) sampai pengguna memilih sendiri.
   Future<void> load() async {
     if (_loaded) return;
     final stored = await _store.readMode();

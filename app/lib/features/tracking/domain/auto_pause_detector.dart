@@ -26,6 +26,14 @@ class AutoPauseDetector {
   bool get isMoving => _moving;
   Duration get movingTime => _movingTime;
 
+  /// Dipanggil saat sesi dijeda manual agar jeda tidak dihitung sebagai waktu
+  /// bergerak (termasuk jeda singkat <= [maxGap]) saat sesi dilanjutkan.
+  void onManualPause() {
+    _lastT = null;
+    _moving = false;
+    _slowSince = null;
+  }
+
   /// Dipanggil saat fix ditolak oleh movement gate (`jitter` / diam) sehingga
   /// waktu berhenti tidak pernah dihitung ke [movingTime] dan [lastT] tetap maju.
   void onStationaryFix(DateTime t) {

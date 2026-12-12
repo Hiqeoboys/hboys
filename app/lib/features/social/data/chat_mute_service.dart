@@ -4,9 +4,9 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../../../infrastructure/auth/active_account_scope.dart';
 import '../../../infrastructure/notifications/push_notification_service.dart';
-import '../../../infrastructure/supabase/supabase_services.dart';
 
 typedef MutePrefsLoader = Future<SharedPreferences> Function();
 typedef MuteUserIdProvider = String? Function();
@@ -66,9 +66,8 @@ class ChatMuteService extends ChangeNotifier {
   String? _loadedScope;
 
   static String? _defaultUserId() {
-    final fromSupabase =
-        SupabaseServices.clientOrNull?.auth.currentUser?.id.trim();
-    if (fromSupabase != null && fromSupabase.isNotEmpty) return fromSupabase;
+    final fromApi = HiqeoBackendServices.currentUserIdOrNull?.trim();
+    if (fromApi != null && fromApi.isNotEmpty) return fromApi;
     final fromScope = ActiveAccountScope.activeUserId.value?.trim();
     if (fromScope != null && fromScope.isNotEmpty) return fromScope;
     return null;
@@ -159,9 +158,12 @@ class ChatMuteService extends ChangeNotifier {
     _entries.clear();
 
     final scopedKey = '$_scopedMapPrefix$scope';
+    final hasScopedMap = prefs.containsKey(scopedKey);
     var raw = prefs.getString(scopedKey);
     var migratedLegacy = false;
-    if ((raw == null || raw.isEmpty) && prefs.containsKey(_legacyPrefsKey)) {
+    if ((raw == null || raw.isEmpty) &&
+        !hasScopedMap &&
+        prefs.containsKey(_legacyPrefsKey)) {
       raw = prefs.getString(_legacyPrefsKey);
       migratedLegacy = raw != null && raw.isNotEmpty;
     }
@@ -197,18 +199,25 @@ class ChatMuteService extends ChangeNotifier {
       } catch (_) {}
     }
 
-    // Pastikan daftar cepat `muted_community_ids` ikut terhidrasi
+    // Migrasi kunci lama hanya sekali jika peta scoped v2 belum pernah ditulis agar unmute tidak bangkit kembali.
     final nowUtc = DateTime.now().toUtc();
-    for (final cid in prefs.getStringList('$_mutedCommunitiesPrefix$scope') ??
-        const <String>[]) {
-      final k = _roomKey('community', cid);
-      _entries.putIfAbsent(
-        k,
-        () => _MuteEntry(
-          mutedUntilUtc: foreverMutedAtUtc,
-          pendingSync: false,
-        ),
-      );
+    if (!hasScopedMap) {
+      final legacyIds =
+          prefs.getStringList('$_mutedCommunitiesPrefix$scope') ??
+              const <String>[];
+      if (legacyIds.isNotEmpty) {
+        for (final cid in legacyIds) {
+          final k = _roomKey('community', cid);
+          _entries.putIfAbsent(
+            k,
+            () => _MuteEntry(
+              mutedUntilUtc: foreverMutedAtUtc,
+              pendingSync: false,
+            ),
+          );
+        }
+        migratedLegacy = true;
+      }
     }
 
     // Bersihkan entri kadaluarsa yang tidak tertunda sinkronisasinya
@@ -250,10 +259,14 @@ class ChatMuteService extends ChangeNotifier {
         final rid = entry.key.substring(idx + 1);
         try {
           await _remoteUpsert(uid, rt, rid, entry.value.mutedUntilUtc);
-          _entries[entry.key] = _MuteEntry(
-            mutedUntilUtc: entry.value.mutedUntilUtc,
-            pendingSync: false,
-          );
+          if (entry.value.mutedUntilUtc == null) {
+            _entries.remove(entry.key);
+          } else {
+            _entries[entry.key] = _MuteEntry(
+              mutedUntilUtc: entry.value.mutedUntilUtc,
+              pendingSync: false,
+            );
+          }
         } catch (_) {}
       }
 
@@ -378,10 +391,16 @@ class ChatMuteService extends ChangeNotifier {
             },
       };
       await prefs.setString('$_scopedMapPrefix$resolvedScope', jsonEncode(map));
-      await prefs.setStringList(
-        '$_mutedCommunitiesPrefix$resolvedScope',
-        mutedCommunityIds.toList(growable: false),
-      );
+      await prefs.remove(_legacyPrefsKey);
+      final mutedIds = mutedCommunityIds.toList(growable: false);
+      if (mutedIds.isEmpty) {
+        await prefs.remove('$_mutedCommunitiesPrefix$resolvedScope');
+      } else {
+        await prefs.setStringList(
+          '$_mutedCommunitiesPrefix$resolvedScope',
+          mutedIds,
+        );
+      }
       if (resolvedScope != 'guest') {
         await prefs.setString(_activeUidKey, resolvedScope);
       }
@@ -411,25 +430,13 @@ class ChatMuteService extends ChangeNotifier {
   static Future<List<Map<String, dynamic>>> _defaultRemoteFetchAll(
     String userId,
   ) async {
-    final client = SupabaseServices.clientOrNull;
-    if (client == null) return const <Map<String, dynamic>>[];
-    try {
-      final rpcRows = await client.rpc('my_chat_mutes');
-      if (rpcRows is List) {
-        return rpcRows
-            .whereType<Map>()
-            .map((r) => Map<String, dynamic>.from(r))
-            .toList(growable: false);
-      }
-    } catch (_) {
-      // Fallback ke select tabel langsung bila RPC belum dimigrasi.
-    }
-    final rows = await client
-        .from('chat_notification_mutes')
-        .select('room_type, room_id, muted_until')
-        .eq('user_id', userId);
+    if (!HiqeoBackendServices.isSignedIn) return const <Map<String, dynamic>>[];
+    final res = await HiqeoBackendServices.apiClient.getJson('/v1/mutes');
+    final rows = res['mutes'];
+    if (rows is! List) return const <Map<String, dynamic>>[];
     return rows
-        .map<Map<String, dynamic>>((r) => Map<String, dynamic>.from(r))
+        .whereType<Map>()
+        .map((r) => Map<String, dynamic>.from(r))
         .toList(growable: false);
   }
 
@@ -439,34 +446,15 @@ class ChatMuteService extends ChangeNotifier {
     String roomId,
     DateTime? mutedUntilUtc,
   ) async {
-    final client = SupabaseServices.clientOrNull;
-    if (client == null) return;
-    final cleanType = _normType(roomType);
-    final cleanId = _normId(roomId);
-    final isoUntil = mutedUntilUtc?.toUtc().toIso8601String();
-    try {
-      await client.rpc(
-        'set_room_mute',
-        params: <String, dynamic>{
-          'p_room_type': cleanType,
-          'p_room_id': cleanId,
-          'p_is_muted': mutedUntilUtc != null,
-          'p_muted_until': isoUntil,
-        },
-      );
-      return;
-    } catch (_) {
-      // Fallback ke upsert tabel langsung bila RPC belum dimigrasi.
-    }
-    await client.from('chat_notification_mutes').upsert(
-      <String, dynamic>{
-        'user_id': userId,
-        'room_type': cleanType,
-        'room_id': cleanId,
-        'muted_until': isoUntil,
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
+    if (!HiqeoBackendServices.isSignedIn) return;
+    await HiqeoBackendServices.apiClient.putJson(
+      '/v1/mutes',
+      body: <String, Object?>{
+        'room_type': _normType(roomType),
+        'room_id': _normId(roomId),
+        'is_muted': mutedUntilUtc != null,
+        'muted_until': mutedUntilUtc?.toUtc().toIso8601String(),
       },
-      onConflict: 'user_id,room_type,room_id',
     );
   }
 }

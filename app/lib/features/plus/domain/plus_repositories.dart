@@ -32,7 +32,7 @@ abstract interface class EntitlementLocalStore {
   Future<void> writeLastSeenUtc(DateTime value);
 }
 
-/// Hak akses Hiqeo Plus yang disinkronkan dari akun Supabase dan disimpan di
+/// Hak akses Hiqeo Plus yang disinkronkan dari server Hiqeo dan disimpan di
 /// cache lokal agar seluruh fitur Plus tetap aktif ketika perangkat offline.
 class AccountPlusGrant {
   const AccountPlusGrant({

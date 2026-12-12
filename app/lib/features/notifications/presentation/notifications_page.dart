@@ -7,14 +7,12 @@ import '../../../design/background/app_background.dart';
 import '../../../design/background/page_background.dart';
 import '../../../design/tokens.dart';
 import '../../../design/typography.dart';
-import '../../../design/widgets/hiqeo_back_button.dart';
+import '../../../design/widgets/hiqeo_page_header.dart';
 import '../../../design/widgets/hiqeo_state_view.dart';
 import '../../../design/widgets/nav_bar_visibility.dart';
 import '../../../infrastructure/notifications/push_notification_overlay.dart';
 import '../../../infrastructure/notifications/push_notification_service.dart';
 import '../../safety/presentation/widgets/nearby_sos_modal_overlay.dart';
-import '../../social/data/community_service.dart';
-import '../../social/data/social_unread_store.dart';
 import '../data/user_notifications_service.dart';
 
 /// Mengarahkan pengguna dari item inbox notifikasi ke layar tujuan tanpa
@@ -69,11 +67,6 @@ void navigateFromUserNotification(
       return;
     case 'sos':
     case 'sos_alert':
-      dispatchPushNavigation(router, notif, dialogContext: context);
-      return;
-    case 'community_mention':
-      unawaited(SocialUnreadStore.instance.refresh());
-      unawaited(CommunityService.instance.loadCommunities());
       dispatchPushNavigation(router, notif, dialogContext: context);
       return;
     case 'emergency_contact_request':
@@ -159,35 +152,30 @@ class _NotificationsPageState extends State<NotificationsPage> {
       page: AppBackgroundPage.beranda,
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          scrolledUnderElevation: 0,
-          leading: const HiqeoBackButton(inAppBar: true),
-          leadingWidth: HiqeoBackButton.appBarWidth,
-          title: const Text('Notifikasi'),
-          actions: <Widget>[
-            ListenableBuilder(
-              listenable: _service,
-              builder: (context, _) {
-                if (_service.unreadCount <= 0) return const SizedBox.shrink();
-                return Padding(
-                  padding: const EdgeInsets.only(right: HiqeoSpacing.sm),
-                  child: TextButton(
-                    key: const ValueKey<String>('notifications-mark-all-read'),
-                    onPressed: () => unawaited(_service.markAllAsRead()),
-                    child: Text(
-                      'Baca semua',
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        color: colors.primary,
-                        fontWeight: HiqeoTypography.bold,
-                      ),
-                    ),
+        appBar: HiqeoSubpageHeader(
+          title: 'Notifikasi',
+          trailing: ListenableBuilder(
+            listenable: _service,
+            builder: (context, _) {
+              if (_service.unreadCount <= 0) return const SizedBox.shrink();
+              return TextButton(
+                key: const ValueKey<String>('notifications-mark-all-read'),
+                onPressed: () => unawaited(_service.markAllAsRead()),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(0, 44),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                child: Text(
+                  'Baca semua',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: colors.primary,
+                    fontWeight: HiqeoTypography.bold,
                   ),
-                );
-              },
-            ),
-          ],
+                ),
+              );
+            },
+          ),
         ),
         body: ListenableBuilder(
           listenable: _service,
@@ -257,7 +245,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                       icon: Icons.notifications_none_rounded,
                       title: 'Belum ada notifikasi',
                       message:
-                          'Permintaan teman, sebutan @username, kontak darurat, dan info SOS akan muncul di sini.',
+                          'Permintaan teman, kontak darurat, dan info SOS akan muncul di sini.',
                     ),
                   ],
                 ),
@@ -324,11 +312,6 @@ class _NotificationCard extends StatelessWidget {
             icon: Icons.warning_amber_rounded,
             accent: colors.warning,
             categoryLabel: 'Darurat SOS',
-          ),
-        'community_mention' => _NotificationMeta(
-            icon: Icons.alternate_email_rounded,
-            accent: colors.primary,
-            categoryLabel: 'Sebutan',
           ),
         'friend_request' => _NotificationMeta(
             icon: Icons.person_add_alt_1_rounded,

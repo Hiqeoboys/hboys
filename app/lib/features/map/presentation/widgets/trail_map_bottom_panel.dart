@@ -7,6 +7,7 @@ import 'package:geo_utils/geo_utils.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../trails/domain/track_route.dart';
+import '../../../tracking/domain/leaderboard_eligibility.dart';
 import '../../domain/map_package.dart';
 import 'map_liquid_glass.dart';
 
@@ -88,7 +89,7 @@ NextPostProgress computeNextPostProgress({
   var prevDistM = 0.0;
   for (var idx = 0; idx < checkpoints.length; idx++) {
     final cp = checkpoints[idx];
-    if (cp.distanceM > userDistM + 15.0) {
+    if (cp.distanceM > userDistM + kHikeFinishAutoCompleteRadiusM) {
       final span = cp.distanceM - prevDistM;
       final frac =
           span <= 1.0 ? 1.0 : ((userDistM - prevDistM) / span).clamp(0.0, 1.0);

@@ -20,12 +20,12 @@ import '../../../infrastructure/notifications/push_notification_service.dart';
 import '../../../infrastructure/storage/media_url_normalizer.dart';
 import '../../../infrastructure/storage/r2_media_service.dart';
 import '../../../infrastructure/storage/r2_uploader.dart';
-import '../../../infrastructure/supabase/app_presence_service.dart';
-import '../../../infrastructure/supabase/supabase_services.dart';
+import '../../../infrastructure/api/app_presence_service.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../../home/beranda_page.dart';
 import '../../notifications/data/user_notifications_service.dart';
 import '../../plus/application/plus_controller.dart';
-import '../../plus/infrastructure/supabase_cloud_backup_service.dart';
+import '../../plus/infrastructure/hiqeo_cloud_backup_service.dart';
 import '../../preparation/application/packing_list_store.dart';
 import '../../profile/application/body_metrics_store.dart';
 import '../../safety/application/emergency_contact_sync_service.dart';
@@ -33,6 +33,7 @@ import '../../social/data/chat_mute_service.dart';
 import '../../social/data/community_service.dart';
 import '../../social/data/friends_service.dart';
 import '../../social/data/social_unread_store.dart';
+import '../../tracking/application/active_hike_session_store.dart';
 import '../../tracking/application/hike_sync_outbox_worker.dart';
 import '../../tracking/application/tracking_controller.dart';
 import '../domain/auth_service.dart';
@@ -271,7 +272,7 @@ class AccountController extends ChangeNotifier {
     final gen = _generation;
     try {
       await _fetchProfileFromServer(_user!, gen);
-      if (SupabaseServices.isAvailable) {
+      if (HiqeoBackendServices.isAvailable) {
         unawaited(HikeSyncOutboxWorker.instance.syncBidirectional());
       }
     } finally {
@@ -321,7 +322,7 @@ class AccountController extends ChangeNotifier {
     _notify();
     final prevUserId = _user?.id;
     try {
-      if (_isOnline && SupabaseServices.isAvailable && prevUserId != null) {
+      if (_isOnline && HiqeoBackendServices.isAvailable && prevUserId != null) {
         try {
           await HikeSyncOutboxWorker.instance
               .flushPending()
@@ -331,7 +332,7 @@ class AccountController extends ChangeNotifier {
       await _auth.switchAccount(provider);
       final afterUser = _auth.currentUser;
       if (afterUser?.id != prevUserId) {
-        if (SupabaseServices.isAvailable) {
+        if (HiqeoBackendServices.isAvailable) {
           AppPresenceService.instance.stop();
           unawaited(ChatMuteService.instance.setActiveUser(afterUser?.id));
           UserNotificationsService.instance.clear();
@@ -774,7 +775,7 @@ class AccountController extends ChangeNotifier {
     _notify();
     try {
       final prevUserId = _user?.id;
-      if (_isOnline && SupabaseServices.isAvailable) {
+      if (_isOnline && HiqeoBackendServices.isAvailable) {
         // Dorong seluruh outbox lokal yang masih pending sebelum sesi auth dihapus.
         try {
           await HikeSyncOutboxWorker.instance
@@ -782,7 +783,7 @@ class AccountController extends ChangeNotifier {
               .timeout(const Duration(seconds: 6));
         } catch (_) {}
       }
-      if (SupabaseServices.isAvailable) {
+      if (HiqeoBackendServices.isAvailable) {
         AppPresenceService.instance.stop();
         unawaited(ChatMuteService.instance.clearLocal(userId: prevUserId));
         UserNotificationsService.instance.clear();
@@ -799,6 +800,7 @@ class AccountController extends ChangeNotifier {
         await _cache?.clearUser(prevUserId);
       }
       await _plusController?.clearAccountPlus();
+      await ActiveHikeSessionStore.instance.clear();
       _generation++;
       _user = null;
       _profile = null;
@@ -827,7 +829,7 @@ class AccountController extends ChangeNotifier {
     _notify();
     try {
       final prevUserId = _user?.id;
-      if (SupabaseServices.isAvailable) {
+      if (HiqeoBackendServices.isAvailable) {
         AppPresenceService.instance.stop();
         unawaited(ChatMuteService.instance.clearLocal(userId: prevUserId));
         UserNotificationsService.instance.clear();
@@ -844,6 +846,7 @@ class AccountController extends ChangeNotifier {
         await _cache?.clearUser(prevUserId);
       }
       await _plusController?.clearAccountPlus();
+      await ActiveHikeSessionStore.instance.clear();
       _generation++;
       _user = null;
       _profile = null;
@@ -950,7 +953,7 @@ class AccountController extends ChangeNotifier {
     if (user == null) {
       _lastHandledUserId = null;
       _lastHandledAtUtc = null;
-      if (SupabaseServices.isAvailable) {
+      if (HiqeoBackendServices.isAvailable) {
         AppPresenceService.instance.stop();
         UserNotificationsService.instance.clear();
         FriendsService.instance.clear(userId: previousUserId);
@@ -983,7 +986,7 @@ class AccountController extends ChangeNotifier {
     _lastHandledAtUtc = DateTime.now().toUtc();
 
     if (switchingFromOtherUser) {
-      if (SupabaseServices.isAvailable) {
+      if (HiqeoBackendServices.isAvailable) {
         AppPresenceService.instance.stop();
         unawaited(ChatMuteService.instance.setActiveUser(user.id));
         UserNotificationsService.instance.clear();
@@ -1014,7 +1017,7 @@ class AccountController extends ChangeNotifier {
 
     // Daftarkan token FCM ke `profiles.fcm_token` setelah login berhasil.
     unawaited(PushNotificationService.instance.registerForCurrentUser());
-    if (SupabaseServices.isAvailable) {
+    if (HiqeoBackendServices.isAvailable) {
       AppPresenceService.instance.start();
       unawaited(ChatMuteService.instance.setActiveUser(user.id).then((_) => ChatMuteService.instance.loadAll(forceRemote: true)));
       unawaited(UserNotificationsService.instance.loadNotifications());
@@ -1040,13 +1043,13 @@ class AccountController extends ChangeNotifier {
       return;
     }
 
-    // 2. Sinkronkan dari Supabase di latar tanpa mengosongkan state cache bila gagal
+    // 2. Sinkronkan dari server Hiqeo di latar tanpa mengosongkan state cache bila gagal
     try {
       await _fetchProfileFromServer(user, generation);
       if (generation != _generation) return;
       _profileResolved = true;
       unawaited(refreshLinkedIdentities());
-      if (SupabaseServices.isAvailable) {
+      if (HiqeoBackendServices.isAvailable) {
         unawaited(HikeSyncOutboxWorker.instance.syncBidirectional());
       }
     } catch (error, stackTrace) {
@@ -1100,7 +1103,7 @@ class AccountController extends ChangeNotifier {
           );
         } catch (_) {}
       }
-      if (SupabaseServices.isAvailable) {
+      if (HiqeoBackendServices.isAvailable) {
         unawaited(
           FriendsService.instance.loadCached(userIdOverride: user.id),
         );
@@ -1300,7 +1303,7 @@ class AccountController extends ChangeNotifier {
         _cloudBackupSyncedUserId != profile.userId) {
       _cloudBackupSyncedUserId = profile.userId;
       unawaited(
-        SupabaseCloudBackupService.instance.syncAndRestore(
+        HiqeoCloudBackupService.instance.syncAndRestore(
           hasPlusOverride: true,
         ),
       );

@@ -1,10 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../../../infrastructure/cache/public_profile_cache_service.dart';
-import '../../../infrastructure/supabase/supabase_services.dart';
 import '../../social/data/friends_service.dart';
 import '../domain/emergency_contact.dart';
 import '../domain/safety_repository.dart';
@@ -32,7 +31,7 @@ class IncomingEmergencyContactRequest {
 }
 
 /// Sinkronisasi kontak darurat dengan akun Hiqeo lain (permintaan persetujuan
-/// via Supabase + notifikasi in-app Realtime & push FCM lewat webhook DB).
+/// via backend Hiqeo, WebSocket Realtime & push FCM).
 class EmergencyContactSyncService extends ChangeNotifier {
   EmergencyContactSyncService._();
 
@@ -50,64 +49,30 @@ class EmergencyContactSyncService extends ChangeNotifier {
   List<IncomingEmergencyContactRequest> get incomingRequests =>
       _incomingRequests;
 
-  RealtimeChannel? _channel;
+  StreamSubscription<Map<String, dynamic>>? _channel;
   String? _subscribedUserId;
 
   void ensureRealtimeSubscribed() {
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) return;
-    if (_subscribedUserId == user.id && _channel != null) return;
+    final uid = HiqeoBackendServices.currentUserIdOrNull;
+    if (!HiqeoBackendServices.isSignedIn || uid == null) return;
+    if (_subscribedUserId == uid && _channel != null) return;
     unawaited(disposeChannel());
-    _subscribedUserId = user.id;
+    _subscribedUserId = uid;
 
-    _channel = client
-        .channel('hiqeo_emergency_contacts_${user.id}')
-        .onPostgresChanges(
-          event: PostgresChangeEvent.insert,
-          schema: 'public',
-          table: 'emergency_contacts',
-          filter: PostgresChangeFilter(
-            type: PostgresChangeFilterType.eq,
-            column: 'contact_user_id',
-            value: user.id,
-          ),
-          callback: (payload) async {
-            await refreshIncomingRequests();
-            final rowId = payload.newRecord['id']?.toString();
-            if (rowId != null) {
-              for (final req in _incomingRequests) {
-                if (req.id == rowId) {
-                  _incomingCtrl.add(req);
-                  break;
-                }
-              }
-            }
-          },
-        )
-        .onPostgresChanges(
-          event: PostgresChangeEvent.update,
-          schema: 'public',
-          table: 'emergency_contacts',
-          filter: PostgresChangeFilter(
-            type: PostgresChangeFilterType.eq,
-            column: 'contact_user_id',
-            value: user.id,
-          ),
-          callback: (_) => unawaited(refreshIncomingRequests()),
-        )
-        .onPostgresChanges(
-          event: PostgresChangeEvent.delete,
-          schema: 'public',
-          table: 'emergency_contacts',
-          filter: PostgresChangeFilter(
-            type: PostgresChangeFilterType.eq,
-            column: 'contact_user_id',
-            value: user.id,
-          ),
-          callback: (_) => unawaited(refreshIncomingRequests()),
-        )
-        .subscribe();
+    _channel = HiqeoBackendServices.wsClient.events.listen((event) async {
+      if (event['event']?.toString() != 'emergency_contact') return;
+      await refreshIncomingRequests();
+      final raw = event['contact'];
+      final rowId = raw is Map ? raw['id']?.toString() : null;
+      if (rowId != null) {
+        for (final req in _incomingRequests) {
+          if (req.id == rowId) {
+            _incomingCtrl.add(req);
+            break;
+          }
+        }
+      }
+    });
   }
 
   Future<void> disposeChannel() async {
@@ -115,28 +80,24 @@ class EmergencyContactSyncService extends ChangeNotifier {
     _channel = null;
     _subscribedUserId = null;
     if (ch != null) {
-      try {
-        await SupabaseServices.clientOrNull?.removeChannel(ch);
-      } catch (_) {}
+      await ch.cancel();
     }
   }
 
   Future<void> refreshIncomingRequests() async {
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) {
+    final uid = HiqeoBackendServices.currentUserIdOrNull;
+    if (!HiqeoBackendServices.isSignedIn || uid == null) {
       _incomingRequests = const <IncomingEmergencyContactRequest>[];
       notifyListeners();
       return;
     }
     try {
-      final rows = await client
-          .from('emergency_contacts')
-          .select('id, user_id, created_at')
-          .eq('contact_user_id', user.id)
-          .eq('contact_kind', 'hiqeo_account')
-          .eq('consent_status', 'pending')
-          .order('created_at', ascending: false);
+      final res = await HiqeoBackendServices.apiClient.getJson('/v1/safety/contacts');
+      final allRows = res['contacts'] as List? ?? const <dynamic>[];
+      final rows = allRows.whereType<Map>().where((r) =>
+          r['contact_user_id']?.toString() == uid &&
+          r['contact_kind']?.toString() == 'hiqeo_account' &&
+          r['consent_status']?.toString() == 'pending');
 
       final requesterIds = <String>{
         for (final r in rows)
@@ -153,8 +114,8 @@ class EmergencyContactSyncService extends ChangeNotifier {
         return IncomingEmergencyContactRequest(
           id: r['id']?.toString() ?? '',
           requesterUserId: reqId,
-          requesterUsername: prof?.username ?? 'pendaki',
-          requesterName: prof?.fullName,
+          requesterUsername: prof?.username ?? r['owner_username']?.toString() ?? 'pendaki',
+          requesterName: prof?.fullName ?? r['owner_full_name']?.toString(),
           createdAtUtc:
               DateTime.tryParse(r['created_at']?.toString() ?? '')?.toUtc() ??
                   DateTime.now().toUtc(),
@@ -168,12 +129,11 @@ class EmergencyContactSyncService extends ChangeNotifier {
     String requestId, {
     required bool accept,
   }) async {
-    final client = SupabaseServices.clientOrNull;
-    if (client == null) return;
-    await client.from('emergency_contacts').update(<String, dynamic>{
-      'consent_status': accept ? 'granted' : 'revoked',
-      'consent_at': DateTime.now().toUtc().toIso8601String(),
-    }).eq('id', requestId);
+    if (!HiqeoBackendServices.isSignedIn) return;
+    await HiqeoBackendServices.apiClient.postJson(
+      '/v1/safety/contacts/$requestId/respond',
+      body: <String, Object?>{'accept': accept},
+    );
     await refreshIncomingRequests();
   }
 
@@ -181,54 +141,29 @@ class EmergencyContactSyncService extends ChangeNotifier {
     required UserSearchResult target,
     required SafetyRepository localRepo,
   }) async {
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) {
+    final uid = HiqeoBackendServices.currentUserIdOrNull;
+    if (!HiqeoBackendServices.isSignedIn || uid == null) {
       throw StateError(
         'Masuk akun dan sambungkan internet untuk mengundang akun Hiqeo.',
       );
     }
-    if (target.userId == user.id) {
+    if (target.userId == uid) {
       throw StateError('Tidak dapat menambahkan diri sendiri.');
     }
 
-    final existing = await client
-        .from('emergency_contacts')
-        .select('id, consent_status')
-        .eq('user_id', user.id)
-        .eq('contact_kind', 'hiqeo_account')
-        .eq('contact_user_id', target.userId)
-        .maybeSingle();
-    if (existing != null) {
-      final status = existing['consent_status']?.toString();
-      if (status == 'granted') {
-        throw StateError('@${target.username} sudah aktif sebagai kontak darurat.');
-      }
-      if (status == 'pending') {
-        throw StateError('Permintaan ke @${target.username} masih menunggu.');
-      }
-      await client
-          .from('emergency_contacts')
-          .delete()
-          .eq('id', existing['id']);
-    }
-
-    final inserted = await client
-        .from('emergency_contacts')
-        .insert(<String, dynamic>{
-          'user_id': user.id,
-          'name': target.label,
-          'contact_kind': 'hiqeo_account',
-          'contact_user_id': target.userId,
-          'contact_username': target.username,
-          'consent_status': 'pending',
-        })
-        .select('id, created_at')
-        .single();
-
+    final res = await HiqeoBackendServices.apiClient.postJson(
+      '/v1/safety/contacts',
+      body: <String, Object?>{
+        'name': target.label,
+        'contact_kind': 'hiqeo_account',
+        'contact_user_id': target.userId,
+        'contact_username': target.username,
+      },
+    );
+    final inserted = res['contact'] as Map? ?? const <String, dynamic>{};
     final contact = EmergencyContact(
-      id: inserted['id'].toString(),
-      userId: user.id,
+      id: inserted['id']?.toString() ?? '',
+      userId: uid,
       name: target.label,
       phoneE164: '',
       linkedUserId: target.userId,
@@ -246,17 +181,14 @@ class EmergencyContactSyncService extends ChangeNotifier {
     SafetyRepository localRepo,
     String ownerUserId,
   ) async {
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null || user.id != ownerUserId) return;
+    final uid = HiqeoBackendServices.currentUserIdOrNull;
+    if (!HiqeoBackendServices.isSignedIn || uid == null || uid != ownerUserId) return;
     try {
-      final rows = await client
-          .from('emergency_contacts')
-          .select(
-            'id, name, contact_user_id, contact_username, consent_status, consent_at, created_at',
-          )
-          .eq('user_id', user.id)
-          .eq('contact_kind', 'hiqeo_account');
+      final res = await HiqeoBackendServices.apiClient.getJson('/v1/safety/contacts');
+      final allRows = res['contacts'] as List? ?? const <dynamic>[];
+      final rows = allRows.whereType<Map>().where((r) =>
+          r['user_id']?.toString() == uid &&
+          r['contact_kind']?.toString() == 'hiqeo_account');
 
       for (final r in rows) {
         final id = r['id']?.toString() ?? '';
@@ -289,30 +221,25 @@ class EmergencyContactSyncService extends ChangeNotifier {
   }
 
   Future<void> mirrorPhoneContactToRemote(EmergencyContact contact) async {
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null || contact.isHiqeoAccount) return;
+    if (!HiqeoBackendServices.isSignedIn || contact.isHiqeoAccount) return;
     try {
-      await client.from('emergency_contacts').insert(<String, dynamic>{
-        'user_id': user.id,
-        'name': contact.name,
-        'phone_e164': contact.phoneE164,
-        'channel': contact.channel.name,
-        'contact_kind': 'phone',
-        'consent_status': 'granted',
-        'consent_at':
-            (contact.consentAtUtc ?? DateTime.now().toUtc()).toIso8601String(),
-      });
+      await HiqeoBackendServices.apiClient.postJson(
+        '/v1/safety/contacts',
+        body: <String, Object?>{
+          'name': contact.name,
+          'phone_e164': contact.phoneE164,
+          'channel': contact.channel.name,
+          'contact_kind': 'phone',
+        },
+      );
     } catch (_) {}
   }
 
   Future<void> syncDeleteRemote(String contactId) async {
-    final client = SupabaseServices.clientOrNull;
-    if (client == null || client.auth.currentUser == null) return;
-    // Lewati id lokal non-UUID ('ec-...')
+    if (!HiqeoBackendServices.isSignedIn) return;
     if (!RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(contactId)) return;
     try {
-      await client.from('emergency_contacts').delete().eq('id', contactId);
+      await HiqeoBackendServices.apiClient.deleteJson('/v1/safety/contacts/$contactId');
     } catch (_) {}
   }
 }

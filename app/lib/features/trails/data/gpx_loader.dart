@@ -6,8 +6,12 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../../../core/monitoring/sentry_service.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
+import '../../map/domain/generated_gpx_catalog.g.dart';
 import '../domain/gpx_trail_parser.dart';
 import '../domain/track_route.dart';
 
@@ -47,9 +51,170 @@ class GpxLoader {
       <String, Future<TrackRoute>>{};
 
   @visibleForTesting
+  static Future<Directory> Function()? cacheDirectoryProviderForTesting;
+
+  @visibleForTesting
+  static Future<({int statusCode, Uint8List? bytes, String? etag})> Function(
+    String trailId,
+    String? ifNoneMatch,
+  )? remoteFetcherForTesting;
+
+  @visibleForTesting
   static void clearCacheForTesting() {
     _assetCache.clear();
     _inFlightAssets.clear();
+  }
+
+  /// Memetakan asset path atau ID jalur menjadi `trailId` kanonik pada backend PostgreSQL AWS.
+  static String? resolveTrailId(String assetPathOrId) {
+    final raw = assetPathOrId.trim();
+    if (raw.isEmpty) return null;
+    final lower = raw.toLowerCase().replaceAll('\\', '/');
+    for (final entry in kGeneratedGpxCatalog) {
+      if (entry.trailId.toLowerCase() == lower ||
+          entry.gpxAssetPath.toLowerCase() == lower) {
+        return entry.trailId;
+      }
+    }
+    final parsed = parseGpxTrailFilename(raw);
+    return parsed.trailId.isNotEmpty ? parsed.trailId : null;
+  }
+
+  static Future<Directory?> _resolveGpxCacheDir() async {
+    if (cacheDirectoryProviderForTesting != null) {
+      return cacheDirectoryProviderForTesting!();
+    }
+    if (kIsWeb) return null;
+    try {
+      final base = await getApplicationSupportDirectory();
+      final dir = Directory(p.join(base.path, 'gpx_cache'));
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      return dir;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<Uint8List?> _readCachedGpxBytes(String trailId) async {
+    final dir = await _resolveGpxCacheDir();
+    if (dir == null) return null;
+    final file = File(p.join(dir.path, '$trailId.gpx'));
+    if (!await file.exists()) return null;
+    try {
+      final bytes = await file.readAsBytes();
+      return bytes.isEmpty ? null : bytes;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<String?> _readCachedEtag(String trailId) async {
+    final dir = await _resolveGpxCacheDir();
+    if (dir == null) return null;
+    final file = File(p.join(dir.path, '$trailId.etag'));
+    if (!await file.exists()) return null;
+    try {
+      final v = (await file.readAsString()).trim();
+      return v.isEmpty ? null : v;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> _writeCachedGpxBytes(
+    String trailId,
+    Uint8List bytes,
+    String? etag,
+  ) async {
+    final dir = await _resolveGpxCacheDir();
+    if (dir == null) return;
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    final gpxFile = File(p.join(dir.path, '$trailId.gpx'));
+    final tmpFile = File(p.join(dir.path, '$trailId.gpx.tmp'));
+    await tmpFile.writeAsBytes(bytes, flush: true);
+    await tmpFile.rename(gpxFile.path);
+    if (etag != null && etag.trim().isNotEmpty) {
+      final etagFile = File(p.join(dir.path, '$trailId.etag'));
+      await etagFile.writeAsString(etag.trim(), flush: true);
+    }
+  }
+
+  static Future<Uint8List?> _fetchAndCacheRemoteGpx(
+    String trailId, {
+    bool useEtag = true,
+  }) async {
+    final ifNoneMatch = useEtag ? await _readCachedEtag(trailId) : null;
+    final override = remoteFetcherForTesting;
+    if (override != null) {
+      final res = await override(trailId, ifNoneMatch);
+      if (res.statusCode == 304) {
+        return _readCachedGpxBytes(trailId);
+      }
+      if (res.statusCode >= 200 &&
+          res.statusCode < 300 &&
+          res.bytes != null &&
+          res.bytes!.isNotEmpty) {
+        await _writeCachedGpxBytes(trailId, res.bytes!, res.etag);
+        return res.bytes!;
+      }
+      return null;
+    }
+
+    if (!HiqeoBackendServices.isAvailable) return null;
+    final res = await HiqeoBackendServices.apiClient.getRawBytesWithHeaders(
+      '/v1/catalog/gpx/$trailId',
+      headers: <String, String>{
+        if (ifNoneMatch != null) 'If-None-Match': ifNoneMatch,
+      },
+      auth: false,
+    );
+    if (res.statusCode == 304) {
+      return _readCachedGpxBytes(trailId);
+    }
+    if (res.statusCode >= 200 &&
+        res.statusCode < 300 &&
+        res.bodyBytes.isNotEmpty) {
+      final etag = res.headers['etag'] ?? res.headers['ETag'];
+      await _writeCachedGpxBytes(trailId, res.bodyBytes, etag);
+      return res.bodyBytes;
+    }
+    return null;
+  }
+
+  /// Mengunduh & menyimpan GPX jalur ke penyimpanan lokal untuk navigasi 100% offline.
+  static Future<TrackRoute> downloadAndCacheTrailGpx(
+    String trailIdOrAssetPath, {
+    bool forceRefresh = false,
+  }) async {
+    final trailId = resolveTrailId(trailIdOrAssetPath) ??
+        _idFromPath(trailIdOrAssetPath);
+    Uint8List? bytes;
+    try {
+      bytes = await _fetchAndCacheRemoteGpx(trailId, useEtag: !forceRefresh);
+    } catch (_) {
+      bytes = await _readCachedGpxBytes(trailId);
+    }
+    bytes ??= await _readCachedGpxBytes(trailId);
+    if (bytes == null || bytes.isEmpty) {
+      throw StateError('Data GPX $trailId belum tersedia di cache maupun server.');
+    }
+    final route = await _parseSingleInIsolate((
+      assetPath: trailIdOrAssetPath,
+      id: trailId,
+      defaultName: trailId,
+      simplifyToleranceM: 5.0,
+      elevationThresholdM: 2.5,
+      bytes: bytes,
+    ));
+    _storeInCache(
+      _cacheKey(trailIdOrAssetPath, trailId, trailId, 5.0, 2.5),
+      route,
+    );
+    return route;
   }
 
   static String _cacheKey(
@@ -112,15 +277,14 @@ class GpxLoader {
     return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
   }
 
-  /// Memuat dan mem-parsing daftar berkas GPX secara paralel dalam satu isolate
-  /// agar seluruh jalur tersedia instan tanpa jeda saat membuka daftar gunung.
+  /// Memuat dan mem-parsing daftar berkas GPX dari bundle uji atau cache lokal
+  /// tanpa memicu panggilan jaringan massal saat inisialisasi katalog.
   static Future<Map<String, TrackRoute>> preloadAssetsBatch(
     List<GpxPreloadRequest> items, {
     AssetBundle? bundle,
   }) async {
     if (items.isEmpty) return const <String, TrackRoute>{};
 
-    final effectiveBundle = bundle ?? rootBundle;
     final results = <String, TrackRoute>{};
     final toRead = <GpxPreloadRequest>[];
 
@@ -145,18 +309,21 @@ class GpxLoader {
     final loadedBytes = await Future.wait(
       toRead.map((item) async {
         try {
-          final bytes =
-              await _loadRawAssetBytes(effectiveBundle, item.assetPath);
-          return (item: item, bytes: bytes);
-        } catch (error, stackTrace) {
-          unawaited(
-            HiqeoMonitoring.captureException(
-              error,
-              stackTrace,
-              context: 'gpx.preload_asset',
-              extras: <String, Object?>{'asset_path': item.assetPath},
-            ),
-          );
+          if (bundle != null) {
+            final bytes = await _loadRawAssetBytes(bundle, item.assetPath);
+            return (item: item, bytes: bytes);
+          }
+          final tid = resolveTrailId(item.id) ??
+              resolveTrailId(item.assetPath) ??
+              item.id;
+          final diskBytes = await _readCachedGpxBytes(tid);
+          if (diskBytes != null && diskBytes.isNotEmpty) {
+            return (item: item, bytes: diskBytes);
+          }
+          final fallbackBytes =
+              await _loadRawAssetBytes(rootBundle, item.assetPath);
+          return (item: item, bytes: fallbackBytes);
+        } catch (_) {
           return (item: item, bytes: null);
         }
       }),
@@ -294,8 +461,22 @@ class GpxLoader {
     required String? cacheKey,
   }) async {
     try {
-      final effectiveBundle = bundle ?? rootBundle;
-      final bytes = await _loadRawAssetBytes(effectiveBundle, assetPath);
+      Uint8List? bytes;
+      if (bundle != null) {
+        try {
+          bytes = await _loadRawAssetBytes(bundle, assetPath);
+        } catch (_) {}
+      }
+      final tid =
+          resolveTrailId(routeId) ?? resolveTrailId(assetPath) ?? routeId;
+      // Prioritaskan cache lokal persisten sehingga navigasi 100% berjalan tanpa internet.
+      bytes ??= await _readCachedGpxBytes(tid);
+      if (bytes == null) {
+        try {
+          bytes = await _fetchAndCacheRemoteGpx(tid);
+        } catch (_) {}
+      }
+      bytes ??= await _loadRawAssetBytes(rootBundle, assetPath);
       final route = await _parseSingleInIsolate((
         assetPath: assetPath,
         id: routeId,

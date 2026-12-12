@@ -4,6 +4,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nama_app/core/ui/prism/hiqeo_prism_theme.dart';
 import 'package:nama_app/design/app_theme.dart';
 import 'package:nama_app/features/guides/domain/beginner_guide_data.dart';
 import 'package:nama_app/features/guides/domain/field_sketch_spec.dart';
@@ -165,7 +166,7 @@ void main() {
   group('Widget UI: Beranda Card, BeginnerGuidePage, Zoom & FirstAidGuidePage',
       () {
     testWidgets(
-        'BeginnerGuideHomeCard menampilkan pratinjau, ringkasan & tombol tanpa 3 pintasan',
+        'BeginnerGuideHomeCard menampilkan ringkasan & tombol tanpa gambar pratinjau maupun 3 pintasan',
         (tester) async {
       var openedAll = false;
 
@@ -186,6 +187,7 @@ void main() {
 
       expect(find.text('PANDUAN OFFLINE GRATIS'), findsNothing);
       expect(find.text('Panduan Pemula'), findsOneWidget);
+      expect(find.byType(FieldSketchCanvas), findsNothing);
       expect(find.text('Dirikan Tenda'), findsNothing);
       expect(find.text('Susun Carrier'), findsNothing);
       expect(find.text('Lapis Pakaian'), findsNothing);
@@ -879,6 +881,73 @@ void main() {
             .turns,
         0.0,
       );
+    });
+
+    testWidgets(
+        'FirstAidGuidePage menyelaraskan semua warna kategori kartu ke hijau emerald di Mode Terang dan Gelap',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      for (final theme in <ThemeData>[hiqeoLightTheme, hiqeoDarkTheme]) {
+        final expectedEmerald = theme.extension<HiqeoPrismTheme>()!.emerald;
+        await tester.pumpWidget(
+          MaterialApp(
+            key: ValueKey<Brightness>(theme.brightness),
+            theme: theme,
+            home: FirstAidGuidePage(
+              key: ValueKey<String>('first-aid-${theme.brightness.name}'),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final nonSurvivalCat = tester.widget<Text>(
+          find.text('SUHU & KETINGGIAN').first,
+        );
+        expect(nonSurvivalCat.style?.color, expectedEmerald);
+
+        final categoryListScrollable = find.descendant(
+          of: find.byKey(const ValueKey<String>('p3k-category-list')),
+          matching: find.byType(Scrollable),
+        );
+
+        final weatherNavFilter = find
+            .byKey(const ValueKey<String>('p3k-category-Cuaca & Navigasi'));
+        await tester.scrollUntilVisible(
+          weatherNavFilter,
+          120,
+          scrollable: categoryListScrollable,
+        );
+        await tester.ensureVisible(weatherNavFilter);
+        await tester.pumpAndSettle();
+        await tester.tap(weatherNavFilter);
+        await tester.pumpAndSettle();
+
+        final weatherNavCat = tester.widget<Text>(
+          find.text('CUACA & NAVIGASI').first,
+        );
+        expect(weatherNavCat.style?.color, expectedEmerald);
+
+        final survivalFilter = find
+            .byKey(const ValueKey<String>('p3k-category-Survival & Tersesat'));
+        await tester.scrollUntilVisible(
+          survivalFilter,
+          120,
+          scrollable: categoryListScrollable,
+        );
+        await tester.ensureVisible(survivalFilter);
+        await tester.pumpAndSettle();
+        await tester.tap(survivalFilter);
+        await tester.pumpAndSettle();
+
+        final survivalCat = tester.widget<Text>(
+          find.text('SURVIVAL & TERSESAT').first,
+        );
+        expect(survivalCat.style?.color, expectedEmerald);
+      }
     });
   });
 }

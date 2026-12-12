@@ -47,7 +47,8 @@ class _SwipeToStartSliderState extends State<SwipeToStartSlider>
     with SingleTickerProviderStateMixin {
   final ValueNotifier<double> _progress = ValueNotifier<double>(0.0);
   late final AnimationController _springController;
-  Animation<double>? _springAnim;
+  double _springStart = 0.0;
+  VoidCallback? _springListener;
   Timer? _resetTimer;
   bool _completed = false;
 
@@ -76,9 +77,18 @@ class _SwipeToStartSliderState extends State<SwipeToStartSlider>
     }
   }
 
+  void _detachSpringListener() {
+    final prev = _springListener;
+    if (prev != null) {
+      _springController.removeListener(prev);
+      _springListener = null;
+    }
+  }
+
   @override
   void dispose() {
     _resetTimer?.cancel();
+    _detachSpringListener();
     _springController.dispose();
     _progress.dispose();
     super.dispose();
@@ -91,17 +101,20 @@ class _SwipeToStartSliderState extends State<SwipeToStartSlider>
       return;
     }
     _springController.stop();
-    final tween = Tween<double>(begin: start, end: 0.0).animate(
-      CurvedAnimation(parent: _springController, curve: Curves.easeOutCubic),
-    );
-    _springAnim = tween;
+    _detachSpringListener();
+    _springStart = start;
     void tick() {
-      _setProgress(_springAnim!.value);
+      if (!mounted) return;
+      final t = Curves.easeOutCubic.transform(_springController.value);
+      _setProgress(_springStart * (1.0 - t));
     }
 
-    tween.addListener(tick);
+    _springListener = tick;
+    _springController.addListener(tick);
     _springController.forward(from: 0.0).whenComplete(() {
-      tween.removeListener(tick);
+      if (_springListener == tick) {
+        _detachSpringListener();
+      }
       if (mounted) _setProgress(0.0);
     });
   }
@@ -140,118 +153,144 @@ class _SwipeToStartSliderState extends State<SwipeToStartSlider>
       button: true,
       enabled: widget.enabled,
       label: widget.label,
+      hint: widget.enabled ? 'Geser ke kanan untuk mengaktifkan' : 'Terkunci',
       onTap: widget.enabled ? _completeSlide : null,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final trackWidth = constraints.maxWidth.isFinite
-              ? constraints.maxWidth
-              : 280.0;
-          final maxTravel = (trackWidth - horizontalPadding * 2 - thumbSize)
-              .clamp(1.0, double.infinity);
+      child: ExcludeSemantics(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final trackWidth = constraints.maxWidth.isFinite
+                ? constraints.maxWidth
+                : 280.0;
+            final maxTravel = (trackWidth - horizontalPadding * 2 - thumbSize)
+                .clamp(1.0, double.infinity);
 
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onHorizontalDragStart: widget.enabled && !_completed
-                ? (_) => _springController.stop()
-                : null,
-            onHorizontalDragUpdate: widget.enabled && !_completed
-                ? (details) {
-                    final delta = details.delta.dx / maxTravel;
-                    final next = (_progress.value + delta).clamp(0.0, 1.0);
-                    _setProgress(next);
-                    if (next >= _triggerThreshold) {
-                      _completeSlide();
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onHorizontalDragStart: widget.enabled && !_completed
+                  ? (_) => _springController.stop()
+                  : null,
+              onHorizontalDragUpdate: widget.enabled && !_completed
+                  ? (details) {
+                      final delta = details.delta.dx / maxTravel;
+                      final next = (_progress.value + delta).clamp(0.0, 1.0);
+                      _setProgress(next);
+                      if (next >= _triggerThreshold) {
+                        _completeSlide();
+                      }
                     }
-                  }
-                : null,
-            onHorizontalDragEnd: widget.enabled && !_completed
-                ? (_) {
-                    if (_progress.value >= _triggerThreshold) {
-                      _completeSlide();
-                    } else {
-                      _animateBackToZero();
+                  : null,
+              onHorizontalDragEnd: widget.enabled && !_completed
+                  ? (_) {
+                      if (_progress.value >= _triggerThreshold) {
+                        _completeSlide();
+                      } else {
+                        _animateBackToZero();
+                      }
                     }
-                  }
-                : null,
-            onHorizontalDragCancel:
-                widget.enabled && !_completed ? _animateBackToZero : null,
-            child: Container(
-              height: widget.height,
-              decoration: BoxDecoration(
-                color: effectiveTrackColor,
-                borderRadius: BorderRadius.circular(trackRadius),
-                border: Border.all(color: effectiveBorderColor),
-                boxShadow: <BoxShadow>[
-                  BoxShadow(
-                    color: prism.isDark
-                        ? const Color(0x33000000)
-                        : const Color(0x140F172A),
-                    blurRadius: 14,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: ValueListenableBuilder<double>(
-                valueListenable: _progress,
-                builder: (context, p, _) {
-                  final textAlpha = (1.0 - p * 1.45).clamp(0.0, 1.0);
-                  final leftOffset = horizontalPadding + p * maxTravel;
-                  return Stack(
-                    alignment: Alignment.center,
-                    children: <Widget>[
-                      Positioned.fill(
-                        child: Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: thumbSize + 14,
-                          ),
-                          child: Center(
-                            child: Text(
-                              widget.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleSmall
-                                  ?.copyWith(
-                                    fontWeight: FontWeight.w700,
-                                    color: effectiveLabelColor.withValues(
-                                      alpha: (widget.enabled ? 0.90 : 0.45) *
-                                          textAlpha,
-                                    ),
-                                  ),
+                  : null,
+              onHorizontalDragCancel:
+                  widget.enabled && !_completed ? _animateBackToZero : null,
+              child: Container(
+                height: widget.height,
+                decoration: BoxDecoration(
+                  color: effectiveTrackColor,
+                  borderRadius: BorderRadius.circular(trackRadius),
+                  border: Border.all(color: effectiveBorderColor),
+                  boxShadow: <BoxShadow>[
+                    BoxShadow(
+                      color: prism.isDark
+                          ? const Color(0x33000000)
+                          : const Color(0x140F172A),
+                      blurRadius: 14,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: ValueListenableBuilder<double>(
+                  valueListenable: _progress,
+                  builder: (context, p, _) {
+                    final textAlpha = (1.0 - p * 1.45).clamp(0.0, 1.0);
+                    final leftOffset = horizontalPadding + p * maxTravel;
+                    return Stack(
+                      alignment: Alignment.center,
+                      children: <Widget>[
+                        Positioned.fill(
+                          child: Padding(
+                            padding: EdgeInsets.only(
+                              left: horizontalPadding + thumbSize + 8,
+                              right: 12,
+                            ),
+                            child: Center(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.center,
+                                child: Text(
+                                  widget.label,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleSmall
+                                      ?.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: 0.1,
+                                        color: effectiveLabelColor.withValues(
+                                          alpha:
+                                              (widget.enabled ? 0.92 : 0.52) *
+                                                  textAlpha,
+                                        ),
+                                      ),
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      Positioned(
-                        left: leftOffset,
-                        top: horizontalPadding,
-                        width: thumbSize,
-                        height: thumbSize,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: widget.enabled
-                                ? effectiveThumbColor
-                                : effectiveThumbColor.withValues(alpha: 0.4),
-                          ),
-                          child: Center(
-                            child: widget.thumbChild ??
-                                Icon(
-                                  widget.thumbIcon,
-                                  size: 20,
-                                  color: effectiveThumbFg,
-                                ),
+                        Positioned(
+                          left: leftOffset,
+                          top: (widget.height - thumbSize) / 2,
+                          width: thumbSize,
+                          height: thumbSize,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: widget.enabled
+                                  ? effectiveThumbColor
+                                  : effectiveThumbColor.withValues(alpha: 0.36),
+                            ),
+                            child: Center(
+                              child: widget.enabled
+                                  ? (widget.thumbChild != null
+                                      ? Padding(
+                                          padding: const EdgeInsets.all(4),
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            child: widget.thumbChild!,
+                                          ),
+                                        )
+                                      : Icon(
+                                          widget.thumbIcon,
+                                          size: 20,
+                                          color: effectiveThumbFg,
+                                        ))
+                                  : Icon(
+                                      LucideIcons.lock,
+                                      size: 18,
+                                      color: effectiveThumbFg.withValues(
+                                        alpha: 0.78,
+                                      ),
+                                    ),
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                  );
-                },
+                      ],
+                    );
+                  },
+                ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }

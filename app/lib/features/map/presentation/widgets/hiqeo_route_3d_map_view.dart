@@ -9,7 +9,7 @@ import 'package:geo_utils/geo_utils.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mbx;
 
-import '../../../../core/config/supabase_config.dart';
+import '../../../../core/config/hiqeo_api_config.dart';
 import '../../../../core/ui/prism/mountain_terrain_3d_view.dart';
 import '../../../history/presentation/widgets/history_route_tile_preview.dart';
 import '../../../kartu/application/kartu_map_snapshot_service.dart';
@@ -66,7 +66,7 @@ class HiqeoRoute3DMapViewState extends State<HiqeoRoute3DMapView> {
   bool _layersAdded = false;
   bool _mapFailed = false;
 
-  String get _token => SupabaseConfig.mapboxAccessToken.trim();
+  String get _token => HiqeoApiConfig.mapboxAccessToken.trim();
 
   bool get _canUseMapbox =>
       !_mapFailed &&

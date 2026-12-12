@@ -55,6 +55,7 @@ class GeolocatorTrackingSource implements TrackingLocationSource {
   Stream<TrackPoint> positions(PowerProfileConfig config) {
     final barometer = BarometerAltitude();
     StreamSubscription<Position>? subscription;
+    DateTime? streamStartedAtUtc;
     var receivedLiveFix = false;
     var fellBackToLocationManager = false;
     late final StreamController<TrackPoint> controller;
@@ -100,9 +101,14 @@ class GeolocatorTrackingSource implements TrackingLocationSource {
         final last = await Geolocator.getLastKnownPosition(
           forceAndroidLocationManager: false,
         );
+        final startedAt = streamStartedAtUtc;
         if (last != null && !receivedLiveFix && !controller.isClosed) {
-          final age = DateTime.now().toUtc().difference(last.timestamp.toUtc());
-          if (age.abs() <= const Duration(seconds: 20) &&
+          final tsUtc = last.timestamp.toUtc();
+          final isFreshSinceListen =
+              startedAt == null || !tsUtc.isBefore(startedAt);
+          final age = DateTime.now().toUtc().difference(tsUtc);
+          if (isFreshSinceListen &&
+              age.abs() <= const Duration(seconds: 20) &&
               last.accuracy.isFinite &&
               last.accuracy <= 35.0) {
             emitPosition(last);
@@ -126,6 +132,7 @@ class GeolocatorTrackingSource implements TrackingLocationSource {
 
     controller = StreamController<TrackPoint>(
       onListen: () {
+        streamStartedAtUtc = DateTime.now().toUtc();
         barometer.start();
         listenStream(forceLocationManager: false);
         unawaited(emitWarmStartFix());

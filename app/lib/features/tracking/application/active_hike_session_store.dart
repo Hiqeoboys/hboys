@@ -348,7 +348,7 @@ class ActiveHikeProgressTracker {
 /// Menyimpan status sesi pendakian/turun aktif ke `SharedPreferences` agar
 /// ketika aplikasi ditutup atau dimatikan OS lalu dibuka lagi, pengguna
 /// langsung masuk kembali ke halaman peta jalur pendakian yang sedang berjalan.
-class ActiveHikeSessionStore {
+class ActiveHikeSessionStore extends ChangeNotifier {
   ActiveHikeSessionStore({
     Future<SharedPreferences> Function()? prefsLoader,
   }) : _prefsLoader = prefsLoader ?? SharedPreferences.getInstance;
@@ -364,6 +364,18 @@ class ActiveHikeSessionStore {
   ActiveHikeSession? get cached => _cached;
   bool get userLeftMapInCurrentRun => _userLeftMapInCurrentRun;
 
+  static bool matchesOwner(
+    ActiveHikeSession? session,
+    String? expectedOwnerUserId,
+  ) {
+    if (session == null || !session.isActiveHike) return false;
+    final owner = session.ownerUserId?.trim();
+    if (owner == null || owner.isEmpty) return true;
+    final expected = expectedOwnerUserId?.trim();
+    if (expected == null || expected.isEmpty) return false;
+    return expected == owner;
+  }
+
   void markUserLeftMapInCurrentRun() {
     _userLeftMapInCurrentRun = true;
   }
@@ -373,34 +385,37 @@ class ActiveHikeSessionStore {
   }
 
   Future<ActiveHikeSession?> load({String? expectedOwnerUserId}) async {
+    final prev = _cached;
     try {
       final prefs = await _prefsLoader();
       final raw = prefs.getString(storageKey);
       if (raw == null || raw.isEmpty) {
         _cached = null;
+        if (prev != null) notifyListeners();
         return null;
       }
       final decoded = jsonDecode(raw);
       if (decoded is! Map) {
         _cached = null;
+        if (prev != null) notifyListeners();
         return null;
       }
       final session =
           ActiveHikeSession.fromJson(Map<String, dynamic>.from(decoded));
       if (session == null || !session.isActiveHike) {
         _cached = null;
+        if (prev != null) notifyListeners();
         return null;
       }
-      final expected = expectedOwnerUserId?.trim();
-      final owner = session.ownerUserId?.trim();
-      if (expected != null &&
-          expected.isNotEmpty &&
-          owner != null &&
-          owner.isNotEmpty &&
-          expected != owner) {
+      if (!matchesOwner(session, expectedOwnerUserId)) {
         return null;
       }
       _cached = session;
+      if (prev?.sessionId != session.sessionId ||
+          prev?.mode != session.mode ||
+          prev?.isRecording != session.isRecording) {
+        notifyListeners();
+      }
       return session;
     } catch (_) {
       return null;
@@ -410,6 +425,7 @@ class ActiveHikeSessionStore {
   Future<void> save(ActiveHikeSession session) async {
     _cached = session;
     _userLeftMapInCurrentRun = false;
+    notifyListeners();
     try {
       final prefs = await _prefsLoader();
       await prefs.setString(storageKey, jsonEncode(session.toJson()));
@@ -430,6 +446,7 @@ class ActiveHikeSessionStore {
       progressToNextPercent: progressToNextPercent.clamp(0, 100),
     );
     _cached = updated;
+    notifyListeners();
     if (!persist) return;
     try {
       final prefs = await _prefsLoader();
@@ -438,9 +455,13 @@ class ActiveHikeSessionStore {
   }
 
   Future<void> clear() async {
+    final hadCached = _cached != null;
     _cached = null;
     _userLeftMapInCurrentRun = false;
     ActiveHikeProgressTracker.instance.clear();
+    if (hadCached) {
+      notifyListeners();
+    }
     try {
       final prefs = await _prefsLoader();
       await prefs.remove(storageKey);
@@ -468,7 +489,7 @@ Future<bool> reopenActiveHikeMap(
     return false;
   }
   final currentPath = router.routeInformationProvider.value.uri.path;
-  if (currentPath == '/peta/jalur') return true;
+  if (currentPath == '/peta/jalur' || currentPath == '/sos') return true;
 
   _reopeningActiveHikeInFlight = true;
   try {

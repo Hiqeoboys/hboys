@@ -57,8 +57,9 @@ void main() {
     expect(find.text('Gratis'), findsOneWidget);
     expect(
       find.text(
-        'Plus menambah cuaca rute, estimasi, analitik, dan rekap tahunan. '
-        'Fitur inti serta peta offline tetap gratis.',
+        'Paket Gratis mencakup maksimal 1 peta offline dan 3x impor '
+        'Strava. Hiqeo Plus membuka peta offline & impor Strava tanpa '
+        'batas, cuaca rute, estimasi, analitik, dan rekap tahunan.',
       ),
       findsOneWidget,
     );

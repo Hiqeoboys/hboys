@@ -11,7 +11,7 @@ import '../../../design/tokens.dart';
 import '../../../design/widgets/hiqeo_button.dart';
 import '../../../infrastructure/storage/avatar_image_processor.dart';
 import '../../../infrastructure/storage/r2_uploader.dart';
-import '../../../infrastructure/supabase/supabase_services.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../application/account_controller.dart';
 import '../domain/username_policy.dart';
 
@@ -32,11 +32,11 @@ class ProfileOnboardingPage extends StatefulWidget {
     this.onCompleted,
   })  : _controller =
             controller ??
-                SupabaseServices.sharedAccountController ??
-                SupabaseServices.createAccountController(),
+                HiqeoBackendServices.sharedAccountController ??
+                HiqeoBackendServices.createAccountController(),
         _ownsController =
             controller == null &&
-                SupabaseServices.sharedAccountController == null;
+                HiqeoBackendServices.sharedAccountController == null;
 
   final AccountController _controller;
   final bool _ownsController;

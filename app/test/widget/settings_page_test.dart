@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nama_app/core/config/supabase_config.dart';
+import 'package:nama_app/core/config/hiqeo_api_config.dart';
 import 'package:nama_app/design/app_theme.dart';
 import 'package:nama_app/design/background/background_motion_controller.dart';
 import 'package:nama_app/design/glass/hiqeo_liquid_glass.dart';

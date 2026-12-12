@@ -1,17 +1,17 @@
-import '../../../infrastructure/supabase/supabase_services.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 
 enum ModerationTargetType {
   communityMessage('community_message'),
   community('community'),
-  userAccount('user_account');
+  userAccount('user_account'),
+  jejakPost('jejak_post');
 
   const ModerationTargetType(this.dbValue);
   final String dbValue;
 }
 
-/// Mengirim laporan moderasi (pesan komunitas, komunitas, atau akun
-/// pengguna) ke tabel `moderation_reports` Supabase agar pengembang menerima
-/// notifikasi melalui trigger webhook / Edge Function.
+/// Mengirim laporan moderasi (pesan komunitas, komunitas, jejak, atau akun)
+/// ke API Fastify agar tersimpan di `moderation_reports` + `user_reports`.
 class ModerationService {
   ModerationService._();
 
@@ -34,9 +34,7 @@ class ModerationService {
     String? reportedUserId,
     String? messageExcerpt,
   }) async {
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) {
+    if (!HiqeoBackendServices.isSignedIn) {
       throw StateError('Masuk akun terlebih dahulu untuk mengirim laporan.');
     }
 
@@ -56,25 +54,23 @@ class ModerationService {
         ? trimmedExcerpt.substring(0, 500)
         : trimmedExcerpt;
 
-    final metadata = <String, dynamic>{
-      if (communityId != null && communityId.isNotEmpty)
-        'community_id': communityId,
-      if (reportedUserId != null && reportedUserId.isNotEmpty)
-        'reported_user_id': reportedUserId,
-      if (safeDetails != null && safeDetails.isNotEmpty)
-        'details': safeDetails,
-    };
-
-    final payload = <String, dynamic>{
-      'reporter_id': user.id,
-      'report_type': targetType.dbValue,
-      'target_id': targetId,
-      'reason': trimmedReason,
-      if (safeExcerpt != null && safeExcerpt.isNotEmpty)
-        'content_snippet': safeExcerpt,
-      'metadata': metadata,
-    };
-
-    await client.from('moderation_reports').insert(payload);
+    await HiqeoBackendServices.apiClient.postJson(
+      '/v1/reports',
+      body: <String, Object?>{
+        'report_type': targetType.dbValue,
+        'target_id': targetId,
+        'reason': trimmedReason,
+        if (safeExcerpt != null && safeExcerpt.isNotEmpty)
+          'content_snippet': safeExcerpt,
+        'metadata': <String, Object?>{
+          if (communityId != null && communityId.isNotEmpty)
+            'community_id': communityId,
+          if (reportedUserId != null && reportedUserId.isNotEmpty)
+            'reported_user_id': reportedUserId,
+          if (safeDetails != null && safeDetails.isNotEmpty)
+            'details': safeDetails,
+        },
+      },
+    );
   }
 }

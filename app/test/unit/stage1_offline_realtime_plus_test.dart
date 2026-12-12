@@ -29,7 +29,7 @@ class _RejectVerifier implements EntitlementVerifier {
 
 void main() {
   test(
-      'PlusController menyimpan status Hiqeo Plus dari akun Supabase ke cache lokal untuk mode offline',
+      'PlusController menyimpan status Hiqeo Plus dari akun Hiqeo ke cache lokal untuk mode offline',
       () async {
     final now = DateTime.utc(2026, 11, 19);
     final accountPlusStore = InMemoryAccountPlusCacheStore();

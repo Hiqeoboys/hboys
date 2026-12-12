@@ -24,6 +24,11 @@ class AltitudeSmoother {
 
   double? get value => _estimate;
 
+  void breakSegment() {
+    _recentRaw.clear();
+    _recentMedians.clear();
+  }
+
   double? addIfValid(
     double altitudeM, {
     double? accuracyM,
@@ -179,6 +184,11 @@ class PaceEstimator {
     return s;
   }
 
+  void breakSegment() {
+    _samples.clear();
+    _emaSpeedMps = null;
+  }
+
   double? get paceSecPerKm => paceFromSpeed(speedMps);
 
   /// 1000 / v detik per km; `null` di luar rentang tampilan.
@@ -227,6 +237,11 @@ class VerticalSpeedEstimator {
   bool _stationary = false;
 
   void markStationary() {
+    _stationary = true;
+  }
+
+  void breakSegment() {
+    _samples.clear();
     _stationary = true;
   }
 
@@ -285,6 +300,10 @@ class GradeEstimator {
   final double minDistanceM;
 
   final List<_GradeSample> _samples = <_GradeSample>[];
+
+  void breakSegment() {
+    _samples.clear();
+  }
 
   void add(DateTime t, double cumulativeMeters, double smoothedAltitudeM) {
     _samples.add(_GradeSample(t, cumulativeMeters, smoothedAltitudeM));

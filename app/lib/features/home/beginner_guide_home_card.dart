@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/ui/prism/hiqeo_prism_theme.dart';
-import '../guides/domain/field_sketch_spec.dart';
-import '../guides/presentation/widgets/field_sketch_stepper.dart';
 
 /// Kartu sorotan utama "Panduan Pemula" di Beranda dengan [HiqeoTelemetrySurface]
 /// (100% gratis & offline tanpa BackdropFilter di dalam daftar gulir).
@@ -55,14 +53,7 @@ class BeginnerGuideHomeCard extends StatelessWidget {
               height: 1.4,
             ),
           ),
-          const SizedBox(height: 14),
-          const FieldSketchCanvas(
-            sketchId: FieldSketchId.homeBeginnerPreview,
-            height: 112,
-            borderRadius: 16,
-            enableZoom: false,
-          ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
           SizedBox(
             height: 48,
             child: FilledButton(

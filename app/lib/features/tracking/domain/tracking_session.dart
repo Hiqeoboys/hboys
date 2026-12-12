@@ -3,11 +3,17 @@ enum TrackingSessionStatus { active, completed }
 class TrackingSession {
   static const String activityHiking = 'hiking';
   static const String activityJogging = 'jogging';
+  static const String sourceHiqeo = 'hiqeo';
+  static const String sourceStrava = 'strava';
   static const String syncStatusPending = 'pending';
   static const String syncStatusSynced = 'synced';
+  static const String syncStatusFailed = 'failed';
 
   static String normalizeActivityType(String? value) =>
       value == activityJogging ? activityJogging : activityHiking;
+
+  static String normalizeSource(String? value) =>
+      value?.trim().toLowerCase() == sourceStrava ? sourceStrava : sourceHiqeo;
 
   const TrackingSession({
     required this.id,
@@ -24,6 +30,7 @@ class TrackingSession {
     this.mountainName,
     this.trailName,
     this.activityType = activityHiking,
+    this.source = sourceHiqeo,
     this.ownerUserId,
     this.localUuid,
     this.syncStatus = syncStatusPending,
@@ -31,6 +38,12 @@ class TrackingSession {
     this.maxElevationM,
     this.caloriesKcal,
     this.steps,
+    this.trailDistanceM,
+    this.startDistanceM,
+    this.summitDistanceM,
+    this.startToleranceM,
+    this.summitToleranceM,
+    this.leaderboardEligible = false,
   });
 
   final String id;
@@ -47,6 +60,7 @@ class TrackingSession {
   final String? mountainName;
   final String? trailName;
   final String activityType;
+  final String source;
   final String? ownerUserId;
   final String? localUuid;
   final String syncStatus;
@@ -54,8 +68,15 @@ class TrackingSession {
   final double? maxElevationM;
   final double? caloriesKcal;
   final int? steps;
+  final double? trailDistanceM;
+  final double? startDistanceM;
+  final double? summitDistanceM;
+  final double? startToleranceM;
+  final double? summitToleranceM;
+  final bool leaderboardEligible;
 
   bool get isJogging => activityType == activityJogging;
+  bool get isStravaImport => source == sourceStrava;
 
   String get effectiveLocalUuid {
     final trimmed = localUuid?.trim();
@@ -74,6 +95,7 @@ class TrackingSession {
     String? mountainName,
     String? trailName,
     String? activityType,
+    String? source,
     String? ownerUserId,
     String? localUuid,
     String? syncStatus,
@@ -81,6 +103,12 @@ class TrackingSession {
     double? maxElevationM,
     double? caloriesKcal,
     int? steps,
+    double? trailDistanceM,
+    double? startDistanceM,
+    double? summitDistanceM,
+    double? startToleranceM,
+    double? summitToleranceM,
+    bool? leaderboardEligible,
   }) =>
       TrackingSession(
         id: id,
@@ -97,6 +125,7 @@ class TrackingSession {
         mountainName: mountainName ?? this.mountainName,
         trailName: trailName ?? this.trailName,
         activityType: activityType ?? this.activityType,
+        source: source ?? this.source,
         ownerUserId: ownerUserId ?? this.ownerUserId,
         localUuid: localUuid ?? this.localUuid,
         syncStatus: syncStatus ?? this.syncStatus,
@@ -104,5 +133,11 @@ class TrackingSession {
         maxElevationM: maxElevationM ?? this.maxElevationM,
         caloriesKcal: caloriesKcal ?? this.caloriesKcal,
         steps: steps ?? this.steps,
+        trailDistanceM: trailDistanceM ?? this.trailDistanceM,
+        startDistanceM: startDistanceM ?? this.startDistanceM,
+        summitDistanceM: summitDistanceM ?? this.summitDistanceM,
+        startToleranceM: startToleranceM ?? this.startToleranceM,
+        summitToleranceM: summitToleranceM ?? this.summitToleranceM,
+        leaderboardEligible: leaderboardEligible ?? this.leaderboardEligible,
       );
 }

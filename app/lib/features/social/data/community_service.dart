@@ -6,14 +6,13 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/ui/prism/hiqeo_avatar_border_painters.dart';
+import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../../../infrastructure/cache/public_profile_cache_service.dart';
 import '../../../infrastructure/notifications/push_notification_service.dart';
 import '../../../infrastructure/storage/media_url_normalizer.dart';
 import '../../../infrastructure/storage/r2_media_service.dart';
-import '../../../infrastructure/supabase/supabase_services.dart';
 import 'chat_mute_service.dart';
 import 'community_media_tools.dart';
 import 'social_unread_store.dart';
@@ -296,8 +295,8 @@ class CommunityMemberEntry {
   final bool isOfficial;
 }
 
-/// Layanan komunitas online-only (Supabase Postgres + Cloudflare R2 Presigned
-/// URL untuk avatar & media, dengan fallback bucket `community-media`).
+/// Layanan komunitas online-only (backend Hiqeo PostgreSQL + Cloudflare R2
+/// Presigned URL untuk avatar & media).
 class CommunityService extends ChangeNotifier {
   CommunityService._();
 
@@ -305,7 +304,6 @@ class CommunityService extends ChangeNotifier {
 
   static const String mediaBucket = 'community-media';
   static const int maxVideoDurationSec = 60;
-  static const Duration _timeout = Duration(seconds: 9);
 
   List<CommunitySummary> _communities = const <CommunitySummary>[];
   bool _loading = false;
@@ -411,7 +409,7 @@ class CommunityService extends ChangeNotifier {
     var list = _messagesCache[communityId];
     if (list == null || list.isEmpty) {
       try {
-        final uid = SupabaseServices.clientOrNull?.auth.currentUser?.id ?? 'anon';
+        final uid = HiqeoBackendServices.currentUserIdOrNull ?? 'anon';
         final prefs = await SharedPreferences.getInstance();
         final raw = prefs.getString(_messagesCachePrefKey(uid, communityId));
         if (raw != null && raw.isNotEmpty) {
@@ -468,7 +466,7 @@ class CommunityService extends ChangeNotifier {
   ) async {
     _storeMessagesInMemory(communityId, messages);
     try {
-      final uid = SupabaseServices.clientOrNull?.auth.currentUser?.id ?? 'anon';
+      final uid = HiqeoBackendServices.currentUserIdOrNull ?? 'anon';
       final prefs = await SharedPreferences.getInstance();
       final toPersist = messages.length > 30
           ? messages.sublist(messages.length - 30)
@@ -483,9 +481,7 @@ class CommunityService extends ChangeNotifier {
   }
 
   Future<void> loadCommunities() async {
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) {
+    if (!HiqeoBackendServices.isSignedIn) {
       _communities = const <CommunitySummary>[];
       _error = 'Masuk akun dan sambungkan internet untuk mengakses Komunitas.';
       notifyListeners();
@@ -497,122 +493,44 @@ class CommunityService extends ChangeNotifier {
     notifyListeners();
 
     try {
-      List<dynamic> rpcRows = const <dynamic>[];
-      var usedRpc = false;
-      try {
-        final raw =
-            await client.rpc('list_communities_with_meta').timeout(_timeout);
-        if (raw is List) {
-          rpcRows = raw;
-          usedRpc = true;
-        }
-      } on PostgrestException catch (error) {
-        final msg = '${error.message} ${error.details ?? ''}';
-        if (error.code != 'PGRST202' &&
-            error.code != '42883' &&
-            !msg.contains('list_communities_with_meta')) {
-          rethrow;
-        }
-      }
+      final res = await HiqeoBackendServices.apiClient.getJson(
+        '/v1/communities',
+        cacheKey: 'communities_list',
+      );
+      final rows = res['communities'] as List? ?? const <dynamic>[];
+      final ownerIds = <String>{
+        for (final r in rows)
+          if (r is Map && r['owner_id'] != null) r['owner_id'].toString(),
+      };
+      final owners = ownerIds.isNotEmpty
+          ? await PublicProfileCacheService.instance.fetchProfiles(ownerIds)
+          : const <String, PublicProfile>{};
 
-      if (usedRpc) {
-        final creatorProfiles = <PublicProfile>[];
-        _communities = rpcRows.whereType<Map>().map<CommunitySummary>((raw) {
-          final r = Map<String, dynamic>.from(raw);
-          final id = r['id']?.toString() ?? '';
-          final ownerId = r['owner_id']?.toString() ?? '';
-          final createdBy = r['created_by']?.toString() ?? ownerId;
-          final creatorName = r['creator_name']?.toString();
-          final creatorUsername = r['creator_username']?.toString();
-          final creatorAvatar =
-              MediaUrlNormalizer.normalize(r['creator_avatar_url']?.toString());
-          if (createdBy.isNotEmpty) {
-            creatorProfiles.add(
-              PublicProfile(
-                userId: createdBy,
-                username: creatorUsername,
-                fullName: creatorName,
-                avatarUrl: creatorAvatar,
-              ),
-            );
-          }
-          return CommunitySummary(
-            id: id,
-            name: r['name']?.toString() ?? 'Komunitas',
-            description: r['description']?.toString() ?? '',
-            avatarUrl:
-                MediaUrlNormalizer.normalize(r['avatar_url']?.toString()),
-            ownerId: ownerId,
-            createdBy: createdBy,
-            creatorName: creatorName,
-            creatorUsername: creatorUsername,
-            creatorAvatarUrl: creatorAvatar,
-            memberCount:
-                ((r['member_count'] as num?)?.toInt() ?? 1).clamp(1, 999999),
-            isJoined: r['is_joined'] == true,
-            createdAt: DateTime.tryParse(r['created_at']?.toString() ?? '') ??
-                DateTime.now().toUtc(),
-            lastMessageAt:
-                DateTime.tryParse(r['last_message_at']?.toString() ?? '')
-                    ?.toUtc(),
-          );
-        }).toList()
-          ..sort(_compareCommunities);
-        if (creatorProfiles.isNotEmpty) {
-          unawaited(PublicProfileCacheService.instance.putAll(creatorProfiles));
-        }
-      } else {
-        final rows = await client
-            .from('communities')
-            .select('id, name, description, avatar_url, owner_id, created_at')
-            .order('created_at', ascending: false)
-            .timeout(_timeout);
-
-        final memberships = await client
-            .from('community_members')
-            .select('community_id, user_id')
-            .timeout(_timeout);
-
-        final counts = <String, int>{};
-        final joinedIds = <String>{};
-        for (final m in memberships) {
-          final cid = m['community_id']?.toString() ?? '';
-          final uid = m['user_id']?.toString() ?? '';
-          if (cid.isEmpty) continue;
-          counts[cid] = (counts[cid] ?? 0) + 1;
-          if (uid == user.id) joinedIds.add(cid);
-        }
-
-        final ownerIds = <String>{
-          for (final r in rows)
-            if (r['owner_id'] != null) r['owner_id'].toString(),
-        };
-        final owners = ownerIds.isNotEmpty
-            ? await PublicProfileCacheService.instance.fetchProfiles(ownerIds)
-            : const <String, PublicProfile>{};
-
-        _communities = rows.map<CommunitySummary>((r) {
-          final id = r['id']?.toString() ?? '';
-          final ownerId = r['owner_id']?.toString() ?? '';
-          final creator = owners[ownerId];
-          return CommunitySummary(
-            id: id,
-            name: r['name']?.toString() ?? 'Komunitas',
-            description: r['description']?.toString() ?? '',
-            avatarUrl:
-                MediaUrlNormalizer.normalize(r['avatar_url']?.toString()),
-            ownerId: ownerId,
-            createdBy: ownerId,
-            creatorName: creator?.displayName,
-            creatorUsername: creator?.username,
-            creatorAvatarUrl: creator?.avatarUrl,
-            memberCount: counts[id] ?? 1,
-            isJoined: joinedIds.contains(id),
-            createdAt: DateTime.tryParse(r['created_at']?.toString() ?? '') ??
-                DateTime.now().toUtc(),
-          );
-        }).toList();
-      }
+      _communities = rows.whereType<Map>().map<CommunitySummary>((raw) {
+        final r = Map<String, dynamic>.from(raw);
+        final id = r['id']?.toString() ?? '';
+        final ownerId = r['owner_id']?.toString() ?? '';
+        final creator = owners[ownerId];
+        return CommunitySummary(
+          id: id,
+          name: r['name']?.toString() ?? 'Komunitas',
+          description: r['description']?.toString() ?? '',
+          avatarUrl: MediaUrlNormalizer.normalize(r['avatar_url']?.toString()),
+          ownerId: ownerId,
+          createdBy: ownerId,
+          creatorName: creator?.displayName,
+          creatorUsername: creator?.username,
+          creatorAvatarUrl: creator?.avatarUrl,
+          memberCount:
+              ((r['member_count'] as num?)?.toInt() ?? 1).clamp(1, 999999),
+          isJoined: r['is_member'] == true || r['is_joined'] == true,
+          createdAt: DateTime.tryParse(r['created_at']?.toString() ?? '') ??
+              DateTime.now().toUtc(),
+          lastMessageAt:
+              DateTime.tryParse(r['last_message_at']?.toString() ?? '')?.toUtc(),
+        );
+      }).toList()
+        ..sort(_compareCommunities);
       _loading = false;
       notifyListeners();
       _syncJoinedCommunityTopics();
@@ -626,16 +544,12 @@ class CommunityService extends ChangeNotifier {
     }
   }
 
-  /// Mengunggah foto profil komunitas (`community-avatars/{communityId}.webp`)
-  /// ke Cloudflare R2 lewat [R2MediaService] (tanpa menyentuh Supabase Storage).
   Future<String> _uploadCommunityAvatar(
     File file, {
     required String communityId,
     R2MediaService? mediaService,
   }) async {
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) {
+    if (!HiqeoBackendServices.isSignedIn) {
       throw StateError('Sesi akun tidak aktif.');
     }
     return (mediaService ?? R2MediaService.instance).uploadCommunityAvatar(
@@ -644,40 +558,18 @@ class CommunityService extends ChangeNotifier {
     );
   }
 
-  Future<({String senderName, String? senderAvatar})> _resolveCurrentSender(
-    SupabaseClient client,
-    User user,
-  ) async {
-    final cached = SupabaseServices.sharedAccountController?.profile;
-    final meta = user.userMetadata ?? const <String, dynamic>{};
-    String? fullName = cached?.fullName ??
-        meta['full_name']?.toString() ??
-        meta['name']?.toString();
-    String? username = cached?.username;
-    String? avatar = cached?.avatarUrl ?? meta['avatar_url']?.toString();
-
-    if ((fullName == null || fullName.trim().isEmpty) &&
-        (username == null || username.trim().isEmpty)) {
-      try {
-        final prof = await client
-            .from('profiles')
-            .select('username, full_name, avatar_url')
-            .eq('id', user.id)
-            .maybeSingle();
-        if (prof != null) {
-          fullName ??= prof['full_name']?.toString();
-          username ??= prof['username']?.toString();
-          avatar ??= prof['avatar_url']?.toString();
-        }
-      } catch (_) {}
-    }
-
+  Future<({String senderName, String? senderAvatar})> _resolveCurrentSender() async {
+    final cached = HiqeoBackendServices.sharedAccountController?.profile;
+    final user = HiqeoBackendServices.apiClient.currentUser;
     final resolved = resolveCommunitySenderName(
-      displayName: fullName,
-      username: username,
-      email: user.email,
+      displayName: cached?.fullName ?? user?.displayName,
+      username: cached?.username,
+      email: cached?.email ?? user?.email,
     );
-    return (senderName: resolved, senderAvatar: avatar);
+    return (
+      senderName: resolved,
+      senderAvatar: cached?.avatarUrl ?? user?.avatarUrl,
+    );
   }
 
   final Map<String, DateTime> _firstEnteredCache = <String, DateTime>{};
@@ -691,9 +583,7 @@ class CommunityService extends ChangeNotifier {
     File? avatarFile,
     R2MediaService? mediaService,
   }) async {
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) {
+    if (!HiqeoBackendServices.isSignedIn) {
       throw StateError('Masuk akun terlebih dahulu.');
     }
     final trimmedName = name.trim();
@@ -706,54 +596,31 @@ class CommunityService extends ChangeNotifier {
 
     final trimmedDesc = description.trim();
     final r2 = mediaService ?? R2MediaService.instance;
-    final avatarPrepFuture =
-        avatarFile != null ? r2.prepareAvatarWebp(avatarFile) : null;
-    final insertFuture = client
-        .from('communities')
-        .insert(<String, dynamic>{
-          'name': trimmedName,
-          'description': trimmedDesc,
-          'avatar_url': null,
-          'owner_id': user.id,
-        })
-        .select('id, name, description, avatar_url, owner_id, created_at')
-        .single()
-        .timeout(_timeout);
-
-    final row = await insertFuture;
+    final res = await HiqeoBackendServices.apiClient.postJson(
+      '/v1/communities',
+      body: <String, Object?>{
+        'name': trimmedName,
+        'description': trimmedDesc,
+      },
+    );
+    final row = Map<String, dynamic>.from(res['community'] as Map);
     final communityId = row['id'].toString();
     final nowUtc = DateTime.now().toUtc();
-    final nowIso = nowUtc.toIso8601String();
     _firstEnteredCache[communityId] = nowUtc;
 
-    final memberFuture =
-        client.from('community_members').upsert(<String, dynamic>{
-      'community_id': communityId,
-      'user_id': user.id,
-      'role': 'owner',
-      'first_entered_at': nowIso,
-    }).timeout(_timeout);
-
     String? avatarUrl;
-    if (avatarPrepFuture != null) {
-      final webpBytes = await avatarPrepFuture;
-      final uploadResults = await Future.wait<dynamic>(<Future<dynamic>>[
-        memberFuture,
-        r2.uploadPreparedCommunityAvatarWebp(
-          webpBytes,
-          communityId: communityId,
-        ),
-      ]);
-      avatarUrl = uploadResults[1] as String?;
-      if (avatarUrl != null && avatarUrl.isNotEmpty) {
-        await client
-            .from('communities')
-            .update(<String, dynamic>{'avatar_url': avatarUrl})
-            .eq('id', communityId)
-            .timeout(_timeout);
+    if (avatarFile != null) {
+      final webpBytes = await r2.prepareAvatarWebp(avatarFile);
+      avatarUrl = await r2.uploadPreparedCommunityAvatarWebp(
+        webpBytes,
+        communityId: communityId,
+      );
+      if (avatarUrl.isNotEmpty) {
+        await HiqeoBackendServices.apiClient.patchJson(
+          '/v1/communities/$communityId',
+          body: <String, Object?>{'avatar_url': avatarUrl},
+        );
       }
-    } else {
-      await memberFuture;
     }
 
     final created = CommunitySummary(
@@ -783,8 +650,9 @@ class CommunityService extends ChangeNotifier {
     required String description,
     File? newAvatarFile,
   }) async {
-    final client = SupabaseServices.clientOrNull;
-    if (client == null) throw StateError('Koneksi tidak tersedia.');
+    if (!HiqeoBackendServices.isSignedIn) {
+      throw StateError('Koneksi tidak tersedia.');
+    }
     final trimmedName = name.trim();
     if (trimmedName.isEmpty) {
       throw ArgumentError('Nama komunitas tidak boleh kosong.');
@@ -801,14 +669,17 @@ class CommunityService extends ChangeNotifier {
       );
     }
 
-    await client.from('communities').update(<String, dynamic>{
-      'name': trimmedName,
-      'description': description.trim(),
-      'avatar_url': avatarUrl,
-    }).eq('id', community.id);
+    await HiqeoBackendServices.apiClient.patchJson(
+      '/v1/communities/${community.id}',
+      body: <String, Object?>{
+        'name': trimmedName,
+        'description': description.trim(),
+        'avatar_url': avatarUrl,
+      },
+    );
 
     final updated = community.copyWith(
-      name: name.trim(),
+      name: trimmedName,
       description: description.trim(),
       avatarUrl: avatarUrl,
     );
@@ -840,19 +711,10 @@ class CommunityService extends ChangeNotifier {
     String communityId, {
     bool isOwner = false,
   }) async {
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) {
+    if (!HiqeoBackendServices.isSignedIn) {
       throw StateError('Masuk akun terlebih dahulu.');
     }
-    final firstEntered = _firstEnteredCache[communityId];
-    await client.from('community_members').upsert(<String, dynamic>{
-      'community_id': communityId,
-      'user_id': user.id,
-      'role': isOwner ? 'owner' : 'member',
-      if (firstEntered != null)
-        'first_entered_at': firstEntered.toUtc().toIso8601String(),
-    }).timeout(_timeout);
+    await HiqeoBackendServices.apiClient.postJson('/v1/communities/$communityId/join');
     _communities = _communities
         .map(
           (c) => c.id == communityId && !c.isJoined
@@ -872,15 +734,8 @@ class CommunityService extends ChangeNotifier {
   }
 
   Future<void> leaveCommunity(String communityId) async {
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) return;
-    await client
-        .from('community_members')
-        .delete()
-        .eq('community_id', communityId)
-        .eq('user_id', user.id)
-        .timeout(_timeout);
+    if (!HiqeoBackendServices.isSignedIn) return;
+    await HiqeoBackendServices.apiClient.postJson('/v1/communities/$communityId/leave');
     _communities = _communities
         .map(
           (c) => c.id == communityId
@@ -898,65 +753,37 @@ class CommunityService extends ChangeNotifier {
     unawaited(loadCommunities());
   }
 
-  /// Menghapus komunitas secara permanen dari Supabase (dan state lokal).
   Future<void> deleteCommunity(String communityId) async {
-    final client = SupabaseServices.clientOrNull;
-    if (client == null) throw StateError('Koneksi tidak tersedia.');
-    try {
-      await client.rpc(
-        'delete_community',
-        params: <String, dynamic>{'p_community_id': communityId},
-      ).timeout(_timeout);
-    } catch (_) {
-      await client
-          .from('communities')
-          .delete()
-          .eq('id', communityId)
-          .timeout(_timeout);
+    if (!HiqeoBackendServices.isSignedIn) {
+      throw StateError('Koneksi tidak tersedia.');
     }
+    await HiqeoBackendServices.apiClient.deleteJson('/v1/communities/$communityId');
     _firstEnteredCache.remove(communityId);
     _communities = _communities.where((c) => c.id != communityId).toList();
     notifyListeners();
   }
 
-  /// Mencatat waktu pertama pengguna membuka ruang obrolan komunitas (sebelum
-  /// atau saat bergabung) untuk membatasi riwayat pesan lama (#13).
   Future<DateTime?> recordFirstEntry(String communityId) async {
     final cached = _firstEnteredCache[communityId];
     if (cached != null) return cached;
 
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    final uid = user?.id ?? 'anon';
+    final uid = HiqeoBackendServices.currentUserIdOrNull ?? 'anon';
     final prefs = await SharedPreferences.getInstance();
     final prefKey = _firstEntryPrefKey(uid, communityId);
     final rawLocal = prefs.getString(prefKey);
     final localParsed =
         rawLocal != null ? DateTime.tryParse(rawLocal)?.toUtc() : null;
 
-    if (client != null && user != null) {
+    if (HiqeoBackendServices.isSignedIn) {
       try {
-        final raw = await client.rpc(
-          'record_community_first_entry',
-          params: <String, dynamic>{'p_community_id': communityId},
-        ).timeout(_timeout);
-        final parsed =
-            raw != null ? DateTime.tryParse(raw.toString())?.toUtc() : null;
+        final res = await HiqeoBackendServices.apiClient
+            .postJson('/v1/communities/$communityId/first-entry');
+        final raw = res['firstEnteredAt']?.toString();
+        final parsed = raw != null ? DateTime.tryParse(raw)?.toUtc() : null;
         if (parsed != null) {
           _firstEnteredCache[communityId] = parsed;
           unawaited(prefs.setString(prefKey, parsed.toIso8601String()));
           return parsed;
-        }
-      } on PostgrestException catch (error) {
-        final msg = '${error.message} ${error.details ?? ''}';
-        if (error.code != 'PGRST202' &&
-            error.code != '42883' &&
-            !msg.contains('record_community_first_entry')) {
-          if (localParsed != null) {
-            _firstEnteredCache[communityId] = localParsed;
-            return localParsed;
-          }
-          rethrow;
         }
       } catch (_) {}
     }
@@ -978,211 +805,56 @@ class CommunityService extends ChangeNotifier {
     DateTime? beforeUtc,
     DateTime? sinceUtc,
   }) async {
-    final client = SupabaseServices.clientOrNull;
-    if (client == null) {
+    if (!HiqeoBackendServices.isSignedIn) {
       return (messages: const <CommunityMessage>[], hasMore: false);
     }
-    final effectiveLimit = limit.clamp(1, 200);
-    final probeLimit = effectiveLimit + 1;
-    final effectiveSince =
-        (sinceUtc ?? await recordFirstEntry(communityId))?.toUtc();
+    final effectiveLimit = limit.clamp(1, 100);
+    await recordFirstEntry(communityId);
 
-    try {
-      final raw = await client.rpc(
-        'get_community_messages',
-        params: <String, dynamic>{
-          'p_community_id': communityId,
-          'p_limit': probeLimit,
-          if (beforeUtc != null)
-            'p_before': beforeUtc.toUtc().toIso8601String(),
-          if (effectiveSince != null)
-            'p_since': effectiveSince.toIso8601String(),
-        },
-      ).timeout(_timeout);
-      if (raw is List) {
-        final profilesToSeed = <PublicProfile>[];
-        final sendersNeedingTierFetch = <String>{};
-        final nowUtc = DateTime.now().toUtc();
-        final messages = <CommunityMessage>[];
-        for (final item in raw) {
-          if (item is! Map) continue;
-          final r = Map<String, dynamic>.from(item);
-          final sid = r['sender_id']?.toString() ?? '';
-          final username = r['sender_username']?.toString();
-          final senderAvatar =
-              MediaUrlNormalizer.normalize(r['sender_avatar_url']?.toString());
-          final senderName = resolveCommunitySenderName(
-            displayName: r['sender_name']?.toString(),
-            username: username,
-          );
-          if (sid.isNotEmpty) {
-            final hasTierCols = r.containsKey('sender_plus_plan_id') ||
-                r.containsKey('sender_has_plus_rim') ||
-                r.containsKey('sender_is_plus');
-            if (hasTierCols) {
-              final tierInfo = resolveAvatarTierFromRemoteRow(
-                r,
-                planKey: 'sender_plus_plan_id',
-                rimKey: 'sender_has_plus_rim',
-                isPlusKey: 'sender_is_plus',
-                expiresKey: 'sender_plus_expires_at',
-                isUltimaKey: 'sender_is_ultima',
-                isFounderKey: 'sender_is_founder',
-                nowUtc: nowUtc,
-              );
-              profilesToSeed.add(
-                PublicProfile(
-                  userId: sid,
-                  username: username,
-                  fullName: senderName,
-                  avatarUrl: senderAvatar,
-                  isOfficial: r['sender_is_official'] == true,
-                  hasPlusRim: tierInfo.hasPlusRim,
-                  plusPlanId: tierInfo.canonicalPlanId,
-                  updatedAtUtc: nowUtc,
-                ),
-              );
-            } else {
-              profilesToSeed.add(
-                PublicProfile(
-                  userId: sid,
-                  username: username,
-                  fullName: senderName,
-                  avatarUrl: senderAvatar,
-                  isOfficial: r['sender_is_official'] == true,
-                ),
-              );
-              sendersNeedingTierFetch.add(sid);
-            }
-          }
-          final rawMentions = r['mentioned_user_ids'];
-          final mentions = <String>[
-            if (rawMentions is List)
-              for (final m in rawMentions)
-                if (m != null && m.toString().trim().isNotEmpty)
-                  m.toString().trim(),
-          ];
-          final isDeleted = r['is_deleted'] == true || r['deleted_at'] != null;
-          messages.add(
-            CommunityMessage(
-              id: r['id']?.toString() ?? '',
-              communityId: communityId,
-              senderId: sid,
-              senderName: senderName,
-              senderUsername: username,
-              senderAvatarUrl: senderAvatar,
-              messageType: _parseMessageType(r['message_type']?.toString()),
-              content: isDeleted ? null : r['content']?.toString(),
-              mediaUrl: isDeleted
-                  ? null
-                  : MediaUrlNormalizer.normalize(r['media_url']?.toString()),
-              mediaThumbnailUrl: isDeleted
-                  ? null
-                  : MediaUrlNormalizer.normalize(
-                      r['media_thumbnail_url']?.toString(),
-                    ),
-              mediaDurationSec:
-                  isDeleted ? null : (r['media_duration_sec'] as num?)?.toInt(),
-              isDeleted: isDeleted,
-              deletedAt: r['deleted_at'] != null
-                  ? DateTime.tryParse(r['deleted_at'].toString())?.toUtc()
-                  : null,
-              replyToMessageId: r['reply_to_message_id']?.toString(),
-              replyToSenderId: r['reply_to_sender_id']?.toString(),
-              replyToSenderName: r['reply_to_sender_name']?.toString(),
-              replyToContent: r['reply_to_content']?.toString(),
-              replyToMessageType: r['reply_to_message_type'] != null
-                  ? _parseMessageType(r['reply_to_message_type']?.toString())
-                  : null,
-              replyToIsDeleted: r['reply_to_is_deleted'] == true,
-              mentionedUserIds: mentions,
-              createdAt: DateTime.tryParse(r['created_at']?.toString() ?? '')
-                      ?.toUtc() ??
-                  DateTime.now().toUtc(),
-            ),
-          );
-        }
-        if (profilesToSeed.isNotEmpty) {
-          unawaited(PublicProfileCacheService.instance.putAll(profilesToSeed));
-        }
-        if (sendersNeedingTierFetch.isNotEmpty) {
-          unawaited(
-            PublicProfileCacheService.instance.fetchProfiles(
-              sendersNeedingTierFetch,
-            ),
-          );
-        }
-        final hasMore = messages.length > effectiveLimit;
-        final trimmed = hasMore
-            ? messages.sublist(messages.length - effectiveLimit)
-            : messages;
-        if (beforeUtc == null) {
-          unawaited(_saveMessagesCache(communityId, trimmed));
-        }
-        return (messages: trimmed, hasMore: hasMore);
-      }
-    } on PostgrestException catch (error) {
-      final msg = '${error.message} ${error.details ?? ''}';
-      if (error.code != 'PGRST202' &&
-          error.code != '42883' &&
-          !msg.contains('get_community_messages')) {
-        rethrow;
-      }
-    }
+    final res = await HiqeoBackendServices.apiClient.getJson(
+      '/v1/communities/$communityId/messages',
+      query: <String, String>{
+        'limit': '$effectiveLimit',
+        if (beforeUtc != null) 'before': beforeUtc.toUtc().toIso8601String(),
+      },
+      cacheKey: beforeUtc == null ? 'comm_msgs_$communityId' : null,
+    );
+    final rows = res['messages'] as List? ?? const <dynamic>[];
+    final profilesToSeed = <PublicProfile>[];
+    final nowUtc = DateTime.now().toUtc();
+    final messages = <CommunityMessage>[];
 
-    Future<List<dynamic>> queryFallback(String columns) {
-      var q = client
-          .from('community_messages')
-          .select(columns)
-          .eq('community_id', communityId);
-      if (effectiveSince != null) {
-        q = q.gte('created_at', effectiveSince.toIso8601String());
-      }
-      if (beforeUtc != null) {
-        q = q.lt('created_at', beforeUtc.toUtc().toIso8601String());
-      }
-      return q
-          .order('created_at', ascending: false)
-          .limit(probeLimit)
-          .timeout(_timeout);
-    }
-
-    List<dynamic> rowsDesc;
-    try {
-      rowsDesc = await queryFallback(
-        'id, community_id, sender_id, sender_name, message_type, content, media_url, media_thumbnail_url, media_duration_sec, is_deleted, deleted_at, reply_to_message_id, mentioned_user_ids, created_at',
-      );
-    } catch (e) {
-      final errStr = e.toString();
-      if (!errStr.contains('media_thumbnail_url') &&
-          !errStr.contains('is_deleted') &&
-          !errStr.contains('reply_to_message_id')) {
-        rethrow;
-      }
-      rowsDesc = await queryFallback(
-        'id, community_id, sender_id, sender_name, message_type, content, media_url, media_duration_sec, created_at',
-      );
-    }
-
-    final rows = rowsDesc.reversed.toList(growable: false);
-    final senderIds = <String>{
-      for (final r in rows)
-        if (r['sender_id'] != null) r['sender_id'].toString(),
-    };
-    final profilesById = senderIds.isNotEmpty
-        ? await PublicProfileCacheService.instance.fetchProfiles(senderIds)
-        : const <String, PublicProfile>{};
-
-    final parsed = rows.map<CommunityMessage>((r) {
+    for (final item in rows) {
+      if (item is! Map) continue;
+      final r = Map<String, dynamic>.from(item);
       final sid = r['sender_id']?.toString() ?? '';
-      final prof = profilesById[sid];
-      final username = prof?.username;
-      final senderName = resolveCommunitySenderName(
-        displayName: prof?.fullName,
-        fullName: r['sender_name']?.toString(),
-        username: username,
+      final senderAvatar = MediaUrlNormalizer.normalize(
+        r['sender_avatar_url']?.toString() ?? r['sender_avatar']?.toString(),
       );
-      final isDeleted = r['is_deleted'] == true || r['deleted_at'] != null;
+      final senderName = resolveCommunitySenderName(
+        displayName: r['sender_name']?.toString(),
+      );
+      if (sid.isNotEmpty) {
+        final tierInfo = resolveAvatarTierFromRemoteRow(
+          r,
+          planKey: 'sender_plus_plan_id',
+          rimKey: 'sender_has_plus_rim',
+          isPlusKey: 'sender_is_plus',
+          expiresKey: 'sender_plus_expires_at',
+          nowUtc: nowUtc,
+        );
+        profilesToSeed.add(
+          PublicProfile(
+            userId: sid,
+            fullName: senderName,
+            avatarUrl: senderAvatar,
+            isOfficial: r['sender_is_official'] == true,
+            hasPlusRim: tierInfo.hasPlusRim,
+            plusPlanId: tierInfo.canonicalPlanId,
+            updatedAtUtc: nowUtc,
+          ),
+        );
+      }
       final rawMentions = r['mentioned_user_ids'];
       final mentions = <String>[
         if (rawMentions is List)
@@ -1190,44 +862,50 @@ class CommunityService extends ChangeNotifier {
             if (m != null && m.toString().trim().isNotEmpty)
               m.toString().trim(),
       ];
-      return CommunityMessage(
-        id: r['id']?.toString() ?? '',
-        communityId: communityId,
-        senderId: sid,
-        senderName: senderName,
-        senderUsername: username,
-        // Never use static `r['sender_avatar']` snapshot — always resolve dynamically from `profiles`.
-        senderAvatarUrl: prof?.avatarUrl,
-        messageType: _parseMessageType(r['message_type']?.toString()),
-        content: isDeleted ? null : r['content']?.toString(),
-        mediaUrl: isDeleted
-            ? null
-            : MediaUrlNormalizer.normalize(r['media_url']?.toString()),
-        mediaThumbnailUrl: isDeleted
-            ? null
-            : MediaUrlNormalizer.normalize(
-                r['media_thumbnail_url']?.toString()),
-        mediaDurationSec:
-            isDeleted ? null : (r['media_duration_sec'] as num?)?.toInt(),
-        isDeleted: isDeleted,
-        deletedAt: r['deleted_at'] != null
-            ? DateTime.tryParse(r['deleted_at'].toString())?.toUtc()
-            : null,
-        replyToMessageId: r['reply_to_message_id']?.toString(),
-        mentionedUserIds: mentions,
-        createdAt:
-            DateTime.tryParse(r['created_at']?.toString() ?? '')?.toUtc() ??
-                DateTime.now().toUtc(),
+      final isDeleted = r['is_deleted'] == true || r['deleted_at'] != null;
+      messages.add(
+        CommunityMessage(
+          id: r['id']?.toString() ?? '',
+          communityId: communityId,
+          senderId: sid,
+          senderName: senderName,
+          senderAvatarUrl: senderAvatar,
+          messageType: _parseMessageType(r['message_type']?.toString()),
+          content: isDeleted ? null : r['content']?.toString(),
+          mediaUrl: isDeleted
+              ? null
+              : MediaUrlNormalizer.normalize(r['media_url']?.toString()),
+          mediaThumbnailUrl: isDeleted
+              ? null
+              : MediaUrlNormalizer.normalize(r['media_thumbnail_url']?.toString()),
+          mediaDurationSec:
+              isDeleted ? null : (r['media_duration_sec'] as num?)?.toInt(),
+          isDeleted: isDeleted,
+          deletedAt: r['deleted_at'] != null
+              ? DateTime.tryParse(r['deleted_at'].toString())?.toUtc()
+              : null,
+          replyToMessageId: r['reply_to_message_id']?.toString(),
+          replyToSenderName: r['reply_sender_name']?.toString(),
+          replyToContent: r['reply_content']?.toString(),
+          replyToIsDeleted: r['reply_is_deleted'] == true,
+          mentionedUserIds: mentions,
+          createdAt: DateTime.tryParse(r['created_at']?.toString() ?? '')
+                  ?.toUtc() ??
+              DateTime.now().toUtc(),
+        ),
       );
-    }).toList();
-
-    final hasMore = parsed.length > effectiveLimit;
-    final trimmed =
-        hasMore ? parsed.sublist(parsed.length - effectiveLimit) : parsed;
-    if (beforeUtc == null) {
-      unawaited(_saveMessagesCache(communityId, trimmed));
     }
-    return (messages: trimmed, hasMore: hasMore);
+
+    if (profilesToSeed.isNotEmpty) {
+      unawaited(PublicProfileCacheService.instance.putAll(profilesToSeed));
+    }
+    if (beforeUtc == null) {
+      unawaited(_saveMessagesCache(communityId, messages));
+    }
+    return (
+      messages: messages,
+      hasMore: messages.length >= effectiveLimit,
+    );
   }
 
   static CommunityMessageType _parseMessageType(String? rawType) {
@@ -1241,155 +919,73 @@ class CommunityService extends ChangeNotifier {
   Future<List<CommunityMemberEntry>> fetchCommunityMembers(
     String communityId,
   ) async {
-    final client = SupabaseServices.clientOrNull;
-    if (client == null) return const <CommunityMemberEntry>[];
+    if (!HiqeoBackendServices.isSignedIn) return const <CommunityMemberEntry>[];
     try {
-      final raw = await client.rpc(
-        'list_community_members',
-        params: <String, dynamic>{'p_community_id': communityId},
-      ).timeout(_timeout);
-      if (raw is List) {
-        final members = <CommunityMemberEntry>[];
-        final profiles = <PublicProfile>[];
-        final membersNeedingTier = <String>{};
-        final nowUtc = DateTime.now().toUtc();
-        for (final item in raw) {
-          if (item is! Map) continue;
-          final r = Map<String, dynamic>.from(item);
-          final uid = r['user_id']?.toString() ?? '';
-          if (uid.isEmpty) continue;
-          final username = r['username']?.toString() ?? '';
-          final fullName = r['full_name']?.toString() ?? 'Pendaki';
-          final avatarUrl =
-              MediaUrlNormalizer.normalize(r['avatar_url']?.toString());
-          final lastSeen = r['last_seen_at'] != null
-              ? DateTime.tryParse(r['last_seen_at'].toString())?.toUtc()
-              : null;
-          final isOfficial = r['is_official'] == true;
-          final hasTierCols = r.containsKey('plus_plan_id') ||
-              r.containsKey('has_plus_rim') ||
-              r.containsKey('is_plus');
-          if (hasTierCols) {
-            final tierInfo = resolveAvatarTierFromRemoteRow(r, nowUtc: nowUtc);
-            profiles.add(
-              PublicProfile(
-                userId: uid,
-                username: username.isNotEmpty ? username : null,
-                fullName: fullName,
-                avatarUrl: avatarUrl,
-                lastSeenAtUtc: lastSeen,
-                isOfficial: isOfficial,
-                hasPlusRim: tierInfo.hasPlusRim,
-                plusPlanId: tierInfo.canonicalPlanId,
-                updatedAtUtc: nowUtc,
-              ),
-            );
-          } else {
-            profiles.add(
-              PublicProfile(
-                userId: uid,
-                username: username.isNotEmpty ? username : null,
-                fullName: fullName,
-                avatarUrl: avatarUrl,
-                lastSeenAtUtc: lastSeen,
-                isOfficial: isOfficial,
-              ),
-            );
-            membersNeedingTier.add(uid);
-          }
-          members.add(
-            CommunityMemberEntry(
-              userId: uid,
-              username: username,
-              fullName: fullName,
-              avatarUrl: avatarUrl,
-              role: r['role']?.toString() ?? 'member',
-              joinedAt: DateTime.tryParse(r['joined_at']?.toString() ?? '')
-                      ?.toUtc() ??
-                  DateTime.now().toUtc(),
-              lastSeenAt: lastSeen,
-              isOfficial: isOfficial,
-            ),
-          );
-        }
-        if (profiles.isNotEmpty) {
-          unawaited(PublicProfileCacheService.instance.putAll(profiles));
-        }
-        if (membersNeedingTier.isNotEmpty) {
-          unawaited(
-            PublicProfileCacheService.instance.fetchProfiles(membersNeedingTier),
-          );
-        }
-        return members;
-      }
-    } catch (_) {}
-
-    try {
-      final rows = await client
-          .from('community_members')
-          .select('user_id, role, joined_at')
-          .eq('community_id', communityId)
-          .timeout(_timeout);
-      final uids = <String>[
-        for (final r in rows)
-          if (r['user_id'] != null) r['user_id'].toString(),
-      ];
-      final profs =
-          await PublicProfileCacheService.instance.fetchProfiles(uids);
-      return rows.map<CommunityMemberEntry>((r) {
+      final res = await HiqeoBackendServices.apiClient
+          .getJson('/v1/communities/$communityId/members');
+      final raw = res['members'];
+      if (raw is! List) return const <CommunityMemberEntry>[];
+      final members = <CommunityMemberEntry>[];
+      final profiles = <PublicProfile>[];
+      final nowUtc = DateTime.now().toUtc();
+      for (final item in raw) {
+        if (item is! Map) continue;
+        final r = Map<String, dynamic>.from(item);
         final uid = r['user_id']?.toString() ?? '';
-        final p = profs[uid];
-        return CommunityMemberEntry(
-          userId: uid,
-          username: p?.username ?? '',
-          fullName: p?.displayName ?? 'Pendaki',
-          avatarUrl: p?.avatarUrl,
-          role: r['role']?.toString() ?? 'member',
-          joinedAt:
-              DateTime.tryParse(r['joined_at']?.toString() ?? '')?.toUtc() ??
-                  DateTime.now().toUtc(),
-          lastSeenAt: p?.lastSeenAtUtc,
+        if (uid.isEmpty) continue;
+        final username = r['username']?.toString() ?? '';
+        final fullName = r['full_name']?.toString() ?? 'Pendaki';
+        final avatarUrl =
+            MediaUrlNormalizer.normalize(r['avatar_url']?.toString());
+        final lastSeen = r['last_seen_at'] != null
+            ? DateTime.tryParse(r['last_seen_at'].toString())?.toUtc()
+            : null;
+        final isOfficial = r['is_official'] == true;
+        final tierInfo = resolveAvatarTierFromRemoteRow(r, nowUtc: nowUtc);
+        profiles.add(
+          PublicProfile(
+            userId: uid,
+            username: username.isNotEmpty ? username : null,
+            fullName: fullName,
+            avatarUrl: avatarUrl,
+            lastSeenAtUtc: lastSeen,
+            isOfficial: isOfficial,
+            hasPlusRim: tierInfo.hasPlusRim,
+            plusPlanId: tierInfo.canonicalPlanId,
+            updatedAtUtc: nowUtc,
+          ),
         );
-      }).toList(growable: false);
+        members.add(
+          CommunityMemberEntry(
+            userId: uid,
+            username: username,
+            fullName: fullName,
+            avatarUrl: avatarUrl,
+            role: r['role']?.toString() ?? 'member',
+            joinedAt:
+                DateTime.tryParse(r['joined_at']?.toString() ?? '')?.toUtc() ??
+                    DateTime.now().toUtc(),
+            lastSeenAt: lastSeen,
+            isOfficial: isOfficial,
+          ),
+        );
+      }
+      if (profiles.isNotEmpty) {
+        unawaited(PublicProfileCacheService.instance.putAll(profiles));
+      }
+      return members;
     } catch (_) {
       return const <CommunityMemberEntry>[];
     }
   }
 
   Future<void> deleteMessage(String messageId) async {
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) {
+    if (!HiqeoBackendServices.isSignedIn) {
       throw StateError('Masuk akun dan pastikan internet aktif.');
     }
-    try {
-      await client.rpc(
-        'soft_delete_community_message',
-        params: <String, dynamic>{'p_message_id': messageId},
-      );
-    } on PostgrestException catch (error) {
-      final msg = '${error.message} ${error.details ?? ''}';
-      if (error.code == 'PGRST202' ||
-          error.code == '42883' ||
-          msg.contains('soft_delete_community_message')) {
-        await client
-            .from('community_messages')
-            .update(<String, dynamic>{
-              'is_deleted': true,
-              'deleted_at': DateTime.now().toUtc().toIso8601String(),
-              'content': null,
-              'media_url': null,
-              'media_thumbnail_url': null,
-              'media_mime': null,
-              'media_duration_sec': null,
-              'message_type': 'text',
-            })
-            .eq('id', messageId)
-            .eq('sender_id', user.id);
-      } else {
-        rethrow;
-      }
-    }
+    await HiqeoBackendServices.apiClient.deleteJson(
+      '/v1/communities/messages/$messageId',
+    );
   }
 
   Future<void> sendTextMessage({
@@ -1398,9 +994,8 @@ class CommunityService extends ChangeNotifier {
     String? replyToMessageId,
     List<String> mentionedUserIds = const <String>[],
   }) async {
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) {
+    final uid = HiqeoBackendServices.currentUserIdOrNull;
+    if (!HiqeoBackendServices.isSignedIn || uid == null) {
       throw StateError('Masuk akun dan pastikan internet aktif.');
     }
     final trimmed = text.trim();
@@ -1409,26 +1004,24 @@ class CommunityService extends ChangeNotifier {
       throw ArgumentError('Pesan maksimal 2000 karakter.');
     }
 
-    final sender = await _resolveCurrentSender(client, user);
-    await client.from('community_messages').insert(<String, dynamic>{
-      'community_id': communityId,
-      'sender_id': user.id,
-      'sender_name': sender.senderName,
-      if (sender.senderAvatar != null && sender.senderAvatar!.isNotEmpty)
-        'sender_avatar': sender.senderAvatar,
-      'message_type': 'text',
-      'content': trimmed,
-      if (replyToMessageId != null && replyToMessageId.isNotEmpty)
-        'reply_to_message_id': replyToMessageId,
-      if (mentionedUserIds.isNotEmpty) 'mentioned_user_ids': mentionedUserIds,
-    });
+    final sender = await _resolveCurrentSender();
+    await HiqeoBackendServices.apiClient.postJson(
+      '/v1/communities/$communityId/messages',
+      body: <String, Object?>{
+        'message_type': 'text',
+        'content': trimmed,
+        if (replyToMessageId != null && replyToMessageId.isNotEmpty)
+          'reply_to_message_id': replyToMessageId,
+        if (mentionedUserIds.isNotEmpty) 'mentioned_user_ids': mentionedUserIds,
+      },
+    );
     final nowUtc = DateTime.now().toUtc();
     recordLatestActivity(communityId, nowUtc);
     SocialUnreadStore.instance.recordCommunityActivity(
       communityId: communityId,
       createdAtUtc: nowUtc,
       snippet: '${sender.senderName}: $trimmed',
-      senderId: user.id,
+      senderId: uid,
       markUnread: false,
     );
   }
@@ -1441,29 +1034,26 @@ class CommunityService extends ChangeNotifier {
     List<String> mentionedUserIds = const <String>[],
     R2MediaService? mediaService,
   }) async {
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) {
+    final uid = HiqeoBackendServices.currentUserIdOrNull;
+    if (!HiqeoBackendServices.isSignedIn || uid == null) {
       throw StateError('Masuk akun dan pastikan internet aktif.');
     }
     final url = await (mediaService ?? R2MediaService.instance)
         .uploadCommunityImage(imageFile, communityId: communityId);
-    final sender = await _resolveCurrentSender(client, user);
-    await client.from('community_messages').insert(<String, dynamic>{
-      'community_id': communityId,
-      'sender_id': user.id,
-      'sender_name': sender.senderName,
-      if (sender.senderAvatar != null && sender.senderAvatar!.isNotEmpty)
-        'sender_avatar': sender.senderAvatar,
-      'message_type': 'image',
-      'media_url': url,
-      'media_mime': 'image/webp',
-      if (caption != null && caption.trim().isNotEmpty)
-        'content': caption.trim(),
-      if (replyToMessageId != null && replyToMessageId.isNotEmpty)
-        'reply_to_message_id': replyToMessageId,
-      if (mentionedUserIds.isNotEmpty) 'mentioned_user_ids': mentionedUserIds,
-    });
+    final sender = await _resolveCurrentSender();
+    await HiqeoBackendServices.apiClient.postJson(
+      '/v1/communities/$communityId/messages',
+      body: <String, Object?>{
+        'message_type': 'image',
+        'media_url': url,
+        'media_mime': 'image/webp',
+        if (caption != null && caption.trim().isNotEmpty)
+          'content': caption.trim(),
+        if (replyToMessageId != null && replyToMessageId.isNotEmpty)
+          'reply_to_message_id': replyToMessageId,
+        if (mentionedUserIds.isNotEmpty) 'mentioned_user_ids': mentionedUserIds,
+      },
+    );
     final nowUtc = DateTime.now().toUtc();
     recordLatestActivity(communityId, nowUtc);
     final trimmedCaption = caption?.trim() ?? '';
@@ -1473,12 +1063,11 @@ class CommunityService extends ChangeNotifier {
       snippet: trimmedCaption.isEmpty
           ? '${sender.senderName}: Foto'
           : '${sender.senderName}: Foto · $trimmedCaption',
-      senderId: user.id,
+      senderId: uid,
       markUnread: false,
     );
   }
 
-  /// Mengunggah video maks. 60 detik dan thumbnail WebP frame pertama ke Cloudflare R2.
   Future<void> sendVideoMessage({
     required String communityId,
     required File videoFile,
@@ -1488,9 +1077,8 @@ class CommunityService extends ChangeNotifier {
     List<String> mentionedUserIds = const <String>[],
     R2MediaService? mediaService,
   }) async {
-    final client = SupabaseServices.clientOrNull;
-    final user = client?.auth.currentUser;
-    if (client == null || user == null) {
+    final uid = HiqeoBackendServices.currentUserIdOrNull;
+    if (!HiqeoBackendServices.isSignedIn || uid == null) {
       throw StateError('Masuk akun dan pastikan internet aktif.');
     }
     final r2 = mediaService ?? R2MediaService.instance;
@@ -1520,36 +1108,23 @@ class CommunityService extends ChangeNotifier {
       } catch (_) {}
     }
 
-    final sender = await _resolveCurrentSender(client, user);
-    final payload = <String, dynamic>{
-      'community_id': communityId,
-      'sender_id': user.id,
-      'sender_name': sender.senderName,
-      if (sender.senderAvatar != null && sender.senderAvatar!.isNotEmpty)
-        'sender_avatar': sender.senderAvatar,
-      'message_type': 'video',
-      'media_url': uploaded.publicUrl,
-      if (thumbnailUrl != null && thumbnailUrl.isNotEmpty)
-        'media_thumbnail_url': thumbnailUrl,
-      'media_mime': uploaded.contentType,
-      'media_duration_sec': uploaded.durationSec,
-      if (caption != null && caption.trim().isNotEmpty)
-        'content': caption.trim(),
-      if (replyToMessageId != null && replyToMessageId.isNotEmpty)
-        'reply_to_message_id': replyToMessageId,
-      if (mentionedUserIds.isNotEmpty) 'mentioned_user_ids': mentionedUserIds,
-    };
-    try {
-      await client.from('community_messages').insert(payload);
-    } catch (e) {
-      if (!payload.containsKey('media_thumbnail_url') ||
-          !e.toString().contains('media_thumbnail_url')) {
-        rethrow;
-      }
-      final fallback = Map<String, dynamic>.from(payload)
-        ..remove('media_thumbnail_url');
-      await client.from('community_messages').insert(fallback);
-    }
+    final sender = await _resolveCurrentSender();
+    await HiqeoBackendServices.apiClient.postJson(
+      '/v1/communities/$communityId/messages',
+      body: <String, Object?>{
+        'message_type': 'video',
+        'media_url': uploaded.publicUrl,
+        if (thumbnailUrl != null && thumbnailUrl.isNotEmpty)
+          'media_thumbnail_url': thumbnailUrl,
+        'media_mime': uploaded.contentType,
+        'media_duration_sec': uploaded.durationSec,
+        if (caption != null && caption.trim().isNotEmpty)
+          'content': caption.trim(),
+        if (replyToMessageId != null && replyToMessageId.isNotEmpty)
+          'reply_to_message_id': replyToMessageId,
+        if (mentionedUserIds.isNotEmpty) 'mentioned_user_ids': mentionedUserIds,
+      },
+    );
     final nowUtc = DateTime.now().toUtc();
     recordLatestActivity(communityId, nowUtc);
     final trimmedCaption = caption?.trim() ?? '';
@@ -1559,12 +1134,12 @@ class CommunityService extends ChangeNotifier {
       snippet: trimmedCaption.isEmpty
           ? '${sender.senderName}: Video'
           : '${sender.senderName}: Video · $trimmedCaption',
-      senderId: user.id,
+      senderId: uid,
       markUnread: false,
     );
   }
 
-  RealtimeChannel? subscribeMessages({
+  StreamSubscription<Map<String, dynamic>>? subscribeMessages({
     required String communityId,
     VoidCallback? onChange,
     void Function(CommunityMessage message)? onInsert,
@@ -1572,69 +1147,36 @@ class CommunityService extends ChangeNotifier {
     void Function(String messageId)? onDelete,
     void Function(String senderId)? onSenderActivity,
   }) {
-    final client = SupabaseServices.clientOrNull;
-    if (client == null) return null;
-    final filter = PostgresChangeFilter(
-      type: PostgresChangeFilterType.eq,
-      column: 'community_id',
-      value: communityId,
-    );
-    return client
-        .channel('hiqeo_community_msg_$communityId')
-        .onPostgresChanges(
-          event: PostgresChangeEvent.insert,
-          schema: 'public',
-          table: 'community_messages',
-          filter: filter,
-          callback: (payload) {
-            final row = payload.newRecord;
-            final sid = row['sender_id']?.toString().trim();
-            if (sid != null && sid.isNotEmpty) {
-              onSenderActivity?.call(sid);
-            }
-            if (onInsert != null) {
-              final msg = CommunityMessage.fromJson(row);
-              if (msg != null) {
-                onInsert(msg);
-                return;
-              }
-            }
-            onChange?.call();
-          },
-        )
-        .onPostgresChanges(
-          event: PostgresChangeEvent.update,
-          schema: 'public',
-          table: 'community_messages',
-          filter: filter,
-          callback: (payload) {
-            if (onUpdate != null) {
-              final msg = CommunityMessage.fromJson(payload.newRecord);
-              if (msg != null) {
-                onUpdate(msg);
-                return;
-              }
-            }
-            onChange?.call();
-          },
-        )
-        .onPostgresChanges(
-          event: PostgresChangeEvent.delete,
-          schema: 'public',
-          table: 'community_messages',
-          filter: filter,
-          callback: (payload) {
-            if (onDelete != null) {
-              final deletedId = payload.oldRecord['id']?.toString().trim();
-              if (deletedId != null && deletedId.isNotEmpty) {
-                onDelete(deletedId);
-                return;
-              }
-            }
-            onChange?.call();
-          },
-        )
-        .subscribe();
+    if (!HiqeoBackendServices.isSignedIn) return null;
+    final ws = HiqeoBackendServices.wsClient;
+    ws.subscribeCommunity(communityId);
+    return ws.events.listen((event) {
+      if (event['communityId']?.toString() != communityId) return;
+      final kind = event['event']?.toString();
+      if (kind == 'community_message') {
+        final raw = event['message'];
+        if (raw is Map) {
+          final row = Map<String, dynamic>.from(raw);
+          final sid = row['sender_id']?.toString().trim();
+          if (sid != null && sid.isNotEmpty) {
+            onSenderActivity?.call(sid);
+          }
+          final msg = CommunityMessage.fromJson(row);
+          if (msg != null && onInsert != null) {
+            onInsert(msg);
+            return;
+          }
+        }
+        onChange?.call();
+      } else if (kind == 'community_message_deleted') {
+        final deletedId = event['messageId']?.toString().trim();
+        if (deletedId != null && deletedId.isNotEmpty && onDelete != null) {
+          onDelete(deletedId);
+          return;
+        }
+        onChange?.call();
+      }
+    });
   }
 
   Future<File> copyToTempIfNeeded(String path) async {

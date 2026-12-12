@@ -16,7 +16,7 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart';
 
-import '../../../core/config/supabase_config.dart';
+import '../../../core/config/hiqeo_api_config.dart';
 import '../../../core/monitoring/sentry_service.dart';
 import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../core/ui/prism/mountain_terrain_3d_view.dart';
@@ -38,6 +38,7 @@ import '../../preparation/application/packing_list_store.dart';
 import '../../safety/presentation/sos_page.dart';
 import '../../tracking/application/active_hike_session_store.dart';
 import '../../tracking/application/tracking_controller.dart';
+import '../../tracking/domain/finish_arrival_guard.dart';
 import '../../tracking/domain/track_point.dart';
 import '../../tracking/domain/tracking_session.dart';
 import '../../tracking/presentation/widgets/debug_simulation_panel.dart';
@@ -413,8 +414,11 @@ class _MapPageState extends State<MapPage>
   late final OfflineDownloadController _offlineController;
 
   late final AnimationController _entranceController;
+  late final CurvedAnimation _topBarAnim;
+  late final CurvedAnimation _fabsAnim;
+  late final CurvedAnimation _bottomPanelAnim;
   late final AnimationController _panelTrackingController;
-  late final Animation<double> _panelTrackingAnimation;
+  late final CurvedAnimation _panelTrackingAnimation;
 
   final GlobalKey<TrailMapBottomPanelState> _bottomPanelKey =
       GlobalKey<TrailMapBottomPanelState>();
@@ -503,6 +507,9 @@ class _MapPageState extends State<MapPage>
   bool _showDebugSimulation = false;
   bool _isDescentMode = false;
   bool _summitHandled = false;
+  bool _descentHandled = false;
+  final FinishArrivalGuard _ascentArrivalGuard = FinishArrivalGuard();
+  final FinishArrivalGuard _descentArrivalGuard = FinishArrivalGuard();
   TrackRoute? _ascentGpxRoute;
   double _bottomPanelHeight = 0.0;
   double _currentBottomPanelOffset = 0.0;
@@ -515,8 +522,6 @@ class _MapPageState extends State<MapPage>
   bool _autoStartAttempted = false;
   bool _hasRequestedLocationPrompt = false;
   Timer? _permissionPollTimer;
-
-  static const double _summitArrivalToleranceM = 80.0;
 
   static double _normalizeMapBearing(double degrees) {
     final wrapped = degrees % 360.0;
@@ -535,7 +540,7 @@ class _MapPageState extends State<MapPage>
   bool get _showDirectionsButton => _isHikingActive || _isDescendingActive;
 
   String get _token =>
-      (widget.mapboxToken ?? SupabaseConfig.mapboxAccessToken).trim();
+      (widget.mapboxToken ?? HiqeoApiConfig.mapboxAccessToken).trim();
 
   bool get _platformSupportsMap =>
       !kIsWeb &&
@@ -611,6 +616,19 @@ class _MapPageState extends State<MapPage>
     _entranceController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 550),
+    );
+    _topBarAnim = CurvedAnimation(
+      parent: _entranceController,
+      curve: const Interval(0.0, 380 / 550, curve: Curves.easeOutCubic),
+    );
+    _fabsAnim = CurvedAnimation(
+      parent: _entranceController,
+      curve: const Interval(45 / 550, (45 + 380) / 550,
+          curve: Curves.easeOutCubic),
+    );
+    _bottomPanelAnim = CurvedAnimation(
+      parent: _entranceController,
+      curve: const Interval(0.0, 420 / 550, curve: Curves.easeOutCubic),
     );
 
     final isRecording = _isTrackingActive;
@@ -950,6 +968,10 @@ class _MapPageState extends State<MapPage>
     _nextPostProgressNotifier.dispose();
     _selectedWaypointNotifier.dispose();
     _offlineController.dispose();
+    _panelTrackingAnimation.dispose();
+    _topBarAnim.dispose();
+    _fabsAnim.dispose();
+    _bottomPanelAnim.dispose();
     _entranceController.dispose();
     _panelTrackingController.dispose();
     super.dispose();
@@ -1091,6 +1113,9 @@ class _MapPageState extends State<MapPage>
       _trackError = null;
       _syncLocationDerivedNotifiers();
       if (latestChanged || listChanged) {
+        if (_guidanceService.isRunning) {
+          _guidanceService.syncRecordedTrail(_trackPoints);
+        }
         await _pushTrackData();
         await _pushPositionData();
         _checkSummitArrival();
@@ -1102,8 +1127,6 @@ class _MapPageState extends State<MapPage>
       }
       if (!mounted) return;
       _trackError = 'Jejak perjalanan di perangkat belum dapat dibaca.';
-      _trackTimer?.cancel();
-      _trackTimer = null;
     } finally {
       _trackRefreshInFlight = false;
     }
@@ -1593,34 +1616,33 @@ class _MapPageState extends State<MapPage>
           id: _trackCasingLayerId,
           sourceId: _trackSourceId,
           lineColor: colors.background.toARGB32(),
-          lineWidth: 5.0,
+          lineWidth: 5.5,
           lineJoin: LineJoin.ROUND,
           lineCap: LineCap.ROUND,
         ),
-        // Jejak rekaman: putus-putus textSecondary, 2,4 px, pola 3/5, ujung bulat
+        // Jejak rekaman user: garis kuning-jingga (Amber) agar kontras terhadap jalur GPX resmi
         LineLayer(
           id: _trackLayerId,
           sourceId: _trackSourceId,
-          lineColor: colors.textSecondary.toARGB32(),
-          lineWidth: 2.4,
-          lineDasharray: <double?>[3.0, 5.0],
+          lineColor: const Color(0xFFF59E0B).toARGB32(),
+          lineWidth: 3.2,
           lineJoin: LineJoin.ROUND,
           lineCap: LineCap.ROUND,
         ),
-        // Garis panduan (mode ikuti jejak): primary 6 px
+        // Garis panduan Backtrack: Sky Cyan 5,5 px agar menonjol di atas jalur & jejak rekaman
         LineLayer(
           id: _guidanceTrailBaseLayerId,
           sourceId: _guidanceTrailSourceId,
-          lineColor: colors.primary.toARGB32(),
-          lineWidth: 6.0,
+          lineColor: const Color(0xFF0EA5E9).toARGB32(),
+          lineWidth: 5.5,
           lineJoin: LineJoin.ROUND,
           lineCap: LineCap.ROUND,
         ),
-        // Lapisan atas titik mengalir onPrimary 2 px pola 4/8
+        // Lapisan atas titik mengalir putih 2 px pola 4/8
         LineLayer(
           id: _guidanceTrailDotsLayerId,
           sourceId: _guidanceTrailSourceId,
-          lineColor: colors.onPrimary.toARGB32(),
+          lineColor: Colors.white.toARGB32(),
           lineWidth: 2.0,
           lineDasharray: <double?>[4.0, 8.0],
           lineJoin: LineJoin.ROUND,
@@ -1636,13 +1658,13 @@ class _MapPageState extends State<MapPage>
           lineJoin: LineJoin.ROUND,
           lineCap: LineCap.ROUND,
         ),
-        // Titik target: cincin 7 dp (primary, atau warning di garis lurus)
+        // Titik target: cincin 7 dp (Sky Cyan pada mode backtrack, warning pada garis lurus)
         CircleLayer(
           id: _guidanceTargetLayerId,
           sourceId: _guidanceTargetSourceId,
           circleRadius: 7.0,
           circleColor: Colors.transparent.toARGB32(),
-          circleStrokeColor: colors.primary.toARGB32(),
+          circleStrokeColor: const Color(0xFF0EA5E9).toARGB32(),
           circleStrokeWidth: 2.5,
         ),
         CircleLayer(
@@ -1994,7 +2016,7 @@ class _MapPageState extends State<MapPage>
             sourceId: _guidanceTargetSourceId,
             circleRadius: 7.0,
             circleColor: Colors.transparent.toARGB32(),
-            circleStrokeColor: colors.primary.toARGB32(),
+            circleStrokeColor: const Color(0xFF0EA5E9).toARGB32(),
             circleStrokeWidth: 2.5,
           ),
         );
@@ -2464,18 +2486,14 @@ class _MapPageState extends State<MapPage>
     required bool disableAnimations,
   }) {
     if (disableAnimations) return child;
-    final anim = CurvedAnimation(
-      parent: _entranceController,
-      curve: const Interval(0.0, 380 / 550, curve: Curves.easeOutCubic),
-    );
     return AnimatedBuilder(
-      animation: anim,
+      animation: _topBarAnim,
       builder: (context, _) {
-        if (anim.value >= 1.0) return child;
+        if (_topBarAnim.value >= 1.0) return child;
         return Opacity(
-          opacity: anim.value,
+          opacity: _topBarAnim.value,
           child: Transform.translate(
-            offset: Offset(0, -10 * (1 - anim.value)),
+            offset: Offset(0, -10 * (1 - _topBarAnim.value)),
             child: child,
           ),
         );
@@ -2488,19 +2506,14 @@ class _MapPageState extends State<MapPage>
     required bool disableAnimations,
   }) {
     if (disableAnimations) return child;
-    final anim = CurvedAnimation(
-      parent: _entranceController,
-      curve: const Interval(45 / 550, (45 + 380) / 550,
-          curve: Curves.easeOutCubic),
-    );
     return AnimatedBuilder(
-      animation: anim,
+      animation: _fabsAnim,
       builder: (context, _) {
-        if (anim.value >= 1.0) return child;
+        if (_fabsAnim.value >= 1.0) return child;
         return Opacity(
-          opacity: anim.value,
+          opacity: _fabsAnim.value,
           child: Transform.translate(
-            offset: Offset(0, -10 * (1 - anim.value)),
+            offset: Offset(0, -10 * (1 - _fabsAnim.value)),
             child: child,
           ),
         );
@@ -2513,18 +2526,14 @@ class _MapPageState extends State<MapPage>
     required bool disableAnimations,
   }) {
     if (disableAnimations) return child;
-    final anim = CurvedAnimation(
-      parent: _entranceController,
-      curve: const Interval(0.0, 420 / 550, curve: Curves.easeOutCubic),
-    );
     return AnimatedBuilder(
-      animation: anim,
+      animation: _bottomPanelAnim,
       builder: (context, _) {
-        if (anim.value >= 1.0) return child;
+        if (_bottomPanelAnim.value >= 1.0) return child;
         return Opacity(
-          opacity: anim.value,
+          opacity: _bottomPanelAnim.value,
           child: Transform.translate(
-            offset: Offset(0, 24 * (1 - anim.value)),
+            offset: Offset(0, 24 * (1 - _bottomPanelAnim.value)),
             child: child,
           ),
         );
@@ -2728,6 +2737,7 @@ class _MapPageState extends State<MapPage>
         mountainId: _selectedPackage?.id,
         mountainName: _selectedPackage?.name,
         trailName: _selectedTrail?.name,
+        route: _ascentGpxRoute ?? _effectiveRoute,
       );
     } else {
       TrackingController.instance.clearActiveRoute();
@@ -2743,16 +2753,87 @@ class _MapPageState extends State<MapPage>
   }
 
   void _checkSummitArrival() {
-    if (!_isTrackingActive || _isDescentMode || _summitHandled) return;
-    final userPt = _userPoint;
+    final userPt = _location.freshPoint ?? _latestPoint ?? _location.lastValidPoint;
+    if (userPt == null) return;
+    final nowUtc = DateTime.now().toUtc();
+    final allowMocked = TrackingController.instance.simulationEnabled;
+    if (_isDescentMode) {
+      if (_descentHandled) return;
+      final basecamp = _ascentGpxRoute?.startPoint ?? _gpxRoute?.endPoint;
+      if (basecamp == null) return;
+      final decision = _descentArrivalGuard.evaluate(
+        fix: userPt,
+        target: basecamp.position,
+        nowUtc: nowUtc,
+        allowMocked: allowMocked,
+      );
+      if (decision.shouldComplete) {
+        _descentHandled = true;
+        unawaited(_onDescentBasecampReached());
+      }
+      return;
+    }
+    if (!_isTrackingActive || _summitHandled) return;
     final route = _ascentGpxRoute ?? _effectiveRoute;
     final summit = route?.summitPoint;
-    if (userPt == null || summit == null) return;
-    final distToSummit = distanceMeters(userPt.position, summit.position);
-    if (distToSummit <= _summitArrivalToleranceM) {
+    if (summit == null) return;
+    final decision = _ascentArrivalGuard.evaluate(
+      fix: userPt,
+      target: summit.position,
+      nowUtc: nowUtc,
+      isPaused: TrackingController.instance.isPaused,
+      allowMocked: allowMocked,
+      traveledDistanceM: TrackingController.instance.status?.distanceM,
+    );
+    if (decision.shouldComplete) {
       _summitHandled = true;
       unawaited(_onSummitReached());
     }
+  }
+
+  Future<void> _onDescentBasecampReached() async {
+    await _stopDescentMode();
+    if (!mounted) return;
+    unawaited(HapticFeedback.heavyImpact());
+    final mountain = _selectedPackage?.name ?? 'basecamp';
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        final colors = HiqeoColors.of(dialogContext);
+        return AlertDialog(
+          backgroundColor: colors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+          ),
+          title: Row(
+            children: [
+              Icon(Icons.flag_rounded, color: colors.primary, size: 24),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Sampai di Basecamp!',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: colors.textPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: Text(
+            'Selamat! Kamu telah tiba di titik akhir turun $mountain. Mode navigasi turun otomatis diselesaikan.',
+            style: TextStyle(fontSize: 14, color: colors.textSecondary),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Tutup'),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   Future<void> _onSummitReached() async {
@@ -2887,6 +2968,8 @@ class _MapPageState extends State<MapPage>
     }
     final reversed = baseRoute.reversed();
     _ascentGpxRoute ??= baseRoute;
+    _descentHandled = false;
+    _descentArrivalGuard.reset();
     _isDescentMode = true;
     _gpxRoute = reversed;
     _syncRouteDerivedState();
@@ -2918,6 +3001,8 @@ class _MapPageState extends State<MapPage>
 
   Future<void> _stopDescentMode() async {
     final original = _ascentGpxRoute;
+    _descentHandled = false;
+    _descentArrivalGuard.reset();
     _isDescentMode = false;
     if (original != null) {
       _gpxRoute = original;
@@ -3308,12 +3393,16 @@ class _MapPageState extends State<MapPage>
         await _stopDescentMode();
       }
       _summitHandled = false;
+      _descentHandled = false;
+      _ascentArrivalGuard.reset();
+      _descentArrivalGuard.reset();
       _straightLineAcknowledged = false;
       TrackingController.instance.setActiveRoute(
         mountainId: _selectedPackage?.id,
         mountainName: _selectedPackage?.name,
         trailName: _selectedTrail?.name,
         trailId: _selectedTrail?.id,
+        route: _ascentGpxRoute ?? _effectiveRoute,
       );
       if (_selectedPackage != null) {
         unawaited(

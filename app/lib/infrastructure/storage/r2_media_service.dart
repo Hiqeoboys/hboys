@@ -9,7 +9,7 @@ import 'package:video_player/video_player.dart';
 
 import '../../core/utils/uuid_utils.dart';
 import '../../features/social/data/community_media_tools.dart';
-import '../supabase/supabase_services.dart';
+import '../api/hiqeo_backend_services.dart';
 import 'avatar_image_processor.dart';
 import 'media_url_normalizer.dart';
 
@@ -463,20 +463,13 @@ class R2MediaService {
   static Future<Map<String, dynamic>> _invokeR2Presign(
     Map<String, dynamic> body,
   ) async {
-    final client = SupabaseServices.clientOrNull;
-    if (client == null || client.auth.currentUser == null) {
+    if (!HiqeoBackendServices.isSignedIn) {
       throw StateError('Masuk akun dan pastikan internet aktif.');
     }
-    final res = await client.functions.invoke('r2-presign', body: body);
-    final data = res.data;
-    if (data is! Map) {
-      if (kDebugMode) {
-        debugPrint('R2MediaService._invokeR2Presign: invalid payload type.');
-      }
-      throw StateError(
-        'Gagal menyiapkan unggahan media. Periksa koneksi lalu coba lagi.',
-      );
-    }
+    final data = await HiqeoBackendServices.apiClient.postJson(
+      '/v1/media/presign',
+      body: body,
+    );
     return Map<String, dynamic>.from(data);
   }
 

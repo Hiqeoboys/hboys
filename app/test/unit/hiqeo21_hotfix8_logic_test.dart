@@ -257,7 +257,7 @@ void main() {
         status: status,
       );
       expect(joggingNotif.title, 'Merekam jogging');
-      expect(joggingNotif.text, 'Waktu 12:34 · 2,15 km · Pace 5:50/km');
+      expect(joggingNotif.text, 'Waktu 00:12:34 · 2,15 km · Pace 5:50/km');
 
       final pausedNotif = buildTrackingNotificationContent(
         activityType: TrackingSession.activityJogging,
@@ -267,7 +267,7 @@ void main() {
       expect(pausedNotif.title, 'Jogging dijeda');
       expect(
         pausedNotif.text,
-        'Jeda · Waktu 12:34 · 2,15 km · Pace 5:50/km',
+        'Jeda · Waktu 00:12:34 · 2,15 km · Pace 5:50/km',
       );
     });
   });

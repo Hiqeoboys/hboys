@@ -82,11 +82,11 @@ class _HistoryFullscreenMapPageState extends State<HistoryFullscreenMapPage> {
     final accent = isJogging ? const Color(0xFF10B981) : const Color(0xFFF97316);
 
     final distKm = (s.distanceM / 1000).clamp(0.0, 999.0);
-    final title = isJogging
-        ? 'Catatan Jogging'
-        : (s.mountainName?.trim().isNotEmpty == true
-            ? s.mountainName!.trim()
-            : 'Pendakian Gunung');
+    final title = (s.mountainName?.trim().isNotEmpty == true)
+        ? s.mountainName!.trim()
+        : ((s.trailName?.trim().isNotEmpty == true)
+            ? s.trailName!.trim()
+            : (isJogging ? 'Catatan Jogging' : 'Pendakian Gunung'));
     final middleLabel = isJogging ? 'Pace rata-rata' : 'Elevasi maks';
     final middleValue = isJogging
         ? (widget.avgPaceSecPerKm != null

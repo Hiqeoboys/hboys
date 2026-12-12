@@ -388,9 +388,10 @@ void main() {
         expect(darkSpec.colors.toSet(), hasLength(4));
         expect(lightSpec.colors.toSet(), hasLength(4));
         expect(darkSpec.isBrightSurface, isTrue);
-        expect(lightSpec.isBrightSurface, isFalse);
+        expect(lightSpec.isBrightSurface, isTrue);
+        expect(lightSpec.colors, darkSpec.colors);
         expect(darkSpec.foregroundColor, const Color(0xFF0B1020));
-        expect(lightSpec.foregroundColor, const Color(0xFFF8FAFC));
+        expect(lightSpec.foregroundColor, const Color(0xFF0B1020));
       }
     });
 

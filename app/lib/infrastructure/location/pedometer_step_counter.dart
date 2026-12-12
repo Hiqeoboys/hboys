@@ -59,6 +59,11 @@ class PedometerStepCounter extends ChangeNotifier {
   bool _isGpsMoving = true;
   DateTime? _sessionStartedAtUtc;
   String? _activeSessionId;
+  bool _disposed = false;
+
+  void _notifyIfAlive() {
+    if (!_disposed) notifyListeners();
+  }
 
   StepSourceState get state => _state;
   int? get sensorSteps =>
@@ -77,6 +82,7 @@ class PedometerStepCounter extends ChangeNotifier {
     bool isFinished = false,
     bool? isGpsMoving,
   }) {
+    if (_disposed) return;
     if (isGpsMoving != null) {
       _isGpsMoving = isGpsMoving;
     }
@@ -105,7 +111,7 @@ class PedometerStepCounter extends ChangeNotifier {
       _isPaused = isPaused;
       if (_state != StepSourceState.permissionNeeded) {
         _state = StepSourceState.permissionNeeded;
-        notifyListeners();
+        _notifyIfAlive();
       }
       return;
     }
@@ -149,11 +155,12 @@ class PedometerStepCounter extends ChangeNotifier {
       if (_persistBaseline) {
         unawaited(_savePersistedBaseline());
       }
-      notifyListeners();
+      _notifyIfAlive();
     }
   }
 
   void _handleSensorReading(int totalSteps) {
+    if (_disposed) return;
     if (_initialStepBaseline == null) {
       _initialStepBaseline = totalSteps;
       _lastRawSensorSteps = totalSteps;
@@ -162,7 +169,7 @@ class PedometerStepCounter extends ChangeNotifier {
       _sessionSteps = 0;
       _state = StepSourceState.sensorActive;
       if (_persistBaseline) unawaited(_savePersistedBaseline());
-      notifyListeners();
+      _notifyIfAlive();
       return;
     }
 
@@ -188,7 +195,7 @@ class PedometerStepCounter extends ChangeNotifier {
       _sessionSteps = 0;
       _state = StepSourceState.sensorActive;
       if (_persistBaseline) unawaited(_savePersistedBaseline());
-      notifyListeners();
+      _notifyIfAlive();
       return;
     }
 
@@ -196,7 +203,7 @@ class PedometerStepCounter extends ChangeNotifier {
       _pauseStartedRawSteps ??= totalSteps;
       if (_state != StepSourceState.sensorActive) {
         _state = StepSourceState.sensorActive;
-        notifyListeners();
+        _notifyIfAlive();
       }
       if (_persistBaseline) unawaited(_savePersistedBaseline());
       return;
@@ -215,10 +222,11 @@ class PedometerStepCounter extends ChangeNotifier {
     );
     _state = StepSourceState.sensorActive;
     if (_persistBaseline) unawaited(_savePersistedBaseline());
-    notifyListeners();
+    _notifyIfAlive();
   }
 
   void _startListening() {
+    if (_disposed) return;
     _subscription?.cancel();
     try {
       final stream = _stepStreamOverride ??
@@ -226,24 +234,27 @@ class PedometerStepCounter extends ChangeNotifier {
       _subscription = stream.listen(
         _handleSensorReading,
         onError: (_) {
+          if (_disposed) return;
           _state = StepSourceState.sensorUnavailable;
-          notifyListeners();
+          _notifyIfAlive();
         },
       );
     } catch (_) {
+      if (_disposed) return;
       _state = StepSourceState.sensorUnavailable;
-      notifyListeners();
+      _notifyIfAlive();
     }
   }
 
   Future<void> _restorePersistedBaseline(String sessionId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (_disposed) return;
       final raw = prefs.getString(_storageKey);
       if (raw == null || raw.isEmpty) return;
       final decoded = jsonDecode(raw);
       if (decoded is! Map || decoded['sessionId'] != sessionId) return;
-      if (_activeSessionId != sessionId) return;
+      if (_disposed || _activeSessionId != sessionId) return;
 
       final baseline = (decoded['initialStepBaseline'] as num?)?.toInt();
       final lastRaw = (decoded['lastRawSensorSteps'] as num?)?.toInt();
@@ -259,7 +270,7 @@ class PedometerStepCounter extends ChangeNotifier {
           _pauseStartedRawSteps = lastRaw;
         }
         _state = StepSourceState.sensorActive;
-        notifyListeners();
+        _notifyIfAlive();
       }
     } catch (_) {}
   }
@@ -293,9 +304,10 @@ class PedometerStepCounter extends ChangeNotifier {
   void markSensorUnavailable() {
     _subscription?.cancel();
     _subscription = null;
+    if (_disposed) return;
     if (_state != StepSourceState.sensorUnavailable) {
       _state = StepSourceState.sensorUnavailable;
-      notifyListeners();
+      _notifyIfAlive();
     }
   }
 
@@ -316,6 +328,7 @@ class PedometerStepCounter extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _subscription?.cancel();
     _subscription = null;
     super.dispose();
