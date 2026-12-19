@@ -427,9 +427,13 @@ test('R2 bucket separation, UUID key generation, magic-bytes verification, and P
   assert.equal(defaultEnv.PG_STATEMENT_TIMEOUT_MS, 5000);
   assert.equal(defaultEnv.PG_IDLE_IN_TX_TIMEOUT_MS, 10000);
 
-  // 2. PG SSL config enables TLS 1.3 verify-full on remote hosts and blocks disable on remote
+  // 2. PG SSL config enables TLS 1.3 verify-full on remote hosts, allows disable on loopback/Docker bridge, and blocks disable on remote
   assert.equal(isLoopbackDbConnection('postgresql://u:p@127.0.0.1:5432/hiqeo'), true);
   assert.equal(isLoopbackDbConnection('postgresql://u:p@db.internal.hiqeo.app:5432/hiqeo'), false);
+  assert.equal(
+    buildPgSslConfig('postgresql://u:p@postgres:5432/hiqeo', { sslMode: 'disable' }),
+    undefined,
+  );
   const remoteSsl = buildPgSslConfig('postgresql://u:p@db.internal.hiqeo.app:5432/hiqeo', {
     sslMode: 'auto',
   });

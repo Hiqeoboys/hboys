@@ -27,11 +27,21 @@ export interface PgPoolSecurityOptions {
 }
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+const LOCAL_DOCKER_DB_HOSTS = new Set(['postgres', 'hiqeo_postgres']);
 
 export function isLoopbackDbConnection(connectionString: string): boolean {
   try {
     const parsed = new URL(connectionString);
     return LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+export function isLocalDockerBridgeDbConnection(connectionString: string): boolean {
+  try {
+    const parsed = new URL(connectionString);
+    return LOCAL_DOCKER_DB_HOSTS.has(parsed.hostname.toLowerCase());
   } catch {
     return false;
   }
@@ -43,6 +53,7 @@ export function buildPgSslConfig(
 ): TlsConnectionOptions | undefined {
   const mode = opts.sslMode ?? 'auto';
   const isLoopback = isLoopbackDbConnection(connectionString);
+  const isLocalDockerBridge = isLocalDockerBridgeDbConnection(connectionString);
 
   let uriSslMode = '';
   try {
@@ -53,7 +64,7 @@ export function buildPgSslConfig(
   }
 
   if (mode === 'disable' && uriSslMode !== 'verify-full' && uriSslMode !== 'require') {
-    if (!isLoopback) {
+    if (!isLoopback && !isLocalDockerBridge) {
       throw new Error('PG_SSL_MODE=disable tidak diizinkan untuk koneksi PostgreSQL lintas host.');
     }
     return undefined;

@@ -32,6 +32,7 @@ const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const BACKEND_ROOT = resolve(SCRIPT_DIR, '..');
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+const LOCAL_DOCKER_DB_HOSTS = new Set(['postgres', 'hiqeo_postgres']);
 
 function parseArgs(argv) {
   const [command = 'help', ...rest] = argv;
@@ -91,17 +92,20 @@ function buildSslOption(connectionString, cfg) {
   const mode = (cfg.get('PG_SSL_MODE', 'auto') || 'auto').toLowerCase();
   const caPath = cfg.get('PG_SSL_CA_PATH', '').trim();
   let isLoopback = false;
+  let isLocalDockerBridge = false;
   let uriSslMode = '';
   try {
     const parsed = new URL(connectionString);
-    isLoopback = LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
+    const host = parsed.hostname.toLowerCase();
+    isLoopback = LOOPBACK_HOSTS.has(host);
+    isLocalDockerBridge = LOCAL_DOCKER_DB_HOSTS.has(host);
     uriSslMode = (parsed.searchParams.get('sslmode') ?? '').toLowerCase();
   } catch {
     isLoopback = false;
   }
 
   if (mode === 'disable' && uriSslMode !== 'verify-full' && uriSslMode !== 'require') {
-    if (!isLoopback) {
+    if (!isLoopback && !isLocalDockerBridge) {
       throw new Error('PG_SSL_MODE=disable ditolak untuk koneksi PostgreSQL lintas host.');
     }
     return undefined;

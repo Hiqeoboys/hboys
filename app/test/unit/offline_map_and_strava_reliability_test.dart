@@ -305,7 +305,6 @@ void main() {
                   child: KartuCard(
                     data: kartuData,
                     preset: preset,
-                    animateGradient: false,
                   ),
                 ),
               ),

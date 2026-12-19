@@ -99,10 +99,13 @@ services:
       - .env
     environment:
       NODE_ENV: production
+      # Bind 0.0.0.0 inside private hiqeo_internal bridge only (expose-only, zero public ports) so Caddy can reach api:3000
+      HOST: "0.0.0.0"
       PORT: "3000"
       NODE_OPTIONS: "--max-old-space-size=400"
       PG_POOL_MAX: ${PG_POOL_MAX:-25}
       ADMIN_PG_POOL_MAX: ${ADMIN_PG_POOL_MAX:-5}
+      PG_SSL_MODE: ${PG_SSL_MODE:-disable}
     expose:
       - "3000"
     depends_on:
@@ -136,6 +139,7 @@ services:
       NODE_ENV: production
       NODE_OPTIONS: "--max-old-space-size=280"
       PG_POOL_MAX: ${WORKER_PG_POOL_MAX:-8}
+      PG_SSL_MODE: ${PG_SSL_MODE:-disable}
     depends_on:
       postgres:
         condition: service_healthy
