@@ -32,6 +32,10 @@ class TrackingStatus {
     this.lastPointTimestampUtc,
     this.diagnostics,
     this.activityType = TrackingSession.activityHiking,
+    this.activeDurationMs,
+    this.lastResumedAtUtc,
+    this.pausedAtUtc,
+    this.totalPausedDurationMs = 0,
   });
 
   final String sessionId;
@@ -73,6 +77,15 @@ class TrackingStatus {
 
   /// Jenis aktivitas sesi: `'hiking'` atau `'jogging'`.
   final String activityType;
+
+  /// Akumulasi durasi aktif (ms) sesuai rumus checkpoint (membeku saat jeda).
+  final int? activeDurationMs;
+  final DateTime? lastResumedAtUtc;
+  final DateTime? pausedAtUtc;
+  final int totalPausedDurationMs;
+
+  int get effectiveActiveDurationMs =>
+      activeDurationMs ?? (elapsedSeconds * 1000);
 
   bool get isJogging => activityType == TrackingSession.activityJogging;
 
@@ -120,6 +133,10 @@ class TrackingStatus {
     DateTime? lastPointTimestampUtc,
     TrackingDiagnostics? diagnostics,
     String? activityType,
+    int? activeDurationMs,
+    DateTime? lastResumedAtUtc,
+    DateTime? pausedAtUtc,
+    int? totalPausedDurationMs,
   }) {
     return TrackingStatus(
       sessionId: sessionId ?? this.sessionId,
@@ -148,12 +165,19 @@ class TrackingStatus {
           lastPointTimestampUtc ?? this.lastPointTimestampUtc,
       diagnostics: diagnostics ?? this.diagnostics,
       activityType: activityType ?? this.activityType,
+      activeDurationMs: activeDurationMs ?? this.activeDurationMs,
+      lastResumedAtUtc: lastResumedAtUtc ?? this.lastResumedAtUtc,
+      pausedAtUtc: pausedAtUtc ?? this.pausedAtUtc,
+      totalPausedDurationMs:
+          totalPausedDurationMs ?? this.totalPausedDurationMs,
     );
   }
 
   factory TrackingStatus.fromRuntimeUpdate(TrackingRuntimeUpdate update) {
     final snapshot = update.snapshot;
     final point = snapshot?.lastPoint;
+    final activeMs =
+        update.activeDurationMs ?? snapshot?.elapsed.inMilliseconds ?? 0;
     return TrackingStatus(
       sessionId: update.session.id,
       sessionStatus: update.session.status,
@@ -161,7 +185,7 @@ class TrackingStatus {
       distanceM: snapshot?.distanceM ?? update.session.distanceM,
       movingSeconds:
           snapshot?.movingTime.inSeconds ?? update.session.movingSeconds,
-      elapsedSeconds: snapshot?.elapsed.inSeconds ?? 0,
+      elapsedSeconds: activeMs ~/ 1000,
       elevationGainM: snapshot?.gainM ?? update.session.elevationGainM,
       elevationLossM: snapshot?.lossM ?? update.session.elevationLossM,
       isMoving: update.isPaused ? false : (snapshot?.isMoving ?? false),
@@ -182,6 +206,10 @@ class TrackingStatus {
       lastPointTimestampUtc: point?.timestampUtc,
       diagnostics: update.diagnostics,
       activityType: update.session.activityType,
+      activeDurationMs: activeMs,
+      lastResumedAtUtc: update.checkpoint?.lastResumedAtUtc,
+      pausedAtUtc: update.checkpoint?.pausedAtUtc,
+      totalPausedDurationMs: update.checkpoint?.totalPausedDurationMs ?? 0,
     );
   }
 
@@ -212,6 +240,10 @@ class TrackingStatus {
             lastPointTimestampUtc?.toUtc().toIso8601String(),
         'diagnostics': diagnostics?.toMap(),
         'activityType': activityType,
+        'activeDurationMs': activeDurationMs,
+        'lastResumedAtUtc': lastResumedAtUtc?.toUtc().toIso8601String(),
+        'pausedAtUtc': pausedAtUtc?.toUtc().toIso8601String(),
+        'totalPausedDurationMs': totalPausedDurationMs,
       };
 
   factory TrackingStatus.fromMap(Map<Object?, Object?> map) {
@@ -244,6 +276,8 @@ class TrackingStatus {
     final fixAt = map['lastValidFixAtUtc'];
     final ptTs = map['lastPointTimestampUtc'];
     final diag = map['diagnostics'];
+    final resumedAt = map['lastResumedAtUtc'];
+    final pausedAt = map['pausedAtUtc'];
 
     return TrackingStatus(
       sessionId: string('sessionId'),
@@ -274,6 +308,13 @@ class TrackingStatus {
       activityType: TrackingSession.normalizeActivityType(
         map['activityType'] as String?,
       ),
+      activeDurationMs: optionalNumber('activeDurationMs')?.toInt(),
+      lastResumedAtUtc:
+          resumedAt is String ? DateTime.tryParse(resumedAt)?.toUtc() : null,
+      pausedAtUtc:
+          pausedAt is String ? DateTime.tryParse(pausedAt)?.toUtc() : null,
+      totalPausedDurationMs:
+          optionalNumber('totalPausedDurationMs')?.toInt() ?? 0,
     );
   }
 }

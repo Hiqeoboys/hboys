@@ -288,7 +288,12 @@ async function runPeriodicCleanup(db: DbPoolLike): Promise<void> {
 
 async function main(): Promise<void> {
   const env = loadEnv();
-  const db = createPool(env.DATABASE_URL, env.WORKER_PG_POOL_MAX);
+  const db = createPool(env.DATABASE_URL, env.WORKER_PG_POOL_MAX, {
+    statementTimeoutMs: env.PG_STATEMENT_TIMEOUT_MS,
+    idleInTransactionTimeoutMs: env.PG_IDLE_IN_TX_TIMEOUT_MS,
+    sslMode: env.PG_SSL_MODE,
+    sslCaPath: env.PG_SSL_CA_PATH || undefined,
+  });
   const redis: RedisLike = createRedis(env.REDIS_URL);
   const r2 = createR2Service(env);
 

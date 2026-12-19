@@ -108,19 +108,14 @@ class _ActiveHikeLifecycleHostState extends State<_ActiveHikeLifecycleHost>
     if (state == AppLifecycleState.resumed && _wasBackgrounded) {
       _wasBackgrounded = false;
       ActiveHikeSessionStore.instance.clearUserLeftMapFlag();
-      unawaited(
-        reopenActiveHikeMap(
-          widget.router,
-          onSyncActiveRoute: TrackingController.instance.setActiveRoute,
-          forceIgnoreLeftFlag: true,
-        ),
-      );
+      unawaited(_handleWarmResume());
     }
   }
 
-  Future<void> _handleForegroundNotificationTap() async {
+  Future<void> _handleWarmResume() async {
     if (!mounted) return;
-    ActiveHikeSessionStore.instance.clearUserLeftMapFlag();
+    await TrackingController.instance.refreshPermissionsAndResume();
+    if (!mounted) return;
     final openedHike = await reopenActiveHikeMap(
       widget.router,
       onSyncActiveRoute: TrackingController.instance.setActiveRoute,
@@ -131,8 +126,31 @@ class _ActiveHikeLifecycleHostState extends State<_ActiveHikeLifecycleHost>
     if ((tracking.isRecording || tracking.isPaused) &&
         tracking.isJoggingSession) {
       final path = widget.router.routeInformationProvider.value.uri.path;
-      if (path != '/lacak/jogging') {
+      if (path != '/lacak/jogging' && path != '/sos') {
         unawaited(widget.router.push('/lacak/jogging'));
+      }
+    }
+  }
+
+  Future<void> _handleForegroundNotificationTap() async {
+    if (!mounted) return;
+    ActiveHikeSessionStore.instance.clearUserLeftMapFlag();
+    await TrackingController.instance.refreshPermissionsAndResume();
+    if (!mounted) return;
+    final openedHike = await reopenActiveHikeMap(
+      widget.router,
+      onSyncActiveRoute: TrackingController.instance.setActiveRoute,
+      forceIgnoreLeftFlag: true,
+    );
+    if (openedHike || !mounted) return;
+    final tracking = TrackingController.instance;
+    if (tracking.isRecording || tracking.isPaused) {
+      final targetRoute = tracking.isJoggingSession
+          ? '/lacak/jogging'
+          : '/lacak/hiking';
+      final path = widget.router.routeInformationProvider.value.uri.path;
+      if (path != targetRoute && path != '/peta/jalur' && path != '/sos') {
+        unawaited(widget.router.push(targetRoute));
       }
     }
   }

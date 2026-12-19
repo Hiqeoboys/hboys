@@ -57,7 +57,7 @@ export async function registerFriendAndReportRoutes(
     '/v1/friends/request',
     { preHandler: deps.guards.requireFullPlusSocial },
     async (request, reply) => {
-      const body = z.object({ targetUserId: z.string().uuid() }).safeParse(request.body);
+      const body = z.object({ targetUserId: z.string().uuid() }).strict().safeParse(request.body);
       if (!body.success) return reply.code(400).send({ code: 'INVALID_TARGET_USER' });
 
       const uid = request.authUser!.id;
@@ -114,8 +114,8 @@ export async function registerFriendAndReportRoutes(
     '/v1/friends/:id/respond',
     { preHandler: deps.guards.requireAuth },
     async (request, reply) => {
-      const params = z.object({ id: z.string().uuid() }).safeParse(request.params);
-      const body = z.object({ accept: z.boolean() }).safeParse(request.body);
+      const params = z.object({ id: z.string().uuid() }).strict().safeParse(request.params);
+      const body = z.object({ accept: z.boolean() }).strict().safeParse(request.body);
       if (!params.success || !body.success) return reply.code(400).send({ code: 'INVALID_INPUT' });
 
       const status = body.data.accept ? 'accepted' : 'rejected';
@@ -164,6 +164,7 @@ export async function registerFriendAndReportRoutes(
           content_snippet: z.string().max(1000).nullable().optional(),
           metadata: z.record(z.unknown()).optional(),
         })
+        .strict()
         .safeParse(request.body);
       if (!body.success) return reply.code(400).send({ code: 'INVALID_REPORT' });
 

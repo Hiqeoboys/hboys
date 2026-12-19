@@ -102,6 +102,7 @@ services:
       PORT: "3000"
       NODE_OPTIONS: "--max-old-space-size=400"
       PG_POOL_MAX: ${PG_POOL_MAX:-25}
+      ADMIN_PG_POOL_MAX: ${ADMIN_PG_POOL_MAX:-5}
     expose:
       - "3000"
     depends_on:

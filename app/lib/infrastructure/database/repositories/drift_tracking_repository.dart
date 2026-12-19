@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../../features/tracking/domain/session_distance_validator.dart';
 import '../../../features/tracking/domain/track_point.dart';
 import '../../../features/tracking/domain/tracking_repository.dart';
 import '../../../features/tracking/domain/tracking_session.dart';
@@ -136,6 +137,19 @@ class DriftTrackingRepository implements TrackingRepository {
     final summitToleranceM = finitePositive(session.summitToleranceM);
     final leaderboardEligible =
         (!session.isJogging && !isStrava && session.leaderboardEligible) ? 1 : 0;
+    final offlineMapDownloaded =
+        (!session.isJogging && session.offlineMapDownloaded) ? 1 : 0;
+    final offlineDurationSeconds =
+        session.offlineDurationSeconds > 0 ? session.offlineDurationSeconds : 0;
+    final backtrackingSeconds =
+        (!session.isJogging && session.backtrackingSeconds > 0)
+            ? session.backtrackingSeconds
+            : 0;
+    final monotonicMovingSeconds =
+        (session.monotonicMovingSeconds != null &&
+                session.monotonicMovingSeconds! > 0)
+            ? session.monotonicMovingSeconds
+            : null;
     try {
       await _db.customStatement(
         '''
@@ -144,9 +158,10 @@ class DriftTrackingRepository implements TrackingRepository {
           source, owner_user_id, local_uuid, sync_status, mountain_id,
           max_elevation_m, calories_kcal, steps, trail_distance_m,
           start_distance_m, summit_distance_m, start_tolerance_m,
-          summit_tolerance_m, leaderboard_eligible
+          summit_tolerance_m, leaderboard_eligible, offline_map_downloaded,
+          offline_duration_seconds, backtracking_seconds, monotonic_moving_seconds
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(session_id) DO UPDATE SET
           reached_summit = CASE WHEN excluded.activity_type = 'jogging' OR excluded.source = 'strava' THEN 0 WHEN excluded.reached_summit = 1 THEN 1 ELSE session_metadata.reached_summit END,
           mountain_name = CASE WHEN excluded.activity_type = 'jogging' THEN NULL ELSE COALESCE(excluded.mountain_name, session_metadata.mountain_name) END,
@@ -176,7 +191,11 @@ class DriftTrackingRepository implements TrackingRepository {
           summit_distance_m = CASE WHEN excluded.activity_type = 'jogging' THEN NULL ELSE COALESCE(excluded.summit_distance_m, session_metadata.summit_distance_m) END,
           start_tolerance_m = CASE WHEN excluded.activity_type = 'jogging' THEN NULL ELSE COALESCE(excluded.start_tolerance_m, session_metadata.start_tolerance_m) END,
           summit_tolerance_m = CASE WHEN excluded.activity_type = 'jogging' THEN NULL ELSE COALESCE(excluded.summit_tolerance_m, session_metadata.summit_tolerance_m) END,
-          leaderboard_eligible = CASE WHEN excluded.activity_type = 'jogging' OR excluded.source = 'strava' THEN 0 WHEN excluded.leaderboard_eligible = 1 THEN 1 ELSE session_metadata.leaderboard_eligible END
+          leaderboard_eligible = CASE WHEN excluded.activity_type = 'jogging' OR excluded.source = 'strava' THEN 0 WHEN excluded.leaderboard_eligible = 1 THEN 1 ELSE session_metadata.leaderboard_eligible END,
+          offline_map_downloaded = CASE WHEN excluded.offline_map_downloaded = 1 THEN 1 ELSE session_metadata.offline_map_downloaded END,
+          offline_duration_seconds = MAX(COALESCE(session_metadata.offline_duration_seconds, 0), excluded.offline_duration_seconds),
+          backtracking_seconds = MAX(COALESCE(session_metadata.backtracking_seconds, 0), excluded.backtracking_seconds),
+          monotonic_moving_seconds = COALESCE(excluded.monotonic_moving_seconds, session_metadata.monotonic_moving_seconds)
         ''',
         <Object?>[
           session.id,
@@ -198,6 +217,10 @@ class DriftTrackingRepository implements TrackingRepository {
           startToleranceM,
           summitToleranceM,
           leaderboardEligible,
+          offlineMapDownloaded,
+          offlineDurationSeconds,
+          backtrackingSeconds,
+          monotonicMovingSeconds,
         ],
       );
     } catch (_) {
@@ -213,7 +236,9 @@ class DriftTrackingRepository implements TrackingRepository {
             'activity_type, source, owner_user_id, local_uuid, sync_status, '
             'mountain_id, max_elevation_m, calories_kcal, steps, '
             'trail_distance_m, start_distance_m, summit_distance_m, '
-            'start_tolerance_m, summit_tolerance_m, leaderboard_eligible '
+            'start_tolerance_m, summit_tolerance_m, leaderboard_eligible, '
+            'offline_map_downloaded, offline_duration_seconds, '
+            'backtracking_seconds, monotonic_moving_seconds '
             'FROM session_metadata',
           )
           .get();
@@ -244,6 +269,14 @@ class DriftTrackingRepository implements TrackingRepository {
             summitToleranceM: row.readNullable<double>('summit_tolerance_m'),
             leaderboardEligible:
                 (row.readNullable<int>('leaderboard_eligible') ?? 0) == 1,
+            offlineMapDownloaded:
+                (row.readNullable<int>('offline_map_downloaded') ?? 0) == 1,
+            offlineDurationSeconds:
+                row.readNullable<int>('offline_duration_seconds') ?? 0,
+            backtrackingSeconds:
+                row.readNullable<int>('backtracking_seconds') ?? 0,
+            monotonicMovingSeconds:
+                row.readNullable<int>('monotonic_moving_seconds'),
           ),
       };
     } catch (_) {
@@ -259,7 +292,8 @@ class DriftTrackingRepository implements TrackingRepository {
             'source, owner_user_id, local_uuid, sync_status, mountain_id, '
             'max_elevation_m, calories_kcal, steps, trail_distance_m, '
             'start_distance_m, summit_distance_m, start_tolerance_m, '
-            'summit_tolerance_m, leaderboard_eligible '
+            'summit_tolerance_m, leaderboard_eligible, offline_map_downloaded, '
+            'offline_duration_seconds, backtracking_seconds, monotonic_moving_seconds '
             'FROM session_metadata WHERE session_id = ?',
             variables: <Variable<Object>>[Variable.withString(sessionId)],
           )
@@ -290,6 +324,14 @@ class DriftTrackingRepository implements TrackingRepository {
         summitToleranceM: row.readNullable<double>('summit_tolerance_m'),
         leaderboardEligible:
             (row.readNullable<int>('leaderboard_eligible') ?? 0) == 1,
+        offlineMapDownloaded:
+            (row.readNullable<int>('offline_map_downloaded') ?? 0) == 1,
+        offlineDurationSeconds:
+            row.readNullable<int>('offline_duration_seconds') ?? 0,
+        backtrackingSeconds:
+            row.readNullable<int>('backtracking_seconds') ?? 0,
+        monotonicMovingSeconds:
+            row.readNullable<int>('monotonic_moving_seconds'),
       );
     } catch (_) {
       return null;
@@ -309,6 +351,7 @@ class DriftTrackingRepository implements TrackingRepository {
           (s) =>
               s.status == TrackingSessionStatus.completed &&
               !s.isStravaImport &&
+              isSessionValidForPersistence(s) &&
               s.syncStatus != TrackingSession.syncStatusSynced &&
               (includeFailed || s.syncStatus != TrackingSession.syncStatusFailed),
         )
@@ -503,6 +546,19 @@ class DriftTrackingRepository implements TrackingRepository {
     notifyExternalChange();
   }
 
+  /// Menghapus sesi aktif/tidak valid secara bersih tanpa memicu `historyRevision`
+  /// agar Streak, Lencana, Analitik, dan kartu Ringkasan Terakhir tidak terpicu.
+  Future<void> discardSession(String id) async {
+    await _dao.deletePoints(id);
+    await _dao.deleteSession(id);
+    try {
+      await _db.customStatement(
+        'DELETE FROM session_metadata WHERE session_id = ?',
+        <Object?>[id],
+      );
+    } catch (_) {}
+  }
+
   void disposeDatabaseRegistration() {
     unregisterDatabase(_db);
   }
@@ -568,6 +624,10 @@ class DriftTrackingRepository implements TrackingRepository {
         startToleranceM: meta?.startToleranceM,
         summitToleranceM: meta?.summitToleranceM,
         leaderboardEligible: meta?.leaderboardEligible ?? false,
+        offlineMapDownloaded: meta?.offlineMapDownloaded ?? false,
+        offlineDurationSeconds: meta?.offlineDurationSeconds ?? 0,
+        backtrackingSeconds: meta?.backtrackingSeconds ?? 0,
+        monotonicMovingSeconds: meta?.monotonicMovingSeconds,
       );
 
   TrackPoint _toPoint(TrackPointRow row) => TrackPoint(
@@ -606,6 +666,10 @@ class _SessionMeta {
     this.startToleranceM,
     this.summitToleranceM,
     this.leaderboardEligible = false,
+    this.offlineMapDownloaded = false,
+    this.offlineDurationSeconds = 0,
+    this.backtrackingSeconds = 0,
+    this.monotonicMovingSeconds,
   });
 
   final bool reachedSummit;
@@ -626,4 +690,8 @@ class _SessionMeta {
   final double? startToleranceM;
   final double? summitToleranceM;
   final bool leaderboardEligible;
+  final bool offlineMapDownloaded;
+  final int offlineDurationSeconds;
+  final int backtrackingSeconds;
+  final int? monotonicMovingSeconds;
 }

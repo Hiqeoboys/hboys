@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { withTransaction } from '../db/pool.js';
 import { cacheGetJson, cacheSetJson } from '../redis/client.js';
 import { sendAcademicOtpEmail, validateAcademicEmail } from '../services/email.js';
-import { assertAndRecordUploadQuota } from '../services/r2.js';
+import { assertAndRecordUploadQuota, isSafeObjectKey, maxBytesForUpload, normalizeObjectKey } from '../services/r2.js';
 import type { AppDeps } from './deps.js';
 
 const DEFAULT_PLUS_CONFIG = {
@@ -71,7 +71,7 @@ export async function registerPlusRoutes(
     '/v1/plus/student-verification/otp/request',
     { preHandler: deps.guards.requireAuth },
     async (request, reply) => {
-      const body = z.object({ email: z.string().email() }).safeParse(request.body);
+      const body = z.object({ email: z.string().email() }).strict().safeParse(request.body);
       if (!body.success) return reply.code(400).send({ code: 'INVALID_EMAIL' });
 
       const uid = request.authUser!.id;
@@ -160,6 +160,7 @@ export async function registerPlusRoutes(
           email: z.string().email(),
           otp: z.string().regex(/^\d{6}$/),
         })
+        .strict()
         .safeParse(request.body);
       if (!body.success) return reply.code(400).send({ code: 'INVALID_OTP_INPUT' });
 
@@ -274,9 +275,10 @@ export async function registerPlusRoutes(
     async (request, reply) => {
       const body = z
         .object({
-          contentType: z.string().min(3),
+          contentType: z.string().min(3).max(120),
           bytes: z.number().int().positive(),
         })
+        .strict()
         .safeParse(request.body);
       if (!body.success) return reply.code(400).send({ code: 'INVALID_UPLOAD_PARAMS' });
 
@@ -301,27 +303,58 @@ export async function registerPlusRoutes(
           institutionName: z.string().trim().min(2).max(160),
           studentIdNumber: z.string().trim().max(80).optional(),
           documentPath: z.string().trim().min(5).max(300),
+          contentType: z.string().trim().min(3).max(120).optional(),
         })
+        .strict()
         .safeParse(request.body);
       if (!body.success) return reply.code(400).send({ code: 'INVALID_VERIFICATION_INPUT' });
 
       const uid = request.authUser!.id;
-      if (!body.data.documentPath.startsWith(`student-verifications/${uid}/`)) {
+      if (!isSafeObjectKey(body.data.documentPath)) {
+        return reply.code(400).send({ code: 'INVALID_OBJECT_KEY' });
+      }
+      const cleanDocPath = normalizeObjectKey(body.data.documentPath);
+      if (!cleanDocPath.startsWith(`student-verifications/${uid}/`)) {
         return reply.code(403).send({ code: 'INVALID_DOCUMENT_OWNERSHIP' });
+      }
+
+      // Validate uploaded KTM file's real magic bytes & size in private R2 bucket when configured
+      if (deps.r2.isConfigured() && deps.r2.verifyUploadedObject) {
+        const inferredMime =
+          body.data.contentType ??
+          (cleanDocPath.endsWith('.pdf')
+            ? 'application/pdf'
+            : cleanDocPath.endsWith('.png')
+              ? 'image/png'
+              : cleanDocPath.endsWith('.webp')
+                ? 'image/webp'
+                : 'image/jpeg');
+        const check = await deps.r2.verifyUploadedObject({
+          objectKey: cleanDocPath,
+          expectedContentType: inferredMime,
+          maxBytes: maxBytesForUpload('student-ktm', inferredMime),
+        });
+        if (!check.valid) {
+          return reply.code(400).send({
+            code: 'INVALID_FILE_MAGIC_BYTES',
+            message: check.reason ?? 'Dokumen KTM tidak valid.',
+          });
+        }
       }
 
       const res = await deps.db.query(
         `INSERT INTO public.student_verifications
            (user_id, full_name, institution_name, student_id_number,
             verification_method, document_bucket, document_path, status)
-         VALUES ($1, $2, $3, $4, 'manual_ktm', 'r2-private', $5, 'pending')
+         VALUES ($1, $2, $3, $4, 'manual_ktm', $6, $5, 'pending')
          RETURNING id, status, created_at`,
         [
           uid,
           body.data.fullName,
           body.data.institutionName,
           body.data.studentIdNumber ?? null,
-          body.data.documentPath,
+          cleanDocPath,
+          deps.env.R2_PRIVATE_BUCKET || 'r2-private',
         ],
       );
       return reply.code(201).send({ verification: res.rows[0] });
@@ -349,7 +382,7 @@ export async function registerPlusRoutes(
     '/v1/backups/sessions/:sessionId',
     { preHandler: deps.guards.requireHiqeoPlus },
     async (request, reply) => {
-      const params = z.object({ sessionId: z.string().min(1).max(128) }).safeParse(request.params);
+      const params = z.object({ sessionId: z.string().min(1).max(128) }).strict().safeParse(request.params);
       const body = z
         .object({
           activity_type: z.enum(['hiking', 'jogging']).default('hiking'),
@@ -359,6 +392,7 @@ export async function registerPlusRoutes(
           bundle_bytes: z.number().int().min(1).max(65536),
           device_name: z.string().max(120).nullable().optional(),
         })
+        .strict()
         .safeParse(request.body);
       if (!params.success || !body.success) {
         return reply.code(400).send({ code: 'INVALID_BACKUP_PAYLOAD' });

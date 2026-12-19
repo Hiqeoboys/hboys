@@ -13,6 +13,7 @@ import '../../../infrastructure/database/app_database.dart';
 import '../../../infrastructure/database/database_connection.dart';
 import '../../../infrastructure/database/repositories/drift_tracking_repository.dart';
 import '../../../infrastructure/location/pedometer_step_counter.dart';
+import '../../achievements/application/achievement_controller.dart';
 import '../../map/domain/mountain_pack_data.dart';
 import '../../plus/domain/cloud_backup_bundle.dart';
 import '../../plus/infrastructure/hiqeo_cloud_backup_service.dart';
@@ -20,6 +21,7 @@ import '../../trails/data/gpx_loader.dart';
 import '../domain/calorie_estimator.dart';
 import '../domain/leaderboard_eligibility.dart';
 import '../domain/motion_estimators.dart';
+import '../domain/session_distance_validator.dart';
 import '../domain/track_point.dart';
 import '../domain/tracking_session.dart';
 import 'active_hike_session_store.dart';
@@ -134,6 +136,11 @@ class HikeSyncOutboxWorker {
   }) async {
     final pushed = await flushPending(repositoryOverride: repositoryOverride);
     final pulled = await pullFromCloud(repositoryOverride: repositoryOverride);
+    unawaited(
+      AchievementController.instance.syncWhenOnline(
+        repositoryOverride: repositoryOverride,
+      ),
+    );
     return (pushed: pushed, pulled: pulled);
   }
 
@@ -266,7 +273,7 @@ class HikeSyncOutboxWorker {
 
       AppDatabase? ownedDb;
       var repo = repositoryOverride ?? _repository;
-      var hadFailure = false;
+      var hadRetryableFailure = false;
       try {
         if (repo == null) {
           final file = await defaultAppDatabaseFile();
@@ -304,6 +311,10 @@ class HikeSyncOutboxWorker {
                 _defaultRemoteUpsert(s, pts, repo!);
 
         for (final session in pending) {
+          if (!isSessionValidForPersistence(session)) {
+            await repo.discardSession(session.id);
+            continue;
+          }
           try {
             final pts = await repo.points(session.id);
             final hydrated = await _backfillEligibilityIfNeeded(
@@ -311,6 +322,10 @@ class HikeSyncOutboxWorker {
               pts,
               repo,
             );
+            if (!isSessionValidForPersistence(hydrated)) {
+              await repo.discardSession(hydrated.id);
+              continue;
+            }
             await upsert(hydrated, pts);
             await repo.markSessionSynced(
               hydrated.id,
@@ -319,7 +334,13 @@ class HikeSyncOutboxWorker {
             syncedTotal++;
             lastSyncError = null;
           } catch (error, stackTrace) {
-            hadFailure = true;
+            if (error is HiqeoApiException &&
+                error.code == kSessionDistanceTooShortCode) {
+              // Penolakan permanen jarak minimum: buang dari antrean agar tidak
+              // pernah memicu retry loop permanen di offline outbox.
+              await repo.discardSession(session.id);
+              continue;
+            }
             if (error is HiqeoApiException) {
               latestError = error.message.isNotEmpty
                   ? error.message
@@ -335,8 +356,11 @@ class HikeSyncOutboxWorker {
                   session.id,
                   localUuid: session.effectiveLocalUuid,
                 );
+              } else {
+                hadRetryableFailure = true;
               }
             } else {
+              hadRetryableFailure = true;
               latestError = error.toString();
             }
             lastSyncError = latestError;
@@ -363,15 +387,17 @@ class HikeSyncOutboxWorker {
             .length;
         pendingRemaining = allAfter.length - failedRemaining;
 
-        if (hadFailure) {
+        if (hadRetryableFailure) {
           _consecutiveFailures++;
           _scheduleRetry();
         } else {
           _consecutiveFailures = 0;
           _retryTimer?.cancel();
           _retryTimer = null;
-          lastSyncError = null;
-          latestError = null;
+          if (failedRemaining == 0) {
+            lastSyncError = null;
+            latestError = null;
+          }
         }
       } catch (error, stackTrace) {
         latestError = error is HiqeoApiException && error.message.isNotEmpty
@@ -511,7 +537,7 @@ class HikeSyncOutboxWorker {
 
       for (final raw in remoteRows) {
         final session = _sessionFromRemoteRow(raw, ownerUserId: userId);
-        if (session == null) continue;
+        if (session == null || !isSessionValidForPersistence(session)) continue;
 
         final existing = byId[session.id] ??
             byId[session.effectiveLocalUuid] ??
@@ -825,7 +851,11 @@ class HikeSyncOutboxWorker {
           isJogging ? null : (raw['summit_tolerance_m'] as num?)?.toDouble(),
       leaderboardEligible: !isJogging &&
           raw['source']?.toString() != TrackingSession.sourceStrava &&
-          raw['leaderboard_eligible'] == true,
+          raw['leaderboard_eligible'] == true &&
+          isValidSessionDistance(
+            activityType: activity,
+            distanceM: (raw['distance_m'] as num?)?.toDouble() ?? 0,
+          ),
     );
   }
 
@@ -947,7 +977,8 @@ class HikeSyncOutboxWorker {
       if (!session.isJogging && session.summitToleranceM != null)
         'summit_tolerance_m': session.summitToleranceM,
       if (!session.isJogging && !session.isStravaImport)
-        'leaderboard_eligible': session.leaderboardEligible,
+        'leaderboard_eligible':
+            session.leaderboardEligible && isSessionValidForPersistence(session),
       if (compactRoutePoints != null) 'route_points': compactRoutePoints,
       if (routePolylineB64 != null) 'route_polyline_b64': routePolylineB64,
     };

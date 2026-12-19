@@ -1283,16 +1283,24 @@ class _HomeViewKartuCardState extends State<HomeViewKartuCard>
           SizedBox(
             height: 46,
             child: RepaintBoundary(
-              child: CustomPaint(
-                size: Size.infinite,
-                painter: _ElevationSlopeBarsPainter(
-                  animation: _controller,
-                  heights: _normalizedHeights,
-                  slopes: _slopes,
-                  hasData: data != null,
-                  isDark: prism.isDark,
-                  baselineColor: prism.cardBorderSubtle,
-                ),
+              child: Builder(
+                builder: (chartCtx) {
+                  final analytics = HiqeoAnalyticsColors.of(chartCtx);
+                  return CustomPaint(
+                    size: Size.infinite,
+                    painter: _ElevationSlopeBarsPainter(
+                      animation: _controller,
+                      heights: _normalizedHeights,
+                      slopes: _slopes,
+                      hasData: data != null,
+                      isDark: prism.isDark,
+                      baselineColor: prism.cardBorderSubtle,
+                      climbColor: analytics.zoneClimb,
+                      flatColor: analytics.zoneFlat,
+                      descentColor: analytics.zoneDescent,
+                    ),
+                  );
+                },
               ),
             ),
           ),
@@ -1337,6 +1345,9 @@ class _ElevationSlopeBarsPainter extends CustomPainter {
     required this.hasData,
     required this.isDark,
     required this.baselineColor,
+    required this.climbColor,
+    required this.flatColor,
+    required this.descentColor,
   }) : super(repaint: animation);
 
   final Animation<double> animation;
@@ -1345,10 +1356,9 @@ class _ElevationSlopeBarsPainter extends CustomPainter {
   final bool hasData;
   final bool isDark;
   final Color baselineColor;
-
-  static const Color _climbColor = Color(0xFFDF5A56);
-  static const Color _flatColor = Color(0xFF4CA87B);
-  static const Color _descentColor = Color(0xFF4E90D9);
+  final Color climbColor;
+  final Color flatColor;
+  final Color descentColor;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1413,11 +1423,11 @@ class _ElevationSlopeBarsPainter extends CustomPainter {
       final slope = slopes[i];
       final Color barColor;
       if (slope > 0.025) {
-        barColor = _climbColor;
+        barColor = climbColor;
       } else if (slope < -0.025) {
-        barColor = _descentColor;
+        barColor = descentColor;
       } else {
-        barColor = _flatColor;
+        barColor = flatColor;
       }
 
       final cx = (i + 0.5) * spacing;
@@ -1441,5 +1451,8 @@ class _ElevationSlopeBarsPainter extends CustomPainter {
       oldDelegate.slopes != slopes ||
       oldDelegate.hasData != hasData ||
       oldDelegate.isDark != isDark ||
-      oldDelegate.baselineColor != baselineColor;
+      oldDelegate.baselineColor != baselineColor ||
+      oldDelegate.climbColor != climbColor ||
+      oldDelegate.flatColor != flatColor ||
+      oldDelegate.descentColor != descentColor;
 }

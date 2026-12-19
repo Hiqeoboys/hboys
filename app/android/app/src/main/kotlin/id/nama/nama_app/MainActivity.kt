@@ -21,7 +21,9 @@ import android.os.PowerManager
 import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import id.nama.nama_app.media.HiqeoFramesToVideoEncoder
 import id.nama.nama_app.media.HiqeoVideoCompressor
+import id.nama.nama_app.media.HiqeoVideoOverlayCompositor
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -209,6 +211,61 @@ class MainActivity : FlutterActivity() {
                                 mirrorHorizontal = mirrorHorizontal,
                             )
                             mainHandler.post { result.success(compressedPath) }
+                        }
+                    }
+                    "encodeVideoFromFrames" -> {
+                        val framePaths = call.argument<List<String>>("framePaths")
+                        val outputPath = call.argument<String>("outputPath")
+                        val width = call.argument<Int>("width") ?: 720
+                        val height = call.argument<Int>("height") ?: 1280
+                        val fps = call.argument<Int>("fps") ?: 24
+                        val bitrateBps = call.argument<Int>("bitrateBps") ?: 4_500_000
+                        if (framePaths.isNullOrEmpty() || outputPath.isNullOrEmpty()) {
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        mediaExecutor.execute {
+                            val encodedPath = HiqeoFramesToVideoEncoder.encode(
+                                cacheDir = cacheDir,
+                                framePaths = framePaths,
+                                outputPath = outputPath,
+                                width = width,
+                                height = height,
+                                fps = fps,
+                                bitrateBps = bitrateBps,
+                            )
+                            mainHandler.post { result.success(encodedPath) }
+                        }
+                    }
+                    "compositeVideoWithOverlay" -> {
+                        val sourceVideoPath = call.argument<String>("sourceVideoPath")
+                        val overlayPngPath = call.argument<String>("overlayPngPath")
+                        val outputPath = call.argument<String>("outputPath")
+                        val width = call.argument<Int>("width") ?: 1080
+                        val height = call.argument<Int>("height") ?: 1350
+                        val mediaScale = call.argument<Double>("mediaScale") ?: 1.0
+                        val mediaOffsetDx = call.argument<Double>("mediaOffsetDx") ?: 0.0
+                        val mediaOffsetDy = call.argument<Double>("mediaOffsetDy") ?: 0.0
+                        if (sourceVideoPath.isNullOrEmpty() ||
+                            overlayPngPath.isNullOrEmpty() ||
+                            outputPath.isNullOrEmpty()
+                        ) {
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        mediaExecutor.execute {
+                            val composedPath = HiqeoVideoOverlayCompositor.composite(
+                                cacheDir = cacheDir,
+                                sourceVideoPath = sourceVideoPath,
+                                overlayPngPath = overlayPngPath,
+                                outputPath = outputPath,
+                                width = width,
+                                height = height,
+                                mediaScale = mediaScale,
+                                mediaOffsetDx = mediaOffsetDx,
+                                mediaOffsetDy = mediaOffsetDy,
+                            )
+                            mainHandler.post { result.success(composedPath) }
                         }
                     }
                     "getAppVersion" -> {

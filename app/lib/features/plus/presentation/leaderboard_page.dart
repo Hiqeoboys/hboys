@@ -16,11 +16,11 @@ import '../../../design/widgets/hiqeo_button.dart';
 import '../../../design/widgets/line_icons.dart';
 import '../../social/presentation/social_leaderboard_tab.dart'
     show SocialLeaderboardTab;
-import '../application/plus_navigation.dart';
 import '../application/plus_scope.dart';
 import '../domain/leaderboard.dart';
 import '../plus_content_dependencies.dart';
 import 'widgets/leaderboard_consent_sheet.dart';
+import 'widgets/piko_plus_gateway_sheet.dart';
 import 'widgets/plus_widgets.dart';
 
 /// D7/D8 satu layar papan peringkat dengan tab Nasional/Grup.
@@ -136,9 +136,17 @@ class _LeaderboardPageState extends State<LeaderboardPage> {
   Future<void> _openConsent() async {
     final board = _board;
     if (board == null) return;
-    final hasPlus = PlusScope.maybeOf(context)?.hasPlus ?? false;
-    if (!hasPlus) {
-      openPlusPaywall(context);
+    final hasFullSocial = PlusScope.maybeOf(context)?.hasFullSocialAccess ?? false;
+    if (!hasFullSocial) {
+      unawaited(
+        showPikoPlusFeatureGateway(
+          context,
+          featureName: 'Peringkat Leaderboard',
+          requireFullPlan: true,
+          featureSummary:
+              'Ikut masuk papan peringkat nasional bersama pelanggan Hiqeo Plus Mahasiswa atau Tahunan.',
+        ),
+      );
       return;
     }
     final displayName = board.currentUser?.displayName ?? 'Pendaki';
@@ -453,7 +461,17 @@ class _LeaderboardPageState extends State<LeaderboardPage> {
       ),
       if (!hasPlus) ...<Widget>[
         const SizedBox(height: HiqeoSpacing.lg),
-        _PlusPromo(onTap: () => openPlusPaywall(context)),
+        _PlusPromo(
+          onTap: () => unawaited(
+            showPikoPlusFeatureGateway(
+              context,
+              featureName: 'Peringkat Leaderboard',
+              requireFullPlan: true,
+              featureSummary:
+                  'Ikut masuk papan peringkat nasional bersama pelanggan Hiqeo Plus Mahasiswa atau Tahunan.',
+            ),
+          ),
+        ),
       ],
     ];
   }

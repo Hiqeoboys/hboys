@@ -22,12 +22,14 @@ class HistoryFullscreenMapPage extends StatefulWidget {
     required this.points,
     this.maxElevationM,
     this.avgPaceSecPerKm,
+    this.initialSatellite = false,
   });
 
   final TrackingSession session;
   final List<KartuGeoPoint> points;
   final double? maxElevationM;
   final double? avgPaceSecPerKm;
+  final bool initialSatellite;
 
   @override
   State<HistoryFullscreenMapPage> createState() =>
@@ -40,7 +42,13 @@ class _HistoryFullscreenMapPageState extends State<HistoryFullscreenMapPage> {
   final ValueNotifier<bool> _playingNotifier = ValueNotifier<bool>(true);
   final ValueNotifier<bool> _offlineNotifier = ValueNotifier<bool>(false);
 
-  bool _isSatellite = false;
+  late bool _isSatellite;
+
+  @override
+  void initState() {
+    super.initState();
+    _isSatellite = widget.initialSatellite;
+  }
 
   @override
   void dispose() {
@@ -106,7 +114,7 @@ class _HistoryFullscreenMapPageState extends State<HistoryFullscreenMapPage> {
             controller: _mapController,
             points: widget.points,
             isJogging: isJogging,
-            initialSatellite: false,
+            initialSatellite: widget.initialSatellite,
             interactive: true,
             autoPlayReplay: true,
             fallbackMountainSeed: (widget.maxElevationM ?? 3145).round(),

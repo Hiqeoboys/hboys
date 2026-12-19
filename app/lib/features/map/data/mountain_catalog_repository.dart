@@ -19,7 +19,9 @@ class MountainCatalogRepository extends ChangeNotifier {
     bool? mockOnline,
   })  : _prefs = prefs,
         _offlineService = offlineService,
-        _mockOnline = mockOnline;
+        _mockOnline = mockOnline {
+    _attachOfflineListener();
+  }
 
   static MountainCatalogRepository? _instance;
   static MountainCatalogRepository get instance =>
@@ -41,9 +43,88 @@ class MountainCatalogRepository extends ChangeNotifier {
   String? _error;
   final Map<String, double> _downloadProgress = <String, double>{};
   Future<List<MountainPack>>? _inFlightLoad;
+  OfflinePackService? _listenedOfflineService;
 
   OfflinePackService get _effectiveOfflineService =>
       _offlineService ?? OfflinePackService.instance;
+
+  void _attachOfflineListener() {
+    final target = _effectiveOfflineService;
+    if (identical(_listenedOfflineService, target)) return;
+    _listenedOfflineService?.removeListener(_onOfflineServiceChanged);
+    _listenedOfflineService = target;
+    target.addListener(_onOfflineServiceChanged);
+  }
+
+  void _onOfflineServiceChanged() {
+    if (_packs.isEmpty) return;
+    unawaited(syncStatusesFromOfflineService());
+  }
+
+  /// Menyinkronkan status ringkasan daftar gunung dari state unduhan per-jalur
+  /// pada [OfflinePackService] (termasuk unduhan yang berjalan di latar belakang).
+  Future<void> syncStatusesFromOfflineService() async {
+    if (_packs.isEmpty) return;
+    final service = _effectiveOfflineService;
+    final downloadedKeys = await service.getDownloadedPackIds();
+    var changed = false;
+    final nextPacks = <MountainPack>[];
+    for (final pack in _packs) {
+      final trailKeys = <String>[
+        pack.id,
+        for (final trail in pack.package.trails) trail.id,
+      ];
+      final hasDownloaded = trailKeys.any(
+        (key) => downloadedKeys.contains(key) || service.isKnownDownloadedSync(key),
+      );
+      double? activeProgress;
+      for (final key in trailKeys) {
+        final task = service.getTaskState(key);
+        if (task != null && task.isDownloadingOrPaused) {
+          activeProgress = activeProgress == null
+              ? task.fraction
+              : (task.fraction > activeProgress ? task.fraction : activeProgress);
+        }
+      }
+
+      MountainPack updated = pack;
+      if (hasDownloaded) {
+        if (!pack.isDownloaded || pack.progress != 1.0) {
+          updated = pack.copyWith(
+            status: MountainDownloadStatus.downloaded,
+            progress: 1.0,
+          );
+          changed = true;
+        }
+      } else if (activeProgress != null) {
+        if (!pack.isDownloading || (pack.progress - activeProgress).abs() >= 0.01) {
+          updated = pack.copyWith(
+            status: MountainDownloadStatus.downloading,
+            progress: activeProgress,
+          );
+          changed = true;
+        }
+      } else if (pack.isDownloaded || pack.isDownloading) {
+        updated = pack.copyWith(
+          status: MountainDownloadStatus.notDownloaded,
+          progress: 0.0,
+        );
+        changed = true;
+      }
+      nextPacks.add(updated);
+    }
+    if (changed) {
+      _packs = nextPacks;
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _listenedOfflineService?.removeListener(_onOfflineServiceChanged);
+    _listenedOfflineService = null;
+    super.dispose();
+  }
 
   List<MountainPack> get packs => List.unmodifiable(_packs);
   bool get isLoading => _isLoading;
@@ -70,9 +151,13 @@ class MountainCatalogRepository extends ChangeNotifier {
   }
 
   Future<Set<String>> _readSyncedDownloadedIds(SharedPreferences prefs) async {
+    _attachOfflineListener();
     final ids = (prefs.getStringList(_downloadedKey) ?? const <String>[]).toSet();
     final baseIds = <String>{
-      for (final pack in MountainPackData.createDefaultPacks()) pack.id,
+      for (final pack in MountainPackData.createDefaultPacks()) ...<String>[
+        pack.id,
+        for (final trail in pack.package.trails) trail.id,
+      ],
       for (final key in prefs.getKeys())
         if (key.startsWith(OfflinePackService.keyStatusPrefix))
           key.substring(OfflinePackService.keyStatusPrefix.length),
@@ -140,7 +225,8 @@ class MountainCatalogRepository extends ChangeNotifier {
         forceRefresh: forceRefresh,
       );
 
-      // Terapkan progres unduhan yang sedang berjalan bila ada.
+      // Terapkan progres unduhan yang sedang berjalan bila ada (per gunung maupun per jalur).
+      final service = _effectiveOfflineService;
       _packs = _packs.map((p) {
         if (_downloadProgress.containsKey(p.id)) {
           final prog = _downloadProgress[p.id]!;
@@ -150,6 +236,17 @@ class MountainCatalogRepository extends ChangeNotifier {
                 : MountainDownloadStatus.downloading,
             progress: prog,
           );
+        }
+        if (!p.isDownloaded) {
+          for (final trail in p.package.trails) {
+            final task = service.getTaskState(trail.id);
+            if (task != null && task.isDownloadingOrPaused) {
+              return p.copyWith(
+                status: MountainDownloadStatus.downloading,
+                progress: task.fraction,
+              );
+            }
+          }
         }
         return p;
       }).toList();

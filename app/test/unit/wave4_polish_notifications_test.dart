@@ -179,13 +179,15 @@ void main() {
         );
         expect(find.text('Bulanan'), findsNothing);
         expect(find.text('Tahunan'), findsNothing);
-        expect(requestedPeriods, <LeaderboardPeriod>[LeaderboardPeriod.allTime]);
+        expect(
+            requestedPeriods, <LeaderboardPeriod>[LeaderboardPeriod.allTime]);
       },
     );
   });
 
   group('#21 Leaderboard 3 distinct states (offline / empty / error)', () {
-    testWidgets('membedakan offline, kosong positif online, dan galat server online',
+    testWidgets(
+        'membedakan offline, kosong positif online, dan galat server online',
         (tester) async {
       // 1. Offline
       await tester.pumpWidget(
@@ -266,7 +268,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.text('Gagal memuat papan peringkat. Periksa sinyal lalu coba lagi.'),
+        find.text(
+            'Gagal memuat papan peringkat. Periksa sinyal lalu coba lagi.'),
         findsOneWidget,
       );
       expect(find.byIcon(Icons.wifi_off_rounded), findsNothing);
@@ -547,7 +550,9 @@ void main() {
   });
 
   group('#32 & #33 Brand logo, splash drawables & ic_stat_hiqeo assets', () {
-    test('semua aset drawable Android, AndroidManifest, dan StartupGateScreen selaras', () {
+    test(
+        'semua aset drawable Android, AndroidManifest, dan StartupGateScreen selaras',
+        () {
       const densities = <String>[
         'drawable-mdpi',
         'drawable-hdpi',
@@ -568,7 +573,8 @@ void main() {
         );
       }
       expect(
-        File('android/app/src/main/res/drawable/ic_stat_hiqeo.xml').existsSync(),
+        File('android/app/src/main/res/drawable/ic_stat_hiqeo.xml')
+            .existsSync(),
         isFalse,
       );
 
@@ -579,7 +585,7 @@ void main() {
 
       expect(
         StartupGateScreen.logoAssetPath,
-        'assets/brand/logo_light_transparent.png',
+        'assets/brand/logo_light_transparent.webp',
       );
       expect(
         File(StartupGateScreen.logoAssetPath).existsSync(),

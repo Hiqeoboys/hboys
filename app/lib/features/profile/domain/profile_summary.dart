@@ -1,22 +1,11 @@
+import '../../tracking/domain/session_distance_validator.dart';
 import '../../tracking/domain/tracking_session.dart';
 
-/// Mengembalikan `true` hanya untuk sesi selesai yang valid (punya jarak,
-/// waktu bergerak, elevasi, puncak, atau sesi jalur gunung yang benar-benar
-/// dijalankan, bukan sesi uji/batal kosong 0 m / 0 dtk).
+/// Mengembalikan `true` hanya untuk sesi selesai yang memenuhi syarat jarak
+/// minimum (pendakian `> 1.000 m`, jogging `>= 500 m`).
 bool isMeaningfulCompletedSession(TrackingSession session) {
   if (session.status != TrackingSessionStatus.completed) return false;
-  if (session.reachedSummit ||
-      session.distanceM >= 10.0 ||
-      session.movingSeconds >= 1 ||
-      session.elevationGainM > 0) {
-    return true;
-  }
-  final hasRouteContext = (session.mountainName?.trim().isNotEmpty ?? false) ||
-      (session.trailName?.trim().isNotEmpty ?? false);
-  final elapsedSec = session.endedAtUtc == null
-      ? 0
-      : session.endedAtUtc!.difference(session.startedAtUtc).inSeconds;
-  return hasRouteContext && elapsedSec >= 3;
+  return isSessionValidForPersistence(session);
 }
 
 /// Nilai tanjakan kanonik satu sesi agar Profil, Riwayat, & Analitik selalu

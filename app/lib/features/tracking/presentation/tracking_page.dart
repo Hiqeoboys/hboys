@@ -25,10 +25,12 @@ import '../../profile/application/body_metrics_store.dart';
 import '../../trails/data/gpx_loader.dart';
 import '../application/tracking_controller.dart';
 import '../application/tracking_status.dart';
+import '../domain/session_distance_validator.dart';
 import '../domain/tracking_diagnostics.dart';
 import '../domain/tracking_session.dart';
 import 'tracking_view_data.dart';
 import 'widgets/debug_simulation_panel.dart';
+import 'widgets/short_session_confirm_sheet.dart';
 
 /// Layar rekam Hiking atau Jogging dengan gaya Hiqeo Prism (Alpine Frost / Obsidian).
 class TrackingPage extends StatefulWidget {
@@ -212,7 +214,45 @@ class _TrackingPageState extends State<TrackingPage>
     }
   }
 
+  Future<void> _exitAfterShortSessionDiscard(
+    ScaffoldMessengerState? messenger,
+  ) async {
+    if (mounted) {
+      final nav = Navigator.of(context);
+      if (nav.canPop()) {
+        await nav.maybePop();
+      } else {
+        GoRouter.maybeOf(context)?.go('/lacak');
+      }
+    }
+    messenger?.showSnackBar(
+      const SnackBar(
+        content: Text(kShortSessionDiscardedSnackMessage),
+      ),
+    );
+  }
+
   Future<void> _finish() async {
+    final activityType = _controller.activeActivityType;
+    final distanceM = await _controller.resolveCurrentDistanceM();
+    if (!mounted) return;
+
+    if (!isValidSessionDistance(
+      activityType: activityType,
+      distanceM: distanceM,
+    )) {
+      final shouldDiscard = await showShortSessionConfirmSheet(
+        context,
+        activityType: activityType,
+        distanceM: distanceM,
+      );
+      if (!shouldDiscard || !mounted) return;
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      await _controller.discardActiveSession();
+      await _exitAfterShortSessionDiscard(messenger);
+      return;
+    }
+
     final isJogging = _controller.isJoggingSession;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -236,10 +276,14 @@ class _TrackingPageState extends State<TrackingPage>
       ),
     );
     if (confirmed != true || !mounted) return;
-    await _controller.stop(
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final outcome = await _controller.stop(
       reachedSummit: false,
       steps: _steps.sensorSteps,
     );
+    if (outcome == TrackingStopOutcome.discardedTooShort) {
+      await _exitAfterShortSessionDiscard(messenger);
+    }
   }
 
   @override
@@ -267,17 +311,23 @@ class _TrackingPageState extends State<TrackingPage>
             _controller.phase == TrackingPhase.paused ||
             _controller.phase == TrackingPhase.preparing) {
           if (status != null) {
-            final elapsed = math.max(
-              status.elapsedSeconds,
-              _controller.liveElapsedSeconds,
-            );
-            final moving = math.max(
-              status.movingSeconds,
-              _controller.liveMovingSeconds,
-            );
+            final paused = _controller.isPaused || status.isPaused;
+            final elapsed = paused
+                ? _controller.liveElapsedSeconds
+                : math.max(
+                    status.elapsedSeconds,
+                    _controller.liveElapsedSeconds,
+                  );
+            final moving = paused
+                ? _controller.liveMovingSeconds
+                : math.max(
+                    status.movingSeconds,
+                    _controller.liveMovingSeconds,
+                  );
             liveStatus = status.copyWith(
               elapsedSeconds: elapsed,
               movingSeconds: moving,
+              isPaused: paused,
               stepCount: _steps.sensorSteps ?? status.stepCount,
             );
           } else if (_controller.sessionStartedAtUtc != null) {
@@ -545,7 +595,7 @@ class _TrackingViewState extends State<TrackingView>
     final joggingMetrics =
         JoggingDisplayMetrics.fromStatus(status, nowUtc: now);
     final hasValidFix = joggingMetrics.hasValidFix;
-    final searchingGps = (recording || paused) && !hasValidFix;
+    final searchingGps = recording && !paused && !hasValidFix;
     final fixStale = joggingMetrics.isFixStaleNow;
 
     final pace = joggingMetrics.paceText;
@@ -560,10 +610,10 @@ class _TrackingViewState extends State<TrackingView>
     final distDotText = joggingMetrics.distanceKmText;
 
     final String heroCaption;
-    if (searchingGps) {
-      heroCaption = 'Mencari sinyal GPS...';
-    } else if (paused) {
+    if (paused) {
       heroCaption = 'Rekaman dijeda · Siap dilanjutkan';
+    } else if (searchingGps) {
+      heroCaption = 'Mencari sinyal GPS...';
     } else if (finishing) {
       heroCaption = 'Menyimpan sesi tracking...';
     } else if (recording) {

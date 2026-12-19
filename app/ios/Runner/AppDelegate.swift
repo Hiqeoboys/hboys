@@ -3,8 +3,10 @@ import Contacts
 import ContactsUI
 import CoreGraphics
 import CoreMedia
+import CoreVideo
 import Flutter
 import Photos
+import QuartzCore
 import UIKit
 import UniformTypeIdentifiers
 import UserNotifications
@@ -261,6 +263,63 @@ import UserNotifications
         }
       }
 
+    case "encodeVideoFromFrames":
+      guard let args = call.arguments as? [String: Any],
+            let framePaths = args["framePaths"] as? [String],
+            !framePaths.isEmpty,
+            let outputPath = args["outputPath"] as? String,
+            !outputPath.isEmpty else {
+        result(nil)
+        return
+      }
+      let width = (args["width"] as? NSNumber)?.intValue ?? 720
+      let height = (args["height"] as? NSNumber)?.intValue ?? 1280
+      let fps = (args["fps"] as? NSNumber)?.intValue ?? 24
+      let bitrateBps = (args["bitrateBps"] as? NSNumber)?.intValue ?? 4_500_000
+      Self.encodeVideoFromFramesOnIos(
+        framePaths: framePaths,
+        outputPath: outputPath,
+        width: width,
+        height: height,
+        fps: fps,
+        bitrateBps: bitrateBps
+      ) { outPath in
+        DispatchQueue.main.async {
+          result(outPath)
+        }
+      }
+
+    case "compositeVideoWithOverlay":
+      guard let args = call.arguments as? [String: Any],
+            let sourceVideoPath = args["sourceVideoPath"] as? String,
+            !sourceVideoPath.isEmpty,
+            let overlayPngPath = args["overlayPngPath"] as? String,
+            !overlayPngPath.isEmpty,
+            let outputPath = args["outputPath"] as? String,
+            !outputPath.isEmpty else {
+        result(nil)
+        return
+      }
+      let width = (args["width"] as? NSNumber)?.intValue ?? 1080
+      let height = (args["height"] as? NSNumber)?.intValue ?? 1350
+      let mediaScale = (args["mediaScale"] as? NSNumber)?.doubleValue ?? 1.0
+      let mediaOffsetDx = (args["mediaOffsetDx"] as? NSNumber)?.doubleValue ?? 0.0
+      let mediaOffsetDy = (args["mediaOffsetDy"] as? NSNumber)?.doubleValue ?? 0.0
+      Self.compositeVideoWithOverlayOnIos(
+        sourceVideoPath: sourceVideoPath,
+        overlayPngPath: overlayPngPath,
+        outputPath: outputPath,
+        width: width,
+        height: height,
+        mediaScale: mediaScale,
+        mediaOffsetDx: mediaOffsetDx,
+        mediaOffsetDy: mediaOffsetDy
+      ) { outPath in
+        DispatchQueue.main.async {
+          result(outPath)
+        }
+      }
+
     case "saveImage":
       guard let args = call.arguments as? [String: Any],
             let fileName = args["name"] as? String,
@@ -358,6 +417,10 @@ import UserNotifications
 
       let outFileName = "hiqeo_vid_\(Int(Date().timeIntervalSince1970 * 1000)).mp4"
       let outUrl = FileManager.default.temporaryDirectory.appendingPathComponent(outFileName)
+      try? FileManager.default.createDirectory(
+        at: outUrl.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+      )
       try? FileManager.default.removeItem(at: outUrl)
 
       if mirrorHorizontal, let videoTrack = asset.tracks(withMediaType: .video).first {
@@ -413,6 +476,285 @@ import UserNotifications
            let attrs = try? FileManager.default.attributesOfItem(atPath: outUrl.path),
            let size = attrs[.size] as? NSNumber,
            size.int64Value > 0 && size.int64Value <= Int64(maxBytes) {
+          completion(outUrl.path)
+        } else {
+          try? FileManager.default.removeItem(at: outUrl)
+          completion(nil)
+        }
+      }
+    }
+  }
+
+  private static func encodeVideoFromFramesOnIos(
+    framePaths: [String],
+    outputPath: String,
+    width: Int,
+    height: Int,
+    fps: Int,
+    bitrateBps: Int,
+    completion: @escaping (String?) -> Void
+  ) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      let outUrl = URL(fileURLWithPath: outputPath).standardizedFileURL
+      let tmpDir = FileManager.default.temporaryDirectory.standardizedFileURL
+      let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.standardizedFileURL
+      let inAllowedDir = outUrl.path.hasPrefix(tmpDir.path) || (cachesDir != nil && outUrl.path.hasPrefix(cachesDir!.path))
+      guard inAllowedDir else {
+        completion(nil)
+        return
+      }
+
+      let outW = max(180, (min(width, 1080) / 2) * 2)
+      let outH = max(320, (min(height, 1920) / 2) * 2)
+      let safeFps = max(12, min(fps, 60))
+      let safeBitrate = max(1_000_000, min(bitrateBps, 10_000_000))
+
+      try? FileManager.default.createDirectory(
+        at: outUrl.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+      )
+      try? FileManager.default.removeItem(at: outUrl)
+
+      guard let writer = try? AVAssetWriter(outputURL: outUrl, fileType: .mp4) else {
+        completion(nil)
+        return
+      }
+      let videoSettings: [String: Any] = [
+        AVVideoCodecKey: AVVideoCodecType.h264,
+        AVVideoWidthKey: outW,
+        AVVideoHeightKey: outH,
+        AVVideoCompressionPropertiesKey: [
+          AVVideoAverageBitRateKey: safeBitrate,
+          AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+        ],
+      ]
+      let input = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
+      input.expectsMediaDataInRealTime = false
+
+      let pixelBufferAttrs: [String: Any] = [
+        kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA),
+        kCVPixelBufferWidthKey as String: outW,
+        kCVPixelBufferHeightKey as String: outH,
+        kCVPixelBufferCGImageCompatibilityKey as String: true,
+        kCVPixelBufferCGBitmapContextCompatibilityKey as String: true,
+      ]
+      let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+        assetWriterInput: input,
+        sourcePixelBufferAttributes: pixelBufferAttrs
+      )
+
+      guard writer.canAdd(input) else {
+        completion(nil)
+        return
+      }
+      writer.add(input)
+      guard writer.startWriting() else {
+        completion(nil)
+        return
+      }
+      writer.startSession(atSourceTime: .zero)
+
+      var frameIndex: Int64 = 0
+      let colorSpace = CGColorSpaceCreateDeviceRGB()
+      let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+
+      for path in framePaths {
+        autoreleasepool {
+          guard let image = UIImage(contentsOfFile: path), let cgImage = image.cgImage else {
+            return
+          }
+          var waitCount = 0
+          while !input.isReadyForMoreMediaData && writer.status == .writing && waitCount < 300 {
+            Thread.sleep(forTimeInterval: 0.005)
+            waitCount += 1
+          }
+          guard input.isReadyForMoreMediaData,
+                writer.status == .writing,
+                let pool = adaptor.pixelBufferPool else {
+            return
+          }
+          var pixelBuffer: CVPixelBuffer?
+          guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &pixelBuffer) == kCVReturnSuccess,
+                let pb = pixelBuffer else {
+            return
+          }
+          CVPixelBufferLockBaseAddress(pb, [])
+          if let base = CVPixelBufferGetBaseAddress(pb),
+             let ctx = CGContext(
+               data: base,
+               width: outW,
+               height: outH,
+               bitsPerComponent: 8,
+               bytesPerRow: CVPixelBufferGetBytesPerRow(pb),
+               space: colorSpace,
+               bitmapInfo: bitmapInfo
+             ) {
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: outW, height: outH))
+          }
+          CVPixelBufferUnlockBaseAddress(pb, [])
+
+          let pts = CMTime(value: frameIndex, timescale: Int32(safeFps))
+          if adaptor.append(pb, withPresentationTime: pts) {
+            frameIndex += 1
+          }
+        }
+      }
+
+      input.markAsFinished()
+      writer.finishWriting {
+        if writer.status == .completed && frameIndex > 0,
+           let attrs = try? FileManager.default.attributesOfItem(atPath: outUrl.path),
+           let size = attrs[.size] as? NSNumber,
+           size.int64Value > 0 {
+          completion(outUrl.path)
+        } else {
+          try? FileManager.default.removeItem(at: outUrl)
+          completion(nil)
+        }
+      }
+    }
+  }
+
+  private static func compositeVideoWithOverlayOnIos(
+    sourceVideoPath: String,
+    overlayPngPath: String,
+    outputPath: String,
+    width: Int,
+    height: Int,
+    mediaScale: Double,
+    mediaOffsetDx: Double,
+    mediaOffsetDy: Double,
+    completion: @escaping (String?) -> Void
+  ) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      let outUrl = URL(fileURLWithPath: outputPath).standardizedFileURL
+      let tmpDir = FileManager.default.temporaryDirectory.standardizedFileURL
+      let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.standardizedFileURL
+      let inAllowedDir = outUrl.path.hasPrefix(tmpDir.path) || (cachesDir != nil && outUrl.path.hasPrefix(cachesDir!.path))
+      guard inAllowedDir else {
+        completion(nil)
+        return
+      }
+
+      guard let overlayImage = UIImage(contentsOfFile: overlayPngPath),
+            let overlayCg = overlayImage.cgImage else {
+        completion(nil)
+        return
+      }
+
+      let srcUrl = URL(fileURLWithPath: sourceVideoPath)
+      let asset = AVURLAsset(url: srcUrl)
+      guard let srcVideoTrack = asset.tracks(withMediaType: .video).first,
+            asset.duration.isValid && CMTimeGetSeconds(asset.duration) > 0 else {
+        completion(nil)
+        return
+      }
+
+      let outW = CGFloat(max(180, (min(width, 1080) / 2) * 2))
+      let outH = CGFloat(max(320, (min(height, 1920) / 2) * 2))
+      let renderSize = CGSize(width: outW, height: outH)
+
+      let composition = AVMutableComposition()
+      let fullRange = CMTimeRange(start: .zero, duration: asset.duration)
+      guard let compVideoTrack = composition.addMutableTrack(
+        withMediaType: .video,
+        preferredTrackID: kCMPersistentTrackID_Invalid
+      ) else {
+        completion(nil)
+        return
+      }
+      do {
+        try compVideoTrack.insertTimeRange(fullRange, of: srcVideoTrack, at: .zero)
+      } catch {
+        completion(nil)
+        return
+      }
+
+      if let srcAudioTrack = asset.tracks(withMediaType: .audio).first,
+         let compAudioTrack = composition.addMutableTrack(
+           withMediaType: .audio,
+           preferredTrackID: kCMPersistentTrackID_Invalid
+         ) {
+        try? compAudioTrack.insertTimeRange(fullRange, of: srcAudioTrack, at: .zero)
+      }
+
+      // Hitung transformasi cover-fit + zoom + clamped pan persis seperti ShareCardMediaLayer.
+      let naturalSize = srcVideoTrack.naturalSize
+      let preferredTransform = srcVideoTrack.preferredTransform
+      let transformedRect = CGRect(origin: .zero, size: naturalSize).applying(preferredTransform)
+      let dispW = max(1, abs(transformedRect.width))
+      let dispH = max(1, abs(transformedRect.height))
+
+      let clampedScale = CGFloat(max(1.0, min(mediaScale, 4.5)))
+      let coverScale = max(outW / dispW, outH / dispH) * clampedScale
+      let scaledW = dispW * coverScale
+      let scaledH = dispH * coverScale
+
+      let maxDx = max(0, (scaledW - outW) / 2.0)
+      let maxDy = max(0, (scaledH - outH) / 2.0)
+      let panDx = max(-maxDx, min(CGFloat(mediaOffsetDx) * outW, maxDx))
+      let panDy = max(-maxDy, min(CGFloat(mediaOffsetDy) * outH, maxDy))
+      let originX = (outW - scaledW) / 2.0 + panDx
+      let originY = (outH - scaledH) / 2.0 + panDy
+
+      let normalizeTransform = preferredTransform.concatenating(
+        CGAffineTransform(translationX: -transformedRect.minX, y: -transformedRect.minY)
+      )
+      let finalTransform = normalizeTransform
+        .concatenating(CGAffineTransform(scaleX: coverScale, y: coverScale))
+        .concatenating(CGAffineTransform(translationX: originX, y: originY))
+
+      let layerInstruction = AVMutableVideoCompositionLayerInstruction(assetTrack: compVideoTrack)
+      layerInstruction.setTransform(finalTransform, at: .zero)
+
+      let instruction = AVMutableVideoCompositionInstruction()
+      instruction.timeRange = fullRange
+      instruction.layerInstructions = [layerInstruction]
+
+      let parentLayer = CALayer()
+      parentLayer.frame = CGRect(origin: .zero, size: renderSize)
+      let videoLayer = CALayer()
+      videoLayer.frame = CGRect(origin: .zero, size: renderSize)
+      let overlayLayer = CALayer()
+      overlayLayer.frame = CGRect(origin: .zero, size: renderSize)
+      overlayLayer.contents = overlayCg
+      overlayLayer.contentsGravity = .resize
+      parentLayer.addSublayer(videoLayer)
+      parentLayer.addSublayer(overlayLayer)
+
+      let videoComposition = AVMutableVideoComposition()
+      let fps = srcVideoTrack.nominalFrameRate > 0 ? Int32(srcVideoTrack.nominalFrameRate.rounded()) : 30
+      videoComposition.frameDuration = CMTime(value: 1, timescale: max(24, min(fps, 60)))
+      videoComposition.renderSize = renderSize
+      videoComposition.instructions = [instruction]
+      videoComposition.animationTool = AVVideoCompositionCoreAnimationTool(
+        postProcessingAsVideoLayer: videoLayer,
+        in: parentLayer
+      )
+
+      try? FileManager.default.createDirectory(
+        at: outUrl.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+      )
+      try? FileManager.default.removeItem(at: outUrl)
+
+      guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality)
+          ?? AVAssetExportSession(asset: composition, presetName: AVAssetExportPreset1280x720) else {
+        completion(nil)
+        return
+      }
+      session.outputURL = outUrl
+      session.outputFileType = .mp4
+      session.videoComposition = videoComposition
+      session.shouldOptimizeForNetworkUse = true
+      session.metadataItemFilter = AVMetadataItemFilter.forSharing()
+      session.metadata = []
+
+      session.exportAsynchronously {
+        if session.status == .completed,
+           let attrs = try? FileManager.default.attributesOfItem(atPath: outUrl.path),
+           let size = attrs[.size] as? NSNumber,
+           size.int64Value > 0 {
           completion(outUrl.path)
         } else {
           try? FileManager.default.removeItem(at: outUrl)

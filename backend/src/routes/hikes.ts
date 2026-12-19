@@ -8,6 +8,12 @@ import {
   isActivePlus,
   verifyRouteTrackForLeaderboard,
 } from '../utils/plus.js';
+import {
+  getSessionDistanceErrorMessage,
+  isValidSessionDistance,
+  MIN_HIKING_DISTANCE_EXCLUSIVE_M,
+  SESSION_DISTANCE_TOO_SHORT_CODE,
+} from '../utils/sessionDistance.js';
 import type { AppDeps } from './deps.js';
 import { FREE_STRAVA_IMPORT_LIMIT } from './strava.js';
 
@@ -34,32 +40,34 @@ const ALL_LEADERBOARD_CACHE_KEYS = [
   'leaderboard:elevation:weekly',
 ];
 
-const hikeSessionSchema = z.object({
-  id: z.string().min(1).max(128),
-  local_uuid: z.string().max(128).nullable().optional(),
-  mountain_id: z.string().max(120).nullable().optional(),
-  mountain_name: z.string().max(160).nullable().optional(),
-  trail_id: z.string().max(120).nullable().optional(),
-  trail_name: z.string().max(160).nullable().optional(),
-  activity_type: z.enum(['hiking', 'jogging']).default('hiking'),
-  source: z.enum(['hiqeo', 'strava']).default('hiqeo'),
-  distance_m: z.number().finite().min(0).max(250_000),
-  moving_seconds: z.number().int().min(60).max(604_800),
-  elevation_gain_m: z.number().finite().min(0).max(15_000).default(0),
-  elevation_loss_m: z.number().finite().min(0).max(15_000).default(0),
-  max_elevation_m: z.number().finite().min(0).max(8_850).default(0),
-  calories: z.number().finite().min(0).max(50_000).nullable().optional(),
-  steps: z.number().int().min(0).max(500_000).nullable().optional(),
-  avg_pace_sec_per_km: z.number().finite().min(0).nullable().optional(),
-  reached_summit: z.boolean().default(false),
-  trail_distance_m: z.number().finite().min(0).max(250_000).nullable().optional(),
-  start_distance_m: z.number().finite().min(0).max(250_000).nullable().optional(),
-  summit_distance_m: z.number().finite().min(0).max(250_000).nullable().optional(),
-  route_points: z.array(z.unknown()).max(10000).optional(),
-  route_polyline_b64: z.string().max(512_000).nullable().optional(),
-  started_at: isoDatetimeSchema,
-  ended_at: isoDatetimeSchema,
-});
+const hikeSessionSchema = z
+  .object({
+    id: z.string().min(1).max(128),
+    local_uuid: z.string().max(128).nullable().optional(),
+    mountain_id: z.string().max(120).nullable().optional(),
+    mountain_name: z.string().max(160).nullable().optional(),
+    trail_id: z.string().max(120).nullable().optional(),
+    trail_name: z.string().max(160).nullable().optional(),
+    activity_type: z.enum(['hiking', 'jogging']).default('hiking'),
+    source: z.enum(['hiqeo', 'strava']).default('hiqeo'),
+    distance_m: z.number().finite().min(0).max(250_000),
+    moving_seconds: z.number().int().min(60).max(604_800),
+    elevation_gain_m: z.number().finite().min(0).max(15_000).default(0),
+    elevation_loss_m: z.number().finite().min(0).max(15_000).default(0),
+    max_elevation_m: z.number().finite().min(0).max(8_850).default(0),
+    calories: z.number().finite().min(0).max(50_000).nullable().optional(),
+    steps: z.number().int().min(0).max(500_000).nullable().optional(),
+    avg_pace_sec_per_km: z.number().finite().min(0).nullable().optional(),
+    reached_summit: z.boolean().default(false),
+    trail_distance_m: z.number().finite().min(0).max(250_000).nullable().optional(),
+    start_distance_m: z.number().finite().min(0).max(250_000).nullable().optional(),
+    summit_distance_m: z.number().finite().min(0).max(250_000).nullable().optional(),
+    route_points: z.array(z.unknown()).max(10000).optional(),
+    route_polyline_b64: z.string().max(512_000).nullable().optional(),
+    started_at: isoDatetimeSchema,
+    ended_at: isoDatetimeSchema,
+  })
+  .strict();
 
 export async function registerHikeRoutes(
   app: FastifyInstance,
@@ -94,7 +102,7 @@ export async function registerHikeRoutes(
     async (request, reply) => {
       const payload = z
         .union([
-          z.object({ sessions: z.array(hikeSessionSchema).min(1).max(10) }),
+          z.object({ sessions: z.array(hikeSessionSchema).min(1).max(10) }).strict(),
           hikeSessionSchema,
         ])
         .safeParse(request.body);
@@ -108,6 +116,12 @@ export async function registerHikeRoutes(
       const list = 'sessions' in payload.data ? payload.data.sessions : [payload.data];
       const nowMs = Date.now();
       for (const s of list) {
+        if (!isValidSessionDistance(s.activity_type, s.distance_m)) {
+          return reply.code(400).send({
+            code: SESSION_DISTANCE_TOO_SHORT_CODE,
+            message: getSessionDistanceErrorMessage(s.activity_type),
+          });
+        }
         const startedMs = Date.parse(s.started_at);
         const endedMs = Date.parse(s.ended_at);
         if (
@@ -124,6 +138,25 @@ export async function registerHikeRoutes(
         }
         const maxAvgSpeedMps = s.activity_type === 'hiking' ? 4.5 : 7.0;
         if (s.moving_seconds > 0 && s.distance_m / s.moving_seconds > maxAvgSpeedMps) {
+          const avgSpeedMps = Number((s.distance_m / s.moving_seconds).toFixed(2));
+          await deps.securityMonitor.recordDomainAnomaly({
+            eventType: 'gps_speed_anomaly',
+            severity: avgSpeedMps > maxAvgSpeedMps * 2 ? 'critical' : 'high',
+            riskScore: avgSpeedMps > maxAvgSpeedMps * 2 ? 90 : 78,
+            ip: request.ip,
+            userId: request.authUser!.id,
+            endpoint: '/v1/hikes/sync',
+            userAgent: typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : null,
+            summary: `Kecepatan GPS rata-rata mustahil (${avgSpeedMps} m/s vs batas ${maxAvgSpeedMps} m/s) pada sesi ${s.activity_type} (${s.id}).`,
+            metadata: {
+              session_id: s.id,
+              activity_type: s.activity_type,
+              distance_m: s.distance_m,
+              moving_seconds: s.moving_seconds,
+              avg_speed_mps: avgSpeedMps,
+              max_allowed_mps: maxAvgSpeedMps,
+            },
+          });
           return reply.code(400).send({
             code: 'HIKE_SESSION_SPEED_UNREALISTIC',
             message: 'Kecepatan rata-rata melebihi batas wajar pendakian/jogging.',
@@ -134,6 +167,23 @@ export async function registerHikeRoutes(
           s.moving_seconds >= 300 &&
           s.elevation_gain_m / (s.moving_seconds / 3600) > 2500
         ) {
+          const ascentRateMph = Math.round(s.elevation_gain_m / (s.moving_seconds / 3600));
+          await deps.securityMonitor.recordDomainAnomaly({
+            eventType: 'gps_speed_anomaly',
+            severity: 'high',
+            riskScore: 80,
+            ip: request.ip,
+            userId: request.authUser!.id,
+            endpoint: '/v1/hikes/sync',
+            userAgent: typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : null,
+            summary: `Laju kenaikan elevasi mustahil (${ascentRateMph} m/jam vs batas 2500 m/jam) pada sesi ${s.id}.`,
+            metadata: {
+              session_id: s.id,
+              elevation_gain_m: s.elevation_gain_m,
+              moving_seconds: s.moving_seconds,
+              ascent_rate_m_per_hr: ascentRateMph,
+            },
+          });
           return reply.code(400).send({
             code: 'HIKE_ELEVATION_UNREALISTIC',
             message: 'Laju kenaikan elevasi melebihi batas wajar pendakian.',
@@ -230,6 +280,13 @@ export async function registerHikeRoutes(
 
         const synced: Array<{ id: string; leaderboard_eligible: boolean }> = [];
         const queuedJobs: Array<{ hikeSessionId: string }> = [];
+        const domainAnomalies: Array<{
+          eventType: 'gps_speed_anomaly' | 'leaderboard_manipulation';
+          severity: 'medium' | 'high';
+          riskScore: number;
+          summary: string;
+          metadata: Record<string, unknown>;
+        }> = [];
         let invalidateLeaderboard = false;
 
         for (const s of list) {
@@ -273,6 +330,23 @@ export async function registerHikeRoutes(
             });
             if (!trackCheck.valid) {
               leaderboardEligible = false;
+              const isTeleport = trackCheck.reason === 'TELEPORT_DETECTED';
+              domainAnomalies.push({
+                eventType: isTeleport ? 'gps_speed_anomaly' : 'leaderboard_manipulation',
+                severity: isTeleport ? 'high' : 'medium',
+                riskScore: isTeleport ? 84 : 72,
+                summary: isTeleport
+                  ? `Lonjakan teleportasi GPS (>15 m/s) terdeteksi pada jejak sesi ${targetId}.`
+                  : `Manipulasi payload leaderboard terdeteksi (${trackCheck.reason ?? 'TRACK_MISMATCH'}) pada sesi ${targetId}.`,
+                metadata: {
+                  session_id: targetId,
+                  reason: trackCheck.reason ?? 'UNKNOWN',
+                  claimed_distance_m: s.distance_m,
+                  track_distance_m: Math.round(trackCheck.trackDistanceM),
+                  max_elevation_m: s.max_elevation_m,
+                  mountain_name: s.mountain_name ?? null,
+                },
+              });
             }
           }
           if (leaderboardEligible && s.trail_id) {
@@ -294,6 +368,18 @@ export async function registerHikeRoutes(
                 s.max_elevation_m > guide.max_elevation_m + 300
               ) {
                 leaderboardEligible = false;
+                domainAnomalies.push({
+                  eventType: 'leaderboard_manipulation',
+                  severity: 'high',
+                  riskScore: 76,
+                  summary: `Klaim elevasi maksimum (${s.max_elevation_m}m) jauh melebihi referensi jalur ${s.trail_id} (${guide.max_elevation_m}m).`,
+                  metadata: {
+                    session_id: targetId,
+                    trail_id: s.trail_id,
+                    claimed_max_elevation_m: s.max_elevation_m,
+                    guide_max_elevation_m: guide.max_elevation_m,
+                  },
+                });
               }
               if (
                 guide.distance_km != null &&
@@ -303,6 +389,18 @@ export async function registerHikeRoutes(
                 const guideDistM = guide.distance_km * 1000;
                 if (s.trail_distance_m < guideDistM * 0.5 || s.trail_distance_m > guideDistM * 2.0) {
                   leaderboardEligible = false;
+                  domainAnomalies.push({
+                    eventType: 'leaderboard_manipulation',
+                    severity: 'medium',
+                    riskScore: 68,
+                    summary: `Klaim trail_distance_m (${s.trail_distance_m}m) menyimpang dari panjang jalur ${s.trail_id} (${Math.round(guideDistM)}m).`,
+                    metadata: {
+                      session_id: targetId,
+                      trail_id: s.trail_id,
+                      claimed_trail_distance_m: s.trail_distance_m,
+                      guide_distance_m: Math.round(guideDistM),
+                    },
+                  });
                 }
               }
             }
@@ -441,10 +539,22 @@ export async function registerHikeRoutes(
           synced,
           invalidateLeaderboard,
           queuedJobs,
+          domainAnomalies,
         };
       });
 
       if (syncOutcome.rateLimited) {
+        await deps.securityMonitor.recordDomainAnomaly({
+          eventType: 'leaderboard_manipulation',
+          severity: 'medium',
+          riskScore: 65,
+          ip: request.ip,
+          userId: uid,
+          endpoint: '/v1/hikes/sync',
+          userAgent: typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : null,
+          summary: 'Batas sinkronisasi aktivitas harian (>15 sesi/24 jam) terlampaui; indikasi farming sesi leaderboard.',
+          metadata: { batch_size: list.length },
+        });
         return reply.code(429).send({
           code: 'HIKE_SESSION_DAILY_LIMIT',
           message: 'Batas sinkronisasi aktivitas harian tercapai.',
@@ -455,6 +565,20 @@ export async function registerHikeRoutes(
           code: 'STRAVA_IMPORT_LIMIT_REACHED',
           message:
             'Kuota impor Strava paket Gratis (maksimal 3x) telah habis. Tingkatkan ke Hiqeo Plus untuk impor tanpa batas.',
+        });
+      }
+
+      for (const anomaly of syncOutcome.domainAnomalies ?? []) {
+        await deps.securityMonitor.recordDomainAnomaly({
+          eventType: anomaly.eventType,
+          severity: anomaly.severity,
+          riskScore: anomaly.riskScore,
+          ip: request.ip,
+          userId: uid,
+          endpoint: '/v1/hikes/sync',
+          userAgent: typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : null,
+          summary: anomaly.summary,
+          metadata: anomaly.metadata,
         });
       }
 
@@ -483,6 +607,7 @@ export async function registerHikeRoutes(
           category: z.enum(['mountains', 'distance', 'elevation', 'summits', 'gunung', 'jarak', 'elevasi']).default('mountains'),
           period: z.enum(['yearly', 'monthly', 'weekly', 'all', 'all_time']).default('yearly'),
         })
+        .strict()
         .safeParse(request.query);
 
       let cat = q.success ? q.data.category : 'mountains';
@@ -554,6 +679,7 @@ export async function registerHikeRoutes(
          JOIN public.profiles p ON p.id = hs.user_id
          WHERE hs.source = 'hiqeo'
            AND hs.activity_type = 'hiking'
+           AND hs.distance_m > $1
            AND hs.reached_summit = true
            AND hs.leaderboard_eligible = true
            AND coalesce(hs.ended_at, hs.started_at) >= ${sinceExpr}
@@ -580,6 +706,7 @@ export async function registerHikeRoutes(
          ${havingExpr}
          ORDER BY ${orderExpr}
          LIMIT 100`,
+        [MIN_HIKING_DISTANCE_EXCLUSIVE_M],
       );
 
       const entries = res.rows.map((r, idx) => ({

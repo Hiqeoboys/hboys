@@ -13,8 +13,10 @@ class FeatureEntry {
     this.lucideIcon,
     required this.title,
     this.subtitle = '',
+    this.badgeText,
     required this.onTap,
     this.emphasis = false,
+    this.centered = false,
     this.tileKey,
   });
 
@@ -22,8 +24,10 @@ class FeatureEntry {
   final IconData? lucideIcon;
   final String title;
   final String subtitle;
+  final String? badgeText;
   final VoidCallback onTap;
   final bool emphasis;
+  final bool centered;
   final Key? tileKey;
 }
 
@@ -38,7 +42,7 @@ class ExpandableFeaturesCard extends StatefulWidget {
   const ExpandableFeaturesCard({
     super.key,
     required this.features,
-    this.title = 'Fitur Utama',
+    this.title = 'Fitur Lainnya',
     this.initiallyExpanded = false,
   });
 
@@ -195,30 +199,37 @@ class _ExpandableFeaturesCardState extends State<ExpandableFeaturesCard>
       if (rows.isNotEmpty) {
         rows.add(const SizedBox(height: ExpandableFeaturesCard.cellGap));
       }
-      rows.add(
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Expanded(
-                child: FeatureTile(
-                  key: first.tileKey,
-                  feature: first,
-                ),
-              ),
-              const SizedBox(width: ExpandableFeaturesCard.cellGap),
-              Expanded(
-                child: second != null
-                    ? FeatureTile(
-                        key: second.tileKey,
-                        feature: second,
-                      )
-                    : const SizedBox.shrink(),
-              ),
-            ],
+      if (second == null) {
+        rows.add(
+          FeatureTile(
+            key: first.tileKey,
+            feature: first,
           ),
-        ),
-      );
+        );
+      } else {
+        rows.add(
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Expanded(
+                  child: FeatureTile(
+                    key: first.tileKey,
+                    feature: first,
+                  ),
+                ),
+                const SizedBox(width: ExpandableFeaturesCard.cellGap),
+                Expanded(
+                  child: FeatureTile(
+                    key: second.tileKey,
+                    feature: second,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
     }
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -246,6 +257,18 @@ class FeatureTile extends StatelessWidget {
     final tileFill =
         prism.isDark ? const Color(0xFF1E2534) : const Color(0xFFF3F6FA);
 
+    final iconWidget = feature.lucideIcon != null
+        ? Icon(
+            feature.lucideIcon,
+            size: 21,
+            color: prism.textPrimary,
+          )
+        : HiqeoIcon(
+            feature.icon,
+            size: 21,
+            color: prism.textPrimary,
+          );
+
     final surface = Material(
       color: tileFill,
       shape: RoundedRectangleBorder(
@@ -255,43 +278,98 @@ class FeatureTile extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: feature.onTap,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            minHeight: ExpandableFeaturesCard.cellHeight,
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: <Widget>[
-                feature.lucideIcon != null
-                    ? Icon(
-                        feature.lucideIcon,
-                        size: 21,
-                        color: prism.textPrimary,
-                      )
-                    : HiqeoIcon(
-                        feature.icon,
-                        size: 21,
-                        color: prism.textPrimary,
-                      ),
-                const SizedBox(height: 12),
-                Text(
-                  feature.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontSize: 14.5,
-                    height: 1.2,
-                    color: prism.textPrimary,
-                    fontWeight: FontWeight.w700,
+        child: feature.centered
+            ? ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 64),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
+                  child: Center(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: <Widget>[
+                        iconWidget,
+                        const SizedBox(width: 10),
+                        Flexible(
+                          child: Text(
+                            feature.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontSize: 15,
+                              height: 1.2,
+                              color: prism.textPrimary,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ],
-            ),
-          ),
-        ),
+              )
+            : ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minHeight: ExpandableFeaturesCard.cellHeight,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: <Widget>[
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: <Widget>[
+                          iconWidget,
+                          if (feature.badgeText != null &&
+                              feature.badgeText!.trim().isNotEmpty) ...<Widget>[
+                            const Spacer(),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: prism.cardBorderSubtle,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                feature.badgeText!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: prism.textPrimary,
+                                  fontFeatures: kHiqeoTabularFigures,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        feature.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontSize: 14.5,
+                          height: 1.2,
+                          color: prism.textPrimary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
       ),
     );
 

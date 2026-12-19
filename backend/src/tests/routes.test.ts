@@ -199,6 +199,7 @@ function createMockContext(opts: {
         uploadUrl: `https://r2.example.com/presigned/${objectKey}`,
         publicUrl: `https://cdn.hiqeo.app/${objectKey}`,
         objectKey,
+        bucketTier: 'public' as const,
         headers: { 'Content-Type': input.contentType, 'Cache-Control': 'public, max-age=31536000, immutable' },
       };
     },
@@ -1467,6 +1468,134 @@ test('Anonymous device registration, login dedup migration, nearby SOS dispatch,
 
   const gpx404 = await app.inject({ method: 'GET', url: '/v1/catalog/gpx/unknown_trail' });
   assert.equal(gpx404.statusCode, 404);
+
+  await app.close();
+});
+
+test('POST /v1/hikes/sync, /v1/strava/import, and GET /v1/leaderboard enforce minimum session distance', async () => {
+  const ctx = createMockContext({ isPlus: false, plusPlanId: 'free' });
+  const app = await buildApp(ctx);
+  const token = await signAccessToken(
+    { id: ctx.userId, role: 'user', is_plus: false, plus_plan_id: 'free' },
+    ctx.env,
+  );
+  const startedAt = new Date(Date.now() - 3_600_000).toISOString();
+  const endedAt = new Date().toISOString();
+
+  // Hiking 999m and 1000m rejected with 400 SESSION_DISTANCE_TOO_SHORT
+  for (const dist of [999, 1000]) {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/hikes/sync',
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        id: `short-hike-${dist}`,
+        activity_type: 'hiking',
+        distance_m: dist,
+        moving_seconds: 900,
+        started_at: startedAt,
+        ended_at: endedAt,
+      },
+    });
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.json().code, 'SESSION_DISTANCE_TOO_SHORT');
+  }
+
+  // Hiking 1001m accepted
+  const validHike = await app.inject({
+    method: 'POST',
+    url: '/v1/hikes/sync',
+    headers: { authorization: `Bearer ${token}` },
+    payload: {
+      id: 'valid-hike-1001',
+      activity_type: 'hiking',
+      distance_m: 1001,
+      moving_seconds: 900,
+      started_at: startedAt,
+      ended_at: endedAt,
+    },
+  });
+  assert.equal(validHike.statusCode, 200);
+
+  // Jogging 499m rejected; 500m accepted
+  const shortJog = await app.inject({
+    method: 'POST',
+    url: '/v1/hikes/sync',
+    headers: { authorization: `Bearer ${token}` },
+    payload: {
+      id: 'short-jog-499',
+      activity_type: 'jogging',
+      distance_m: 499,
+      moving_seconds: 180,
+      started_at: startedAt,
+      ended_at: endedAt,
+    },
+  });
+  assert.equal(shortJog.statusCode, 400);
+  assert.equal(shortJog.json().code, 'SESSION_DISTANCE_TOO_SHORT');
+
+  const validJog = await app.inject({
+    method: 'POST',
+    url: '/v1/hikes/sync',
+    headers: { authorization: `Bearer ${token}` },
+    payload: {
+      id: 'valid-jog-500',
+      activity_type: 'jogging',
+      distance_m: 500,
+      moving_seconds: 180,
+      started_at: startedAt,
+      ended_at: endedAt,
+    },
+  });
+  assert.equal(validJog.statusCode, 200);
+
+  // Strava import rejects short hiking (1000m) and short jogging (499m) before DB insert
+  const shortStravaHike = await app.inject({
+    method: 'POST',
+    url: '/v1/strava/import',
+    headers: { authorization: `Bearer ${token}` },
+    payload: {
+      external_key: 'strava_short_hike',
+      source_format: 'gpx',
+      activity_type: 'hiking',
+      trail_name: 'Pendakian Pendek',
+      distance_m: 1000,
+      moving_seconds: 900,
+      started_at: startedAt,
+      ended_at: endedAt,
+    },
+  });
+  assert.equal(shortStravaHike.statusCode, 400);
+  assert.equal(shortStravaHike.json().code, 'SESSION_DISTANCE_TOO_SHORT');
+
+  const shortStravaJog = await app.inject({
+    method: 'POST',
+    url: '/v1/strava/import',
+    headers: { authorization: `Bearer ${token}` },
+    payload: {
+      external_key: 'strava_short_jog',
+      source_format: 'gpx',
+      activity_type: 'jogging',
+      trail_name: 'Jogging Pendek',
+      distance_m: 499,
+      moving_seconds: 180,
+      started_at: startedAt,
+      ended_at: endedAt,
+    },
+  });
+  assert.equal(shortStravaJog.statusCode, 400);
+  assert.equal(shortStravaJog.json().code, 'SESSION_DISTANCE_TOO_SHORT');
+
+  // Leaderboard query explicitly filters hs.distance_m > 1000
+  const lbRes = await app.inject({
+    method: 'GET',
+    url: '/v1/leaderboard?category=mountains&period=yearly',
+    headers: { authorization: `Bearer ${token}` },
+  });
+  assert.equal(lbRes.statusCode, 200);
+  const lbQuery = ctx.queries.find((q) => q.sql.includes('FROM public.hike_sessions hs'));
+  assert.ok(lbQuery?.sql.includes('hs.distance_m > $1'));
+  assert.equal(lbQuery?.params?.[0], 1000);
 
   await app.close();
 });

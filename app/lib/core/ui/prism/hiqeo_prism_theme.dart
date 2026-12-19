@@ -232,8 +232,68 @@ class HiqeoMicroDotGridPainter extends CustomPainter {
       oldDelegate.dotRadius != dotRadius;
 }
 
-/// Permukaan kartu telemetri yang aman dipakai di dalam daftar gulir (ListView/GridView)
-/// tanpa [BackdropFilter], memakai permukaan semi-transparan dan tepi spekular prism 1px.
+/// Fitur tipografi tabular-nums wajib untuk angka telemetri, jarak, pace, mdpl, dan langkah.
+const List<ui.FontFeature> kHiqeoTabularFigures = <ui.FontFeature>[
+  ui.FontFeature.tabularFigures(),
+];
+
+/// Garis pemisah tipis Open Canvas (0,5-1 px beropasitas rendah) dengan whitespace lega.
+class HiqeoOpenCanvasDivider extends StatelessWidget {
+  const HiqeoOpenCanvasDivider({
+    super.key,
+    this.verticalSpacing = 24.0,
+    this.thickness = 0.75,
+    this.indent = 0.0,
+    this.endIndent = 0.0,
+  });
+
+  final double verticalSpacing;
+  final double thickness;
+  final double indent;
+  final double endIndent;
+
+  @override
+  Widget build(BuildContext context) {
+    final prism = HiqeoPrismTheme.of(context);
+    final half = (verticalSpacing * 0.5).clamp(0.0, 48.0);
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: half),
+      child: Divider(
+        height: thickness,
+        thickness: thickness,
+        indent: indent,
+        endIndent: endIndent,
+        color: prism.cardBorderSubtle,
+      ),
+    );
+  }
+}
+
+/// Scope yang mempertahankan bingkai & tonal surface kartu standar hanya pada
+/// halaman pengecualian: Beranda, Panduan Pemula & Keselamatan, dan Pengaturan.
+class HiqeoSurfaceStyleScope extends InheritedWidget {
+  const HiqeoSurfaceStyleScope({
+    super.key,
+    required this.framedCards,
+    required super.child,
+  });
+
+  final bool framedCards;
+
+  static bool isFramed(BuildContext context) {
+    final scope =
+        context.dependOnInheritedWidgetOfExactType<HiqeoSurfaceStyleScope>();
+    return scope?.framedCards ?? false;
+  }
+
+  @override
+  bool updateShouldNotify(HiqeoSurfaceStyleScope oldWidget) =>
+      oldWidget.framedCards != framedCards;
+}
+
+/// Permukaan kartu telemetri yang mengikuti aturan Open Canvas secara global
+/// (tanpa border & tanpa tonal surface), kecuali di dalam [HiqeoSurfaceStyleScope]
+/// (`framedCards: true`), saat `framed: true`, atau kontrol kapsul pil (`borderRadius >= 900`).
 class HiqeoTelemetrySurface extends StatelessWidget {
   const HiqeoTelemetrySurface({
     super.key,
@@ -245,6 +305,7 @@ class HiqeoTelemetrySurface extends StatelessWidget {
     this.borderColor,
     this.onTap,
     this.semanticLabel,
+    this.framed,
   });
 
   final Widget child;
@@ -255,49 +316,66 @@ class HiqeoTelemetrySurface extends StatelessWidget {
   final Color? borderColor;
   final VoidCallback? onTap;
   final String? semanticLabel;
+  final bool? framed;
 
   @override
   Widget build(BuildContext context) {
     final prism = HiqeoPrismTheme.of(context);
-    final fill = backgroundColor ?? prism.cardSurface;
+    final useFramed = framed ??
+        (HiqeoSurfaceStyleScope.isFramed(context) || borderRadius >= 900.0);
     final radius = BorderRadius.circular(borderRadius);
 
-    Widget content = CustomPaint(
-      foregroundPainter: _PrismSpecularBorderPainter(
-        borderRadius: borderRadius,
-        topColor: borderColor ?? prism.cardSpecularTop,
-        bottomColor: borderColor ?? prism.cardBorderSubtle,
-      ),
-      child: Container(
-        decoration: BoxDecoration(
-          color: fill,
-          borderRadius: radius,
-          boxShadow: <BoxShadow>[
-            BoxShadow(
-              color: prism.isDark
-                  ? const Color(0x3D000000)
-                  : const Color(0x140F172A),
-              blurRadius: 18,
-              spreadRadius: -4,
-              offset: const Offset(0, 6),
-            ),
-          ],
+    Widget content;
+    if (!useFramed) {
+      content = onTap != null
+          ? Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                borderRadius: radius,
+                onTap: onTap,
+                child: Padding(padding: padding, child: child),
+              ),
+            )
+          : Padding(padding: padding, child: child);
+    } else {
+      final fill = backgroundColor ?? prism.cardSurface;
+      content = CustomPaint(
+        foregroundPainter: _PrismSpecularBorderPainter(
+          borderRadius: borderRadius,
+          topColor: borderColor ?? prism.cardSpecularTop,
+          bottomColor: borderColor ?? prism.cardBorderSubtle,
         ),
-        child: ClipRRect(
-          borderRadius: radius,
-          child: onTap != null
-              ? Material(
-                  type: MaterialType.transparency,
-                  child: InkWell(
-                    borderRadius: radius,
-                    onTap: onTap,
-                    child: Padding(padding: padding, child: child),
-                  ),
-                )
-              : Padding(padding: padding, child: child),
+        child: Container(
+          decoration: BoxDecoration(
+            color: fill,
+            borderRadius: radius,
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: prism.isDark
+                    ? const Color(0x3D000000)
+                    : const Color(0x140F172A),
+                blurRadius: 18,
+                spreadRadius: -4,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: radius,
+            child: onTap != null
+                ? Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      borderRadius: radius,
+                      onTap: onTap,
+                      child: Padding(padding: padding, child: child),
+                    ),
+                  )
+                : Padding(padding: padding, child: child),
+          ),
         ),
-      ),
-    );
+      );
+    }
 
     if (margin != null) {
       content = Padding(padding: margin!, child: content);
@@ -434,6 +512,8 @@ enum HiqeoMeshPaletteId {
   kartuClearStoryStamp,
   kartuObsidianTopo,
   leaderboardCrown,
+  streakPrismAurora,
+  storyBadgeCanvas,
 }
 
 @immutable
@@ -1011,7 +1091,136 @@ class HiqeoMeshPaletteSpec {
             glowColor: Color(0xFFE5C158),
             secondaryGlowColor: Color(0xFFE6B597),
           ),
+        // 42. Pencapaian - Hero Dual-Layer Streak (Streak Prism Aurora)
+        HiqeoMeshPaletteId.streakPrismAurora => const HiqeoMeshPaletteSpec(
+            colors: <Color>[
+              Color(0xFFECFDF7),
+              Color(0xFF5EEAD4),
+              Color(0xFF93C5FD),
+              Color(0xFFFDE68A),
+            ],
+            glowColor: Color(0xFF5EEAD4),
+            secondaryGlowColor: Color(0xFFFDE68A),
+          ),
+        // 43. Editor Kartu Story 9:16 - Kanvas Default (Story Badge Canvas)
+        HiqeoMeshPaletteId.storyBadgeCanvas => const HiqeoMeshPaletteSpec(
+            colors: <Color>[
+              Color(0xFFF8FAFF),
+              Color(0xFFA7F3D0),
+              Color(0xFFBAE6FD),
+              Color(0xFFFED7AA),
+            ],
+            glowColor: Color(0xFFBAE6FD),
+            secondaryGlowColor: Color(0xFFFED7AA),
+          ),
       };
+}
+
+/// Palet mesh luminis dengan struktur seragam sesuai referensi prism:
+/// kanvas terang `#F7F9FF`, jangkar kiri-bawah, mid-left, sky/cyan kanan-bawah,
+/// dan *pure soft white bloom* di kanan-atas/tepi atas.
+@immutable
+class HiqeoMeshPalette {
+  const HiqeoMeshPalette({
+    required this.topHighlight,
+    required this.midLeft,
+    required this.bottomLeft,
+    required this.centerRight,
+    required this.glowColor,
+    required this.secondaryGlowColor,
+  });
+
+  /// Palet default: Prism Cobalt-Lavender-Cyan (`gradient_style_ref_2.png`).
+  const HiqeoMeshPalette.prismCobalt()
+      : topHighlight = const Color(0xFFF7F9FF),
+        midLeft = const Color(0xFFC596FF),
+        bottomLeft = const Color(0xFF4658FF),
+        centerRight = const Color(0xFF7BB3FF),
+        glowColor = const Color(0xFF5E7BFF),
+        secondaryGlowColor = const Color(0xFFA8E0FF);
+
+  /// Variasi dingin gletser/cuaca.
+  const HiqeoMeshPalette.glacierCyan()
+      : topHighlight = const Color(0xFFF7FAFF),
+        midLeft = const Color(0xFF93C5FD),
+        bottomLeft = const Color(0xFF2563EB),
+        centerRight = const Color(0xFF67E8F9),
+        glowColor = const Color(0xFF3B82F6),
+        secondaryGlowColor = const Color(0xFF67E8F9);
+
+  /// Variasi hangat keemasan untuk elevasi puncak & rekap tahunan.
+  const HiqeoMeshPalette.solarAmber()
+      : topHighlight = const Color(0xFFFFFDF7),
+        midLeft = const Color(0xFFFDE68A),
+        bottomLeft = const Color(0xFFF59E0B),
+        centerRight = const Color(0xFF7EB8DC),
+        glowColor = const Color(0xFFF59E0B),
+        secondaryGlowColor = const Color(0xFF7EB8DC);
+
+  /// Variasi segar mint-lagoon untuk analitik & performa.
+  const HiqeoMeshPalette.veridianMint()
+      : topHighlight = const Color(0xFFF4FEFC),
+        midLeft = const Color(0xFF99F6E4),
+        bottomLeft = const Color(0xFF0EA5E9),
+        centerRight = const Color(0xFF6EE7B7),
+        glowColor = const Color(0xFF2DD4BF),
+        secondaryGlowColor = const Color(0xFF38BDF8);
+
+  factory HiqeoMeshPalette.fromId(HiqeoMeshPaletteId id) {
+    final spec = HiqeoMeshPaletteSpec.of(id);
+    final ordered = orderFourHues(spec.colors);
+    return HiqeoMeshPalette(
+      topHighlight: ordered[0],
+      midLeft: ordered[1],
+      bottomLeft: ordered[2],
+      centerRight: ordered[3],
+      glowColor: spec.glowColor,
+      secondaryGlowColor: spec.secondaryGlowColor,
+    );
+  }
+
+  final Color topHighlight;
+  final Color midLeft;
+  final Color bottomLeft;
+  final Color centerRight;
+  final Color glowColor;
+  final Color secondaryGlowColor;
+
+  List<Color> get colors => <Color>[
+        topHighlight,
+        midLeft,
+        bottomLeft,
+        centerRight,
+      ];
+
+  /// Mengurutkan 4 warna sembarang ke peran spasial `[top, midLeft, bottomLeft, centerRight]`.
+  static List<Color> orderFourHues(List<Color> raw) {
+    assert(raw.length == 4);
+    final sorted = List<Color>.of(raw)
+      ..sort((a, b) => b.computeLuminance().compareTo(a.computeLuminance()));
+    return <Color>[sorted[0], sorted[1], sorted[3], sorted[2]];
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HiqeoMeshPalette &&
+          topHighlight == other.topHighlight &&
+          midLeft == other.midLeft &&
+          bottomLeft == other.bottomLeft &&
+          centerRight == other.centerRight &&
+          glowColor == other.glowColor &&
+          secondaryGlowColor == other.secondaryGlowColor;
+
+  @override
+  int get hashCode => Object.hash(
+        topHighlight,
+        midLeft,
+        bottomLeft,
+        centerRight,
+        glowColor,
+        secondaryGlowColor,
+      );
 }
 
 class _HiqeoMeshSurfaceScope extends InheritedWidget {
@@ -1060,26 +1269,62 @@ List<BoxShadow> _prismGradientGlowShadows({
   ];
 }
 
-/// Painter mesh 4-hue organik: memakai fragment shader GPU sebagai prioritas utama
-/// dan fallback 4 radial light fields ringan bila shader belum tersedia.
+/// Painter mesh luminis multi-titik + *white bloom* + berkas cahaya diagonal:
+/// memakai fragment shader GPU sebagai prioritas utama dan fallback `RadialGradient`
+/// elips organik tanpa `LinearGradient` datar.
 class _PrismMeshGradientPainter extends CustomPainter {
   const _PrismMeshGradientPainter({
     required this.borderRadius,
     required this.colors,
     required this.isBrightSurface,
+    this.isDarkTheme = true,
     this.showBorder = true,
     this.shader,
     this.phase,
+    this.orderedRoles = false,
   }) : super(repaint: phase);
 
   final double borderRadius;
   final List<Color> colors;
   final bool isBrightSurface;
+  final bool isDarkTheme;
   final bool showBorder;
   final ui.FragmentShader? shader;
   final Animation<double>? phase;
+  final bool orderedRoles;
 
   static const double _twoPi = 2.0 * math.pi;
+
+  static void _drawEllipticalBlob(
+    Canvas canvas,
+    Size size, {
+    required Offset centerFrac,
+    required Offset radiusFrac,
+    required double angleRad,
+    required List<Color> colors,
+    required List<double> stops,
+  }) {
+    final unitCircle = Rect.fromCircle(center: Offset.zero, radius: 1.0);
+    canvas.save();
+    canvas.translate(size.width * centerFrac.dx, size.height * centerFrac.dy);
+    if (angleRad != 0.0) {
+      canvas.rotate(angleRad);
+    }
+    canvas.scale(
+      math.max(1.0, size.width * radiusFrac.dx),
+      math.max(1.0, size.height * radiusFrac.dy),
+    );
+    canvas.drawCircle(
+      Offset.zero,
+      1.0,
+      Paint()
+        ..shader = RadialGradient(
+          colors: colors,
+          stops: stops,
+        ).createShader(unitCircle),
+    );
+    canvas.restore();
+  }
 
   static void paintMesh({
     required Canvas canvas,
@@ -1089,6 +1334,8 @@ class _PrismMeshGradientPainter extends CustomPainter {
     required bool isBrightSurface,
     required bool showBorder,
     required double phaseVal,
+    bool isDarkTheme = true,
+    bool orderedRoles = false,
     ui.FragmentShader? shader,
   }) {
     if (size.isEmpty) return;
@@ -1097,18 +1344,22 @@ class _PrismMeshGradientPainter extends CustomPainter {
       rect,
       Radius.circular(borderRadius),
     );
-    final c0 = isBrightSurface && shader == null
-        ? HiqeoMeshPaletteSpec.ensureBrightGradientStopContrast(colors[0])
-        : colors[0];
-    final c1 = isBrightSurface && shader == null
-        ? HiqeoMeshPaletteSpec.ensureBrightGradientStopContrast(colors[1])
-        : colors[1];
-    final c2 = isBrightSurface && shader == null
-        ? HiqeoMeshPaletteSpec.ensureBrightGradientStopContrast(colors[2])
-        : colors[2];
-    final c3 = isBrightSurface && shader == null
-        ? HiqeoMeshPaletteSpec.ensureBrightGradientStopContrast(colors[3])
-        : colors[3];
+    final roleColors =
+        orderedRoles ? colors : HiqeoMeshPalette.orderFourHues(colors);
+    final cTop = roleColors[0];
+    final cMidLeft = roleColors[1];
+    final cBottomLeft = isBrightSurface
+        ? HiqeoMeshPaletteSpec.ensureBrightGradientStopContrast(
+            roleColors[2],
+            minLuminance: 0.24,
+          )
+        : roleColors[2];
+    final cCenterRight = isBrightSurface
+        ? HiqeoMeshPaletteSpec.ensureBrightGradientStopContrast(
+            roleColors[3],
+            minLuminance: 0.30,
+          )
+        : roleColors[3];
 
     canvas.save();
     canvas.clipRRect(outerRRect);
@@ -1119,105 +1370,167 @@ class _PrismMeshGradientPainter extends CustomPainter {
         ..setFloat(1, size.height)
         ..setFloat(2, phaseVal)
         ..setFloat(3, isBrightSurface ? 1.0 : 0.0)
-        ..setFloat(4, c0.r)
-        ..setFloat(5, c0.g)
-        ..setFloat(6, c0.b)
-        ..setFloat(7, c1.r)
-        ..setFloat(8, c1.g)
-        ..setFloat(9, c1.b)
-        ..setFloat(10, c2.r)
-        ..setFloat(11, c2.g)
-        ..setFloat(12, c2.b)
-        ..setFloat(13, c3.r)
-        ..setFloat(14, c3.g)
-        ..setFloat(15, c3.b);
+        ..setFloat(4, cTop.r)
+        ..setFloat(5, cTop.g)
+        ..setFloat(6, cTop.b)
+        ..setFloat(7, cMidLeft.r)
+        ..setFloat(8, cMidLeft.g)
+        ..setFloat(9, cMidLeft.b)
+        ..setFloat(10, cBottomLeft.r)
+        ..setFloat(11, cBottomLeft.g)
+        ..setFloat(12, cBottomLeft.b)
+        ..setFloat(13, cCenterRight.r)
+        ..setFloat(14, cCenterRight.g)
+        ..setFloat(15, cCenterRight.b);
       canvas.drawRect(rect, Paint()..shader = shader);
     } else {
-      // Fallback CustomPainter pita diagonal silk 4-hue tanpa circle simetris.
       final theta = phaseVal * _twoPi;
-      final driftX = 0.14 * math.sin(theta);
-      final driftY = 0.12 * math.cos(theta);
+      final driftX = phaseVal == 0.0 ? 0.0 : 0.032 * math.sin(theta);
+      final driftY = phaseVal == 0.0 ? 0.0 : 0.026 * math.cos(theta);
 
-      canvas.drawRect(
-        rect,
-        Paint()
-          ..shader = LinearGradient(
-            begin: Alignment(-0.92 + driftX, -0.88 + driftY),
-            end: Alignment(0.92 - driftX, 0.88 - driftY),
-            colors: <Color>[c0, c1, c2, c3],
-            stops: const <double>[0.0, 0.34, 0.68, 1.0],
-          ).createShader(rect),
+      // Dasar kanvas terang #F7F9FF dibaurkan lembut dengan highlight palet.
+      final baseFill = Color.lerp(const Color(0xFFF7F9FF), cTop, 0.32)!;
+      canvas.drawRect(rect, Paint()..color = baseFill);
+
+      // 1. Tengah ke kanan-bawah: airy sky / glacier cyan.
+      _drawEllipticalBlob(
+        canvas,
+        size,
+        centerFrac: Offset(0.68 + driftX * 0.7, 0.78 + driftY * 0.7),
+        radiusFrac: const Offset(0.62, 0.48),
+        angleRad: -0.44,
+        stops: const <double>[0.0, 0.36, 0.70, 1.0],
+        colors: <Color>[
+          cCenterRight.withValues(alpha: 0.78),
+          cCenterRight.withValues(alpha: 0.46),
+          cCenterRight.withValues(alpha: 0.14),
+          cCenterRight.withValues(alpha: 0.0),
+        ],
       );
 
-      final ribbonColors = <Color>[c1, c2, c3];
-      final ribbonAlignments = <({Alignment begin, Alignment end})>[
-        (
-          begin: Alignment(-1.0 + driftX, -0.35 + driftY),
-          end: Alignment(0.65 + driftX, 0.95 - driftY),
-        ),
-        (
-          begin: Alignment(0.15 - driftX, -1.0 + driftY),
-          end: Alignment(1.0, 0.55 - driftY),
-        ),
-        (
-          begin: Alignment(-0.85, 0.15 + driftY),
-          end: Alignment(0.75 + driftX, 1.0),
-        ),
-      ];
-      for (var i = 0; i < ribbonColors.length; i++) {
-        final hue = ribbonColors[i];
-        final seg = ribbonAlignments[i];
-        canvas.drawRect(
-          rect,
-          Paint()
-            ..shader = LinearGradient(
-              begin: seg.begin,
-              end: seg.end,
-              colors: <Color>[
-                hue.withValues(alpha: 0.0),
-                hue.withValues(alpha: isBrightSurface ? 0.42 : 0.48),
-                hue.withValues(alpha: 0.0),
-              ],
-              stops: const <double>[0.0, 0.48, 1.0],
-            ).createShader(rect),
-        );
-      }
+      // 2. Tengah-kiri: soft luminous lavender / mid-hue.
+      _drawEllipticalBlob(
+        canvas,
+        size,
+        centerFrac: Offset(0.18 - driftX * 0.6, 0.46 - driftY * 0.6),
+        radiusFrac: const Offset(0.54, 0.44),
+        angleRad: 0.35,
+        stops: const <double>[0.0, 0.36, 0.70, 1.0],
+        colors: <Color>[
+          cMidLeft.withValues(alpha: 0.74),
+          cMidLeft.withValues(alpha: 0.42),
+          cMidLeft.withValues(alpha: 0.14),
+          cMidLeft.withValues(alpha: 0.0),
+        ],
+      );
 
-      // Corner luminous silk sweep & WCAG AA contrast veil matching the GLSL shader.
-      if (isBrightSurface) {
-        canvas.drawRect(
-          rect,
-          Paint()
-            ..shader = LinearGradient(
-              begin: const Alignment(-0.85, -0.95),
-              end: const Alignment(0.45, 0.45),
-              stops: const <double>[0.0, 0.38, 1.0],
-              colors: <Color>[
-                Colors.white.withValues(alpha: 0.36),
-                Colors.white.withValues(alpha: 0.16),
-                Colors.white.withValues(alpha: 0.06),
-              ],
-            ).createShader(rect),
-        );
-      } else {
-        canvas.drawRect(
-          rect,
-          Paint()..color = const Color(0x38050811),
-        );
-        canvas.drawRect(
-          rect,
-          Paint()
-            ..shader = LinearGradient(
-              begin: const Alignment(-0.95, -0.95),
-              end: const Alignment(0.35, 0.35),
-              stops: const <double>[0.0, 0.55],
-              colors: <Color>[
-                Colors.white.withValues(alpha: 0.09),
-                Colors.white.withValues(alpha: 0.0),
-              ],
-            ).createShader(rect),
-        );
-      }
+      // 3. Kiri-bawah: vibrant cobalt / deep anchor.
+      _drawEllipticalBlob(
+        canvas,
+        size,
+        centerFrac: Offset(0.10 + driftX * 0.5, 0.92 + driftY * 0.5),
+        radiusFrac: const Offset(0.58, 0.44),
+        angleRad: -0.56,
+        stops: const <double>[0.0, 0.34, 0.68, 1.0],
+        colors: <Color>[
+          cBottomLeft.withValues(alpha: 0.84),
+          cBottomLeft.withValues(alpha: 0.52),
+          cBottomLeft.withValues(alpha: 0.16),
+          cBottomLeft.withValues(alpha: 0.0),
+        ],
+      );
+
+      // 4. Kiri-atas: jembatan tint ringan agar tepi atas tetap ringan.
+      final topBridge = Color.lerp(cTop, Colors.white, 0.35)!;
+      _drawEllipticalBlob(
+        canvas,
+        size,
+        centerFrac: const Offset(0.24, 0.14),
+        radiusFrac: const Offset(0.50, 0.34),
+        angleRad: 0.18,
+        stops: const <double>[0.0, 0.40, 0.75, 1.0],
+        colors: <Color>[
+          topBridge.withValues(alpha: 0.42),
+          topBridge.withValues(alpha: 0.20),
+          topBridge.withValues(alpha: 0.06),
+          topBridge.withValues(alpha: 0.0),
+        ],
+      );
+
+      // 5. Kanan-atas & tepi atas: pure soft white bloom (#FFFFFF).
+      _drawEllipticalBlob(
+        canvas,
+        size,
+        centerFrac: const Offset(0.84, 0.12),
+        radiusFrac: const Offset(0.68, 0.48),
+        angleRad: -0.25,
+        stops: const <double>[0.0, 0.38, 0.72, 1.0],
+        colors: const <Color>[
+          Color(0xF2FFFFFF),
+          Color(0xADFFFFFF),
+          Color(0x3DFFFFFF),
+          Color(0x00FFFFFF),
+        ],
+      );
+      _drawEllipticalBlob(
+        canvas,
+        size,
+        centerFrac: const Offset(0.44, -0.06),
+        radiusFrac: const Offset(0.74, 0.40),
+        angleRad: 0.0,
+        stops: const <double>[0.0, 0.40, 0.75, 1.0],
+        colors: const <Color>[
+          Color(0xE0FFFFFF),
+          Color(0x85FFFFFF),
+          Color(0x24FFFFFF),
+          Color(0x00FFFFFF),
+        ],
+      );
+
+      // 6. Sapuan berkas cahaya diagonal (~39 deg) atas-tengah -> kanan-bawah.
+      final rayPrismTint = Color.lerp(cCenterRight, Colors.white, 0.76)!;
+      _drawEllipticalBlob(
+        canvas,
+        size,
+        centerFrac: const Offset(0.54, 0.44),
+        radiusFrac: const Offset(0.15, 0.76),
+        angleRad: -0.68,
+        stops: const <double>[0.0, 0.35, 0.72, 1.0],
+        colors: const <Color>[
+          Color(0x4DFFFFFF),
+          Color(0x2EFFFFFF),
+          Color(0x0FFFFFFF),
+          Color(0x00FFFFFF),
+        ],
+      );
+      _drawEllipticalBlob(
+        canvas,
+        size,
+        centerFrac: const Offset(0.72, 0.50),
+        radiusFrac: const Offset(0.17, 0.72),
+        angleRad: -0.68,
+        stops: const <double>[0.0, 0.35, 0.72, 1.0],
+        colors: <Color>[
+          rayPrismTint.withValues(alpha: 0.24),
+          rayPrismTint.withValues(alpha: 0.14),
+          rayPrismTint.withValues(alpha: 0.04),
+          rayPrismTint.withValues(alpha: 0.0),
+        ],
+      );
+      _drawEllipticalBlob(
+        canvas,
+        size,
+        centerFrac: const Offset(0.36, 0.46),
+        radiusFrac: const Offset(0.12, 0.64),
+        angleRad: -0.68,
+        stops: const <double>[0.0, 0.35, 0.72, 1.0],
+        colors: const <Color>[
+          Color(0x33FFFFFF),
+          Color(0x1AFFFFFF),
+          Color(0x08FFFFFF),
+          Color(0x00FFFFFF),
+        ],
+      );
     }
 
     canvas.restore();
@@ -1229,20 +1542,20 @@ class _PrismMeshGradientPainter extends CustomPainter {
       );
       final innerGlowPaint = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.2
+        ..strokeWidth = 1.8
         ..shader = LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: isBrightSurface
+          colors: isDarkTheme
               ? const <Color>[
                   Color(0x66FFFFFF),
                   Color(0x14FFFFFF),
                   Color(0x3DFFFFFF),
                 ]
               : const <Color>[
-                  Color(0x38FFFFFF),
-                  Color(0x0AFFFFFF),
-                  Color(0x1FFFFFFF),
+                  Color(0xB3FFFFFF),
+                  Color(0x33FFFFFF),
+                  Color(0x52FFFFFF),
                 ],
         ).createShader(rect);
       canvas.drawRRect(innerGlowRRect, innerGlowPaint);
@@ -1251,22 +1564,23 @@ class _PrismMeshGradientPainter extends CustomPainter {
         rect.deflate(0.5),
         Radius.circular((borderRadius - 0.5).clamp(0.0, 999.0)),
       );
+      // Hairline border di Alpine Frost menjaga tepi atas putih tetap terpisah dari #EEF2F7.
       final borderPaint = Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.0
         ..shader = LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: isBrightSurface
+          colors: isDarkTheme
               ? const <Color>[
                   Color(0xE6FFFFFF),
                   Color(0x4DFFFFFF),
                   Color(0x99FFFFFF),
                 ]
               : const <Color>[
-                  Color(0x70FFFFFF),
-                  Color(0x1FFFFFFF),
-                  Color(0x3DFFFFFF),
+                  Color(0x1F0F172A),
+                  Color(0x140F172A),
+                  Color(0x240F172A),
                 ],
         ).createShader(rect);
       canvas.drawRRect(borderRRect, borderPaint);
@@ -1281,7 +1595,9 @@ class _PrismMeshGradientPainter extends CustomPainter {
       borderRadius: borderRadius,
       colors: colors,
       isBrightSurface: isBrightSurface,
+      isDarkTheme: isDarkTheme,
       showBorder: showBorder,
+      orderedRoles: orderedRoles,
       shader: shader,
       phaseVal: phase?.value ?? 0.0,
     );
@@ -1291,7 +1607,9 @@ class _PrismMeshGradientPainter extends CustomPainter {
   bool shouldRepaint(_PrismMeshGradientPainter oldDelegate) =>
       oldDelegate.borderRadius != borderRadius ||
       oldDelegate.isBrightSurface != isBrightSurface ||
+      oldDelegate.isDarkTheme != isDarkTheme ||
       oldDelegate.showBorder != showBorder ||
+      oldDelegate.orderedRoles != orderedRoles ||
       oldDelegate.shader != shader ||
       oldDelegate.phase != phase ||
       !HiqeoResolvedMeshSpec._colorListsEqual(oldDelegate.colors, colors);
@@ -1304,6 +1622,7 @@ class _TransitionMeshGradientPainter extends CustomPainter {
     required this.toSpec,
     required this.transition,
     required this.drift,
+    this.isDarkTheme = true,
     this.shader,
   }) : super(repaint: Listenable.merge(<Listenable>[transition, drift]));
 
@@ -1312,6 +1631,7 @@ class _TransitionMeshGradientPainter extends CustomPainter {
   final HiqeoResolvedMeshSpec toSpec;
   final Animation<double> transition;
   final Animation<double> drift;
+  final bool isDarkTheme;
   final ui.FragmentShader? shader;
 
   @override
@@ -1324,6 +1644,7 @@ class _TransitionMeshGradientPainter extends CustomPainter {
       borderRadius: borderRadius,
       colors: spec.colors,
       isBrightSurface: spec.isBrightSurface,
+      isDarkTheme: isDarkTheme,
       showBorder: true,
       shader: shader,
       phaseVal: drift.value,
@@ -1337,19 +1658,19 @@ class _TransitionMeshGradientPainter extends CustomPainter {
       oldDelegate.toSpec != toSpec ||
       oldDelegate.transition != transition ||
       oldDelegate.drift != drift ||
+      oldDelegate.isDarkTheme != isDarkTheme ||
       oldDelegate.shader != shader;
 }
 
-/// Widget latar mesh 4-hue beranimasi organik (siklus ~10 detik seamless),
-/// terisolasi via [RepaintBoundary], hemat GPU/baterai, otomatis berhenti saat
-/// background/off-screen via [TickerMode], dan menghormati Reduce Motion.
+/// Widget latar mesh 4-hue beranimasi organik opsional, terisolasi via [RepaintBoundary]
+/// agar tekstur gradien di-cache di GPU tanpa redraw tiap frame saat scroll.
 class HiqeoAnimatedGradient extends StatefulWidget {
   const HiqeoAnimatedGradient({
     super.key,
     required this.palette,
     this.borderRadius = 0.0,
     this.showBorder = true,
-    this.animate = true,
+    this.animate = false,
     this.cycleDuration = const Duration(seconds: 10),
     this.brightnessOverride,
     this.child,
@@ -1467,18 +1788,22 @@ class _HiqeoAnimatedGradientState extends State<HiqeoAnimatedGradient>
   Widget build(BuildContext context) {
     final effectiveBrightness =
         widget.brightnessOverride ?? Theme.of(context).brightness;
+    final isDarkTheme = effectiveBrightness == Brightness.dark;
     final resolved =
         HiqeoMeshPaletteSpec.resolveId(widget.palette, effectiveBrightness);
 
     final background = RepaintBoundary(
       child: CustomPaint(
+        isComplex: true,
+        willChange: widget.animate,
         painter: _PrismMeshGradientPainter(
           borderRadius: widget.borderRadius,
           colors: resolved.colors,
           isBrightSurface: resolved.isBrightSurface,
+          isDarkTheme: isDarkTheme,
           showBorder: widget.showBorder,
           shader: _shader,
-          phase: _controller,
+          phase: widget.animate ? _controller : null,
         ),
       ),
     );
@@ -1497,6 +1822,181 @@ class _HiqeoAnimatedGradientState extends State<HiqeoAnimatedGradient>
   }
 }
 
+/// Widget latar reusable **luminous mesh / prism light-ray** yang di-cache via
+/// [RepaintBoundary] (tanpa animasi frame-by-frame saat scroll).
+class HiqeoMeshGradientBackground extends StatefulWidget {
+  const HiqeoMeshGradientBackground({
+    super.key,
+    this.palette = const HiqeoMeshPalette.prismCobalt(),
+    this.borderRadius = 26.0,
+    this.showBorder = true,
+    this.brightnessOverride,
+    this.child,
+  });
+
+  final HiqeoMeshPalette palette;
+  final double borderRadius;
+  final bool showBorder;
+  final Brightness? brightnessOverride;
+  final Widget? child;
+
+  @override
+  State<HiqeoMeshGradientBackground> createState() =>
+      _HiqeoMeshGradientBackgroundState();
+}
+
+class _HiqeoMeshGradientBackgroundState
+    extends State<HiqeoMeshGradientBackground> {
+  ui.FragmentShader? _shader;
+
+  @override
+  void initState() {
+    super.initState();
+    final cached = _HiqeoMeshShaderStore.cachedProgram;
+    if (cached != null) {
+      _shader = cached.fragmentShader();
+    } else {
+      unawaited(_HiqeoMeshShaderStore.load().then((program) {
+        if (!mounted || program == null || _shader != null) return;
+        setState(() => _shader = program.fragmentShader());
+      }));
+    }
+  }
+
+  @override
+  void dispose() {
+    _shader?.dispose();
+    _shader = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final effectiveBrightness =
+        widget.brightnessOverride ?? Theme.of(context).brightness;
+    final background = RepaintBoundary(
+      child: CustomPaint(
+        isComplex: true,
+        willChange: false,
+        painter: _PrismMeshGradientPainter(
+          borderRadius: widget.borderRadius,
+          colors: widget.palette.colors,
+          isBrightSurface: true,
+          isDarkTheme: effectiveBrightness == Brightness.dark,
+          showBorder: widget.showBorder,
+          orderedRoles: true,
+          shader: _shader,
+        ),
+      ),
+    );
+    if (widget.child == null) return background;
+    return Stack(
+      fit: StackFit.passthrough,
+      children: <Widget>[
+        Positioned.fill(child: background),
+        widget.child!,
+      ],
+    );
+  }
+}
+
+/// Kartu hero reusable berbasis [HiqeoMeshGradientBackground] dengan kontras
+/// teks gelap WCAG AA, outer bloom shadow, dan hairline border di Alpine Frost.
+class HiqeoHeroCard extends StatelessWidget {
+  const HiqeoHeroCard({
+    super.key,
+    this.palette = const HiqeoMeshPalette.prismCobalt(),
+    required this.child,
+    this.padding = const EdgeInsets.all(20),
+    this.margin,
+    this.borderRadius = 26,
+    this.glowIntensity = 1.0,
+    this.brightnessOverride,
+    this.onTap,
+    this.semanticLabel,
+  });
+
+  final HiqeoMeshPalette palette;
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final EdgeInsetsGeometry? margin;
+  final double borderRadius;
+  final double glowIntensity;
+  final Brightness? brightnessOverride;
+  final VoidCallback? onTap;
+  final String? semanticLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final effectiveBrightness =
+        brightnessOverride ?? Theme.of(context).brightness;
+    final isDark = effectiveBrightness == Brightness.dark;
+    final intensity = glowIntensity.clamp(0.0, 1.4);
+    final radius = BorderRadius.circular(borderRadius);
+    final resolved = HiqeoResolvedMeshSpec(
+      colors: palette.colors,
+      glowColor: palette.glowColor,
+      secondaryGlowColor: palette.secondaryGlowColor,
+      foregroundColor: HiqeoMeshPaletteSpec.gradientPrimaryInk,
+      secondaryForegroundColor: HiqeoMeshPaletteSpec.gradientSecondaryInk,
+      isBrightSurface: true,
+    );
+
+    Widget card = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: _prismGradientGlowShadows(
+          isDark: isDark,
+          intensity: intensity,
+          glowColor: palette.glowColor,
+          secondaryGlowColor: palette.secondaryGlowColor,
+        ),
+      ),
+      child: HiqeoMeshGradientBackground(
+        palette: palette,
+        borderRadius: borderRadius,
+        showBorder: true,
+        brightnessOverride: effectiveBrightness,
+        child: _HiqeoMeshSurfaceScope(
+          spec: resolved,
+          child: DefaultTextStyle.merge(
+            style: TextStyle(color: resolved.foregroundColor),
+            child: IconTheme.merge(
+              data: IconThemeData(color: resolved.foregroundColor),
+              child: onTap != null
+                  ? ClipRRect(
+                      borderRadius: radius,
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: InkWell(
+                          borderRadius: radius,
+                          onTap: onTap,
+                          child: Padding(padding: padding, child: child),
+                        ),
+                      ),
+                    )
+                  : Padding(padding: padding, child: child),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (margin != null) {
+      card = Padding(padding: margin!, child: card);
+    }
+    if (semanticLabel != null) {
+      card = Semantics(
+        label: semanticLabel,
+        button: onTap != null,
+        container: true,
+        child: card,
+      );
+    }
+    return card;
+  }
+}
+
 typedef HiqeoMeshGradientCard = HiqeoGradientCard;
 
 /// Kartu mesh 4-hue organik terpusat dengan inversi kecerahan Dark/Light mode,
@@ -1510,7 +2010,7 @@ class HiqeoGradientCard extends StatelessWidget {
     this.margin,
     this.borderRadius = 26,
     this.glowIntensity = 1.0,
-    this.animate = true,
+    this.animate = false,
     this.brightnessOverride,
     this.onTap,
     this.semanticLabel,
@@ -1643,7 +2143,7 @@ class HiqeoAnimatedGradientCard extends StatefulWidget {
     this.glowIntensity = 1.0,
     this.duration = const Duration(milliseconds: 700),
     this.cycleDuration = const Duration(seconds: 10),
-    this.animate = true,
+    this.animate = false,
     this.brightnessOverride,
     this.onTap,
     this.semanticLabel,
@@ -1828,12 +2328,15 @@ class _HiqeoAnimatedGradientCardState extends State<HiqeoAnimatedGradientCard>
 
     final backgroundPaint = RepaintBoundary(
       child: CustomPaint(
+        isComplex: true,
+        willChange: widget.animate,
         painter: _TransitionMeshGradientPainter(
           borderRadius: widget.borderRadius,
           fromSpec: _fromSpec,
           toSpec: _toSpec,
           transition: _controller,
           drift: _driftController,
+          isDarkTheme: isDark,
           shader: _shader,
         ),
       ),

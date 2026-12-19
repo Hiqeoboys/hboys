@@ -9,6 +9,9 @@ import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../design/background/app_background.dart';
 import '../../../design/layout.dart';
 import '../../../design/widgets/hiqeo_page_header.dart';
+import '../../../infrastructure/auth/active_account_scope.dart';
+import '../../plus/application/plus_scope.dart';
+import '../application/offline_map_access_guard.dart';
 import '../data/mountain_catalog_repository.dart';
 import '../data/mountain_trail_guide_repository.dart';
 import '../domain/mountain_pack.dart';
@@ -55,8 +58,11 @@ class _MountainListPageState extends State<MountainListPage>
     _guideRepository =
         widget.trailGuideRepository ?? MountainTrailGuideRepository.instance;
     _repository.addListener(_onRepoChanged);
+    OfflineMapAccessGuard.instance.addListener(_onAccessGuardChanged);
+    ActiveAccountScope.activeUserId.addListener(_onActiveAccountChanged);
     _searchController.addListener(_onSearchChanged);
     unawaited(_initData());
+    unawaited(OfflineMapAccessGuard.instance.ensureLoaded());
   }
 
   @override
@@ -93,6 +99,17 @@ class _MountainListPageState extends State<MountainListPage>
     setState(() {});
   }
 
+  void _onAccessGuardChanged() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  void _onActiveAccountChanged() {
+    unawaited(OfflineMapAccessGuard.instance.ensureLoaded());
+    if (!mounted) return;
+    setState(() {});
+  }
+
   void _onSearchChanged() {
     final text = _searchController.text.trim();
     if (text != _searchQuery) {
@@ -106,6 +123,8 @@ class _MountainListPageState extends State<MountainListPage>
     _searchController.dispose();
     _scrollController.dispose();
     _repository.removeListener(_onRepoChanged);
+    OfflineMapAccessGuard.instance.removeListener(_onAccessGuardChanged);
+    ActiveAccountScope.activeUserId.removeListener(_onActiveAccountChanged);
     super.dispose();
   }
 
@@ -177,6 +196,11 @@ class _MountainListPageState extends State<MountainListPage>
   Widget build(BuildContext context) {
     super.build(context);
     final prism = HiqeoPrismTheme.of(context);
+    final plus = PlusScope.maybeOf(context);
+    final identity = OfflineMapAccessGuard.resolveIdentity(
+      context: context,
+      plusController: plus,
+    );
     final hasBackdrop = AppBackgroundScope.maybeOf(context) != null;
     final bottomInset = AppLayout.bottomInset(context);
 
@@ -301,7 +325,7 @@ class _MountainListPageState extends State<MountainListPage>
                     selected: active,
                     label: 'Filter $chip',
                     child: Material(
-                      color: active ? prism.ctaBackground : prism.cardSurface,
+                      color: active ? prism.ctaBackground : Colors.transparent,
                       shape: StadiumBorder(
                         side: BorderSide(
                           color: active
@@ -480,20 +504,31 @@ class _MountainListPageState extends State<MountainListPage>
             )
           else
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
               sliver: SliverList(
                 delegate: SliverChildBuilderDelegate(
                   (context, index) {
                     final pack = filtered[index];
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: _MountainPrismCard(
-                        key: ValueKey<String>('mountain-card-${pack.id}'),
-                        pack: pack,
-                        distanceLabel: _distanceLabelForPack(pack),
-                        prism: prism,
-                        onTap: () => _openDetail(pack),
-                      ),
+                    final isLocked = OfflineMapAccessGuard.instance
+                        .isMountainLockedSync(pack: pack, identity: identity);
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        _MountainPrismCard(
+                          key: ValueKey<String>('mountain-card-${pack.id}'),
+                          pack: pack,
+                          distanceLabel: _distanceLabelForPack(pack),
+                          isLocked: isLocked,
+                          prism: prism,
+                          onTap: () => _openDetail(pack),
+                        ),
+                        if (index < filtered.length - 1)
+                          Divider(
+                            height: 1,
+                            thickness: 0.75,
+                            color: prism.cardBorderSubtle,
+                          ),
+                      ],
                     );
                   },
                   childCount: filtered.length,
@@ -530,29 +565,24 @@ class _MountainPrismCard extends StatelessWidget {
     super.key,
     required this.pack,
     required this.distanceLabel,
+    required this.isLocked,
     required this.prism,
     required this.onTap,
   });
 
   final MountainPack pack;
   final String distanceLabel;
+  final bool isLocked;
   final HiqeoPrismTheme prism;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final offlineBg =
-        prism.isDark ? const Color(0xFF0F2F28) : const Color(0xFFDCFCE7);
-    final offlineFg =
-        prism.isDark ? const Color(0xFF6EE7B7) : const Color(0xFF065F46);
-    final chevronBg = prism.isDark
-        ? Colors.white.withValues(alpha: 0.08)
-        : const Color(0xFFF1F5F9);
-
     return HiqeoTelemetrySurface(
-      borderRadius: 24,
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-      semanticLabel: '${pack.name}, ${pack.province}, ${pack.trailCount} jalur',
+      borderRadius: 14,
+      padding: const EdgeInsets.symmetric(vertical: 16),
+      semanticLabel:
+          '${pack.name}, ${pack.province}, ${pack.trailCount} jalur${isLocked ? ', terkunci' : ''}',
       onTap: onTap,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -570,54 +600,59 @@ class _MountainPrismCard extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 17.5,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.2,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.25,
                           color: prism.textPrimary,
                         ),
                       ),
                     ),
-                    if (pack.isDownloaded ||
+                    if (isLocked) ...<Widget>[
+                      const SizedBox(width: 8),
+                      Row(
+                        key: ValueKey<String>(
+                          'mountain-locked-pill-${pack.id}',
+                        ),
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            LucideIcons.lock,
+                            size: 12,
+                            color: prism.textSecondary,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Terkunci',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: prism.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ] else if (pack.isDownloaded ||
                         pack.isUpdateAvailable) ...<Widget>[
                       const SizedBox(width: 8),
-                      Container(
+                      Text(
+                        '· Offline',
                         key: ValueKey<String>(
                             'mountain-offline-pill-${pack.id}'),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: offlineBg,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          'Offline',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: offlineFg,
-                          ),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: prism.textSecondary,
                         ),
                       ),
                     ] else if (pack.isDownloading) ...<Widget>[
                       const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: prism.accentTeal.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          '${(pack.progress * 100).round()}%',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: prism.accentTeal,
-                          ),
+                      Text(
+                        '${(pack.progress * 100).round()}%',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: prism.textSecondary,
+                          fontFeatures: kHiqeoTabularFigures,
                         ),
                       ),
                     ],
@@ -632,6 +667,7 @@ class _MountainPrismCard extends StatelessWidget {
                     fontSize: 13.5,
                     fontWeight: FontWeight.w500,
                     color: prism.textSecondary,
+                    fontFeatures: kHiqeoTabularFigures,
                   ),
                 ),
                 const SizedBox(height: 3),
@@ -641,29 +677,19 @@ class _MountainPrismCard extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 12.5,
-                    fontWeight: FontWeight.w500,
-                    color: prism.textSecondary,
+                    fontWeight: FontWeight.w600,
+                    color: prism.textPrimary,
+                    fontFeatures: kHiqeoTabularFigures,
                   ),
                 ),
               ],
             ),
           ),
           const SizedBox(width: 12),
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: chevronBg,
-              shape: BoxShape.circle,
-              border: Border.all(color: prism.cardBorderSubtle),
-            ),
-            child: Center(
-              child: Icon(
-                LucideIcons.chevronRight,
-                size: 18,
-                color: prism.textPrimary,
-              ),
-            ),
+          Icon(
+            LucideIcons.chevronRight,
+            size: 18,
+            color: prism.textSecondary,
           ),
         ],
       ),

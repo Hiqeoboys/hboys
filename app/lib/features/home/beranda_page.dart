@@ -12,12 +12,13 @@ import '../../design/tokens.dart';
 import '../../design/widgets/account_badges.dart';
 import '../../design/widgets/line_icons.dart';
 import '../../infrastructure/auth/active_account_scope.dart';
+import '../../infrastructure/cache/public_profile_cache_service.dart';
 import '../../infrastructure/database/app_database.dart';
 import '../../infrastructure/database/database_connection.dart';
 import '../../infrastructure/database/repositories/drift_tracking_repository.dart';
 import '../../infrastructure/api/hiqeo_backend_services.dart';
+import '../achievements/application/achievement_controller.dart';
 import '../auth/application/account_controller.dart';
-import '../auth/domain/username_policy.dart';
 import '../kartu/domain/kartu_data.dart';
 import '../notifications/data/user_notifications_service.dart';
 import '../plus/application/plus_navigation.dart';
@@ -145,6 +146,7 @@ class _BerandaPageState extends State<BerandaPage> {
   late final bool _ownsAccount;
   late final GroupHikePlanStore _planStore;
   late final UserNotificationsService _notifications;
+  late final AchievementController _achievements;
   late final DateTime Function() _now;
 
   AppDatabase? _database;
@@ -171,6 +173,10 @@ class _BerandaPageState extends State<BerandaPage> {
     _notifications =
         widget.notificationsService ?? UserNotificationsService.instance;
     unawaited(_notifications.loadBadgeSeenState());
+    _achievements = AchievementController.instance;
+    if (widget.repository == null) {
+      unawaited(_achievements.initialize(syncIfOnline: false));
+    }
     _now = widget.now ?? DateTime.now;
     if (widget.repository == null) {
       final preloaded = BerandaPage._preloadedLastTrip;
@@ -351,10 +357,24 @@ class _BerandaPageState extends State<BerandaPage> {
             icon: HiqeoIcons.warning,
             lucideIcon: LucideIcons.siren,
             title: 'SOS Darurat',
+            centered: true,
             onTap: () => context.push('/sos'),
           );
 
+    final streak = _achievements.streak;
+    final streakBadge = streak.weeklyCurrent > 0
+        ? '${streak.weeklyCurrent} mgg'
+        : null;
+
     return <FeatureEntry>[
+      FeatureEntry(
+        tileKey: const ValueKey<String>('home-feature-pencapaian'),
+        icon: HiqeoIcons.mountain,
+        lucideIcon: LucideIcons.award,
+        title: 'Pencapaian & Streak',
+        badgeText: streakBadge,
+        onTap: () => context.push('/pencapaian'),
+      ),
       FeatureEntry(
         tileKey: const ValueKey<String>('home-feature-plus'),
         icon: HiqeoIcons.mountain,
@@ -397,14 +417,18 @@ class _BerandaPageState extends State<BerandaPage> {
     final prism = HiqeoPrismTheme.of(context);
     final theme = Theme.of(context);
     final sessionId = _summarySession?.id;
-    return SafeArea(
-      bottom: false,
-      child: ListenableBuilder(
+    return HiqeoSurfaceStyleScope(
+      framedCards: true,
+      child: SafeArea(
+        bottom: false,
+        child: ListenableBuilder(
         listenable: Listenable.merge(
           <Listenable>[
             _account,
             _planStore,
             _notifications,
+            _achievements,
+            PublicProfileCacheService.instance,
             HiqeoShell.activeBranchIndex,
           ],
         ),
@@ -419,8 +443,19 @@ class _BerandaPageState extends State<BerandaPage> {
           final showPlusWarning = plusAccess != null && plusAccess.isGrace;
           final plusGraceDays =
               plus?.config?.effectiveGraceDays ?? PlusRemoteConfig.fallbackGraceDays;
-          final isOfficial = (profile?.isOfficial == true) ||
-              UsernamePolicy.isOfficialUsername(profile?.username);
+          final selfUid = _account.user?.id;
+          final cachedSelf = (selfUid != null && selfUid.isNotEmpty)
+              ? PublicProfileCacheService.instance.getCached(selfUid)
+              : null;
+          final isOfficial = OfficialVerifiedBadge.shouldShow(
+            isOfficial: profile?.isOfficial,
+            role: profile?.role,
+            username: profile?.username,
+            cachedIsOfficial: cachedSelf?.isOfficial,
+            cachedUsername: cachedSelf?.username,
+            authUserIsOfficial: _account.user?.isOfficial,
+            authUserRole: _account.user?.role,
+          );
           final greetingName = profile?.fullName?.trim().isNotEmpty == true
               ? profile!.fullName!.trim()
               : (profile?.username?.trim().isNotEmpty == true
@@ -593,8 +628,11 @@ class _BerandaPageState extends State<BerandaPage> {
               ),
               const SizedBox(height: 16),
 
-              // Fitur Utama (dropdown tertutup awal)
-              ExpandableFeaturesCard(features: _features(context)),
+              // Fitur Lainnya (dropdown tertutup awal)
+              ExpandableFeaturesCard(
+                title: 'Fitur Lainnya',
+                features: _features(context),
+              ),
               const SizedBox(height: 16),
 
               // Panduan Pemula
@@ -613,6 +651,7 @@ class _BerandaPageState extends State<BerandaPage> {
             ],
           );
         },
+      ),
       ),
     );
   }

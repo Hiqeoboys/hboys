@@ -71,7 +71,12 @@ export async function registerProfileRoutes(
          FROM public.profiles WHERE id = $1 LIMIT 1`,
         [uid],
       );
-      return { profile: res.rows[0] ?? null };
+      const row = res.rows[0];
+      return {
+        profile: row
+          ? { ...row, is_official: Boolean(row.is_official || row.role === 'admin') }
+          : null,
+      };
     },
   );
 
@@ -79,13 +84,15 @@ export async function registerProfileRoutes(
     '/v1/profiles/me',
     { preHandler: deps.guards.requireAuth },
     async (request, reply) => {
-      const schema = z.object({
-        full_name: z.string().trim().min(1).max(80).optional(),
-        avatar_url: z.string().url().max(512).refine((u) => u.startsWith('https://')).optional(),
-        birth_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
-        stats_visibility: z.enum(['everyone', 'friends', 'none']).optional(),
-        public_key: z.string().regex(X25519_B64_REGEX).optional(),
-      });
+      const schema = z
+        .object({
+          full_name: z.string().trim().min(1).max(80).optional(),
+          avatar_url: z.string().url().max(512).refine((u) => u.startsWith('https://')).optional(),
+          birth_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+          stats_visibility: z.enum(['everyone', 'friends', 'none']).optional(),
+          public_key: z.string().regex(X25519_B64_REGEX).optional(),
+        })
+        .strict();
       const body = schema.safeParse(request.body);
       if (!body.success) {
         return reply.code(400).send({ code: 'INVALID_PROFILE_UPDATE' });
@@ -119,12 +126,17 @@ export async function registerProfileRoutes(
         ],
       );
       await deps.guards.invalidateUserCache(uid);
-      return { profile: updated.rows[0] };
+      const row = updated.rows[0];
+      return {
+        profile: row
+          ? { ...row, is_official: Boolean(row.is_official || row.role === 'admin') }
+          : row,
+      };
     },
   );
 
   app.get('/v1/profiles/username-availability', async (request, reply) => {
-    const q = z.object({ username: z.string().min(1).max(32) }).safeParse(request.query);
+    const q = z.object({ username: z.string().min(1).max(32) }).strict().safeParse(request.query);
     if (!q.success) {
       return reply.code(400).send({ available: false, reason: 'Username kosong.' });
     }
@@ -145,6 +157,7 @@ export async function registerProfileRoutes(
           username: z.string().min(3).max(20),
           publicKeyBase64: z.string().regex(X25519_B64_REGEX),
         })
+        .strict()
         .safeParse(request.body);
       if (!body.success) {
         return reply.code(400).send({
@@ -185,7 +198,7 @@ export async function registerProfileRoutes(
     '/v1/profiles/username',
     { preHandler: deps.guards.requireAuth },
     async (request, reply) => {
-      const body = z.object({ username: z.string().min(3).max(20) }).safeParse(request.body);
+      const body = z.object({ username: z.string().min(3).max(20) }).strict().safeParse(request.body);
       if (!body.success) {
         return reply.code(400).send({ code: 'INVALID_USERNAME' });
       }
@@ -237,7 +250,7 @@ export async function registerProfileRoutes(
     '/v1/profiles/lookup',
     { preHandler: deps.guards.requireAuth },
     async (request, reply) => {
-      const body = z.object({ username: z.string().min(1).max(32) }).safeParse(request.body);
+      const body = z.object({ username: z.string().min(1).max(32) }).strict().safeParse(request.body);
       if (!body.success) return reply.code(400).send({ entry: null });
 
       const res = await deps.db.query<{
@@ -269,6 +282,7 @@ export async function registerProfileRoutes(
     async (request, reply) => {
       const body = z
         .object({ userIds: z.array(z.string().uuid()).min(1).max(100) })
+        .strict()
         .safeParse(request.body);
       if (!body.success) return reply.code(400).send({ profiles: [] });
 
@@ -307,6 +321,7 @@ export async function registerProfileRoutes(
           q: z.string().trim().min(1).max(32),
           limit: z.coerce.number().int().min(1).max(15).default(15),
         })
+        .strict()
         .safeParse(request.query);
       if (!q.success) return { users: [] };
 
@@ -344,7 +359,7 @@ export async function registerProfileRoutes(
     '/v1/profiles/:userId',
     { preHandler: deps.guards.requireAuth },
     async (request, reply) => {
-      const params = z.object({ userId: z.string().uuid() }).safeParse(request.params);
+      const params = z.object({ userId: z.string().uuid() }).strict().safeParse(request.params);
       if (!params.success) return reply.code(400).send({ code: 'INVALID_USER_ID' });
 
       const targetId = params.data.userId;
@@ -355,6 +370,7 @@ export async function registerProfileRoutes(
         username: string | null;
         full_name: string | null;
         avatar_url: string | null;
+        role: 'user' | 'moderator' | 'admin';
         is_official: boolean;
         is_plus: boolean;
         plus_plan_id: string;
@@ -362,7 +378,7 @@ export async function registerProfileRoutes(
         stats_visibility: 'everyone' | 'friends' | 'none';
         last_seen_at: string | null;
       }>(
-        `SELECT id, username, full_name, avatar_url, is_official,
+        `SELECT id, username, full_name, avatar_url, role, is_official,
                 is_plus, plus_plan_id, plus_expires_at, stats_visibility, last_seen_at
          FROM public.profiles WHERE id = $1 LIMIT 1`,
         [targetId],
@@ -422,6 +438,7 @@ export async function registerProfileRoutes(
       return {
         profile: {
           ...profile,
+          is_official: Boolean(profile.is_official || profile.role === 'admin'),
           has_plus_rim: hasFullPlusSocial(profile),
           can_view_stats: canViewStats,
           ...stats,

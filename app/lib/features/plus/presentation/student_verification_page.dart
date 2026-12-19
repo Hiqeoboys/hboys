@@ -669,8 +669,8 @@ class _ApprovedBannerCard extends StatelessWidget {
                           ? 'Email Akademik · otomatis'
                           : 'Upload KTM · terverifikasi',
                       style: theme.textTheme.labelMedium?.copyWith(
-                        color: prism.emerald,
-                        fontWeight: FontWeight.w700,
+                        color: prism.textSecondary,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ],
@@ -969,14 +969,14 @@ class _MethodOptionCard extends StatelessWidget {
                               vertical: 3,
                             ),
                             decoration: BoxDecoration(
-                              color: prism.accentTeal.withValues(alpha: 0.14),
+                              color: prism.cardBorderSubtle,
                               borderRadius:
                                   BorderRadius.circular(HiqeoRadius.pill),
                             ),
                             child: Text(
                               badgeText!,
                               style: theme.textTheme.labelSmall?.copyWith(
-                                color: prism.accentTeal,
+                                color: prism.textPrimary,
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
@@ -1235,8 +1235,8 @@ class _ManualKtmCard extends StatelessWidget {
           Text(
             'Foto kartu dihapus otomatis setelah diverifikasi demi privasimu.',
             style: theme.textTheme.bodySmall?.copyWith(
-              color: prism.accentTeal,
-              fontWeight: FontWeight.w600,
+              color: prism.textSecondary,
+              fontWeight: FontWeight.w500,
             ),
           ),
           const SizedBox(height: HiqeoSpacing.md),

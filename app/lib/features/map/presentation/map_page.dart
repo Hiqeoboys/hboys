@@ -32,6 +32,7 @@ import '../../../infrastructure/auth/active_account_scope.dart';
 import '../../../infrastructure/location/shared_location_service.dart';
 import '../../../infrastructure/map/asset_map_catalog_repository.dart';
 import '../../../infrastructure/map/mapbox_offline_map_service.dart';
+import '../../../infrastructure/map/mapbox_style_cleaner.dart';
 import '../../compass/domain/compass_calibration.dart';
 import '../../onboarding/permission_service.dart';
 import '../../preparation/application/packing_list_store.dart';
@@ -39,9 +40,11 @@ import '../../safety/presentation/sos_page.dart';
 import '../../tracking/application/active_hike_session_store.dart';
 import '../../tracking/application/tracking_controller.dart';
 import '../../tracking/domain/finish_arrival_guard.dart';
+import '../../tracking/domain/session_distance_validator.dart';
 import '../../tracking/domain/track_point.dart';
 import '../../tracking/domain/tracking_session.dart';
 import '../../tracking/presentation/widgets/debug_simulation_panel.dart';
+import '../../tracking/presentation/widgets/short_session_confirm_sheet.dart';
 import '../../trails/application/recovery_guidance_service.dart';
 import '../../trails/data/gpx_loader.dart';
 import '../../trails/domain/guidance_state.dart';
@@ -717,7 +720,9 @@ class _MapPageState extends State<MapPage>
       });
     } else if (restored != null &&
         restored.mode == ActiveHikeMode.ascent &&
-        !TrackingController.instance.isRecording) {
+        restored.isRecording &&
+        !TrackingController.instance.isRecording &&
+        !TrackingController.instance.isPaused) {
       _autoStartingTracking = true;
       _panelTrackingController.value = 0.0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1457,6 +1462,7 @@ class _MapPageState extends State<MapPage>
 
     final colors = HiqeoColors.of(context);
     try {
+      await hideMapboxDefaultPoiAndLabelLayers(map);
       final gpxRouteSource = GeoJsonSource(
         id: _gpxRouteSourceId,
         data: trackRouteLineToGeoJson(_gpxRoute),
@@ -2323,10 +2329,20 @@ class _MapPageState extends State<MapPage>
       final isOffline =
           conn.isEmpty || conn.every((r) => r == ConnectivityResult.none);
       if (!isOffline) return;
-      final status = await OfflinePackService.instance.getStatus(packId);
+      final downloadKey = OfflinePackService.downloadKeyFor(
+        mountainId: packId,
+        trailId: _selectedTrail?.id,
+      );
+      final status = await OfflinePackService.instance.getTrailStatus(
+        mountainId: packId,
+        trailId: _selectedTrail?.id,
+      );
       if (status != MountainDownloadStatus.downloaded) return;
       final hasModes =
-          await OfflinePackService.instance.hasFullOfflineModes(packId);
+          await OfflinePackService.instance.hasFullOfflineModes(downloadKey) ||
+              (downloadKey != packId &&
+                  await OfflinePackService.instance
+                      .hasFullOfflineModes(packId));
       if (hasModes || !mounted) return;
       _shownLegacyOfflineNotice = true;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -2614,9 +2630,43 @@ class _MapPageState extends State<MapPage>
         return false;
       }
       if (choice == 'stop') {
+        final activityType = TrackingController.instance.activeActivityType;
+        final distanceM =
+            await TrackingController.instance.resolveCurrentDistanceM();
+        if (!mounted) return false;
+        if (!isValidSessionDistance(
+          activityType: activityType,
+          distanceM: distanceM,
+        )) {
+          final shouldDiscard = await showShortSessionConfirmSheet(
+            context,
+            activityType: activityType,
+            distanceM: distanceM,
+          );
+          if (!shouldDiscard || !mounted) return false;
+          final messenger = ScaffoldMessenger.maybeOf(context);
+          await _discardActiveTracking();
+          _popOrHome();
+          messenger?.showSnackBar(
+            const SnackBar(
+              content: Text(kShortSessionDiscardedSnackMessage),
+            ),
+          );
+          return false;
+        }
         final confirmed = await _confirmStopBeforeSummit();
-        if (!confirmed) return false;
-        await _finishActiveTracking(reachedSummit: false);
+        if (!confirmed || !mounted) return false;
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        final outcome = await _finishActiveTracking(reachedSummit: false);
+        _popOrHome();
+        if (outcome == TrackingStopOutcome.discardedTooShort) {
+          messenger?.showSnackBar(
+            const SnackBar(
+              content: Text(kShortSessionDiscardedSnackMessage),
+            ),
+          );
+        }
+        return false;
       } else {
         ActiveHikeSessionStore.instance.markUserLeftMapInCurrentRun();
         NavBarVisibilityController.instance.setMapTrackingActive(false);
@@ -2728,18 +2778,12 @@ class _MapPageState extends State<MapPage>
     return res == true;
   }
 
-  Future<void> _finishActiveTracking({required bool reachedSummit}) async {
+  Future<void> _discardActiveTracking() async {
     NavBarVisibilityController.instance.setMapTrackingActive(false);
-    await ActiveHikeSessionStore.instance.clear();
     if (TrackingController.instance.isRecording) {
-      await TrackingController.instance.stop(
-        reachedSummit: reachedSummit,
-        mountainId: _selectedPackage?.id,
-        mountainName: _selectedPackage?.name,
-        trailName: _selectedTrail?.name,
-        route: _ascentGpxRoute ?? _effectiveRoute,
-      );
+      await TrackingController.instance.discardActiveSession();
     } else {
+      await ActiveHikeSessionStore.instance.clear();
       TrackingController.instance.clearActiveRoute();
       await PackingListStore.instance.clearAll();
       await GroupHikePlanStore.instance.completeAndResetAfterHike();
@@ -2750,6 +2794,34 @@ class _MapPageState extends State<MapPage>
       }
       setState(() {});
     }
+  }
+
+  Future<TrackingStopOutcome> _finishActiveTracking({
+    required bool reachedSummit,
+  }) async {
+    NavBarVisibilityController.instance.setMapTrackingActive(false);
+    var outcome = TrackingStopOutcome.ignored;
+    if (TrackingController.instance.isRecording) {
+      outcome = await TrackingController.instance.stop(
+        reachedSummit: reachedSummit,
+        mountainId: _selectedPackage?.id,
+        mountainName: _selectedPackage?.name,
+        trailName: _selectedTrail?.name,
+        route: _ascentGpxRoute ?? _effectiveRoute,
+      );
+    } else {
+      await ActiveHikeSessionStore.instance.clear();
+      TrackingController.instance.clearActiveRoute();
+      await PackingListStore.instance.clearAll();
+      await GroupHikePlanStore.instance.completeAndResetAfterHike();
+    }
+    if (mounted) {
+      if (_panelTrackingController.value < 1.0) {
+        _panelTrackingController.forward();
+      }
+      setState(() {});
+    }
+    return outcome;
   }
 
   void _checkSummitArrival() {
@@ -2837,8 +2909,16 @@ class _MapPageState extends State<MapPage>
   }
 
   Future<void> _onSummitReached() async {
-    await _finishActiveTracking(reachedSummit: true);
+    final outcome = await _finishActiveTracking(reachedSummit: true);
     if (!mounted) return;
+    if (outcome == TrackingStopOutcome.discardedTooShort) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(
+          content: Text(kShortSessionDiscardedSnackMessage),
+        ),
+      );
+      return;
+    }
     unawaited(HapticFeedback.heavyImpact());
     final mountain = _selectedPackage?.name ?? 'puncak';
     final startDescent = await showDialog<bool>(

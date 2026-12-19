@@ -30,8 +30,8 @@ import '../../../infrastructure/storage/media_url_normalizer.dart';
 import 'chat_media_preview_page.dart';
 import 'chat_mute_sheet.dart';
 import 'chat_room_chrome.dart';
-import '../../plus/application/plus_navigation.dart';
 import '../../plus/application/plus_scope.dart';
+import '../../plus/presentation/widgets/piko_plus_gateway_sheet.dart';
 import '../data/chat_mute_service.dart';
 import '../data/community_media_tools.dart';
 import '../data/community_service.dart';
@@ -1031,11 +1031,14 @@ class _CommunityChatPageState extends State<CommunityChatPage>
       widget.onOpenPlusPaywall!();
       return;
     }
-    openPlusPaywall(
-      context,
-      notice:
-          'Untuk mengirim pesan di komunitas, dibutuhkan paket Hiqeo Plus Mahasiswa atau Tahunan.',
-      requireFullSocialPlan: true,
+    unawaited(
+      showPikoPlusFeatureGateway(
+        context,
+        featureName: 'Obrolan Komunitas',
+        requireFullPlan: true,
+        featureSummary:
+            'Kirim pesan, foto, dan interaksi penuh di komunitas khusus untuk pelanggan Hiqeo Plus Mahasiswa atau Tahunan.',
+      ),
     );
   }
 

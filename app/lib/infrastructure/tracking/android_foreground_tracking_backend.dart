@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -11,7 +12,9 @@ import '../../features/tracking/application/active_hike_session_store.dart';
 import '../../features/tracking/application/recording_session.dart';
 import '../../features/tracking/application/tracking_backend.dart';
 import '../../features/tracking/application/tracking_runtime.dart';
+import '../../features/tracking/application/tracking_session_checkpoint.dart';
 import '../../features/tracking/application/tracking_status.dart';
+import '../../features/tracking/domain/session_distance_validator.dart';
 import '../../features/tracking/domain/tracking_repository.dart';
 import '../../features/tracking/domain/tracking_session.dart';
 import '../../features/tracking/presentation/tracking_view_data.dart';
@@ -84,7 +87,9 @@ TrackingNotificationContent buildTrackingNotificationContent({
   final mountain =
       (mountainNameOverride ?? activeHike?.mountainName)?.trim() ?? '';
   final trail = (trailNameOverride ?? activeHike?.trailName)?.trim() ?? '';
-  final directionTag = effectiveDescent ? 'Turun' : 'Naik';
+  final directionTag = isPaused
+      ? 'Dijeda'
+      : (effectiveDescent ? 'Turun' : 'Naik');
   final String routeTitle;
   if (mountain.isNotEmpty && trail.isNotEmpty) {
     routeTitle = '$mountain · $trail · $directionTag';
@@ -93,7 +98,9 @@ TrackingNotificationContent buildTrackingNotificationContent({
   } else if (trail.isNotEmpty) {
     routeTitle = '$trail · $directionTag';
   } else {
-    routeTitle = effectiveDescent ? 'Pendakian · Turun' : 'Pendakian · Naik';
+    routeTitle = isPaused
+        ? 'Tracking dijeda'
+        : (effectiveDescent ? 'Pendakian · Turun' : 'Pendakian · Naik');
   }
 
   final storedProgress = progress ?? activeHike?.toStoredProgress();
@@ -103,7 +110,7 @@ TrackingNotificationContent buildTrackingNotificationContent({
       ? nextPostRaw
       : (effectiveDescent ? 'Basecamp' : 'Puncak');
   final text = isPaused
-      ? 'Jeda · $pct% menuju $targetName'
+      ? 'Tracking dijeda · $pct% menuju $targetName'
       : '$pct% menuju $targetName';
 
   return TrackingNotificationContent(title: routeTitle, text: text);
@@ -171,6 +178,7 @@ class AndroidForegroundTrackingBackend implements TrackingBackend {
     Clock clock = const SystemClock(),
     LocationSource locationSource = const RealLocationSource(),
     BatteryReader? batteryReader,
+    TrackingSessionCheckpointStore? checkpointStore,
     this.databasePath,
     ForegroundServiceStartFn? startForegroundServiceOverride,
     ForegroundServiceUpdateFn? updateForegroundServiceOverride,
@@ -179,6 +187,8 @@ class AndroidForegroundTrackingBackend implements TrackingBackend {
         _clock = clock,
         _locationSource = locationSource,
         _batteryReader = batteryReader,
+        _checkpointStore =
+            checkpointStore ?? TrackingSessionCheckpointStore.instance,
         _startForegroundServiceOverride = startForegroundServiceOverride,
         _updateForegroundServiceOverride = updateForegroundServiceOverride,
         _stopForegroundServiceOverride = stopForegroundServiceOverride {
@@ -196,6 +206,7 @@ class AndroidForegroundTrackingBackend implements TrackingBackend {
   final Clock _clock;
   final LocationSource _locationSource;
   final BatteryReader? _batteryReader;
+  final TrackingSessionCheckpointStore _checkpointStore;
   final String? databasePath;
   final ForegroundServiceStartFn? _startForegroundServiceOverride;
   final ForegroundServiceUpdateFn? _updateForegroundServiceOverride;
@@ -235,13 +246,14 @@ class AndroidForegroundTrackingBackend implements TrackingBackend {
 
     final normalizedType = TrackingSession.normalizeActivityType(activityType);
     _activeActivityType = normalizedType;
-    _manualPaused = false;
     final recording = await openOrStartRecordingSession(
       repository: _repository,
       clock: _clock,
       activityType: normalizedType,
       ownerUserId: ActiveAccountScope.currentUserId(),
+      checkpointStore: _checkpointStore,
     );
+    _manualPaused = recording.isPaused;
 
     _startedEmitted = false;
     _lastNotificationTitle = null;
@@ -264,6 +276,38 @@ class AndroidForegroundTrackingBackend implements TrackingBackend {
     await runtime.start();
     _runtime = runtime;
     await _startForegroundKeepAlive(normalizedType);
+    unawaited(
+      _syncCheckpointToForegroundService(
+        recording.checkpoint,
+        command: recording.isPaused
+            ? TrackingTaskProtocol.pauseCommand
+            : TrackingTaskProtocol.resumeCommand,
+      ),
+    );
+  }
+
+  Future<void> _syncCheckpointToForegroundService(
+    TrackingSessionCheckpoint? checkpoint, {
+    required String command,
+  }) async {
+    if (_startForegroundServiceOverride != null || !Platform.isAndroid) return;
+    try {
+      if (checkpoint == null) {
+        await FlutterForegroundTask.removeData(
+          key: TrackingTaskProtocol.checkpointKey,
+        );
+        return;
+      }
+      final payload = checkpoint.toJson();
+      await FlutterForegroundTask.saveData(
+        key: TrackingTaskProtocol.checkpointKey,
+        value: jsonEncode(payload),
+      );
+      FlutterForegroundTask.sendDataToTask(<String, Object?>{
+        TrackingTaskProtocol.commandKey: command,
+        'checkpoint': payload,
+      });
+    } catch (_) {}
   }
 
   void _onRuntimeUpdate(TrackingRuntimeUpdate update) {
@@ -311,7 +355,7 @@ class AndroidForegroundTrackingBackend implements TrackingBackend {
     final content = _resolveContent(
       activityType: activityType,
       status: _lastStatus,
-      isPaused: _lastStatus?.isPaused ?? false,
+      isPaused: _manualPaused || (_lastStatus?.isPaused ?? false),
       isDescentMode: isDescentMode,
     );
     _lastNotificationTitle = content.title;
@@ -481,9 +525,32 @@ class AndroidForegroundTrackingBackend implements TrackingBackend {
     if (data is! Map) return;
     final type = data['type'];
     if (type == TrackingTaskProtocol.stopCommand) {
-      unawaited(stop());
+      final status = _lastStatus;
+      final isTooShort = status != null &&
+          !isValidSessionDistance(
+            activityType: status.activityType,
+            distanceM: status.distanceM,
+          );
+      if (isTooShort) {
+        unawaited(_stopShortFromNotification());
+      } else {
+        unawaited(stop());
+      }
     } else if (type == TrackingTaskProtocol.notificationPressedType) {
       TrackingNotificationBridge.instance.emitTap();
+    }
+  }
+
+  Future<void> _stopShortFromNotification() async {
+    final runtime = _runtime;
+    final status = _lastStatus;
+    if (runtime != null) {
+      await runtime.suspend();
+      _runtime = null;
+    }
+    await _stopForegroundKeepAlive();
+    if (!_events.isClosed) {
+      _events.add(TrackingStoppedEvent(status: status));
     }
   }
 
@@ -492,11 +559,23 @@ class AndroidForegroundTrackingBackend implements TrackingBackend {
     final runtime = _runtime;
     if (runtime == null) {
       await _stopForegroundKeepAlive();
+      unawaited(
+        _syncCheckpointToForegroundService(
+          null,
+          command: TrackingTaskProtocol.stopCommand,
+        ),
+      );
       return const TrackingStopResult(clean: true);
     }
     await runtime.stop();
     _runtime = null;
     await _stopForegroundKeepAlive();
+    unawaited(
+      _syncCheckpointToForegroundService(
+        null,
+        command: TrackingTaskProtocol.stopCommand,
+      ),
+    );
     final event = TrackingStoppedEvent(status: _lastStatus);
     if (!_events.isClosed) {
       _events.add(event);
@@ -505,9 +584,38 @@ class AndroidForegroundTrackingBackend implements TrackingBackend {
   }
 
   @override
+  Future<TrackingStopResult> discard() async {
+    final runtime = _runtime;
+    final sessionId = runtime?.session.id ?? _lastStatus?.sessionId;
+    if (runtime != null) {
+      await runtime.suspend();
+      _runtime = null;
+    }
+    _lastStatus = null;
+    await _checkpointStore.clear(onlyIfSessionId: sessionId);
+    unawaited(
+      _syncCheckpointToForegroundService(
+        null,
+        command: TrackingTaskProtocol.stopCommand,
+      ),
+    );
+    await _stopForegroundKeepAlive();
+    return const TrackingStopResult(clean: true);
+  }
+
+  @override
   Future<void> pause() async {
     _manualPaused = true;
     await _runtime?.pause();
+    final cp = _runtime?.checkpoint;
+    if (cp != null) {
+      unawaited(
+        _syncCheckpointToForegroundService(
+          cp,
+          command: TrackingTaskProtocol.pauseCommand,
+        ),
+      );
+    }
     final status = _lastStatus;
     final content = _resolveContent(
       activityType: status?.activityType ?? _activeActivityType,
@@ -521,6 +629,15 @@ class AndroidForegroundTrackingBackend implements TrackingBackend {
   Future<void> resume() async {
     _manualPaused = false;
     await _runtime?.resume();
+    final cp = _runtime?.checkpoint;
+    if (cp != null) {
+      unawaited(
+        _syncCheckpointToForegroundService(
+          cp,
+          command: TrackingTaskProtocol.resumeCommand,
+        ),
+      );
+    }
     final status = _lastStatus;
     final content = _resolveContent(
       activityType: status?.activityType ?? _activeActivityType,

@@ -188,7 +188,11 @@ class SqliteOfflineAccountCache implements OfflineAccountCache {
               merged['plusStartedAtUtc'];
       merged['plusExpiresAtUtc'] =
           profile.plusExpiresAtUtc?.toUtc().toIso8601String();
-      merged['isOfficial'] = profile.isOfficial;
+      merged['isOfficial'] = profile.isVerifiedBadge;
+      merged['role'] = pickNonEmpty(profile.role, merged['role']);
+      merged['createdAtUtc'] =
+          profile.createdAtUtc?.toUtc().toIso8601String() ??
+              merged['createdAtUtc'];
       merged['studentVerifiedAtUtc'] =
           profile.studentVerifiedAtUtc?.toUtc().toIso8601String();
       merged['studentVerificationMethod'] = profile.studentVerificationMethod;
@@ -217,7 +221,9 @@ class SqliteOfflineAccountCache implements OfflineAccountCache {
       final rawChanged = d['usernameChangedAtUtc'] as String?;
       final rawPlusStarted = d['plusStartedAtUtc'] as String?;
       final rawPlusExp = d['plusExpiresAtUtc'] as String?;
+      final rawCreatedAt = d['createdAtUtc'] as String?;
       final rawStudentVerifiedAt = d['studentVerifiedAtUtc'] as String?;
+      final role = d['role'] as String?;
       return UserProfile(
         userId: (d['userId'] as String?) ?? userId,
         username: d['username'] as String?,
@@ -237,7 +243,12 @@ class SqliteOfflineAccountCache implements OfflineAccountCache {
             : null,
         plusExpiresAtUtc:
             rawPlusExp != null ? DateTime.tryParse(rawPlusExp)?.toUtc() : null,
-        isOfficial: d['isOfficial'] == true,
+        isOfficial: (d['isOfficial'] == true) ||
+            (role?.trim().toLowerCase() == 'admin'),
+        role: role,
+        createdAtUtc: rawCreatedAt != null
+            ? DateTime.tryParse(rawCreatedAt)?.toUtc()
+            : null,
         studentVerifiedAtUtc: rawStudentVerifiedAt != null
             ? DateTime.tryParse(rawStudentVerifiedAt)?.toUtc()
             : null,
@@ -323,7 +334,10 @@ class SqliteOfflineAccountCache implements OfflineAccountCache {
             : null,
         plusExpiresAtUtc:
             rawPlusExp != null ? DateTime.tryParse(rawPlusExp)?.toUtc() : null,
-        isOfficial: ((d['is_official'] as num?)?.toInt() ?? 0) == 1,
+        isOfficial: (((d['is_official'] as num?)?.toInt() ?? 0) == 1) ||
+            (mirror?.isVerifiedBadge ?? false),
+        role: mirror?.role,
+        createdAtUtc: mirror?.createdAtUtc,
         studentVerifiedAtUtc: mirror?.studentVerifiedAtUtc,
         studentVerificationMethod: mirror?.studentVerificationMethod,
         studentInstitutionDomain: mirror?.studentInstitutionDomain,
@@ -382,7 +396,7 @@ class SqliteOfflineAccountCache implements OfflineAccountCache {
           _nullableText(profile.plusPlanId),
           _nullableText(profile.plusStartedAtUtc?.toUtc().toIso8601String()),
           _nullableText(profile.plusExpiresAtUtc?.toUtc().toIso8601String()),
-          Variable<int>(profile.isOfficial ? 1 : 0),
+          Variable<int>(profile.isVerifiedBadge ? 1 : 0),
           Variable<int>(DateTime.now().toUtc().millisecondsSinceEpoch),
         ],
       );
@@ -550,7 +564,9 @@ class InMemoryOfflineAccountCache implements OfflineAccountCache {
       usernameChangedAtUtc:
           profile.usernameChangedAtUtc ?? existing?.usernameChangedAtUtc,
       plusStartedAtUtc: profile.plusStartedAtUtc ?? existing?.plusStartedAtUtc,
-      isOfficial: profile.isOfficial || (existing?.isOfficial ?? false),
+      isOfficial: profile.isVerifiedBadge || (existing?.isVerifiedBadge ?? false),
+      role: profile.role ?? existing?.role,
+      createdAtUtc: profile.createdAtUtc ?? existing?.createdAtUtc,
       isProfileComplete:
           profile.isProfileComplete || (existing?.isProfileComplete ?? false),
     );

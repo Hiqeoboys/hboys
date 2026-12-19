@@ -353,6 +353,12 @@ class _HistoryMapLibreViewState extends State<HistoryMapLibreView> {
         showEndpoints: !widget.isJogging,
         interactive: widget.interactive,
         showControls: false,
+        hideMapWatermark: true,
+        allow3D: false,
+        initialSatellite: widget.initialSatellite,
+        initial3D: false,
+        initialPitchDeg: 0.0,
+        initialBearingDeg: 0.0,
         fallbackMountainSeed: widget.fallbackMountainSeed,
       );
     }

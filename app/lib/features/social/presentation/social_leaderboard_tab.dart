@@ -23,6 +23,7 @@ import '../../auth/presentation/account_page.dart';
 import '../../plus/application/plus_navigation.dart';
 import '../../plus/application/plus_scope.dart';
 import '../../plus/domain/plus_remote_config.dart';
+import '../../plus/presentation/widgets/piko_plus_gateway_sheet.dart';
 import '../../plus/presentation/widgets/plus_grace_warning_card.dart';
 import '../../profile/presentation/other_user_profile_page.dart';
 import '../../tracking/application/hike_sync_outbox_worker.dart';
@@ -843,9 +844,19 @@ class _SocialLeaderboardTabState extends State<SocialLeaderboardTab> {
               )
             else
               HiqeoTelemetrySurface(
+                key: const ValueKey<String>('leaderboard-upgrade-banner'),
                 borderRadius: 16,
                 padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                onTap: () => unawaited(
+                  showPikoPlusFeatureGateway(
+                    context,
+                    featureName: 'Peringkat Leaderboard',
+                    requireFullPlan: true,
+                    featureSummary:
+                        'Masuk ke papan peringkat pendaki bersama pelanggan Hiqeo Plus Mahasiswa atau Tahunan.',
+                  ),
+                ),
                 child: Text(
                   'Kamu dapat melihat papan peringkat. Tingkatkan langganan untuk ikut masuk peringkat pendaki.',
                   style: TextStyle(fontSize: 12.5, color: colors.textSecondary),

@@ -129,6 +129,7 @@ class RoomReadCursor {
 typedef SocialLatestFetcher = Future<List<Map<String, dynamic>>> Function();
 typedef SocialPrefsLoader = Future<SharedPreferences> Function();
 typedef SocialUserIdProvider = String? Function();
+typedef SocialAccountCreatedAtProvider = DateTime? Function();
 typedef SocialRoomReadSyncer = Future<void> Function({
   required String roomKind,
   required String roomId,
@@ -149,11 +150,14 @@ class SocialUnreadStore extends ChangeNotifier {
     SocialLatestFetcher? fetcher,
     SocialPrefsLoader? prefsLoader,
     SocialUserIdProvider? currentUserIdProvider,
+    SocialAccountCreatedAtProvider? accountCreatedAtProvider,
     SocialRoomReadSyncer? roomReadSyncer,
     SocialRoomCursorFetcher? roomCursorFetcher,
   })  : _fetcher = fetcher ?? _defaultFetcher,
         _prefsLoader = prefsLoader ?? SharedPreferences.getInstance,
         _currentUserIdProvider = currentUserIdProvider ?? _defaultUserId,
+        _accountCreatedAtProvider =
+            accountCreatedAtProvider ?? _defaultAccountCreatedAt,
         _roomReadSyncer = roomReadSyncer ?? _defaultRoomReadSyncer,
         _roomCursorFetcher = roomCursorFetcher ?? _defaultRoomCursorFetcher;
 
@@ -165,6 +169,7 @@ class SocialUnreadStore extends ChangeNotifier {
   final SocialLatestFetcher _fetcher;
   final SocialPrefsLoader _prefsLoader;
   final SocialUserIdProvider _currentUserIdProvider;
+  final SocialAccountCreatedAtProvider _accountCreatedAtProvider;
   final SocialRoomReadSyncer _roomReadSyncer;
   final SocialRoomCursorFetcher _roomCursorFetcher;
 
@@ -173,11 +178,35 @@ class SocialUnreadStore extends ChangeNotifier {
   final Map<String, int> _localLastReadMs = <String, int>{};
   final Map<String, String> _localLastReadMsgId = <String, String>{};
   bool _refreshing = false;
+  int _accountGeneration = 0;
+  String? _ownerUserId;
 
-  SocialLatestPreview? communityPreview(String communityId) =>
-      _communityPreviews[communityId];
+  bool _matchesCurrentOwner() {
+    final currentUid = _currentUserIdProvider()?.trim() ?? '';
+    if (currentUid.isEmpty) return false;
+    return _ownerUserId == null || _ownerUserId == currentUid;
+  }
 
-  bool get hasAnyUnread => _communityPreviews.values.any((e) => e.hasUnread);
+  void _syncAccountScope() {
+    final currentUid = _currentUserIdProvider()?.trim() ?? '';
+    if (_ownerUserId != null && _ownerUserId != currentUid) {
+      _communityPreviews.clear();
+      _localLastReadMs.clear();
+      _localLastReadMsgId.clear();
+      _accountGeneration++;
+    }
+    _ownerUserId = currentUid.isEmpty ? null : currentUid;
+  }
+
+  SocialLatestPreview? communityPreview(String communityId) {
+    if (!_matchesCurrentOwner()) return null;
+    return _communityPreviews[communityId];
+  }
+
+  bool get hasAnyUnread {
+    if (!_matchesCurrentOwner()) return false;
+    return _communityPreviews.values.any((e) => e.hasUnread);
+  }
 
   /// [Scale P0.2] Channel Realtime global unfiltered `community_messages`
   /// dihapus agar tidak memicu fan-out O(N_online * N_msg) di 10k+ user.
@@ -218,21 +247,26 @@ class SocialUnreadStore extends ChangeNotifier {
     bool? markUnread,
   }) {
     if (roomId.isEmpty) return;
+    _syncAccountScope();
+    final currentUid = _currentUserIdProvider()?.trim() ?? '';
+    if (currentUid.isEmpty) return;
+
     final utc = createdAtUtc.toUtc();
     final existing = cache[roomId];
     if (existing != null && utc.isBefore(existing.createdAtUtc)) {
       return;
     }
 
-    final currentUid = _currentUserIdProvider()?.trim() ?? '';
     final sid = senderId?.trim() ?? existing?.senderId ?? '';
-    final isOwn =
-        sid.isNotEmpty && currentUid.isNotEmpty && sid == currentUid;
+    final isOwn = sid.isNotEmpty && sid == currentUid;
     final isActiveRoom =
         PushNotificationService.instance.activeRoomType == roomKind &&
             PushNotificationService.instance.activeRoomId == roomId;
+    final accountCreatedAt = _accountCreatedAtProvider()?.toUtc();
+    final isOlderThanAccount =
+        accountCreatedAt != null && !utc.isAfter(accountCreatedAt);
 
-    final nextUnread = isOwn || isActiveRoom
+    final nextUnread = isOwn || isActiveRoom || isOlderThanAccount
         ? false
         : (markUnread ?? existing?.hasUnread ?? false);
     final nextSnippet = (snippet != null && snippet.trim().isNotEmpty)
@@ -255,12 +289,14 @@ class SocialUnreadStore extends ChangeNotifier {
 
   static String? _defaultUserId() => HiqeoBackendServices.currentUserIdOrNull;
 
-  String _scopedRoomKey(String prefix, String roomId) {
-    final uid = _currentUserIdProvider()?.trim();
-    if (uid != null && uid.isNotEmpty) {
-      return '${prefix}u_${uid}_$roomId';
-    }
-    return '$prefix$roomId';
+  static DateTime? _defaultAccountCreatedAt() =>
+      HiqeoBackendServices.sharedAccountController?.profile?.createdAtUtc ??
+      HiqeoBackendServices.apiClient.currentUser?.createdAtUtc;
+
+  String? _scopedRoomKey(String prefix, String roomId, {String? userId}) {
+    final uid = (userId ?? _currentUserIdProvider())?.trim();
+    if (uid == null || uid.isEmpty) return null;
+    return '${prefix}u_${uid}_$roomId';
   }
 
   static Future<void> _defaultRoomReadSyncer({
@@ -348,8 +384,12 @@ class SocialUnreadStore extends ChangeNotifier {
     bool syncFromServer = false,
   }) async {
     if (roomId.isEmpty) return const RoomReadCursor();
-    final timeKey = _scopedRoomKey(timePrefix, roomId);
-    final msgKey = _scopedRoomKey(msgPrefix, roomId);
+    _syncAccountScope();
+    final startUid = _currentUserIdProvider()?.trim() ?? '';
+    final timeKey = _scopedRoomKey(timePrefix, roomId, userId: startUid);
+    final msgKey = _scopedRoomKey(msgPrefix, roomId, userId: startUid);
+    if (timeKey == null || msgKey == null) return const RoomReadCursor();
+    final startGen = _accountGeneration;
 
     var bestMs = _localLastReadMs[timeKey] ?? 0;
     final memMsgId = _localLastReadMsgId[msgKey];
@@ -388,6 +428,10 @@ class SocialUnreadStore extends ChangeNotifier {
           roomKind: roomKind,
           roomId: roomId,
         );
+        if (startGen != _accountGeneration ||
+            (_currentUserIdProvider()?.trim() ?? '') != startUid) {
+          return const RoomReadCursor();
+        }
         if (server != null) {
           final serverMs =
               server.lastReadAtUtc?.toUtc().millisecondsSinceEpoch ?? 0;
@@ -484,9 +528,13 @@ class SocialUnreadStore extends ChangeNotifier {
     bool syncToServer = true,
   }) async {
     if (roomId.isEmpty) return;
+    _syncAccountScope();
+    final startUid = _currentUserIdProvider()?.trim() ?? '';
+    final memKey = _scopedRoomKey(prefix, roomId, userId: startUid);
+    final memMsgKey = _scopedRoomKey(msgPrefix, roomId, userId: startUid);
+    if (memKey == null || memMsgKey == null) return;
+    final startGen = _accountGeneration;
     final preview = cache[roomId];
-    final memKey = _scopedRoomKey(prefix, roomId);
-    final memMsgKey = _scopedRoomKey(msgPrefix, roomId);
     final memPrev = _localLastReadMs[memKey] ?? 0;
 
     var stampMs = (at ?? DateTime.now()).toUtc().millisecondsSinceEpoch;
@@ -524,6 +572,10 @@ class SocialUnreadStore extends ChangeNotifier {
 
     try {
       final prefs = await _prefsLoader();
+      if (startGen != _accountGeneration ||
+          (_currentUserIdProvider()?.trim() ?? '') != startUid) {
+        return;
+      }
       final prevPrefsMs = prefs.getInt(memKey) ?? 0;
       final nextMs = math.max(stampMs, prevPrefsMs);
       _localLastReadMs[memKey] = nextMs;
@@ -556,13 +608,24 @@ class SocialUnreadStore extends ChangeNotifier {
   /// status titik belum dibaca pada tab Komunitas.
   Future<void> refresh() async {
     if (_refreshing) return;
-    final currentUserId = _currentUserIdProvider();
-    if (currentUserId == null || currentUserId.isEmpty) return;
+    _syncAccountScope();
+    final currentUserId = _currentUserIdProvider()?.trim() ?? '';
+    if (currentUserId.isEmpty) return;
 
+    final startGen = _accountGeneration;
     _refreshing = true;
     try {
       final rows = await _fetcher();
+      if (startGen != _accountGeneration ||
+          (_currentUserIdProvider()?.trim() ?? '') != currentUserId) {
+        return;
+      }
       final prefs = await _prefsLoader();
+      if (startGen != _accountGeneration ||
+          (_currentUserIdProvider()?.trim() ?? '') != currentUserId) {
+        return;
+      }
+      final fallbackAccountCreatedAt = _accountCreatedAtProvider()?.toUtc();
       final nextCommunities = <String, SocialLatestPreview>{};
 
       for (final row in rows) {
@@ -576,8 +639,11 @@ class SocialUnreadStore extends ChangeNotifier {
           continue;
         }
 
-        final scopedTimeKey = _scopedRoomKey(_communityPrefix, roomId);
-        final scopedMsgKey = _scopedRoomKey(_communityMsgPrefix, roomId);
+        final scopedTimeKey =
+            _scopedRoomKey(_communityPrefix, roomId, userId: currentUserId);
+        final scopedMsgKey =
+            _scopedRoomKey(_communityMsgPrefix, roomId, userId: currentUserId);
+        if (scopedTimeKey == null || scopedMsgKey == null) continue;
         final localMs = math.max(
           prefs.getInt(scopedTimeKey) ?? 0,
           _localLastReadMs[scopedTimeKey] ?? 0,
@@ -605,6 +671,26 @@ class SocialUnreadStore extends ChangeNotifier {
           } catch (_) {}
         }
 
+        final joinedAt =
+            DateTime.tryParse(row['joined_at']?.toString() ?? '')?.toUtc();
+        final firstEnteredAt =
+            DateTime.tryParse(row['first_entered_at']?.toString() ?? '')
+                ?.toUtc();
+        final rowAccountCreatedAt =
+            DateTime.tryParse(row['account_created_at']?.toString() ?? '')
+                ?.toUtc();
+        final accountCreatedAt = rowAccountCreatedAt ?? fallbackAccountCreatedAt;
+        final effectiveFloorMs = math.max(
+          lastReadMs,
+          math.max(
+            accountCreatedAt?.millisecondsSinceEpoch ?? 0,
+            math.max(
+              joinedAt?.millisecondsSinceEpoch ?? 0,
+              firstEnteredAt?.millisecondsSinceEpoch ?? 0,
+            ),
+          ),
+        );
+
         final localMsgId = _localLastReadMsgId[scopedMsgKey] ??
             prefs.getString(scopedMsgKey);
         final alreadyReadById = msgId.isNotEmpty &&
@@ -612,7 +698,7 @@ class SocialUnreadStore extends ChangeNotifier {
         final hasUnread = senderId.isNotEmpty &&
             senderId != currentUserId &&
             !alreadyReadById &&
-            createdAt.millisecondsSinceEpoch > lastReadMs;
+            createdAt.millisecondsSinceEpoch > effectiveFloorMs;
 
         final snippet = _resolveCommunitySnippet(row);
         nextCommunities[roomId] = SocialLatestPreview(
@@ -626,14 +712,20 @@ class SocialUnreadStore extends ChangeNotifier {
         );
       }
 
+      if (startGen != _accountGeneration ||
+          (_currentUserIdProvider()?.trim() ?? '') != currentUserId) {
+        return;
+      }
+
       for (final entry in _communityPreviews.entries) {
         final incoming = nextCommunities[entry.key];
-        if (incoming == null ||
+        if (incoming != null &&
             entry.value.createdAtUtc.isAfter(incoming.createdAtUtc)) {
           nextCommunities[entry.key] = entry.value;
         }
       }
 
+      _ownerUserId = currentUserId;
       _communityPreviews
         ..clear()
         ..addAll(nextCommunities);
@@ -641,7 +733,9 @@ class SocialUnreadStore extends ChangeNotifier {
     } catch (_) {
       // Abaikan bila offline atau RPC belum aktif agar tab Sosial tetap mulus.
     } finally {
-      _refreshing = false;
+      if (startGen == _accountGeneration) {
+        _refreshing = false;
+      }
     }
   }
 
@@ -661,18 +755,48 @@ class SocialUnreadStore extends ChangeNotifier {
       resolveCommunitySnippetFromRow(row);
 
   void clear() {
+    _accountGeneration++;
+    _ownerUserId = null;
     _communityPreviews.clear();
     notifyListeners();
   }
 
-  /// Mengosongkan seluruh cache unread & kursor baca di memori saat akun berganti.
-  void clearForAccountChange() {
+  /// Mengosongkan seluruh cache unread & kursor baca di memori saat akun berganti,
+  /// keluar, atau pendaftaran akun baru, serta membersihkan kunci lama tanpa userId.
+  void clearForAccountChange({String? userId}) {
     unawaited(unsubscribeRealtime());
+    _accountGeneration++;
+    _ownerUserId = null;
     _communityPreviews.clear();
     _localLastReadMs.clear();
     _localLastReadMsgId.clear();
     _refreshing = false;
     notifyListeners();
+    unawaited(_purgeUnscopedAndStaleUnreadCache(userId: userId));
+  }
+
+  Future<void> _purgeUnscopedAndStaleUnreadCache({String? userId}) async {
+    try {
+      final prefs = await _prefsLoader();
+      final keysToRemove = prefs.getKeys().where((k) {
+        if (k.startsWith(_communityPrefix) &&
+            !k.startsWith('${_communityPrefix}u_')) {
+          return true;
+        }
+        if (k.startsWith(_communityMsgPrefix) &&
+            !k.startsWith('${_communityMsgPrefix}u_')) {
+          return true;
+        }
+        if (k.contains('social_latest_unread')) {
+          if (userId == null || userId.trim().isEmpty) return true;
+          return k.contains(userId.trim()) || k.contains('_anon');
+        }
+        return false;
+      }).toList(growable: false);
+      for (final key in keysToRemove) {
+        await prefs.remove(key);
+      }
+    } catch (_) {}
   }
 }
 

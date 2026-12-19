@@ -801,7 +801,7 @@ void main() {
     );
 
     testWidgets(
-      'KartuPage menampilkan 10 preset, skip crop untuk 2D/3D, serta alur pilih foto dan crop untuk preset foto',
+      'KartuPage menampilkan 20 preset baru dan membuka editor studio penuh (rasio, media, simpan, bagikan)',
       (tester) async {
         final picker = _FakeKartuPhotoPicker(_valid1x1Png);
         final exporter = _FakeKartuExporter();
@@ -825,6 +825,7 @@ void main() {
         );
         await _pumpFrames(tester);
 
+        expect(KartuPreset.values.length, 20);
         expect(
           find.byKey(const ValueKey<String>('kartu-preset-grid')),
           findsOneWidget,
@@ -835,30 +836,30 @@ void main() {
           );
           await tester.scrollUntilVisible(
             finder,
-            200,
+            240,
             scrollable: find.byType(Scrollable).first,
           );
           await _pumpFrames(tester);
           expect(finder, findsOneWidget);
         }
         await tester.scrollUntilVisible(
-          find.byKey(const ValueKey<String>('kartu-preset-map2d')),
-          -200,
+          find.byKey(const ValueKey<String>('kartu-preset-editorialStem')),
+          -240,
           scrollable: find.byType(Scrollable).first,
         );
         await _pumpFrames(tester);
-        expect(find.text('Ganti foto'), findsNothing);
-        expect(find.text('Ubah foto'), findsNothing);
-        expect(find.text('Profil'), findsNothing);
-        expect(find.text('Tengah'), findsNothing);
 
-        // 1. Tap 2D GPX -> skips crop directly to finalPreview.
+        // 1. Tap Editorial Stem -> langsung masuk studio editor (tanpa forced crop 4:5).
         await tester.tap(
-          find.byKey(const ValueKey<String>('kartu-preset-map2d')),
+          find.byKey(const ValueKey<String>('kartu-preset-editorialStem')),
         );
         await _pumpFrames(tester);
 
         expect(picker.pickCalls, 0);
+        expect(
+          find.byKey(const ValueKey<String>('kartu-ratio-strip')),
+          findsOneWidget,
+        );
         expect(
           find.byKey(const ValueKey<String>('kartu-save')),
           findsOneWidget,
@@ -876,65 +877,33 @@ void main() {
         ).clearSnackBars();
         await _pumpFrames(tester);
 
-        // Back to preset grid.
+        // 2. Kembali ke galeri lalu pilih preset foto non-video (Modular Deck).
         await tester.tap(
           find.byKey(const ValueKey<String>('kartu-back-button')),
         );
         await _pumpFrames(tester);
 
-        // 2. Tap 3D GPX -> skips crop directly to finalPreview + renders MountainTerrain3DView.
-        await tester.tap(
-          find.byKey(const ValueKey<String>('kartu-preset-map3d')),
-        );
-        await _pumpFrames(tester);
-
-        expect(picker.pickCalls, 0);
-        expect(find.byType(MountainTerrain3DView), findsOneWidget);
-        expect(
-          find.byKey(const ValueKey<String>('kartu-save')),
-          findsOneWidget,
-        );
-
-        // Back to preset grid.
-        await tester.tap(
-          find.byKey(const ValueKey<String>('kartu-back-button')),
-        );
-        await _pumpFrames(tester);
-
-        // 3. Tap photo preset -> picks photo -> interactive crop -> finalPreview.
-        final photoPresetFinder = find.byKey(
-          const ValueKey<String>('kartu-preset-alpenglowDot'),
+        final deckFinder = find.byKey(
+          const ValueKey<String>('kartu-preset-modularDeck'),
         );
         await tester.scrollUntilVisible(
-          photoPresetFinder,
-          150,
+          deckFinder,
+          180,
           scrollable: find.byType(Scrollable).first,
         );
-        await tester.ensureVisible(photoPresetFinder);
-        await tester.tap(photoPresetFinder);
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 100)),
-        );
+        await tester.tap(deckFinder);
         await _pumpFrames(tester);
 
-        expect(picker.pickCalls, 1);
-        expect(
-          find.byKey(const ValueKey<String>('kartu-crop-viewer')),
-          findsOneWidget,
-        );
-        expect(
-          find.byKey(const ValueKey<String>('kartu-crop-confirm')),
-          findsOneWidget,
-        );
-
+        // Pilih foto dari alat Media di dalam editor.
         await tester.tap(
-          find.byKey(const ValueKey<String>('kartu-crop-confirm')),
+          find.byKey(const ValueKey<String>('kartu-tool-media')),
         );
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 80)),
         );
         await _pumpFrames(tester);
 
+        expect(picker.pickCalls, 1);
         expect(
           find.byKey(const ValueKey<String>('kartu-save')),
           findsOneWidget,
@@ -947,13 +916,14 @@ void main() {
     );
 
     testWidgets(
-      'KartuCard mode Jogging menghilangkan tanggal pada preset 2D dan preset foto',
+      'KartuCard mode aktivitas apa pun tidak pernah merender kata Jogging maupun nama gunung otomatis',
       (tester) async {
         final jogData = KartuData.fromSession(jogSession, samplePts)!;
 
         for (final preset in const <KartuPreset>[
-          KartuPreset.map2d,
-          KartuPreset.alpenglowDot,
+          KartuPreset.editorialStem,
+          KartuPreset.routeSilhouette,
+          KartuPreset.cockpitHud,
         ]) {
           await tester.pumpWidget(
             _wrapPhone(
@@ -966,7 +936,7 @@ void main() {
                     child: KartuCard(
                       data: jogData,
                       preset: preset,
-                      photoBytes: preset.requiresPhoto ? _valid1x1Png : null,
+                      photoBytes: _valid1x1Png,
                     ),
                   ),
                 ),
@@ -975,9 +945,11 @@ void main() {
           );
           await _pumpFrames(tester);
 
-          expect(find.text(jogData.dateText), findsNothing);
-          expect(find.text(jogData.dateLabel), findsNothing);
-          expect(find.textContaining('2026'), findsNothing);
+          expect(
+            find.textContaining(RegExp('jogging', caseSensitive: false)),
+            findsNothing,
+          );
+          expect(find.byKey(const ValueKey<String>('kartu-photo')), findsOneWidget);
         }
       },
     );

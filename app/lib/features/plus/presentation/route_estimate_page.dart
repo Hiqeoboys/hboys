@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -67,6 +68,7 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
   HikingPace _pace = HikingPace.normal;
   CarrierLoad _load = CarrierLoad.sedang;
   late TimeOfDay _startTime;
+  final Set<String> _checkedGearIds = <String>{};
 
   // Mode legacy berbasis kecepatan pribadi
   AppDatabase? _database;
@@ -275,15 +277,7 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
     }
   }
 
-  HikingPlanEstimate _buildPlanEstimate() {
-    final baseDay = widget.nowLocal ?? DateTime.now();
-    final startLocal = DateTime(
-      baseDay.year,
-      baseDay.month,
-      baseDay.day,
-      _startTime.hour,
-      _startTime.minute,
-    );
+  HikingPlanEstimate _calculateForStart(DateTime startLocal) {
     return HikingPlanEstimate.calculate(
       routeName: widget.route.name,
       trailName: _trailLabel,
@@ -297,6 +291,47 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
       centerCoord: _centerCoord,
       waypoints: _waypoints,
     );
+  }
+
+  HikingPlanEstimate _buildPlanEstimate() {
+    final baseDay = widget.nowLocal ?? DateTime.now();
+    final startLocal = DateTime(
+      baseDay.year,
+      baseDay.month,
+      baseDay.day,
+      _startTime.hour,
+      _startTime.minute,
+    );
+    return _calculateForStart(startLocal);
+  }
+
+  /// Menghitung jam mulai otomatis (kelipatan 15 menit) agar estimasi kembali
+  /// ke basecamp masuk sebelum matahari terbenam.
+  DateTime? _computeRecommendedEarlierStart(HikingPlanEstimate plan) {
+    final sunset = plan.sunsetLocal;
+    if (sunset == null || plan.fitsBeforeSunset != false) return null;
+    final dayZero = DateTime(
+      plan.startLocal.year,
+      plan.startLocal.month,
+      plan.startLocal.day,
+    );
+    final rawTarget = sunset
+        .subtract(const Duration(minutes: 15))
+        .subtract(plan.totalRoundTrip);
+    final rawMins = rawTarget.difference(dayZero).inMinutes;
+    final flooredMins = (rawMins ~/ 15) * 15;
+    final startMins = plan.startLocal.difference(dayZero).inMinutes;
+
+    // Cari slot paling siang (kelipatan 15 menit) yang memastikan turun sebelum gelap.
+    final upperMins = math.min(startMins - 15, flooredMins + 30);
+    for (var mins = upperMins; mins >= 0; mins -= 15) {
+      final candidate = dayZero.add(Duration(minutes: mins));
+      final probe = _calculateForStart(candidate);
+      if (probe.fitsBeforeSunset == true) {
+        return candidate;
+      }
+    }
+    return null;
   }
 
   Future<void> _pickStartTime() async {
@@ -376,15 +411,23 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              PlusCard(
+              const SizedBox(height: 8),
+              Container(
+                height: 120,
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: colors.secondary.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(26),
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: <Widget>[
                     Container(
                       height: 12,
                       width: 120,
                       decoration: BoxDecoration(
-                        color: colors.hairline.withValues(alpha: 0.65),
+                        color: colors.hairline.withValues(alpha: 0.75),
                         borderRadius: BorderRadius.circular(4),
                       ),
                     ),
@@ -393,34 +436,25 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
                       height: 28,
                       width: 170,
                       decoration: BoxDecoration(
-                        color: colors.hairline.withValues(alpha: 0.65),
+                        color: colors.hairline.withValues(alpha: 0.75),
                         borderRadius: BorderRadius.circular(8),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Container(
-                      height: 12,
-                      width: 220,
-                      decoration: BoxDecoration(
-                        color: colors.hairline.withValues(alpha: 0.65),
-                        borderRadius: BorderRadius.circular(4),
                       ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: HiqeoSpacing.md),
+              const SizedBox(height: HiqeoSpacing.lg),
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: <Widget>[
                   const SizedBox(
-                    width: 18,
-                    height: 18,
+                    width: 16,
+                    height: 16,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   ),
                   const SizedBox(width: 10),
                   Text(
-                    'Menghitung estimasi pendakian…',
+                    'Menghitung estimasi pendakian...',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: colors.textSecondary,
                     ),
@@ -480,329 +514,371 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
     HiqeoColors colors,
     HikingPlanEstimate plan,
   ) {
+    final recommendedStart = _computeRecommendedEarlierStart(plan);
+    final gearItems = _buildCompactGearItems(plan);
+    final checkedCount = gearItems
+        .where((g) => _checkedGearIds.contains(g.id))
+        .length;
+
+    final modeSummary = <String>[
+      plan.campRest > Duration.zero
+          ? 'Mode Camp & Sunrise (${plan.timeZoneLabel})'
+          : (plan.isCampMountain
+              ? 'Lintas Gunung (${plan.timeZoneLabel})'
+              : 'Mode Tektok (${plan.timeZoneLabel})'),
+      if (plan.intermediatePostCount > 0)
+        '${plan.intermediatePostCount} pos · 20 mnt jeda',
+    ].join(' · ');
+
     return <Widget>[
-      // 1. Ringkasan Jalur + Kontrol Interaktif (0 beban DB)
-      PlusCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            const PlusOverline('Pengaturan rencana pendakian'),
-            const SizedBox(height: HiqeoSpacing.xs),
-            Text(
-              '${formatKm(plan.distanceM)} naik · '
-              '+${groupDigits(plan.elevationGainM.round())} m · '
-              'Puncak ${groupDigits(plan.summitElevationM.round())} mdpl',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: colors.textSecondary,
-              ),
-            ),
-            const SizedBox(height: HiqeoSpacing.md),
-            Text('Kecepatan tim', style: theme.textTheme.labelMedium),
-            const SizedBox(height: 6),
-            _buildGooeySelector<HikingPace>(
-              selectorKey: const ValueKey<String>('estimate-pace-gooey'),
-              theme: theme,
-              colors: colors,
-              values: HikingPace.values,
-              selected: _pace,
-              labelOf: (pace) => pace.label,
-              itemKeyOf: (pace) => ValueKey<String>('estimate-pace-${pace.name}'),
-              onChanged: (pace) => setState(() => _pace = pace),
-            ),
-            const SizedBox(height: HiqeoSpacing.md),
-            Text('Beban carrier', style: theme.textTheme.labelMedium),
-            const SizedBox(height: 6),
-            _buildGooeySelector<CarrierLoad>(
-              selectorKey: const ValueKey<String>('estimate-load-gooey'),
-              theme: theme,
-              colors: colors,
-              values: CarrierLoad.values,
-              selected: _load,
-              labelOf: (load) => load.label,
-              itemKeyOf: (load) => ValueKey<String>('estimate-load-${load.name}'),
-              onChanged: (load) => setState(() => _load = load),
-            ),
-            const SizedBox(height: HiqeoSpacing.md),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        'Rencana jam mulai',
-                        style: theme.textTheme.labelMedium,
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        'Ketuk tombol jam untuk menyesuaikan waktu',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          fontSize: 11.5,
-                          color: colors.brightness == Brightness.dark
-                              ? Colors.white.withValues(alpha: 0.60)
-                              : colors.textSecondary.withValues(alpha: 0.78),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Material(
-                  type: MaterialType.transparency,
-                  child: InkWell(
-                    key: const ValueKey<String>('estimate-start-time-picker'),
-                    borderRadius: BorderRadius.circular(HiqeoRadius.pill),
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      unawaited(_pickStartTime());
-                    },
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        minWidth: 44,
-                        minHeight: 44,
-                      ),
-                      child: Center(
-                        widthFactor: 1.0,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: colors.primary.withValues(alpha: 0.14),
-                            borderRadius:
-                                BorderRadius.circular(HiqeoRadius.pill),
-                            border: Border.all(color: colors.primary),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Icon(
-                                LucideIcons.clock,
-                                size: 15,
-                                color: colors.primary,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                formatClock(plan.startLocal),
-                                style: theme.textTheme.titleSmall?.copyWith(
-                                  color: colors.primary,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
+      // 1. Kontrol Rencana Pendakian (Open Canvas, tanpa bingkai kotak luar)
+      Text(
+        '${formatKm(plan.distanceM)} naik · '
+        '+${groupDigits(plan.elevationGainM.round())} m · '
+        'Puncak ${groupDigits(plan.summitElevationM.round())} mdpl',
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: colors.textSecondary,
+          fontWeight: FontWeight.w600,
+          fontFeatures: kHiqeoTabularFigures,
         ),
       ),
       const SizedBox(height: HiqeoSpacing.md),
-
-      // 2. Hero Total Pulang-Pergi (Gradient Card + Dot-Matrix Animasi)
-      _buildEstimateHeroCard(context, theme, plan),
-      const SizedBox(height: HiqeoSpacing.md),
-
-      // 3. Durasi Naik, Turun, Total PP, & Kebutuhan Logistik
-      PlusCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            const PlusOverline('Estimasi waktu & logistik'),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: <Widget>[
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: colors.primary.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(HiqeoRadius.pill),
-                  ),
-                  child: Text(
-                    plan.campRest > Duration.zero
-                        ? 'Mode Camp & Sunrise (${plan.timeZoneLabel})'
-                        : (plan.isCampMountain
-                            ? 'Lintas Gunung (${plan.timeZoneLabel})'
-                            : 'Mode Tektok (${plan.timeZoneLabel})'),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: colors.primary,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                if (plan.intermediatePostCount > 0)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: colors.surface,
-                      borderRadius: BorderRadius.circular(HiqeoRadius.pill),
-                      border: Border.all(color: colors.hairline),
-                    ),
-                    child: Text(
-                      '${plan.intermediatePostCount} pos · 20 mnt jeda/pos',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: colors.textSecondary,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: HiqeoSpacing.md),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: _EstimateStatBox(
-                    key: const ValueKey<String>('estimate-ascent-value'),
-                    label: 'Estimasi naik',
-                    value: formatDuration(plan.ascentTotal.inSeconds),
-                    detail:
-                        'Jalan ${formatDuration(plan.ascentMoving.inSeconds)} · Jeda ${formatDuration(plan.ascentBreaks.inSeconds)}',
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _EstimateStatBox(
-                    key: const ValueKey<String>('estimate-descent-value'),
-                    label: 'Estimasi turun',
-                    value: formatDuration(plan.descent.inSeconds),
-                    detail: plan.descentBreaks > Duration.zero
-                        ? 'Termasuk jeda ${formatDuration(plan.descentBreaks.inSeconds)}'
-                        : 'Tanpa istirahat panjang',
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: _EstimateStatBox(
-                    key: const ValueKey<String>('estimate-total-value'),
-                    label: 'Total pulang-pergi',
-                    value: formatDuration(plan.totalRoundTrip.inSeconds),
-                    detail: 'Kembali ${formatClock(plan.returnBasecampLocal)} ${plan.timeZoneLabel}',
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _EstimateStatBox(
-                    label: 'Istirahat puncak',
-                    value: formatDuration(plan.summitRest.inSeconds),
-                    detail: plan.sunsetLocal == null
-                        ? 'Foto & isi energi'
-                        : 'Terbenam ${formatClock(plan.sunsetLocal!)}',
-                  ),
-                ),
-              ],
-            ),
-            if (plan.campRest > Duration.zero &&
-                plan.summitAttackDepartLocal != null) ...<Widget>[
-              const SizedBox(height: 10),
-              PlusNotice(
-                icon: HiqeoIcons.clock,
-                text:
-                    'Istirahat camp ${formatDuration(plan.campRest.inSeconds)} · '
-                    'Summit attack ${formatClock(plan.summitAttackDepartLocal!)} ${plan.timeZoneLabel} '
-                    'agar tiba puncak menjelang sunrise ${formatClock(plan.summitArrivalLocal)} ${plan.timeZoneLabel}.',
-              ),
-            ],
-            const SizedBox(height: HiqeoSpacing.md),
-            Divider(color: colors.hairline, height: 1),
-            const SizedBox(height: HiqeoSpacing.md),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: _EstimateStatBox(
-                    key: const ValueKey<String>('estimate-water-value'),
-                    label: 'Kebutuhan air minum',
-                    value: '${formatDecimal(plan.waterLiters)} liter',
-                    detail: 'Rekomendasi per orang',
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _EstimateStatBox(
-                    key: const ValueKey<String>('estimate-calories-value'),
-                    label: 'Kebutuhan kalori',
-                    value: '${groupDigits(plan.caloriesKcal)} kkal',
-                    detail: 'Sesuai beban & elevasi',
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
+      Text('Kecepatan tim', style: theme.textTheme.labelMedium),
+      const SizedBox(height: 6),
+      _buildGooeySelector<HikingPace>(
+        selectorKey: const ValueKey<String>('estimate-pace-gooey'),
+        theme: theme,
+        colors: colors,
+        values: HikingPace.values,
+        selected: _pace,
+        labelOf: (pace) => pace.label,
+        itemKeyOf: (pace) => ValueKey<String>('estimate-pace-${pace.name}'),
+        onChanged: (pace) => setState(() => _pace = pace),
       ),
-
-      if (plan.fitsBeforeSunset == false) ...<Widget>[
-        const SizedBox(height: HiqeoSpacing.md),
-        PlusCard(
-          child: PlusNotice(
-            icon: HiqeoIcons.warning,
-            warning: true,
-            text:
-                'Dengan jam mulai ${formatClock(plan.startLocal)}, perkiraan turun ke basecamp '
-                '(${formatClock(plan.returnBasecampLocal)}) melewati matahari terbenam '
-                '(${formatClock(plan.sunsetLocal!)}). Siapkan headlamp atau mulai lebih awal.',
+      const SizedBox(height: HiqeoSpacing.md),
+      Text('Beban carrier', style: theme.textTheme.labelMedium),
+      const SizedBox(height: 6),
+      _buildGooeySelector<CarrierLoad>(
+        selectorKey: const ValueKey<String>('estimate-load-gooey'),
+        theme: theme,
+        colors: colors,
+        values: CarrierLoad.values,
+        selected: _load,
+        labelOf: (load) => load.label,
+        itemKeyOf: (load) => ValueKey<String>('estimate-load-${load.name}'),
+        onChanged: (load) => setState(() => _load = load),
+      ),
+      const SizedBox(height: HiqeoSpacing.md),
+      Row(
+        children: <Widget>[
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  'Rencana jam mulai',
+                  style: theme.textTheme.labelMedium,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Ketuk tombol jam untuk menyesuaikan waktu',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontSize: 11.5,
+                    color: colors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
           ),
+          const SizedBox(width: 12),
+          Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              key: const ValueKey<String>('estimate-start-time-picker'),
+              borderRadius: BorderRadius.circular(HiqeoRadius.pill),
+              onTap: () {
+                unawaited(HapticFeedback.selectionClick());
+                unawaited(_pickStartTime());
+              },
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                child: Center(
+                  widthFactor: 1.0,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colors.primary.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(HiqeoRadius.pill),
+                      border: Border.all(
+                        color: colors.primary.withValues(alpha: 0.65),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Icon(
+                          LucideIcons.clock,
+                          size: 15,
+                          color: colors.primary,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          formatClock(plan.startLocal),
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            color: colors.primary,
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: kHiqeoTabularFigures,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 20),
+
+      // 2. Hero Total Pulang-Pergi + Pita Margin Siang vs Gelap
+      _buildEstimateHeroCard(context, theme, plan),
+
+      // 3. Sinyal Gelap Adaptif + Aksi 1-Ketuk
+      if (plan.fitsBeforeSunset == false && plan.sunsetLocal != null) ...<Widget>[
+        const SizedBox(height: 16),
+        _DarknessAdaptiveStrip(
+          plan: plan,
+          recommendedStart: recommendedStart,
+          onApplyStart: (dt) {
+            unawaited(HapticFeedback.selectionClick());
+            setState(() {
+              _startTime = TimeOfDay(hour: dt.hour, minute: dt.minute);
+            });
+          },
         ),
       ],
 
-      const SizedBox(height: HiqeoSpacing.lg),
-      const PlusOverline('Estimasi waktu per pos'),
-      const SizedBox(height: HiqeoSpacing.sm),
-      PlusCard(
-        key: const ValueKey<String>('estimate-post-timeline'),
-        child: Column(
-          children: <Widget>[
-            for (var i = 0; i < plan.postEtas.length; i++)
-              _PostEtaRow(
-                item: plan.postEtas[i],
-                last: i == plan.postEtas.length - 1,
+      // 4. Grid Waktu & Logistik 2 Kolom Open Canvas (Anti Box-in-Box)
+      const HiqeoOpenCanvasDivider(verticalSpacing: 26),
+      Row(
+        children: <Widget>[
+          Expanded(
+            child: Text(
+              'Waktu & logistik',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w800,
               ),
-          ],
+            ),
+          ),
+          Flexible(
+            child: Text(
+              modeSummary,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.end,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontSize: 11,
+                color: colors.textSecondary,
+                fontFeatures: kHiqeoTabularFigures,
+              ),
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 14),
+      _TwoColHairlineRow(
+        left: _EstimateMetricCell(
+          key: const ValueKey<String>('estimate-ascent-value'),
+          label: 'Estimasi naik',
+          value: formatDuration(plan.ascentTotal.inSeconds),
+          detail:
+              'Jalan ${formatDuration(plan.ascentMoving.inSeconds)} · Jeda ${formatDuration(plan.ascentBreaks.inSeconds)}',
         ),
+        right: _EstimateMetricCell(
+          key: const ValueKey<String>('estimate-descent-value'),
+          label: 'Estimasi turun',
+          value: formatDuration(plan.descent.inSeconds),
+          detail: plan.descentBreaks > Duration.zero
+              ? 'Termasuk jeda ${formatDuration(plan.descentBreaks.inSeconds)}'
+              : 'Tanpa istirahat panjang',
+        ),
+      ),
+      Divider(height: 24, thickness: 0.75, color: colors.hairline),
+      _TwoColHairlineRow(
+        left: _EstimateMetricCell(
+          key: const ValueKey<String>('estimate-total-value'),
+          label: 'Total pulang-pergi',
+          value: formatDuration(plan.totalRoundTrip.inSeconds),
+          detail:
+              'Kembali ${formatClock(plan.returnBasecampLocal)} ${plan.timeZoneLabel}',
+        ),
+        right: _EstimateMetricCell(
+          label: 'Istirahat puncak',
+          value: formatDuration(plan.summitRest.inSeconds),
+          detail: plan.sunsetLocal == null
+              ? 'Foto & isi energi'
+              : 'Terbenam ${formatClock(plan.sunsetLocal!)}',
+        ),
+      ),
+      Divider(height: 24, thickness: 0.75, color: colors.hairline),
+      _TwoColHairlineRow(
+        left: _EstimateMetricCell(
+          key: const ValueKey<String>('estimate-water-value'),
+          label: 'Kebutuhan air minum',
+          value: '${formatDecimal(plan.waterLiters)} liter',
+          detail: 'Rekomendasi per orang',
+        ),
+        right: _EstimateMetricCell(
+          key: const ValueKey<String>('estimate-calories-value'),
+          label: 'Kebutuhan kalori',
+          value: '${groupDigits(plan.caloriesKcal)} kkal',
+          detail: 'Sesuai beban & elevasi',
+        ),
+      ),
+      if (plan.campRest > Duration.zero &&
+          plan.summitAttackDepartLocal != null) ...<Widget>[
+        const SizedBox(height: 14),
+        PlusNotice(
+          icon: HiqeoIcons.clock,
+          text:
+              'Istirahat camp ${formatDuration(plan.campRest.inSeconds)} · '
+              'Summit attack ${formatClock(plan.summitAttackDepartLocal!)} ${plan.timeZoneLabel} '
+              'agar tiba puncak menjelang sunrise ${formatClock(plan.summitArrivalLocal)} ${plan.timeZoneLabel}.',
+        ),
+      ],
+
+      // 5. Timeline Estimasi Waktu Per Pos (Open Canvas)
+      const HiqeoOpenCanvasDivider(verticalSpacing: 26),
+      Text(
+        'Estimasi waktu per pos',
+        style: theme.textTheme.titleMedium?.copyWith(
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+      const SizedBox(height: 14),
+      Column(
+        key: const ValueKey<String>('estimate-post-timeline'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          for (var i = 0; i < plan.postEtas.length; i++)
+            _PostEtaRow(
+              item: plan.postEtas[i],
+              last: i == plan.postEtas.length - 1,
+            ),
+        ],
       ),
 
-      const SizedBox(height: HiqeoSpacing.lg),
-      const PlusOverline('Perlengkapan disarankan'),
-      const SizedBox(height: HiqeoSpacing.sm),
-      PlusCard(
-        child: Column(
-          children: <Widget>[
-            for (final item in plan.gear)
-              Padding(
-                padding: const EdgeInsets.only(bottom: HiqeoSpacing.sm),
-                child: Row(
-                  children: <Widget>[
-                    HiqeoIcon(
-                      HiqeoIcons.check,
-                      size: 16,
-                      color: colors.primary,
-                    ),
-                    const SizedBox(width: HiqeoSpacing.sm),
-                    Expanded(
-                      child: Text(item, style: theme.textTheme.bodyMedium),
-                    ),
-                  ],
-                ),
+      // 6. Matriks Perlengkapan Disarankan 2 Kolom (Ceklis Cepat Open Canvas)
+      const HiqeoOpenCanvasDivider(verticalSpacing: 26),
+      Row(
+        children: <Widget>[
+          Expanded(
+            child: Text(
+              'Perlengkapan disarankan',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w800,
               ),
-          ],
-        ),
+            ),
+          ),
+          Text(
+            '$checkedCount/${gearItems.length} siap',
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: checkedCount == gearItems.length && gearItems.isNotEmpty
+                  ? colors.textPrimary
+                  : colors.textSecondary,
+              fontFeatures: kHiqeoTabularFigures,
+            ),
+          ),
+        ],
       ),
-      const SizedBox(height: HiqeoSpacing.md),
+      const SizedBox(height: 12),
+      _GearMatrixGrid(
+        items: gearItems,
+        checkedIds: _checkedGearIds,
+        onToggle: (id) {
+          unawaited(HapticFeedback.selectionClick());
+          setState(() {
+            if (_checkedGearIds.contains(id)) {
+              _checkedGearIds.remove(id);
+            } else {
+              _checkedGearIds.add(id);
+            }
+          });
+        },
+      ),
+
+      // 7. Disclaimer singkat
+      const HiqeoOpenCanvasDivider(verticalSpacing: 24),
       PlusNotice(
         icon: HiqeoIcons.clock,
         text: 'Perkiraan dihitung langsung di HP berdasarkan jarak dan tanjakan '
             'jalur. Cuaca serta kondisi fisik dapat memengaruhi waktu tempuh.',
       ),
+    ];
+  }
+
+  List<_CompactGearItem> _buildCompactGearItems(HikingPlanEstimate plan) {
+    final isCamp = plan.campRest > Duration.zero || plan.isCampMountain;
+    return <_CompactGearItem>[
+      _CompactGearItem(
+        id: 'water',
+        title: 'Air & Elektrolit',
+        value: '${formatDecimal(plan.waterLiters)} L',
+      ),
+      _CompactGearItem(
+        id: 'food',
+        title: 'Logistik',
+        value: '±${groupDigits(plan.caloriesKcal)} kkal',
+      ),
+      const _CompactGearItem(
+        id: 'headlamp',
+        title: 'Headlamp',
+        value: '+ Baterai cadangan',
+      ),
+      if (isCamp) ...const <_CompactGearItem>[
+        _CompactGearItem(
+          id: 'tent',
+          title: 'Tenda & Tidur',
+          value: 'SB & matras',
+        ),
+        _CompactGearItem(
+          id: 'stove',
+          title: 'Kompor & Masak',
+          value: 'Camp & sarapan',
+        ),
+        _CompactGearItem(
+          id: 'jacket',
+          title: 'Jaket Insulasi',
+          value: 'Suhu dini hari',
+        ),
+      ] else
+        const _CompactGearItem(
+          id: 'jacket',
+          title: 'Jaket Insulasi',
+          value: '& Jas hujan',
+        ),
+      const _CompactGearItem(
+        id: 'first_aid',
+        title: 'P3K & Peluit',
+        value: 'Darurat pribadi',
+      ),
+      if (plan.distanceM >= 7000)
+        const _CompactGearItem(
+          id: 'pole',
+          title: 'Trekking Pole',
+          value: 'Jaga lutut turun',
+        ),
+      if (plan.fitsBeforeSunset == false)
+        const _CompactGearItem(
+          id: 'spare_light',
+          title: 'Senter Cadangan',
+          value: 'Turun saat gelap',
+        ),
     ];
   }
 
@@ -813,131 +889,120 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
   ) {
     final fits = estimate.fitsBeforeSunset;
     return <Widget>[
-      PlusCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            const PlusOverline('Perkiraan tiba di puncak'),
-            const SizedBox(height: HiqeoSpacing.xs),
-            Text(
-              formatClock(estimate.arrivalLocal),
-              style: theme.textTheme.displayMedium,
+      const PlusOverline('Perkiraan tiba di puncak'),
+      const SizedBox(height: HiqeoSpacing.xs),
+      Text(
+        formatClock(estimate.arrivalLocal),
+        style: theme.textTheme.displayMedium?.copyWith(
+          fontFeatures: kHiqeoTabularFigures,
+        ),
+      ),
+      const SizedBox(height: HiqeoSpacing.xs),
+      Text(
+        '${formatKm(estimate.distanceM)} · mulai '
+        '${formatClock(estimate.startLocal)} · kecepatan pribadi '
+        '${formatDecimal(estimate.paceKmh)} km/jam',
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: colors.textSecondary,
+          fontFeatures: kHiqeoTabularFigures,
+        ),
+      ),
+      const SizedBox(height: HiqeoSpacing.md),
+      _TwoColHairlineRow(
+        left: PlusStatTile(
+          stat: PlusStat(
+            value: estimate.turnAroundLocal == null
+                ? '-'
+                : formatClock(estimate.turnAroundLocal!),
+            label: 'Batas putar balik',
+          ),
+        ),
+        right: PlusStatTile(
+          stat: PlusStat(
+            value: estimate.sunsetLocal == null
+                ? '-'
+                : formatClock(estimate.sunsetLocal!),
+            label: 'Matahari terbenam',
+          ),
+        ),
+      ),
+      if (fits == false) ...<Widget>[
+        const SizedBox(height: HiqeoSpacing.md),
+        PlusNotice(
+          icon: HiqeoIcons.warning,
+          warning: true,
+          text: 'Dengan kecepatan ini, perjalanan tidak muat sebelum gelap. '
+              'Mulai lebih pagi atau pilih target yang lebih dekat.',
+        ),
+      ],
+      const HiqeoOpenCanvasDivider(verticalSpacing: 26),
+      const PlusOverline('Garis waktu'),
+      const SizedBox(height: HiqeoSpacing.md),
+      Column(
+        children: <Widget>[
+          for (var index = 0; index < estimate.timeline.length; index++)
+            _TimelineRow(
+              point: estimate.timeline[index],
+              last: index == estimate.timeline.length - 1,
             ),
-            const SizedBox(height: HiqeoSpacing.xs),
-            Text(
-              '${formatKm(estimate.distanceM)} · mulai '
-              '${formatClock(estimate.startLocal)} · kecepatan pribadi '
-              '${formatDecimal(estimate.paceKmh)} km/jam',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: colors.textSecondary,
+        ],
+      ),
+      const HiqeoOpenCanvasDivider(verticalSpacing: 26),
+      const PlusOverline('Itinerary'),
+      const SizedBox(height: HiqeoSpacing.md),
+      Column(
+        children: <Widget>[
+          _ItineraryRow(
+            label: 'Naik ke puncak',
+            detail: 'Termasuk istirahat ${estimate.breaks.inMinutes} menit',
+            duration: estimate.ascent + estimate.breaks,
+          ),
+          Divider(color: colors.hairline, height: HiqeoSpacing.xl),
+          _ItineraryRow(
+            label: 'Istirahat di puncak',
+            detail: 'Makan, foto, dan periksa cuaca',
+            duration: estimate.summitRest,
+          ),
+          Divider(color: colors.hairline, height: HiqeoSpacing.xl),
+          _ItineraryRow(
+            label: 'Turun ke titik awal',
+            detail: 'Tanpa istirahat panjang',
+            duration: estimate.descent,
+          ),
+        ],
+      ),
+      const HiqeoOpenCanvasDivider(verticalSpacing: 26),
+      const PlusOverline('Perlengkapan'),
+      const SizedBox(height: HiqeoSpacing.md),
+      Column(
+        children: <Widget>[
+          for (var i = 0; i < estimate.gear.length; i++) ...<Widget>[
+            if (i > 0)
+              Divider(
+                height: 16,
+                thickness: 0.75,
+                color: colors.hairline,
               ),
-            ),
-            const SizedBox(height: HiqeoSpacing.md),
             Row(
               children: <Widget>[
-                Expanded(
-                  child: PlusStatTile(
-                    stat: PlusStat(
-                      value: estimate.turnAroundLocal == null
-                          ? '-'
-                          : formatClock(estimate.turnAroundLocal!),
-                      label: 'Batas putar balik',
-                    ),
-                  ),
+                HiqeoIcon(
+                  HiqeoIcons.check,
+                  size: 16,
+                  color: colors.primary,
                 ),
+                const SizedBox(width: HiqeoSpacing.sm),
                 Expanded(
-                  child: PlusStatTile(
-                    stat: PlusStat(
-                      value: estimate.sunsetLocal == null
-                          ? '-'
-                          : formatClock(estimate.sunsetLocal!),
-                      label: 'Matahari terbenam',
-                    ),
+                  child: Text(
+                    estimate.gear[i],
+                    style: theme.textTheme.bodyMedium,
                   ),
                 ),
               ],
             ),
           ],
-        ),
+        ],
       ),
-      if (fits == false) ...<Widget>[
-        const SizedBox(height: HiqeoSpacing.md),
-        PlusCard(
-          child: PlusNotice(
-            icon: HiqeoIcons.warning,
-            warning: true,
-            text: 'Dengan kecepatan ini, perjalanan tidak muat sebelum gelap. '
-                'Mulai lebih pagi atau pilih target yang lebih dekat.',
-          ),
-        ),
-      ],
-      const SizedBox(height: HiqeoSpacing.lg),
-      const PlusOverline('Garis waktu'),
-      const SizedBox(height: HiqeoSpacing.sm),
-      PlusCard(
-        child: Column(
-          children: <Widget>[
-            for (var index = 0; index < estimate.timeline.length; index++)
-              _TimelineRow(
-                point: estimate.timeline[index],
-                last: index == estimate.timeline.length - 1,
-              ),
-          ],
-        ),
-      ),
-      const SizedBox(height: HiqeoSpacing.lg),
-      const PlusOverline('Itinerary'),
-      const SizedBox(height: HiqeoSpacing.sm),
-      PlusCard(
-        child: Column(
-          children: <Widget>[
-            _ItineraryRow(
-              label: 'Naik ke puncak',
-              detail: 'Termasuk istirahat ${estimate.breaks.inMinutes} menit',
-              duration: estimate.ascent + estimate.breaks,
-            ),
-            Divider(color: colors.hairline, height: HiqeoSpacing.lg),
-            _ItineraryRow(
-              label: 'Istirahat di puncak',
-              detail: 'Makan, foto, dan periksa cuaca',
-              duration: estimate.summitRest,
-            ),
-            Divider(color: colors.hairline, height: HiqeoSpacing.lg),
-            _ItineraryRow(
-              label: 'Turun ke titik awal',
-              detail: 'Tanpa istirahat panjang',
-              duration: estimate.descent,
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: HiqeoSpacing.lg),
-      const PlusOverline('Perlengkapan'),
-      const SizedBox(height: HiqeoSpacing.sm),
-      PlusCard(
-        child: Column(
-          children: <Widget>[
-            for (final item in estimate.gear)
-              Padding(
-                padding: const EdgeInsets.only(bottom: HiqeoSpacing.sm),
-                child: Row(
-                  children: <Widget>[
-                    HiqeoIcon(
-                      HiqeoIcons.check,
-                      size: 16,
-                      color: colors.primary,
-                    ),
-                    const SizedBox(width: HiqeoSpacing.sm),
-                    Expanded(
-                      child: Text(item, style: theme.textTheme.bodyMedium),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      ),
-      const SizedBox(height: HiqeoSpacing.md),
+      const HiqeoOpenCanvasDivider(verticalSpacing: 24),
       PlusNotice(
         icon: HiqeoIcons.clock,
         text: 'Estimasi dihitung di HP ini dari kecepatan pribadi dan jarak '
@@ -962,6 +1027,7 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
 
     final fg = HiqeoGradientCard.foregroundFor(context);
     final fgSub = HiqeoGradientCard.secondaryForegroundFor(context);
+    final daylightProfile = _DaylightMarginProfile.fromPlan(plan);
 
     return HiqeoGradientCard(
       key: const ValueKey<String>('estimate-hero-card'),
@@ -1026,6 +1092,7 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: fg,
                         fontWeight: FontWeight.w700,
+                        fontFeatures: kHiqeoTabularFigures,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -1034,6 +1101,7 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: fgSub,
                         fontWeight: FontWeight.w600,
+                        fontFeatures: kHiqeoTabularFigures,
                       ),
                     ),
                   ],
@@ -1054,12 +1122,21 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: fgSub,
                         fontWeight: FontWeight.w600,
+                        fontFeatures: kHiqeoTabularFigures,
                       ),
                     ),
                   ],
                 ),
             ],
           ),
+          if (daylightProfile != null) ...<Widget>[
+            const SizedBox(height: 14),
+            _DaylightMarginBar(
+              profile: daylightProfile,
+              fg: fg,
+              fgSub: fgSub,
+            ),
+          ],
         ],
       ),
     );
@@ -1121,7 +1198,7 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
             ],
             selected: selected,
             onChanged: (value) {
-              HapticFeedback.selectionClick();
+              unawaited(HapticFeedback.selectionClick());
               onChanged(value);
             },
           ),
@@ -1131,8 +1208,320 @@ class _RouteEstimatePageState extends State<RouteEstimatePage> {
   }
 }
 
-class _EstimateStatBox extends StatelessWidget {
-  const _EstimateStatBox({
+class _DaylightSegment {
+  const _DaylightSegment({required this.minutes, required this.isDaylight});
+
+  final int minutes;
+  final bool isDaylight;
+}
+
+class _DaylightMarginProfile {
+  const _DaylightMarginProfile({
+    required this.segments,
+    required this.daylightMinutes,
+    required this.darkMinutes,
+  });
+
+  final List<_DaylightSegment> segments;
+  final int daylightMinutes;
+  final int darkMinutes;
+
+  static _DaylightMarginProfile? fromPlan(HikingPlanEstimate plan) {
+    final sunset = plan.sunsetLocal;
+    if (sunset == null) return null;
+    final start = plan.startLocal;
+    final end = plan.returnBasecampLocal;
+    final totalMin = end.difference(start).inMinutes;
+    if (totalMin <= 0) return null;
+
+    final sunriseHour = plan.sunriseLocal?.hour ?? 5;
+    final sunriseMin = plan.sunriseLocal?.minute ?? 45;
+    final sunsetHour = sunset.hour;
+    final sunsetMin = sunset.minute;
+
+    final segments = <_DaylightSegment>[];
+    var dayTotal = 0;
+    var darkTotal = 0;
+
+    bool isDayAt(DateTime t) {
+      final rise = DateTime(t.year, t.month, t.day, sunriseHour, sunriseMin);
+      final set = DateTime(t.year, t.month, t.day, sunsetHour, sunsetMin);
+      return !t.isBefore(rise) && t.isBefore(set);
+    }
+
+    // Potong perjalanan pada batas terbit/terbenam agar akurat per menit.
+    final boundaries = <DateTime>[start, end];
+    final startDay = DateTime(start.year, start.month, start.day);
+    final endDay = DateTime(end.year, end.month, end.day);
+    for (var d = startDay;
+        !d.isAfter(endDay);
+        d = d.add(const Duration(days: 1))) {
+      final rise = DateTime(d.year, d.month, d.day, sunriseHour, sunriseMin);
+      final set = DateTime(d.year, d.month, d.day, sunsetHour, sunsetMin);
+      if (rise.isAfter(start) && rise.isBefore(end)) boundaries.add(rise);
+      if (set.isAfter(start) && set.isBefore(end)) boundaries.add(set);
+    }
+    boundaries.sort();
+
+    for (var i = 0; i < boundaries.length - 1; i++) {
+      final a = boundaries[i];
+      final b = boundaries[i + 1];
+      final mins = b.difference(a).inMinutes;
+      if (mins <= 0) continue;
+      final mid = a.add(Duration(minutes: mins ~/ 2));
+      final day = isDayAt(mid);
+      if (day) {
+        dayTotal += mins;
+      } else {
+        darkTotal += mins;
+      }
+      if (segments.isNotEmpty && segments.last.isDaylight == day) {
+        final prev = segments.removeLast();
+        segments.add(
+          _DaylightSegment(minutes: prev.minutes + mins, isDaylight: day),
+        );
+      } else {
+        segments.add(_DaylightSegment(minutes: mins, isDaylight: day));
+      }
+    }
+
+    if (segments.isEmpty) return null;
+    return _DaylightMarginProfile(
+      segments: segments,
+      daylightMinutes: dayTotal,
+      darkMinutes: darkTotal,
+    );
+  }
+}
+
+class _DaylightMarginBar extends StatelessWidget {
+  const _DaylightMarginBar({
+    required this.profile,
+    required this.fg,
+    required this.fgSub,
+  });
+
+  final _DaylightMarginProfile profile;
+  final Color fg;
+  final Color fgSub;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final summary = profile.darkMinutes == 0
+        ? 'Seluruh jalur di waktu siang'
+        : 'Siang ${formatDuration(profile.daylightMinutes * 60)} · '
+            'Gelap ${formatDuration(profile.darkMinutes * 60)}';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: SizedBox(
+            height: 6,
+            child: Row(
+              children: <Widget>[
+                for (var i = 0; i < profile.segments.length; i++) ...<Widget>[
+                  if (i > 0)
+                    Container(
+                      width: 1.5,
+                      color: fg.withValues(alpha: 0.45),
+                    ),
+                  Expanded(
+                    flex: math.max(1, profile.segments[i].minutes),
+                    child: Container(
+                      color: profile.segments[i].isDaylight
+                          ? fg.withValues(alpha: 0.88)
+                          : fg.withValues(alpha: 0.24),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                summary,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: fgSub,
+                  fontFeatures: kHiqeoTabularFigures,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            _MiniDayKey(color: fg.withValues(alpha: 0.88), label: 'Siang', textColor: fgSub),
+            const SizedBox(width: 8),
+            _MiniDayKey(color: fg.withValues(alpha: 0.24), label: 'Gelap', textColor: fgSub),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _MiniDayKey extends StatelessWidget {
+  const _MiniDayKey({
+    required this.color,
+    required this.label,
+    required this.textColor,
+  });
+
+  final Color color;
+  final String label;
+  final Color textColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Container(
+          width: 7,
+          height: 5,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w600,
+            color: textColor,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _DarknessAdaptiveStrip extends StatelessWidget {
+  const _DarknessAdaptiveStrip({
+    required this.plan,
+    required this.recommendedStart,
+    required this.onApplyStart,
+  });
+
+  final HikingPlanEstimate plan;
+  final DateTime? recommendedStart;
+  final ValueChanged<DateTime> onApplyStart;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = HiqeoColors.of(context);
+    final theme = Theme.of(context);
+    final isDark = colors.brightness == Brightness.dark;
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: <Widget>[
+        Container(
+          width: 3,
+          height: 38,
+          decoration: BoxDecoration(
+            color: colors.warning,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            'Turun ${formatClock(plan.returnBasecampLocal)} lewat terbenam '
+            '(${formatClock(plan.sunsetLocal!)}). Siapkan headlamp atau maju lebih pagi.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colors.warningText,
+              height: 1.35,
+              fontFeatures: kHiqeoTabularFigures,
+            ),
+          ),
+        ),
+        if (recommendedStart != null) ...<Widget>[
+          const SizedBox(width: 10),
+          Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              key: const ValueKey<String>('estimate-auto-start-btn'),
+              borderRadius: BorderRadius.circular(HiqeoRadius.pill),
+              onTap: () => onApplyStart(recommendedStart!),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
+                child: Center(
+                  widthFactor: 1.0,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colors.warning.withValues(
+                        alpha: isDark ? 0.22 : 0.12,
+                      ),
+                      borderRadius: BorderRadius.circular(HiqeoRadius.pill),
+                      border: Border.all(
+                        color: colors.warning.withValues(alpha: 0.7),
+                      ),
+                    ),
+                    child: Text(
+                      'Mulai ${formatClock(recommendedStart!)}',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: colors.warningText,
+                        fontFeatures: kHiqeoTabularFigures,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _TwoColHairlineRow extends StatelessWidget {
+  const _TwoColHairlineRow({
+    required this.left,
+    required this.right,
+  });
+
+  final Widget left;
+  final Widget right;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = HiqeoColors.of(context);
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Expanded(child: left),
+          VerticalDivider(
+            width: 24,
+            thickness: 0.75,
+            color: colors.hairline,
+          ),
+          Expanded(child: right),
+        ],
+      ),
+    );
+  }
+}
+
+class _EstimateMetricCell extends StatelessWidget {
+  const _EstimateMetricCell({
     super.key,
     required this.label,
     required this.value,
@@ -1147,42 +1536,213 @@ class _EstimateStatBox extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = HiqeoColors.of(context);
     final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: colors.surface.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: colors.hairline),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(
-            label,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: colors.textSecondary,
-              fontSize: 11,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: colors.textSecondary,
+            fontSize: 11.5,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w800,
+            color: colors.textPrimary,
+            fontFeatures: kHiqeoTabularFigures,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          detail,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: colors.textSecondary,
+            fontSize: 10.5,
+            fontFeatures: kHiqeoTabularFigures,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CompactGearItem {
+  const _CompactGearItem({
+    required this.id,
+    required this.title,
+    required this.value,
+  });
+
+  final String id;
+  final String title;
+  final String value;
+}
+
+class _GearMatrixGrid extends StatelessWidget {
+  const _GearMatrixGrid({
+    required this.items,
+    required this.checkedIds,
+    required this.onToggle,
+  });
+
+  final List<_CompactGearItem> items;
+  final Set<String> checkedIds;
+  final ValueChanged<String> onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = HiqeoColors.of(context);
+    final rows = <Widget>[];
+    for (var i = 0; i < items.length; i += 2) {
+      if (i > 0) {
+        rows.add(
+          Divider(height: 1, thickness: 0.75, color: colors.hairline),
+        );
+      }
+      final left = items[i];
+      final right = i + 1 < items.length ? items[i + 1] : null;
+      rows.add(
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Expanded(
+                child: _GearMatrixCell(
+                  item: left,
+                  checked: checkedIds.contains(left.id),
+                  onTap: () => onToggle(left.id),
+                ),
+              ),
+              VerticalDivider(
+                width: 16,
+                thickness: 0.75,
+                color: colors.hairline,
+              ),
+              Expanded(
+                child: right == null
+                    ? const SizedBox.shrink()
+                    : _GearMatrixCell(
+                        item: right,
+                        checked: checkedIds.contains(right.id),
+                        onTap: () => onToggle(right.id),
+                      ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: rows,
+    );
+  }
+}
+
+class _GearMatrixCell extends StatelessWidget {
+  const _GearMatrixCell({
+    required this.item,
+    required this.checked,
+    required this.onTap,
+  });
+
+  final _CompactGearItem item;
+  final bool checked;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = HiqeoColors.of(context);
+    final theme = Theme.of(context);
+    return Semantics(
+      button: true,
+      checked: checked,
+      label: '${item.title}, ${item.value}',
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          key: ValueKey<String>('estimate-gear-${item.id}'),
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(10),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 54),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 2),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: AnimatedContainer(
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 140),
+                      width: 18,
+                      height: 18,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: checked ? colors.primary : Colors.transparent,
+                        border: Border.all(
+                          color: checked ? colors.primary : colors.textSecondary,
+                          width: 1.4,
+                        ),
+                      ),
+                      child: checked
+                          ? Icon(
+                              LucideIcons.check,
+                              size: 11,
+                              color: colors.onPrimary,
+                            )
+                          : null,
+                    ),
+                  ),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          item.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: checked
+                                ? colors.textSecondary
+                                : colors.textPrimary,
+                            decoration:
+                                checked ? TextDecoration.lineThrough : null,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          item.value,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontSize: 11.5,
+                            color: colors.textSecondary,
+                            fontFeatures: kHiqeoTabularFigures,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-          const SizedBox(height: 3),
-          Text(
-            value,
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w800,
-              color: colors.textPrimary,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            detail,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: colors.textSecondary,
-              fontSize: 10.5,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -1198,11 +1758,7 @@ class _PostEtaRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = HiqeoColors.of(context);
     final theme = Theme.of(context);
-    final tint = item.isSummit
-        ? colors.warningText
-        : (item.isCampPoint
-            ? colors.primary
-            : (item.isReturn ? colors.textSecondary : colors.primary));
+    final tint = item.isReturn ? colors.textSecondary : colors.primary;
     final details = <String>[
       if (item.elevationM != null)
         '${groupDigits(item.elevationM!.round())} mdpl',
@@ -1216,50 +1772,78 @@ class _PostEtaRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           SizedBox(
-            width: 52,
+            width: 54,
             child: Padding(
               padding: const EdgeInsets.only(top: 1),
               child: Text(
                 formatClock(item.etaLocal),
                 style: theme.textTheme.titleSmall?.copyWith(
                   color: tint,
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w800,
+                  fontFeatures: kHiqeoTabularFigures,
                 ),
               ),
             ),
           ),
           SizedBox(
-            width: 20,
+            width: 22,
             child: Column(
               children: <Widget>[
-                Container(
-                  width: 10,
-                  height: 10,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: tint,
-                  ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: item.isSummit
+                      ? Container(
+                          width: 13,
+                          height: 13,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: tint.withValues(alpha: 0.2),
+                            border: Border.all(color: tint, width: 2.2),
+                          ),
+                        )
+                      : Container(
+                          width: 9,
+                          height: 9,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: item.isReturn ? Colors.transparent : tint,
+                            border: item.isReturn
+                                ? Border.all(color: tint, width: 1.6)
+                                : null,
+                          ),
+                        ),
                 ),
                 if (!last)
                   Expanded(
-                    child: Container(width: 1.5, color: colors.hairline),
+                    child: Container(width: 1.2, color: colors.hairline),
                   ),
               ],
             ),
           ),
           Expanded(
             child: Padding(
-              padding: EdgeInsets.only(bottom: last ? 0 : HiqeoSpacing.md),
+              padding: EdgeInsets.only(bottom: last ? 0 : 16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Text(item.name, style: theme.textTheme.titleSmall),
+                  Text(
+                    item.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight:
+                          item.isSummit ? FontWeight.w800 : FontWeight.w700,
+                      color: item.isSummit ? tint : colors.textPrimary,
+                    ),
+                  ),
                   if (details.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: 1),
+                    const SizedBox(height: 2),
                     Text(
                       details.join(' · '),
                       style: theme.textTheme.bodySmall?.copyWith(
+                        fontSize: 12,
                         color: colors.textSecondary,
+                        fontFeatures: kHiqeoTabularFigures,
                       ),
                     ),
                   ],
@@ -1289,12 +1873,15 @@ class _TimelineRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           SizedBox(
-            width: 50,
+            width: 52,
             child: Padding(
               padding: const EdgeInsets.only(top: 1),
               child: Text(
                 formatClock(point.timeLocal),
-                style: theme.textTheme.titleSmall?.copyWith(color: tint),
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: tint,
+                  fontFeatures: kHiqeoTabularFigures,
+                ),
               ),
             ),
           ),
@@ -1302,24 +1889,27 @@ class _TimelineRow extends StatelessWidget {
             width: 20,
             child: Column(
               children: <Widget>[
-                Container(
-                  width: 10,
-                  height: 10,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: tint,
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Container(
+                    width: 9,
+                    height: 9,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: tint,
+                    ),
                   ),
                 ),
                 if (!last)
                   Expanded(
-                    child: Container(width: 1.5, color: colors.hairline),
+                    child: Container(width: 1.2, color: colors.hairline),
                   ),
               ],
             ),
           ),
           Expanded(
             child: Padding(
-              padding: EdgeInsets.only(bottom: last ? 0 : HiqeoSpacing.md),
+              padding: EdgeInsets.only(bottom: last ? 0 : 16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
@@ -1329,6 +1919,7 @@ class _TimelineRow extends StatelessWidget {
                     point.detail,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: colors.textSecondary,
+                      fontFeatures: kHiqeoTabularFigures,
                     ),
                   ),
                 ],
@@ -1375,7 +1966,9 @@ class _ItineraryRow extends StatelessWidget {
         ),
         Text(
           formatDuration(duration.inSeconds),
-          style: theme.textTheme.titleMedium,
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontFeatures: kHiqeoTabularFigures,
+          ),
         ),
       ],
     );

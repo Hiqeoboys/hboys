@@ -5,10 +5,11 @@ import '../domain/tracking_engine.dart';
 import '../domain/tracking_repository.dart';
 import '../domain/tracking_session.dart';
 import 'session_recovery.dart';
+import 'tracking_session_checkpoint.dart';
 
 /// Sesi yang sedang direkam. Setiap titik diterima langsung ditulis ke DB
 /// sebelum total sesi diperbarui, sehingga proses yang mati di tengah jalan
-/// dapat dipulihkan dari titik-titik tersebut.
+/// dapat dipulihkan dari titik-titik tersebut beserta status jedanya.
 class RecordingSession {
   RecordingSession._({
     required TrackingRepository repository,
@@ -16,23 +17,36 @@ class RecordingSession {
     required TrackingSession session,
     required TrackingEngine engine,
     required int pointCount,
+    required TrackingSessionCheckpoint checkpoint,
+    required TrackingSessionCheckpointStore checkpointStore,
     TrackingSnapshot? snapshot,
   })  : _repository = repository,
         _clock = clock,
         _session = session,
         _engine = engine,
         _pointCount = pointCount,
+        _checkpoint = checkpoint,
+        _checkpointStore = checkpointStore,
         _snapshot = snapshot;
 
   final TrackingRepository _repository;
   final Clock _clock;
+  final TrackingSessionCheckpointStore _checkpointStore;
   TrackingEngine _engine;
 
   TrackingSession _session;
+  TrackingSessionCheckpoint _checkpoint;
   TrackingSnapshot? _snapshot;
   int _pointCount;
 
   TrackingSession get session => _session;
+  TrackingSessionCheckpoint get checkpoint => _checkpoint;
+  bool get isPaused => _checkpoint.isPaused;
+
+  int currentActiveDurationMs(DateTime nowUtc) =>
+      _checkpoint.currentActiveDurationMs(
+        nowUtc.toUtc().millisecondsSinceEpoch,
+      );
 
   /// Potret terbaru dari fix valid terakhir (termasuk fix goyangan yang tidak
   /// disimpan), supaya pace dan kecepatan vertikal tidak basi saat berhenti.
@@ -45,20 +59,62 @@ class RecordingSession {
   /// Mengosongkan titik di memori dan menginisialisasi ulang engine tracking.
   void clearPoints() {
     _pointCount = 0;
-    _engine = TrackingEngine();
+    _engine = TrackingEngine()
+      ..initializeClock(
+        startedAtUtc: _checkpoint.startedAtUtc,
+        activeDurationMs: _checkpoint.activeDurationMs,
+        lastResumedAtUtc: _checkpoint.lastResumedAtUtc,
+        pausedAtUtc: _checkpoint.pausedAtUtc,
+        totalPausedDurationMs: _checkpoint.totalPausedDurationMs,
+      );
     _snapshot = null;
   }
 
-  void pauseRecording(DateTime nowUtc) {
-    _engine.pause(nowUtc);
+  Future<TrackingSessionCheckpoint> pauseRecording(DateTime nowUtc) async {
+    final utc = nowUtc.toUtc();
+    _checkpoint = _checkpoint.pauseAt(utc.millisecondsSinceEpoch);
+    _engine.pause(utc);
+    _engine.initializeClock(
+      startedAtUtc: _checkpoint.startedAtUtc,
+      activeDurationMs: _checkpoint.activeDurationMs,
+      lastResumedAtUtc: null,
+      pausedAtUtc: _checkpoint.pausedAtUtc,
+      totalPausedDurationMs: _checkpoint.totalPausedDurationMs,
+    );
     final frozen = _engine.latestSnapshot;
     if (frozen != null) {
       _snapshot = frozen;
+      _session = _session.copyWith(
+        distanceM: frozen.distanceM,
+        movingSeconds: frozen.movingTime.inSeconds,
+        elevationGainM: frozen.gainM,
+        elevationLossM: frozen.lossM,
+      );
+      await _repository.saveSession(_session);
     }
+    await _checkpointStore.save(_checkpoint);
+    return _checkpoint;
   }
 
-  void resumeRecording(DateTime nowUtc) {
-    _engine.resume(nowUtc);
+  Future<TrackingSessionCheckpoint> resumeRecording(DateTime nowUtc) async {
+    final utc = nowUtc.toUtc();
+    _checkpoint = _checkpoint.resumeAt(utc.millisecondsSinceEpoch);
+    _engine.resume(utc);
+    _engine.initializeClock(
+      startedAtUtc: _checkpoint.startedAtUtc,
+      activeDurationMs: _checkpoint.activeDurationMs,
+      lastResumedAtUtc: _checkpoint.lastResumedAtUtc,
+      pausedAtUtc: null,
+      totalPausedDurationMs: _checkpoint.totalPausedDurationMs,
+      rejectFixesBeforeUtc: utc,
+    );
+    await _checkpointStore.save(_checkpoint);
+    return _checkpoint;
+  }
+
+  /// Menyimpan checkpoint berkala saat sesi masih berjalan (tidak pernah mengubah saat jeda).
+  Future<void> persistCheckpoint() async {
+    await _checkpointStore.save(_checkpoint);
   }
 
   static Future<RecordingSession> startNew({
@@ -69,23 +125,38 @@ class RecordingSession {
     String? id,
     String activityType = TrackingSession.activityHiking,
     String? ownerUserId,
+    TrackingSessionCheckpointStore? checkpointStore,
   }) async {
     final now = clock.nowUtc();
+    final normalizedType = TrackingSession.normalizeActivityType(activityType);
+    final sessionId = id ?? 'sesi-${now.microsecondsSinceEpoch}';
     final session = TrackingSession(
-      id: id ?? 'sesi-${now.microsecondsSinceEpoch}',
+      id: sessionId,
       startedAtUtc: now,
       groupId: groupId,
       trailId: trailId,
-      activityType: TrackingSession.normalizeActivityType(activityType),
+      activityType: normalizedType,
       ownerUserId: ownerUserId,
     );
+    final store = checkpointStore ?? TrackingSessionCheckpointStore.instance;
+    final checkpoint = TrackingSessionCheckpoint.start(
+      sessionId: sessionId,
+      activityType: normalizedType,
+      startedAtMs: now.millisecondsSinceEpoch,
+      ownerUserId: ownerUserId,
+    );
+    final engine = TrackingEngine()
+      ..initializeClock(startedAtUtc: checkpoint.startedAtUtc);
     await repository.saveSession(session);
+    await store.save(checkpoint);
     return RecordingSession._(
       repository: repository,
       clock: clock,
       session: session,
-      engine: TrackingEngine(),
+      engine: engine,
       pointCount: 0,
+      checkpoint: checkpoint,
+      checkpointStore: store,
     );
   }
 
@@ -93,6 +164,7 @@ class RecordingSession {
     required TrackingRepository repository,
     required Clock clock,
     required RecoveredTrackingSession recovered,
+    TrackingSessionCheckpointStore? checkpointStore,
   }) async {
     var session = recovered.session;
     final snapshot = recovered.lastSnapshot;
@@ -105,19 +177,24 @@ class RecordingSession {
       );
       await repository.saveSession(session);
     }
+    final store = checkpointStore ?? TrackingSessionCheckpointStore.instance;
+    await store.save(recovered.checkpoint);
     return RecordingSession._(
       repository: repository,
       clock: clock,
       session: session,
       engine: recovered.engine,
       pointCount: recovered.points.length,
+      checkpoint: recovered.checkpoint,
+      checkpointStore: store,
       snapshot: snapshot,
     );
   }
 
   /// Memproses satu fix. Mengembalikan potret bila titik DITERIMA dan disimpan,
-  /// `null` bila ditolak atau hanya goyangan GPS.
+  /// `null` bila ditolak, sesi sedang dijeda, atau hanya goyangan GPS.
   Future<TrackingSnapshot?> onFix(TrackPoint raw) async {
+    if (_checkpoint.isPaused || _engine.isManuallyPaused) return null;
     final snapshot = _engine.onFix(raw);
     if (snapshot == null) {
       final latest = _engine.latestSnapshot;
@@ -156,6 +233,7 @@ class RecordingSession {
       status: TrackingSessionStatus.completed,
     );
     await _repository.saveSession(_session);
+    await _checkpointStore.clear(onlyIfSessionId: _session.id);
     return _session;
   }
 }
@@ -169,13 +247,19 @@ Future<RecordingSession> openOrStartRecordingSession({
   String? trailId,
   String activityType = TrackingSession.activityHiking,
   String? ownerUserId,
+  TrackingSessionCheckpointStore? checkpointStore,
 }) async {
-  final recovered = await SessionRecovery(repository).recoverActive();
+  final store = checkpointStore ?? TrackingSessionCheckpointStore.instance;
+  final recovered = await SessionRecovery(
+    repository,
+    checkpointStore: store,
+  ).recoverActive();
   if (recovered != null) {
     return RecordingSession.resume(
       repository: repository,
       clock: clock,
       recovered: recovered,
+      checkpointStore: store,
     );
   }
   return RecordingSession.startNew(
@@ -185,5 +269,6 @@ Future<RecordingSession> openOrStartRecordingSession({
     trailId: trailId,
     activityType: activityType,
     ownerUserId: ownerUserId,
+    checkpointStore: store,
   );
 }

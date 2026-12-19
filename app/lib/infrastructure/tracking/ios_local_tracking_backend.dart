@@ -4,6 +4,7 @@ import '../../core/utils/clock.dart';
 import '../../features/tracking/application/recording_session.dart';
 import '../../features/tracking/application/tracking_backend.dart';
 import '../../features/tracking/application/tracking_runtime.dart';
+import '../../features/tracking/application/tracking_session_checkpoint.dart';
 import '../../features/tracking/application/tracking_status.dart';
 import '../../features/tracking/domain/tracking_repository.dart';
 import '../../features/tracking/domain/tracking_session.dart';
@@ -21,15 +22,19 @@ class IosLocalTrackingBackend implements TrackingBackend {
     Clock clock = const SystemClock(),
     LocationSource locationSource = const RealLocationSource(),
     BatteryReader? batteryReader,
+    TrackingSessionCheckpointStore? checkpointStore,
   })  : _repository = repository,
         _clock = clock,
         _locationSource = locationSource,
-        _batteryReader = batteryReader;
+        _batteryReader = batteryReader,
+        _checkpointStore =
+            checkpointStore ?? TrackingSessionCheckpointStore.instance;
 
   final TrackingRepository _repository;
   final Clock _clock;
   final LocationSource _locationSource;
   final BatteryReader? _batteryReader;
+  final TrackingSessionCheckpointStore _checkpointStore;
   final StreamController<TrackingEvent> _events =
       StreamController<TrackingEvent>.broadcast();
 
@@ -57,6 +62,7 @@ class IosLocalTrackingBackend implements TrackingBackend {
       clock: _clock,
       activityType: TrackingSession.normalizeActivityType(activityType),
       ownerUserId: ActiveAccountScope.currentUserId(),
+      checkpointStore: _checkpointStore,
     );
     _startedEmitted = false;
     final runtime = TrackingRuntime(
@@ -95,6 +101,19 @@ class IosLocalTrackingBackend implements TrackingBackend {
     if (!_events.isClosed) {
       _events.add(event);
     }
+    return const TrackingStopResult(clean: true);
+  }
+
+  @override
+  Future<TrackingStopResult> discard() async {
+    final runtime = _runtime;
+    final sessionId = runtime?.session.id ?? _lastStatus?.sessionId;
+    if (runtime != null) {
+      await runtime.suspend();
+      _runtime = null;
+    }
+    _lastStatus = null;
+    await _checkpointStore.clear(onlyIfSessionId: sessionId);
     return const TrackingStopResult(clean: true);
   }
 

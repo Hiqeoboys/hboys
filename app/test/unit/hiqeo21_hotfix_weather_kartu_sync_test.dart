@@ -500,7 +500,7 @@ void main() {
     );
 
     testWidgets(
-      'All 10 KartuCard presets show dash instead of 3.014/0 when maxElevationM is null, and show actual GPS max elevation when present',
+      'All 20 KartuCard presets show dash instead of 3.014/0 when maxElevationM is null, and show actual GPS max elevation when present',
       (tester) async {
         final emptyEleData = KartuData.fromSession(
           TrackingSession(
@@ -522,6 +522,7 @@ void main() {
           ensureFallback: true,
         )!;
 
+        expect(KartuPreset.values.length, 20);
         for (final preset in KartuPreset.values) {
           await tester.pumpWidget(
             MaterialApp(
@@ -536,17 +537,13 @@ void main() {
             ),
           );
           await tester.pump();
+          expect(tester.takeException(), isNull, reason: preset.name);
           expect(find.textContaining('3.014'), findsNothing, reason: preset.name);
           expect(find.textContaining('3014'), findsNothing, reason: preset.name);
-          if (preset == KartuPreset.alpenglowDot) {
-            final dot = tester.widget<DotMatrixText>(find.byType(DotMatrixText));
-            expect(dot.text, '–');
-          }
-          if (preset == KartuPreset.map2d ||
-              preset == KartuPreset.map3d ||
-              preset == KartuPreset.alpinePolaroid ||
-              preset == KartuPreset.clearStoryStamp) {
-            expect(find.text('0,0 km · –'), findsOneWidget, reason: preset.name);
+          expect(find.textContaining('Pangrango'), findsNothing, reason: preset.name);
+          if (preset == KartuPreset.elevationTable) {
+            expect(find.text('ELEV. MAKS'), findsOneWidget);
+            expect(find.text('-'), findsWidgets);
           }
         }
 

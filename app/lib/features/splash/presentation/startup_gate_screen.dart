@@ -24,6 +24,7 @@ import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../../../infrastructure/tracking/android_foreground_tracking_backend.dart';
 import '../../../infrastructure/tracking/tracking_foreground_service.dart';
 import '../../home/beranda_page.dart';
+import '../../map/application/offline_map_access_guard.dart';
 import '../../map/data/mountain_catalog_repository.dart';
 import '../../map/domain/map_package.dart';
 import '../../plus/plus_dependencies.dart';
@@ -32,10 +33,9 @@ import '../../shell/hiqeo_shell.dart';
 import '../../social/data/chat_mute_service.dart';
 import '../../tracking/application/active_hike_session_store.dart';
 import '../../tracking/application/tracking_controller.dart';
-import '../../tracking/domain/tracking_session.dart';
 
 /// Lapisan 3 startup lokal-first: latar Obsidian `#080B12` dan ikon 1:1
-/// `logo_light_transparent.png` sejajar dengan Native Android/iOS Splash agar serah-terima
+/// `logo_light_transparent.webp` sejajar dengan Native Android/iOS Splash agar serah-terima
 /// OS -> Flutter mulus tanpa distorsi maupun lompatan ukuran.
 ///
 /// Seluruh inisialisasi inti dan preload cache lokal dijalankan paralel dalam
@@ -51,7 +51,7 @@ class StartupGateScreen extends StatefulWidget {
   });
 
   static const Duration defaultMinimumDuration = Duration(milliseconds: 650);
-  static const String logoAssetPath = 'assets/brand/logo_light_transparent.png';
+  static const String logoAssetPath = 'assets/brand/logo_light_transparent.webp';
   static const double logoExtent = 188;
 
   /// Kait uji: menggantikan paket inisialisasi lokal bawaan.
@@ -98,6 +98,7 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
         precacheImage(
           const AssetImage(StartupGateScreen.logoAssetPath),
           context,
+          onError: (_, __) {},
         ),
       );
     }
@@ -116,12 +117,18 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
         // sesi terakhir agar ActiveAccountScope sudah terisi saat cold start.
         _safeRun(() async {
           await _initCoreServicesAndAccountCache();
+          await PlusDependencies.controller.loadCached();
+          if (HiqeoBackendServices.isAvailable &&
+              !HiqeoBackendServices.isSignedIn &&
+              ActiveAccountScope.currentUserId() == null) {
+            await PlusDependencies.controller.clearAccountPlus();
+          }
+          await OfflineMapAccessGuard.instance.ensureLoaded();
           await _recoverTrackingAndPreloadLastTrip();
         }),
         _safeRun(_initFirebaseAndLocalNotifications),
         _safeRun(_initDeviceAndTheme),
-        // (b) Preload cache lokal Plus, katalog GPX gunung & jalur, & rencana.
-        _safeRun(() => PlusDependencies.controller.loadCached()),
+        // (b) Preload katalog GPX gunung & jalur, & rencana.
         _safeRun(() => MountainCatalogRepository.instance.loadPacks()),
         _safeRun(_preloadHikePlanAndPurgeLegacyPrefs),
         // (c) Durasi minimum 650 ms agar transisi tenang dan halus pada layar 120Hz.
@@ -134,11 +141,9 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
     final hasLocalSession = HiqeoBackendServices.hasLocalSession;
     ActiveHikeSession? restoredActiveHike;
     ({MountainMapPackage package, MapTrail? trail})? restoredTarget;
-    var tappedTrackingNotification = false;
     if (customInit == null && widget.onReady == null) {
       try {
-        tappedTrackingNotification = await TrackingNotificationBridge.instance
-            .consumePendingColdStartTap();
+        await TrackingNotificationBridge.instance.consumePendingColdStartTap();
       } catch (_) {}
       try {
         restoredActiveHike = await ActiveHikeSessionStore.instance.load(
@@ -165,7 +170,7 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
               startedAtUtc: activeDb?.startedAtUtc ??
                   ctrl.sessionStartedAtUtc ??
                   DateTime.now().toUtc(),
-              isRecording: true,
+              isRecording: !ctrl.isPaused,
               allowStartAscent: true,
               ownerUserId:
                   activeDb?.ownerUserId ?? ActiveAccountScope.currentUserId(),
@@ -222,14 +227,20 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
       }
     } else {
       context.go('/beranda');
-      if (tappedTrackingNotification &&
-          (TrackingController.instance.isRecording ||
-              TrackingController.instance.isPaused) &&
-          TrackingController.instance.activeActivityType ==
-              TrackingSession.activityJogging) {
+      final tracking = TrackingController.instance;
+      if (tracking.isRecording || tracking.isPaused) {
+        final targetRoute = tracking.isJoggingSession
+            ? '/lacak/jogging'
+            : '/lacak/hiking';
         final router = GoRouter.of(context);
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          unawaited(router.push('/lacak/jogging'));
+          final currentPath =
+              router.routeInformationProvider.value.uri.path;
+          if (currentPath != targetRoute &&
+              currentPath != '/peta/jalur' &&
+              currentPath != '/sos') {
+            unawaited(router.push(targetRoute));
+          }
         });
       }
       final initialPush =
@@ -356,6 +367,9 @@ class _StartupGateScreenState extends State<StartupGateScreen> {
                   fit: BoxFit.contain,
                   filterQuality: FilterQuality.medium,
                   gaplessPlayback: true,
+                  errorBuilder: (_, __, ___) => const SizedBox.square(
+                    dimension: StartupGateScreen.logoExtent,
+                  ),
                 ),
               ),
             ),

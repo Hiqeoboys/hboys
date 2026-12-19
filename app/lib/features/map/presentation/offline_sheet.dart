@@ -5,11 +5,11 @@ import '../../../design/typography.dart';
 import '../../../design/widgets/hiqeo_button.dart';
 import '../../../design/widgets/hiqeo_sheet.dart';
 import '../../../design/widgets/line_icons.dart';
-import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../../plus/application/plus_scope.dart';
 import '../../plus/plus_dependencies.dart';
 import '../../plus/presentation/widgets/piko_plus_gateway_sheet.dart';
 import '../application/offline_download_controller.dart';
+import '../application/offline_map_access_guard.dart';
 import '../application/offline_map_service.dart';
 import '../application/offline_pack_service.dart';
 import '../domain/map_package.dart';
@@ -413,19 +413,20 @@ class _SelectedPackage extends StatelessWidget {
     final pkg = controller.package;
     if (pkg != null) {
       final plus = PlusScope.maybeOf(context) ?? PlusDependencies.controller;
-      final isSignedIn = HiqeoBackendServices.isSignedIn;
-      final effectiveHasPlus = isSignedIn && plus.hasPlus;
-      final allowed = await OfflinePackService.instance.canDownloadMoreForPlan(
-        hasPlus: effectiveHasPlus,
-        packId: pkg.id,
+      final identity = OfflineMapAccessGuard.resolveIdentity(
+        context: context,
+        plusController: plus,
       );
-      if (!allowed) {
+      final occupied = await OfflinePackService.instance.getOccupiedPackIds();
+      final decision = await OfflineMapAccessGuard.instance.evaluateDownload(
+        routeId: pkg.id,
+        routeName: pkg.name,
+        identity: identity,
+        occupiedIdsOverride: occupied,
+      );
+      if (!decision.allowed) {
         if (!context.mounted) return;
-        await showPikoOfflineLimitGateway(
-          context,
-          isSignedIn: isSignedIn,
-          mountainName: pkg.name,
-        );
+        await showOfflineMapAccessGateway(context, decision: decision);
         return;
       }
     }

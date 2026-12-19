@@ -126,7 +126,10 @@ async function upsertOAuthUser(
 
 function sanitizeProfile(row: ProfileDbRow) {
   const { password_hash: _pw, ...safe } = row;
-  return safe;
+  return {
+    ...safe,
+    is_official: Boolean(safe.is_official || safe.role === 'admin'),
+  };
 }
 
 export async function registerAuthRoutes(
@@ -134,7 +137,7 @@ export async function registerAuthRoutes(
   deps: AppDeps,
 ): Promise<void> {
   app.post('/v1/auth/google', async (request, reply) => {
-    const body = z.object({ idToken: z.string().min(10) }).safeParse(request.body);
+    const body = z.object({ idToken: z.string().min(10) }).strict().safeParse(request.body);
     if (!body.success) {
       return reply.code(400).send({ code: 'INVALID_BODY', message: 'idToken wajib diisi.' });
     }
@@ -167,6 +170,7 @@ export async function registerAuthRoutes(
         idToken: z.string().min(10),
         fullName: z.string().max(120).optional(),
       })
+      .strict()
       .safeParse(request.body);
     if (!body.success) {
       return reply.code(400).send({ code: 'INVALID_BODY', message: 'idToken wajib diisi.' });
@@ -203,6 +207,7 @@ export async function registerAuthRoutes(
         provider: z.enum(['google', 'apple']),
         redirect_to: z.string().min(1),
       })
+      .strict()
       .safeParse(request.query);
     if (!q.success || !isAllowedRedirectTarget(q.data.redirect_to, deps)) {
       return reply.code(400).send({
@@ -303,7 +308,7 @@ export async function registerAuthRoutes(
   });
 
   app.post('/v1/auth/oauth/exchange', async (request, reply) => {
-    const body = z.object({ code: z.string().min(10) }).safeParse(request.body);
+    const body = z.object({ code: z.string().min(10) }).strict().safeParse(request.body);
     if (!body.success) {
       return reply.code(400).send({ code: 'INVALID_CODE' });
     }
@@ -343,14 +348,16 @@ export async function registerAuthRoutes(
         email: z.string().email(),
         password: z.string().min(6),
       })
+      .strict()
       .safeParse(request.body);
     if (!body.success) {
       return reply.code(400).send({ code: 'INVALID_CREDENTIALS_FORMAT' });
     }
 
+    const clientIp = request.trustedIp ?? request.ip;
     const emailLower = body.data.email.trim().toLowerCase();
     const failKey = `auth:pwfail:${emailLower}`;
-    const ipHits = await incrementRateCounter(deps.redis, `auth:pwip:${request.ip}`, 900);
+    const ipHits = await incrementRateCounter(deps.redis, `auth:pwip:${clientIp}`, 900);
     const existingFails = Number.parseInt((await deps.redis.get(failKey)) ?? '0', 10);
     if (ipHits > 20 || (Number.isFinite(existingFails) && existingFails >= 5)) {
       return reply.code(429).send({
@@ -373,6 +380,11 @@ export async function registerAuthRoutes(
     const profile = res.rows[0];
     if (!profile || !verifyScryptPassword(body.data.password, profile.password_hash)) {
       await incrementRateCounter(deps.redis, failKey, 900);
+      await deps.securityMonitor.trackPasswordFailure({
+        ip: clientIp,
+        emailLower,
+        userAgent: typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : null,
+      });
       return reply.code(401).send({
         code: 'INVALID_CREDENTIALS',
         message: 'Email atau kata sandi salah.',
@@ -389,7 +401,7 @@ export async function registerAuthRoutes(
   });
 
   app.post('/v1/auth/refresh', async (request, reply) => {
-    const body = z.object({ refreshToken: z.string().min(16) }).safeParse(request.body);
+    const body = z.object({ refreshToken: z.string().min(16) }).strict().safeParse(request.body);
     if (!body.success) {
       return reply.code(400).send({ code: 'INVALID_REFRESH_TOKEN' });
     }
@@ -399,6 +411,17 @@ export async function registerAuthRoutes(
       deviceInfo: request.headers['user-agent'] ?? null,
     });
     if (!rotated) {
+      await deps.securityMonitor.recordSecurityEvent({
+        eventType: 'token_reuse_detected',
+        severity: 'high',
+        riskScore: 86,
+        ip: request.ip,
+        httpMethod: 'POST',
+        targetEndpoint: '/v1/auth/refresh',
+        userAgent: typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : null,
+        evidenceSummary: 'Percobaan refresh menggunakan token yang tidak valid, kedaluwarsa, atau sudah pernah dicabut (indikasi replay/reuse).',
+        dedupeWindowSec: 60,
+      });
       return reply.code(401).send({
         code: 'REFRESH_TOKEN_REVOKED',
         message: 'Sesi refresh tidak valid atau telah kedaluwarsa.',
@@ -420,9 +443,12 @@ export async function registerAuthRoutes(
     };
   });
 
-  app.post('/v1/auth/logout', async (request) => {
-    const body = z.object({ refreshToken: z.string().optional() }).safeParse(request.body ?? {});
-    if (body.success && body.data.refreshToken) {
+  app.post('/v1/auth/logout', async (request, reply) => {
+    const body = z.object({ refreshToken: z.string().optional() }).strict().safeParse(request.body ?? {});
+    if (!body.success) {
+      return reply.code(400).send({ code: 'INVALID_BODY' });
+    }
+    if (body.data.refreshToken) {
       await deps.db.query(
         `UPDATE public.auth_refresh_tokens SET revoked_at = now() WHERE token_hash = $1`,
         [hashRefreshToken(body.data.refreshToken)],
@@ -461,6 +487,7 @@ export async function registerAuthRoutes(
           provider: z.enum(['google', 'apple']),
           idToken: z.string().min(10),
         })
+        .strict()
         .safeParse(request.body);
       if (!body.success) {
         return reply.code(400).send({ code: 'INVALID_BODY' });

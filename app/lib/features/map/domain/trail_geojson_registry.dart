@@ -255,20 +255,25 @@ class TrailGeoJsonRegistry {
   }
 
   /// Menghasilkan geometri GeoJSON persis untuk unduhan offline & estimasi ukuran.
+  /// Bila [trailId] diberikan, hanya resolusi poligon/koridor jalur tersebut.
   /// Jalur terpetakan memakai berkas `.geojson`; sisanya memakai koridor ketat jalur GPX.
   static Future<ResolvedOfflineRegionGeometry> resolveGeometryForPack(
     MountainPack pack, {
+    String? trailId,
     AssetBundle? bundle,
   }) async {
     final map = await _manifestGeoJsonMap(bundle);
     final rings = <List<List<double>>>[];
     final matchedPaths = <String>[];
 
-    final candidateTrailIds = <String>{
-      for (final t in pack.package.trails) t.id.trim().toLowerCase(),
-      for (final e in kGeneratedGpxCatalog)
-        if (e.mountainId == pack.id) e.trailId.trim().toLowerCase(),
-    };
+    final cleanTrailId = trailId?.trim().toLowerCase();
+    final candidateTrailIds = (cleanTrailId != null && cleanTrailId.isNotEmpty)
+        ? <String>{cleanTrailId}
+        : <String>{
+            for (final t in pack.package.trails) t.id.trim().toLowerCase(),
+            for (final e in kGeneratedGpxCatalog)
+              if (e.mountainId == pack.id) e.trailId.trim().toLowerCase(),
+          };
 
     for (final tid in candidateTrailIds) {
       final assetPath = map[tid];
@@ -303,16 +308,22 @@ class TrailGeoJsonRegistry {
       );
     }
 
-    return resolveCorridorFallbackSync(pack);
+    return resolveCorridorFallbackSync(pack, trailId: trailId);
   }
 
-  /// Fallback koridor/poligon ketat berbasis koordinat GPX untuk gunung yang belum punya GeoJSON.
+  /// Fallback koridor/poligon ketat berbasis koordinat GPX untuk gunung/jalur yang belum punya GeoJSON.
   static ResolvedOfflineRegionGeometry resolveCorridorFallbackSync(
-    MountainPack pack,
-  ) {
+    MountainPack pack, {
+    String? trailId,
+  }) {
+    final cleanTrailId = trailId?.trim().toLowerCase();
     final trailsPoints = <List<LatLng>>[
       for (final t in pack.package.trails)
-        if (t.points.isNotEmpty) t.points,
+        if (t.points.isNotEmpty &&
+            (cleanTrailId == null ||
+                cleanTrailId.isEmpty ||
+                t.id.trim().toLowerCase() == cleanTrailId))
+          t.points,
     ];
     if (trailsPoints.isNotEmpty) {
       final poly = RouteBufferGeometry.computeBufferPolygon(

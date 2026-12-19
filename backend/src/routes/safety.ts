@@ -39,6 +39,7 @@ export async function registerSafetyRoutes(
           contact_user_id: z.string().uuid().optional(),
           contact_username: z.string().max(32).optional(),
         })
+        .strict()
         .safeParse(request.body);
       if (!body.success) return reply.code(400).send({ code: 'INVALID_CONTACT' });
 
@@ -127,8 +128,8 @@ export async function registerSafetyRoutes(
     '/v1/safety/contacts/:id/respond',
     { preHandler: deps.guards.requireAuth },
     async (request, reply) => {
-      const params = z.object({ id: z.string().uuid() }).safeParse(request.params);
-      const body = z.object({ accept: z.boolean() }).safeParse(request.body);
+      const params = z.object({ id: z.string().uuid() }).strict().safeParse(request.params);
+      const body = z.object({ accept: z.boolean() }).strict().safeParse(request.body);
       if (!params.success || !body.success) return reply.code(400).send({ code: 'INVALID_INPUT' });
 
       const status = body.data.accept ? 'granted' : 'revoked';
@@ -188,6 +189,7 @@ export async function registerSafetyRoutes(
             .optional(),
           signature: z.string().max(512).nullable().optional(),
         })
+        .strict()
         .safeParse(request.body);
       if (!body.success) return reply.code(400).send({ code: 'INVALID_SOS_PAYLOAD' });
 

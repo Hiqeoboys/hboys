@@ -127,6 +127,7 @@ function createSecurityMockContext(opts: {
         uploadUrl: `https://r2.example.com/put/${objectKey}`,
         publicUrl: `https://cdn.hiqeo.app/${objectKey}`,
         objectKey,
+        bucketTier: 'public' as const,
         headers: { 'Content-Type': input.contentType },
       };
     },

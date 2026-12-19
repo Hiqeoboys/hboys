@@ -61,11 +61,11 @@ class _HistoryRow extends StatelessWidget {
     final (Color pillBg, Color pillFg) = switch (entry.status) {
       PlusSubscriptionHistoryStatus.active => (
           colors.secondary.withValues(alpha: 0.65),
-          colors.primary,
+          colors.textPrimary,
         ),
       PlusSubscriptionHistoryStatus.lifetime => (
-          const Color(0xFF1F2430),
-          const Color(0xFFFFD875),
+          colors.primary,
+          colors.onPrimary,
         ),
       PlusSubscriptionHistoryStatus.grace => (
           colors.warning.withValues(alpha: 0.16),
@@ -74,7 +74,7 @@ class _HistoryRow extends StatelessWidget {
       PlusSubscriptionHistoryStatus.expired ||
       PlusSubscriptionHistoryStatus.cancelled =>
         (
-          colors.hairline.withValues(alpha: 0.7),
+          colors.hairline,
           colors.textSecondary,
         ),
     };

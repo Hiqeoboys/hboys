@@ -9,8 +9,8 @@ class HiqeoLogo extends StatelessWidget {
     this.semanticLabel,
   });
 
-  static const String lightAssetPath = 'assets/brand/logo_light_transparent.png';
-  static const String darkAssetPath = 'assets/brand/logo_dark_transparent.png';
+  static const String lightAssetPath = 'assets/brand/logo_light_transparent.webp';
+  static const String darkAssetPath = 'assets/brand/logo_dark_transparent.webp';
 
   final double size;
   final Brightness? brightnessOverride;

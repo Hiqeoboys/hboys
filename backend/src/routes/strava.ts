@@ -4,6 +4,11 @@ import { z } from 'zod';
 import { withTransaction } from '../db/pool.js';
 import type { RedisLike } from '../redis/client.js';
 import { isActivePlus, type PlusProfileLike } from '../utils/plus.js';
+import {
+  getSessionDistanceErrorMessage,
+  isValidSessionDistance,
+  SESSION_DISTANCE_TOO_SHORT_CODE,
+} from '../utils/sessionDistance.js';
 import type { AppDeps } from './deps.js';
 
 export const FREE_STRAVA_IMPORT_LIMIT = 3;
@@ -16,26 +21,28 @@ const isoDatetimeSchema = z
     message: 'Format timestamp ISO tidak valid.',
   });
 
-const stravaImportSchema = z.object({
-  id: z.string().min(1).max(128).optional(),
-  local_uuid: z.string().max(128).nullable().optional(),
-  external_key: z.string().min(3).max(200),
-  source_format: z.enum(['gpx', 'tcx', 'fit', 'oauth']).default('gpx'),
-  activity_type: z.enum(['hiking', 'jogging']).default('hiking'),
-  mountain_name: z.string().max(160).nullable().optional(),
-  trail_name: z.string().max(160).nullable().optional(),
-  distance_m: z.number().finite().min(0),
-  moving_seconds: z.number().int().min(1),
-  elevation_gain_m: z.number().finite().min(0).default(0),
-  elevation_loss_m: z.number().finite().min(0).default(0),
-  max_elevation_m: z.number().finite().min(0).default(0),
-  calories: z.number().finite().min(0).nullable().optional(),
-  avg_pace_sec_per_km: z.number().finite().min(0).nullable().optional(),
-  route_points: z.array(z.unknown()).max(10000).optional(),
-  route_polyline_b64: z.string().max(512_000).nullable().optional(),
-  started_at: isoDatetimeSchema,
-  ended_at: isoDatetimeSchema,
-});
+const stravaImportSchema = z
+  .object({
+    id: z.string().min(1).max(128).optional(),
+    local_uuid: z.string().max(128).nullable().optional(),
+    external_key: z.string().min(3).max(200),
+    source_format: z.enum(['gpx', 'tcx', 'fit', 'oauth']).default('gpx'),
+    activity_type: z.enum(['hiking', 'jogging']).default('hiking'),
+    mountain_name: z.string().max(160).nullable().optional(),
+    trail_name: z.string().max(160).nullable().optional(),
+    distance_m: z.number().finite().min(0),
+    moving_seconds: z.number().int().min(1),
+    elevation_gain_m: z.number().finite().min(0).default(0),
+    elevation_loss_m: z.number().finite().min(0).default(0),
+    max_elevation_m: z.number().finite().min(0).default(0),
+    calories: z.number().finite().min(0).nullable().optional(),
+    avg_pace_sec_per_km: z.number().finite().min(0).nullable().optional(),
+    route_points: z.array(z.unknown()).max(10000).optional(),
+    route_polyline_b64: z.string().max(512_000).nullable().optional(),
+    started_at: isoDatetimeSchema,
+    ended_at: isoDatetimeSchema,
+  })
+  .strict();
 
 interface ProfileQuotaRow extends PlusProfileLike {
   [key: string]: unknown;
@@ -224,6 +231,12 @@ export async function registerStravaRoutes(
       }
 
       const body = parsed.data;
+      if (!isValidSessionDistance(body.activity_type, body.distance_m)) {
+        return reply.code(400).send({
+          code: SESSION_DISTANCE_TOO_SHORT_CODE,
+          message: getSessionDistanceErrorMessage(body.activity_type),
+        });
+      }
       const uid = request.authUser!.id;
       const requestedId = body.id?.trim();
       const generatedId = `strava_${Date.now()}_${uid.slice(0, 8)}`;
@@ -562,7 +575,7 @@ export async function registerStravaRoutes(
     '/v1/strava/activities/:activityId/import',
     { preHandler: deps.guards.requireAuth },
     async (request, reply) => {
-      const params = z.object({ activityId: z.string().regex(/^\d+$/) }).safeParse(request.params);
+      const params = z.object({ activityId: z.string().regex(/^\d+$/) }).strict().safeParse(request.params);
       if (!params.success) {
         return reply.code(400).send({ code: 'INVALID_STRAVA_ACTIVITY_ID' });
       }
@@ -669,6 +682,13 @@ export async function registerStravaRoutes(
         started_at: startedAt,
         ended_at: endedAt,
       };
+
+      if (!isValidSessionDistance(importPayload.activity_type, importPayload.distance_m)) {
+        return reply.code(400).send({
+          code: SESSION_DISTANCE_TOO_SHORT_CODE,
+          message: getSessionDistanceErrorMessage(importPayload.activity_type),
+        });
+      }
 
       const sessionId = `strava_api_${detail.id}_${uid.slice(0, 8)}`;
 

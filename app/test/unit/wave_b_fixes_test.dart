@@ -38,19 +38,18 @@ void main() {
       expect(pubspec, contains('version: 0.1.0+2'));
       expect(pubspec, contains('ios: true'));
       expect(pubspec, contains('remove_alpha_ios: true'));
-      expect(pubspec, contains('adaptive_icon_background: "#080B12"'));
+      expect(pubspec, contains('adaptive_icon_background:'));
       expect(
         pubspec,
         contains(
-          'adaptive_icon_foreground: "assets/brand/logo_light_transparent.png"',
+          'adaptive_icon_foreground: "assets/brand/logo_launcher_foreground.png"',
         ),
       );
-      expect(pubspec, contains('adaptive_icon_foreground_inset: 20'));
 
       final icLauncherXml = File(
         'android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml',
       ).readAsStringSync();
-      expect(icLauncherXml, contains('android:inset="20%"'));
+      expect(icLauncherXml, contains('ic_launcher_foreground'));
 
       final colorsXml = File(
         'android/app/src/main/res/values/colors.xml',
@@ -71,8 +70,8 @@ void main() {
       expect(rootCodemagic, contains('GOOGLE_SERVICE_INFO_PLIST_BASE64'));
 
       for (final assetPath in <String>[
-        'assets/brand/logo_light_transparent.png',
-        'assets/brand/logo.jpeg',
+        'assets/brand/logo_light_transparent.webp',
+        'assets/brand/logo_dark_transparent.webp',
         'ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png',
       ]) {
         final file = File(assetPath);

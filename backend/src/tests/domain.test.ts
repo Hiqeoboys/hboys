@@ -15,6 +15,7 @@ import {
   isLifetimePlan,
   normalizeUsername,
 } from '../utils/plus.js';
+import { isValidSessionDistance } from '../utils/sessionDistance.js';
 
 test('Plus tier gating covers free, starter, student, student_alam, alam_monthly, annual, and expiry', () => {
   const future = new Date(Date.now() + 86_400_000).toISOString();
@@ -65,18 +66,41 @@ test('Plus tier gating covers free, starter, student, student_alam, alam_monthly
   }
 });
 
-test('Hike leaderboard validation enforces dynamic start/summit tolerances and 40% distance', () => {
-  const shortTrail = computeHikeLeaderboardEligibility({
+test('Session minimum distance validator enforces hiking > 1000m and jogging >= 500m', () => {
+  assert.equal(isValidSessionDistance('hiking', 999), false);
+  assert.equal(isValidSessionDistance('hiking', 1000), false);
+  assert.equal(isValidSessionDistance('hiking', 1001), true);
+  assert.equal(isValidSessionDistance('jogging', 499), false);
+  assert.equal(isValidSessionDistance('jogging', 500), true);
+  assert.equal(isValidSessionDistance('jogging', 501), true);
+  assert.equal(isValidSessionDistance('hiking', 0), false);
+  assert.equal(isValidSessionDistance('jogging', Number.NaN), false);
+});
+
+test('Hike leaderboard validation enforces dynamic start/summit tolerances, 40% distance, and > 1000m minimum', () => {
+  const shortTrailTooShort = computeHikeLeaderboardEligibility({
     activityType: 'hiking',
     reachedSummit: true,
     trailDistanceM: 1000,
     startDistanceM: 140,
     summitDistanceM: 90,
-    distanceM: 500,
+    distanceM: 1000,
   });
-  assert.equal(shortTrail.startToleranceM, 150);
-  assert.equal(shortTrail.summitToleranceM, 100);
-  assert.equal(shortTrail.leaderboardEligible, true);
+  assert.equal(shortTrailTooShort.startToleranceM, 150);
+  assert.equal(shortTrailTooShort.summitToleranceM, 100);
+  assert.equal(shortTrailTooShort.leaderboardEligible, false);
+
+  const shortTrailValid = computeHikeLeaderboardEligibility({
+    activityType: 'hiking',
+    reachedSummit: true,
+    trailDistanceM: 1000,
+    startDistanceM: 140,
+    summitDistanceM: 90,
+    distanceM: 1001,
+  });
+  assert.equal(shortTrailValid.startToleranceM, 150);
+  assert.equal(shortTrailValid.summitToleranceM, 100);
+  assert.equal(shortTrailValid.leaderboardEligible, true);
 
   const missedStart = computeHikeLeaderboardEligibility({
     activityType: 'hiking',

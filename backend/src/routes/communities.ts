@@ -70,6 +70,7 @@ export async function registerCommunityRoutes(
             .nullable()
             .optional(),
         })
+        .strict()
         .safeParse(request.body);
       if (!body.success) return reply.code(400).send({ code: 'INVALID_COMMUNITY_INPUT' });
 
@@ -102,7 +103,7 @@ export async function registerCommunityRoutes(
     '/v1/communities/:id',
     { preHandler: deps.guards.requireAuth },
     async (request, reply) => {
-      const params = z.object({ id: z.string().uuid() }).safeParse(request.params);
+      const params = z.object({ id: z.string().uuid() }).strict().safeParse(request.params);
       const body = z
         .object({
           name: z.string().trim().min(1).max(80).optional(),
@@ -115,6 +116,7 @@ export async function registerCommunityRoutes(
             .nullable()
             .optional(),
         })
+        .strict()
         .safeParse(request.body);
       if (!params.success || !body.success) return reply.code(400).send({ code: 'INVALID_INPUT' });
 
@@ -168,14 +170,14 @@ export async function registerCommunityRoutes(
 
       const uid = request.authUser!.id;
       await deps.db.query(
-        `INSERT INTO public.community_members (community_id, user_id, role)
-         VALUES ($1, $2, 'member')
+        `INSERT INTO public.community_members (community_id, user_id, role, last_read_at)
+         VALUES ($1, $2, 'member', now())
          ON CONFLICT (community_id, user_id) DO NOTHING`,
         [params.data.id, uid],
       );
       await deps.db.query(
-        `INSERT INTO public.community_room_visits (user_id, community_id)
-         VALUES ($1, $2)
+        `INSERT INTO public.community_room_visits (user_id, community_id, last_read_at)
+         VALUES ($1, $2, now())
          ON CONFLICT (user_id, community_id) DO NOTHING`,
         [uid, params.data.id],
       );
@@ -261,12 +263,13 @@ export async function registerCommunityRoutes(
     '/v1/communities/:id/messages',
     { preHandler: deps.guards.requireAuth },
     async (request, reply) => {
-      const params = z.object({ id: z.string().uuid() }).safeParse(request.params);
+      const params = z.object({ id: z.string().uuid() }).strict().safeParse(request.params);
       const q = z
         .object({
           before: z.string().optional(),
           limit: z.coerce.number().int().min(1).max(100).default(40),
         })
+        .strict()
         .safeParse(request.query);
       if (!params.success || !q.success) return reply.code(400).send({ code: 'INVALID_QUERY' });
 
@@ -348,7 +351,7 @@ export async function registerCommunityRoutes(
     '/v1/communities/:id/messages',
     { preHandler: deps.guards.requireFullPlusSocial },
     async (request, reply) => {
-      const params = z.object({ id: z.string().uuid() }).safeParse(request.params);
+      const params = z.object({ id: z.string().uuid() }).strict().safeParse(request.params);
       const body = z
         .object({
           message_type: z.enum(['text', 'image', 'video']).default('text'),
@@ -360,6 +363,7 @@ export async function registerCommunityRoutes(
           reply_to_message_id: z.string().uuid().nullable().optional(),
           mentioned_user_ids: z.array(z.string().uuid()).max(20).optional(),
         })
+        .strict()
         .safeParse(request.body);
       if (!params.success || !body.success) return reply.code(400).send({ code: 'INVALID_MESSAGE' });
 
@@ -527,10 +531,19 @@ export async function registerCommunityRoutes(
            c.last_message_preview AS content,
            c.last_message_at AS created_at,
            cm.last_read_at,
-           cm.last_read_message_id
+           cm.last_read_message_id,
+           cm.joined_at,
+           cm.first_entered_at,
+           p.created_at AS account_created_at
          FROM public.community_members cm
          JOIN public.communities c ON c.id = cm.community_id
-         WHERE cm.user_id = $1 AND c.last_message_id IS NOT NULL`,
+         JOIN public.profiles p ON p.id = cm.user_id
+         WHERE cm.user_id = $1
+           AND c.last_message_id IS NOT NULL
+           AND c.last_message_at >= greatest(
+             coalesce(cm.first_entered_at, cm.joined_at, p.created_at),
+             p.created_at
+           )`,
         [uid],
       );
       return { items: res.rows };
@@ -541,9 +554,10 @@ export async function registerCommunityRoutes(
     '/v1/communities/:id/read',
     { preHandler: deps.guards.requireAuth },
     async (request, reply) => {
-      const params = z.object({ id: z.string().uuid() }).safeParse(request.params);
+      const params = z.object({ id: z.string().uuid() }).strict().safeParse(request.params);
       const body = z
         .object({ messageId: z.string().max(128).nullable().optional() })
+        .strict()
         .safeParse(request.body ?? {});
       if (!params.success || !body.success) return reply.code(400).send({ code: 'INVALID_INPUT' });
 
@@ -594,6 +608,7 @@ export async function registerCommunityRoutes(
           is_muted: z.boolean(),
           muted_until: z.string().nullable().optional(),
         })
+        .strict()
         .safeParse(request.body);
       if (!body.success) return reply.code(400).send({ code: 'INVALID_MUTE_INPUT' });
 

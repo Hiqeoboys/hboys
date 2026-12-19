@@ -133,11 +133,14 @@ class HiqeoWsClient {
     });
   }
 
-  Future<void> disconnect() async {
+  Future<void> disconnect({bool clearSubscriptions = true}) async {
     _reconnectTimer?.cancel();
     _pingTimer?.cancel();
     _reconnectTimer = null;
     _pingTimer = null;
+    if (clearSubscriptions) {
+      _communitySubs.clear();
+    }
     final sub = _socketSub;
     _socketSub = null;
     if (sub != null) {

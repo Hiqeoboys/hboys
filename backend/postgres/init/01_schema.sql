@@ -148,6 +148,7 @@ create table if not exists public.profiles (
   student_verification_method  text,
   student_institution_domain   text,
   strava_import_count          integer not null default 0 check (strava_import_count >= 0),
+  sessions_revoked_after       timestamptz,
   created_at                   timestamptz not null default now(),
   updated_at                   timestamptz not null default now()
 );
@@ -408,7 +409,11 @@ create table if not exists public.hike_sessions (
   route_polyline_b64   text,
   started_at           timestamptz not null,
   ended_at             timestamptz not null,
-  created_at           timestamptz not null default now()
+  created_at           timestamptz not null default now(),
+  constraint chk_hike_sessions_min_distance check (
+    (coalesce(activity_type, 'hiking') = 'jogging' and distance_m >= 500.0::double precision)
+    or (coalesce(activity_type, 'hiking') <> 'jogging' and distance_m > 1000.0::double precision)
+  )
 );
 
 create index if not exists idx_hike_sessions_user_started
@@ -425,6 +430,7 @@ create index if not exists idx_hike_sessions_leaderboard_eligible_period
   on public.hike_sessions (ended_at desc, user_id)
   where source = 'hiqeo'
     and activity_type = 'hiking'
+    and distance_m > 1000
     and reached_summit = true
     and leaderboard_eligible = true;
 
@@ -454,6 +460,7 @@ begin
       and new.summit_distance_m is not null
       and new.summit_distance_m >= 0
       and new.summit_distance_m <= v_summit_tol
+      and coalesce(new.distance_m, 0) > 1000.0::double precision
       and coalesce(new.distance_m, 0) >= greatest(250.0::double precision, new.trail_distance_m * 0.40)
     );
   else
@@ -997,20 +1004,157 @@ create trigger trg_user_reports_touch_updated
   execute function public.hiqeo_touch_updated_at();
 
 create table if not exists public.admin_audit_logs (
-  id          uuid primary key default gen_random_uuid(),
-  admin_id    uuid not null references public.profiles (id) on delete restrict,
-  action      text not null check (char_length(btrim(action)) between 1 and 120),
-  target_type text not null check (char_length(btrim(target_type)) between 1 and 80),
-  target_id   text not null check (char_length(btrim(target_id)) between 1 and 120),
-  metadata    jsonb not null default '{}'::jsonb,
-  created_at  timestamptz not null default now()
+  id              uuid primary key default gen_random_uuid(),
+  admin_id        uuid not null references public.profiles (id) on delete restrict,
+  action          text not null check (char_length(btrim(action)) between 1 and 120),
+  target_type     text not null check (char_length(btrim(target_type)) between 1 and 80),
+  target_table    text,
+  target_id       text not null check (char_length(btrim(target_id)) between 1 and 120),
+  before_snapshot jsonb,
+  after_snapshot  jsonb,
+  ip_address      inet,
+  user_agent      text,
+  metadata        jsonb not null default '{}'::jsonb,
+  created_at      timestamptz not null default now()
 );
 
 create index if not exists idx_admin_audit_logs_created
   on public.admin_audit_logs (created_at desc);
 
+create index if not exists idx_admin_audit_logs_created_id
+  on public.admin_audit_logs (created_at desc, id desc);
+
 create index if not exists idx_admin_audit_logs_admin_created
   on public.admin_audit_logs (admin_id, created_at desc);
+
+create index if not exists idx_admin_audit_logs_table_created
+  on public.admin_audit_logs (target_table, created_at desc)
+  where target_table is not null;
+
+create index if not exists idx_admin_audit_logs_action_created
+  on public.admin_audit_logs (action, created_at desc);
+
+create or replace function public.prevent_admin_audit_mutation()
+returns trigger
+language plpgsql
+as $$
+begin
+  raise exception 'admin_audit_logs bersifat append-only dan tidak dapat diubah atau dihapus.'
+    using errcode = '42501';
+end;
+$$;
+
+drop trigger if exists trg_admin_audit_logs_immutable on public.admin_audit_logs;
+create trigger trg_admin_audit_logs_immutable
+  before update or delete on public.admin_audit_logs
+  for each row
+  execute function public.prevent_admin_audit_mutation();
+
+create table if not exists public.app_error_logs (
+  id           uuid primary key default gen_random_uuid(),
+  source       text not null check (source in ('backend', 'flutter', 'web')),
+  level        text not null default 'error' check (level in ('warn', 'error', 'fatal')),
+  error_code   text check (error_code is null or char_length(error_code) <= 120),
+  message      text not null check (char_length(btrim(message)) between 1 and 2000),
+  stack_trace  text check (stack_trace is null or char_length(stack_trace) <= 16000),
+  fingerprint  text not null check (fingerprint ~ '^[0-9a-f]{64}$'),
+  route        text check (route is null or char_length(route) <= 255),
+  http_method  text check (http_method is null or char_length(http_method) <= 16),
+  http_status  smallint check (http_status is null or http_status between 100 and 599),
+  user_id      uuid references public.profiles (id) on delete set null,
+  ip_hash      text check (ip_hash is null or ip_hash ~ '^[0-9a-f]{64}$'),
+  app_version  text check (app_version is null or char_length(app_version) <= 64),
+  platform     text check (platform is null or platform in ('android', 'ios', 'web', 'node')),
+  request_id   text check (request_id is null or char_length(request_id) <= 128),
+  metadata     jsonb not null default '{}'::jsonb,
+  resolved_at  timestamptz,
+  resolved_by  uuid references public.profiles (id) on delete set null,
+  created_at   timestamptz not null default now()
+);
+
+create index if not exists idx_app_error_logs_created_id
+  on public.app_error_logs (created_at desc, id desc);
+
+create index if not exists idx_app_error_logs_source_level_created
+  on public.app_error_logs (source, level, created_at desc);
+
+create index if not exists idx_app_error_logs_fingerprint_created
+  on public.app_error_logs (fingerprint, created_at desc);
+
+create index if not exists idx_app_error_logs_user_created
+  on public.app_error_logs (user_id, created_at desc)
+  where user_id is not null;
+
+create table if not exists public.security_events (
+  id                uuid primary key default gen_random_uuid(),
+  event_type        text not null check (
+    event_type in (
+      'auth_bruteforce',
+      'rate_limit_spike',
+      'injection_probe',
+      'idor_enumeration',
+      'honeypot_hit',
+      'scraper_anomaly',
+      'gps_speed_anomaly',
+      'leaderboard_manipulation',
+      'token_reuse_detected',
+      'ir_state_change'
+    )
+  ),
+  severity          text not null check (severity in ('low', 'medium', 'high', 'critical')),
+  risk_score        smallint not null check (risk_score between 0 and 100),
+  status            text not null default 'open' check (status in ('open', 'acknowledged', 'mitigated', 'false_positive')),
+  ip_address        inet,
+  ip_hash           text not null check (ip_hash ~ '^[0-9a-f]{64}$'),
+  user_id           uuid references public.profiles (id) on delete set null,
+  http_method       text check (http_method is null or char_length(http_method) <= 16),
+  target_endpoint   text not null check (char_length(btrim(target_endpoint)) between 1 and 255),
+  user_agent        text check (user_agent is null or char_length(user_agent) <= 512),
+  evidence_summary  text not null check (char_length(btrim(evidence_summary)) between 1 and 1000),
+  evidence_metadata jsonb not null default '{}'::jsonb,
+  mitigated_action  text check (mitigated_action is null or char_length(mitigated_action) <= 120),
+  handled_by        uuid references public.profiles (id) on delete set null,
+  handled_at        timestamptz,
+  handler_notes     text check (handler_notes is null or char_length(handler_notes) <= 2000),
+  created_at        timestamptz not null default now()
+);
+
+create index if not exists idx_security_events_created_id
+  on public.security_events (created_at desc, id desc);
+
+create index if not exists idx_security_events_status_sev_created
+  on public.security_events (status, severity, created_at desc);
+
+create index if not exists idx_security_events_open_high_critical
+  on public.security_events (created_at desc)
+  where status = 'open' and severity in ('high', 'critical');
+
+create index if not exists idx_security_events_ip_hash_created
+  on public.security_events (ip_hash, created_at desc);
+
+create index if not exists idx_security_events_user_created
+  on public.security_events (user_id, created_at desc)
+  where user_id is not null;
+
+create table if not exists public.blocked_ips (
+  id          uuid primary key default gen_random_uuid(),
+  ip_address  inet not null,
+  ip_hash     text not null check (ip_hash ~ '^[0-9a-f]{64}$'),
+  reason      text not null check (char_length(btrim(reason)) between 3 and 500),
+  blocked_by  uuid not null references public.profiles (id) on delete restrict,
+  expires_at  timestamptz not null,
+  revoked_at  timestamptz,
+  revoked_by  uuid references public.profiles (id) on delete set null,
+  created_at  timestamptz not null default now()
+);
+
+create index if not exists idx_blocked_ips_active_ip
+  on public.blocked_ips (ip_address, expires_at desc)
+  where revoked_at is null;
+
+create index if not exists idx_blocked_ips_active_expires
+  on public.blocked_ips (expires_at desc)
+  where revoked_at is null;
 
 create table if not exists public.r2_upload_events (
   id         bigserial primary key,
@@ -1187,3 +1331,74 @@ create trigger trg_sync_jejak_reports_count
   after insert on public.jejak_post_reports
   for each row
   execute function public.sync_jejak_reports_count();
+
+-- ----------------------------------------------------------------------------
+-- Achievements & Dual-Layer Streak Summaries (Offline-First Sync)
+-- ----------------------------------------------------------------------------
+create table if not exists public.user_streak_summaries (
+  user_id                  uuid primary key references public.profiles (id) on delete cascade,
+  weekly_current           integer not null default 0 check (weekly_current >= 0),
+  weekly_longest           integer not null default 0 check (weekly_longest >= 0),
+  weekly_status            text not null default 'INACTIVE'
+                           check (weekly_status in ('ACTIVE', 'AT_RISK', 'SHIELDED', 'INACTIVE', 'BROKEN')),
+  has_recovery_shield      boolean not null default false,
+  shield_earned_session_id text,
+  monthly_current          integer not null default 0 check (monthly_current >= 0),
+  monthly_longest          integer not null default 0 check (monthly_longest >= 0),
+  monthly_status           text not null default 'INACTIVE'
+                           check (monthly_status in ('ACTIVE', 'AT_RISK', 'INACTIVE', 'BROKEN')),
+  computed_at              timestamptz not null default now(),
+  updated_at               timestamptz not null default now()
+);
+
+drop trigger if exists trg_user_streak_summaries_touch_updated on public.user_streak_summaries;
+create trigger trg_user_streak_summaries_touch_updated
+  before update on public.user_streak_summaries
+  for each row
+  execute function public.hiqeo_touch_updated_at();
+
+create table if not exists public.user_unlocked_badges (
+  user_id       uuid not null references public.profiles (id) on delete cascade,
+  badge_id      text not null check (char_length(btrim(badge_id)) between 2 and 64),
+  unlocked_at   timestamptz not null default now(),
+  session_id    text,
+  mountain_name text,
+  is_pinned     boolean not null default false,
+  primary key (user_id, badge_id)
+);
+
+create index if not exists idx_user_unlocked_badges_user_unlocked
+  on public.user_unlocked_badges (user_id, unlocked_at desc);
+
+create index if not exists idx_user_unlocked_badges_user_pinned
+  on public.user_unlocked_badges (user_id)
+  where is_pinned = true;
+
+create or replace function public.guard_max_pinned_badges()
+returns trigger
+language plpgsql
+as $$
+declare
+  v_pinned_count integer;
+begin
+  if new.is_pinned then
+    select count(*)::int into v_pinned_count
+    from public.user_unlocked_badges
+    where user_id = new.user_id
+      and is_pinned = true
+      and badge_id <> new.badge_id;
+
+    if v_pinned_count >= 3 then
+      raise exception 'Maksimal 3 lencana dapat disematkan ke profil.'
+        using errcode = '23514';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_guard_max_pinned_badges on public.user_unlocked_badges;
+create trigger trg_guard_max_pinned_badges
+  before insert or update of is_pinned on public.user_unlocked_badges
+  for each row
+  execute function public.guard_max_pinned_badges();

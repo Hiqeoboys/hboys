@@ -29,6 +29,7 @@ export async function registerPresenceRoutes(
           lon: z.number().min(-180).max(180),
           accuracyM: z.number().min(0).max(5000).nullable().optional(),
         })
+        .strict()
         .safeParse(request.body);
       if (!body.success) {
         return reply.code(400).send({ code: 'INVALID_LOCATION' });
@@ -64,6 +65,7 @@ export async function registerPresenceRoutes(
           lon: z.number().min(-180).max(180).nullable().optional(),
           accuracy_m: z.number().min(0).max(5000).nullable().optional(),
         })
+        .strict()
         .safeParse(request.body);
       if (!body.success) {
         return reply.code(400).send({ code: 'INVALID_ANONYMOUS_DEVICE' });
@@ -82,8 +84,9 @@ export async function registerPresenceRoutes(
         return reply.code(400).send({ code: 'NULL_ISLAND_REJECTED' });
       }
 
+      const clientIp = request.trustedIp ?? request.ip;
       const [ipHits, devHits] = await Promise.all([
-        incrementRateCounter(deps.redis, `anon_dev:ip:${request.ip}`, 3600),
+        incrementRateCounter(deps.redis, `anon_dev:ip:${clientIp}`, 3600),
         incrementRateCounter(deps.redis, `anon_dev:id:${d.device_id}`, 3600),
       ]);
       if (ipHits > 60 || devHits > 30) {
@@ -142,6 +145,7 @@ export async function registerPresenceRoutes(
           platform: z.enum(['android', 'ios']).default('android'),
           device_id: z.string().trim().min(8).max(128).optional(),
         })
+        .strict()
         .safeParse(request.body);
       if (!body.success) {
         return reply.code(400).send({ code: 'INVALID_FCM_TOKEN' });
@@ -175,6 +179,7 @@ export async function registerPresenceRoutes(
     async (request) => {
       const body = z
         .object({ token: z.string().trim().optional() })
+        .strict()
         .safeParse(request.body ?? {});
       const uid = request.authUser!.id;
       if (body.success && body.data.token) {

@@ -9,6 +9,7 @@ export interface AccessTokenClaims {
   role: 'user' | 'moderator' | 'admin';
   isPlus: boolean;
   plusPlan: string;
+  iat?: number;
 }
 
 export interface TokenPairResult {
@@ -66,6 +67,7 @@ export async function verifyAccessToken(token: string, env: AppEnv): Promise<Acc
     role,
     isPlus: Boolean(payload.isPlus),
     plusPlan: typeof payload.plusPlan === 'string' ? payload.plusPlan : 'free',
+    iat: typeof payload.iat === 'number' ? payload.iat : undefined,
   };
 }
 

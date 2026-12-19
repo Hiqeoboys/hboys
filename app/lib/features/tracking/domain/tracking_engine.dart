@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:geo_utils/geo_utils.dart';
 
 import 'auto_pause_detector.dart';
@@ -75,9 +77,11 @@ class TrackingEngine {
   final TrackingDiagnostics diagnostics = TrackingDiagnostics();
 
   DateTime? _startedAt;
-  DateTime? _pausedAt;
-  DateTime? _lastResumedAt;
-  Duration _pausedDuration = Duration.zero;
+  int _activeDurationMs = 0;
+  int? _lastResumedAtMs;
+  int? _pausedAtMs;
+  int _totalPausedDurationMs = 0;
+  DateTime? _rejectFixesBeforeUtc;
   TrackPoint? _prev;
   LatLng? _lastElevationAnchor;
   bool _hasElevationBaseline = false;
@@ -86,23 +90,11 @@ class TrackingEngine {
   /// Potret terbaru dari fix valid terakhir (`null` bila belum ada fix valid).
   TrackingSnapshot? get latestSnapshot => _latest;
 
-  bool get isManuallyPaused => _pausedAt != null;
-  Duration get pausedDuration => _pausedDuration;
+  bool get isManuallyPaused => _pausedAtMs != null;
+  Duration get pausedDuration => Duration(milliseconds: _totalPausedDurationMs);
+  int get lockedActiveDurationMs => _activeDurationMs;
 
-  /// Durasi aktif sejak mulai tanpa menghitung waktu saat dijeda manual.
-  Duration activeElapsedAt(DateTime nowUtc) {
-    final started = _startedAt;
-    if (started == null) return Duration.zero;
-    final effectiveNow = _pausedAt ?? nowUtc.toUtc();
-    final raw = effectiveNow.difference(started) - _pausedDuration;
-    return raw.isNegative ? Duration.zero : raw;
-  }
-
-  /// Menjeda engine secara manual dan memutus seluruh estimator gerak/jarak/elevasi.
-  void pause(DateTime nowUtc) {
-    if (_pausedAt != null) return;
-    final utc = nowUtc.toUtc();
-    _pausedAt = utc;
+  void _breakAllSegments() {
     _autoPause.onManualPause();
     _distance.breakSegment();
     _elevation.breakSegment();
@@ -114,12 +106,85 @@ class TrackingEngine {
     _grade.breakSegment();
     _lastElevationAnchor = null;
     _prev = null;
+  }
+
+  /// Menyinkronkan jam internal engine dari checkpoint tersimpan (start/pause/resume/recovery).
+  void initializeClock({
+    required DateTime startedAtUtc,
+    int activeDurationMs = 0,
+    DateTime? lastResumedAtUtc,
+    DateTime? pausedAtUtc,
+    int totalPausedDurationMs = 0,
+    DateTime? rejectFixesBeforeUtc,
+  }) {
+    final started = startedAtUtc.toUtc();
+    _startedAt = started;
+    _activeDurationMs = math.max(0, activeDurationMs);
+    _totalPausedDurationMs = math.max(0, totalPausedDurationMs);
+    _rejectFixesBeforeUtc = rejectFixesBeforeUtc?.toUtc();
+    if (pausedAtUtc != null) {
+      _pausedAtMs = pausedAtUtc.toUtc().millisecondsSinceEpoch;
+      _lastResumedAtMs = null;
+      _breakAllSegments();
+      final prev = _latest;
+      if (prev != null) {
+        _latest = TrackingSnapshot(
+          distanceM: _distance.totalMeters,
+          movingTime: _autoPause.movingTime,
+          elapsed: Duration(milliseconds: _activeDurationMs),
+          gainM: _elevation.gainMeters,
+          lossM: _elevation.lossMeters,
+          isMoving: false,
+          lastPoint: prev.lastPoint,
+          paceSecPerKm: null,
+          averagePaceSecPerKm: prev.averagePaceSecPerKm,
+          verticalSpeedMph: 0,
+          kcalPerKg: _kcal.kcalPerKg,
+        );
+      }
+    } else {
+      _pausedAtMs = null;
+      _lastResumedAtMs =
+          (lastResumedAtUtc ?? started).toUtc().millisecondsSinceEpoch;
+    }
+  }
+
+  /// Durasi aktif dalam milidetik berdasarkan rumus terkunci (membeku saat jeda).
+  int activeDurationMsAt(DateTime nowUtc) {
+    if (_pausedAtMs != null) {
+      return _activeDurationMs;
+    }
+    final resumedMs = _lastResumedAtMs;
+    if (resumedMs == null) return 0;
+    final delta = nowUtc.toUtc().millisecondsSinceEpoch - resumedMs;
+    return _activeDurationMs + (delta > 0 ? delta : 0);
+  }
+
+  /// Durasi aktif sejak mulai tanpa menghitung waktu saat dijeda manual.
+  Duration activeElapsedAt(DateTime nowUtc) =>
+      Duration(milliseconds: activeDurationMsAt(nowUtc));
+
+  /// Menjeda engine secara manual dan memutus seluruh estimator gerak/jarak/elevasi.
+  void pause(DateTime nowUtc) {
+    if (_pausedAtMs != null) return;
+    final utc = nowUtc.toUtc();
+    final nowMs = utc.millisecondsSinceEpoch;
+    final resumedMs = _lastResumedAtMs;
+    if (resumedMs != null) {
+      final delta = nowMs - resumedMs;
+      if (delta > 0) {
+        _activeDurationMs += delta;
+      }
+    }
+    _pausedAtMs = nowMs;
+    _lastResumedAtMs = null;
+    _breakAllSegments();
     final prev = _latest;
     if (prev != null) {
       _latest = TrackingSnapshot(
         distanceM: _distance.totalMeters,
         movingTime: _autoPause.movingTime,
-        elapsed: activeElapsedAt(utc),
+        elapsed: Duration(milliseconds: _activeDurationMs),
         gainM: _elevation.gainMeters,
         lossM: _elevation.lossMeters,
         isMoving: false,
@@ -132,26 +197,29 @@ class TrackingEngine {
     }
   }
 
-  /// Melanjutkan engine setelah jeda manual dan mencatat akumulasi durasi jeda.
+  /// Melanjutkan engine setelah jeda manual, menambah durasi jeda, dan memulai segmen baru.
   void resume(DateTime nowUtc) {
-    final pausedAt = _pausedAt;
-    if (pausedAt == null) return;
+    final pausedMs = _pausedAtMs;
+    if (pausedMs == null) return;
     final utc = nowUtc.toUtc();
-    final dt = utc.difference(pausedAt);
-    if (dt > Duration.zero) {
-      _pausedDuration += dt;
+    final nowMs = utc.millisecondsSinceEpoch;
+    final pauseDelta = nowMs - pausedMs;
+    if (pauseDelta > 0) {
+      _totalPausedDurationMs += pauseDelta;
     }
-    _pausedAt = null;
-    _lastResumedAt = utc;
+    _pausedAtMs = null;
+    _lastResumedAtMs = nowMs;
+    _rejectFixesBeforeUtc = utc;
+    _breakAllSegments();
   }
 
   /// Memproses satu titik mentah. Fix yang tidak melewati movement gate
   /// (`jitter` / diam) membekukan jarak, waktu bergerak, dan elevasi total.
   TrackingSnapshot? onFix(TrackPoint raw) {
-    if (_pausedAt != null) return null;
-    final lastResumedAt = _lastResumedAt;
-    if (lastResumedAt != null &&
-        raw.timestampUtc.toUtc().isBefore(lastResumedAt)) {
+    if (_pausedAtMs != null) return null;
+    final rejectBefore = _rejectFixesBeforeUtc;
+    if (rejectBefore != null &&
+        raw.timestampUtc.toUtc().isBefore(rejectBefore)) {
       return null;
     }
     final reason = _filter.evaluate(raw);
@@ -160,7 +228,10 @@ class TrackingEngine {
     final accepted = reason == null;
 
     final t = raw.timestampUtc;
-    _startedAt ??= t;
+    if (_startedAt == null) {
+      _startedAt = t.toUtc();
+      _lastResumedAtMs ??= _startedAt!.millisecondsSinceEpoch;
+    }
 
     if (!accepted) {
       final implied = _impliedSpeed(raw);

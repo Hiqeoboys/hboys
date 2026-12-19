@@ -67,6 +67,7 @@ class TrailComparisonGroup {
     required this.routeTitle,
     this.gpxAssetPath,
     required this.sessions,
+    this.samples = const <HikeSample>[],
     required this.latestSession,
     this.previousSession,
     required this.segments,
@@ -79,6 +80,7 @@ class TrailComparisonGroup {
   final String routeTitle;
   final String? gpxAssetPath;
   final List<TrackingSession> sessions;
+  final List<HikeSample> samples;
   final TrackingSession latestSession;
   final TrackingSession? previousSession;
   final List<SegmentDeltaRow> segments;
@@ -191,6 +193,7 @@ class TrailSegmentComparisonBuilder {
           routeTitle: _routeTitleForSession(latestSample.session),
           gpxAssetPath: resolveGpxAssetPath(latestSample.session),
           sessions: groupSamples.map((s) => s.session).toList(growable: false),
+          samples: List<HikeSample>.unmodifiable(groupSamples),
           latestSession: latestSample.session,
           previousSession: previousSample?.session,
           segments: rows,
@@ -209,6 +212,64 @@ class TrailSegmentComparisonBuilder {
           .compareTo(a.latestSession.startedAtUtc);
     });
     return result;
+  }
+
+  /// Membandingkan dua sesi spesifik pada jalur yang sama (Sesi A vs Sesi B).
+  static ({
+    List<SegmentDeltaRow> segments,
+    int? hardestSegmentIndex,
+    int? mostStableSegmentIndex,
+    int? totalDeltaSeconds,
+  }) comparePair({
+    required HikeSample primary,
+    HikeSample? baseline,
+    List<TrackWaypoint> waypoints = const <TrackWaypoint>[],
+  }) {
+    final spans = _buildSpans(
+      waypoints: waypoints,
+      isJogging: primary.session.isJogging,
+    );
+    final primaryMetrics = _sliceSample(primary, spans);
+    final baselineMetrics =
+        baseline == null ? null : _sliceSample(baseline, spans);
+
+    final rows = <SegmentDeltaRow>[
+      for (var i = 0; i < spans.length; i++)
+        SegmentDeltaRow(
+          index: i,
+          label: spans[i].label,
+          latest: primaryMetrics[i],
+          previous: baselineMetrics?[i],
+        ),
+    ];
+
+    int? hardestIdx;
+    int? mostStableIdx;
+    if (baseline == null && primaryMetrics.length >= 2) {
+      hardestIdx = _pickHardestIndex(primaryMetrics);
+      mostStableIdx = _pickMostStableIndex(primaryMetrics, exclude: hardestIdx);
+    }
+
+    int? totalDelta;
+    if (baseline != null) {
+      var sum = 0;
+      var hasAny = false;
+      for (final row in rows) {
+        final d = row.deltaSeconds;
+        if (d != null) {
+          sum += d;
+          hasAny = true;
+        }
+      }
+      if (hasAny) totalDelta = sum;
+    }
+
+    return (
+      segments: rows,
+      hardestSegmentIndex: hardestIdx,
+      mostStableSegmentIndex: mostStableIdx,
+      totalDeltaSeconds: totalDelta,
+    );
   }
 
   static String routeKeyForSession(TrackingSession session) {

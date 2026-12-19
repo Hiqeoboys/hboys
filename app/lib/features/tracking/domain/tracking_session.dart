@@ -44,6 +44,10 @@ class TrackingSession {
     this.startToleranceM,
     this.summitToleranceM,
     this.leaderboardEligible = false,
+    this.offlineMapDownloaded = false,
+    this.offlineDurationSeconds = 0,
+    this.backtrackingSeconds = 0,
+    this.monotonicMovingSeconds,
   });
 
   final String id;
@@ -74,6 +78,10 @@ class TrackingSession {
   final double? startToleranceM;
   final double? summitToleranceM;
   final bool leaderboardEligible;
+  final bool offlineMapDownloaded;
+  final int offlineDurationSeconds;
+  final int backtrackingSeconds;
+  final int? monotonicMovingSeconds;
 
   bool get isJogging => activityType == activityJogging;
   bool get isStravaImport => source == sourceStrava;
@@ -109,6 +117,10 @@ class TrackingSession {
     double? startToleranceM,
     double? summitToleranceM,
     bool? leaderboardEligible,
+    bool? offlineMapDownloaded,
+    int? offlineDurationSeconds,
+    int? backtrackingSeconds,
+    int? monotonicMovingSeconds,
   }) =>
       TrackingSession(
         id: id,
@@ -139,5 +151,11 @@ class TrackingSession {
         startToleranceM: startToleranceM ?? this.startToleranceM,
         summitToleranceM: summitToleranceM ?? this.summitToleranceM,
         leaderboardEligible: leaderboardEligible ?? this.leaderboardEligible,
+        offlineMapDownloaded: offlineMapDownloaded ?? this.offlineMapDownloaded,
+        offlineDurationSeconds:
+            offlineDurationSeconds ?? this.offlineDurationSeconds,
+        backtrackingSeconds: backtrackingSeconds ?? this.backtrackingSeconds,
+        monotonicMovingSeconds:
+            monotonicMovingSeconds ?? this.monotonicMovingSeconds,
       );
 }

@@ -333,6 +333,26 @@ class _CardHalf extends StatelessWidget {
   final bool isBrightSurface;
   final double creaseAlpha;
 
+  HiqeoMeshPalette _resolveMeshPalette() {
+    final normalized = colors.length >= 4
+        ? colors.sublist(0, 4)
+        : <Color>[
+            colors.first,
+            colors.length > 1 ? colors[1] : colors.first,
+            colors.last,
+            Color.lerp(colors.first, colors.last, 0.5)!,
+          ];
+    final ordered = HiqeoMeshPalette.orderFourHues(normalized);
+    return HiqeoMeshPalette(
+      topHighlight: ordered[0],
+      midLeft: ordered[1],
+      bottomLeft: ordered[2],
+      centerRight: ordered[3],
+      glowColor: ordered[2],
+      secondaryGlowColor: ordered[3],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final radius = isLeft
@@ -344,44 +364,57 @@ class _CardHalf extends StatelessWidget {
             topRight: Radius.circular(20),
             bottomRight: Radius.circular(20),
           );
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return ClipRRect(
       borderRadius: radius,
       child: SizedBox(
         width: width,
         height: height,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: radius,
-            gradient: LinearGradient(
-              begin: isLeft ? Alignment.topLeft : Alignment.topCenter,
-              end: isLeft ? Alignment.bottomCenter : Alignment.bottomRight,
-              colors: colors,
-            ),
-            border: Border.all(
-              color: isBrightSurface
-                  ? const Color(0x99FFFFFF)
-                  : const Color(0x38FFFFFF),
-              width: 1.0,
-            ),
-          ),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: isLeft ? Alignment.centerLeft : Alignment.centerRight,
-                end: isLeft ? Alignment.centerRight : Alignment.centerLeft,
-                colors: isBrightSurface
-                    ? <Color>[
-                        Colors.white.withValues(alpha: 0.14),
-                        Colors.black.withValues(alpha: creaseAlpha * 0.45),
-                      ]
-                    : <Color>[
-                        Colors.black.withValues(alpha: 0.10),
-                        Colors.black.withValues(alpha: 0.14 + creaseAlpha),
-                      ],
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            ClipRect(
+              child: Align(
+                alignment:
+                    isLeft ? Alignment.centerLeft : Alignment.centerRight,
+                widthFactor: 0.5,
+                child: SizedBox(
+                  width: width * 2,
+                  height: height,
+                  child: HiqeoMeshGradientBackground(
+                    palette: _resolveMeshPalette(),
+                    borderRadius: 20,
+                    showBorder: false,
+                  ),
+                ),
               ),
             ),
-          ),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: radius,
+                border: Border.all(
+                  color: isDark
+                      ? const Color(0x99FFFFFF)
+                      : const Color(0x1F0F172A),
+                  width: 1.0,
+                ),
+                gradient: LinearGradient(
+                  begin: isLeft ? Alignment.centerLeft : Alignment.centerRight,
+                  end: isLeft ? Alignment.centerRight : Alignment.centerLeft,
+                  colors: isBrightSurface
+                      ? <Color>[
+                          Colors.white.withValues(alpha: 0.14),
+                          Colors.black.withValues(alpha: creaseAlpha * 0.45),
+                        ]
+                      : <Color>[
+                          Colors.black.withValues(alpha: 0.10),
+                          Colors.black.withValues(alpha: 0.14 + creaseAlpha),
+                        ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

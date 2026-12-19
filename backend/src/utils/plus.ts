@@ -1,3 +1,5 @@
+import { isValidSessionDistance } from './sessionDistance.js';
+
 export interface PlusProfileLike {
   is_plus: boolean | null | undefined;
   plus_plan_id: string | null | undefined;
@@ -149,6 +151,7 @@ export function computeHikeLeaderboardEligibility(
     input.summitDistanceM >= 0 &&
     input.summitDistanceM <= summitToleranceM &&
     Number.isFinite(input.distanceM) &&
+    isValidSessionDistance(input.activityType, input.distanceM) &&
     input.distanceM >= minDistanceM;
 
   return {

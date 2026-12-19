@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:geo_utils/geo_utils.dart';
 
 import '../../../core/monitoring/sentry_service.dart';
 import '../../../core/utils/clock.dart';
+import '../../../core/utils/connectivity_utils.dart';
 import '../../onboarding/permission_service.dart';
 import '../../../infrastructure/auth/active_account_scope.dart';
 import '../../../infrastructure/database/app_database.dart';
@@ -25,6 +27,7 @@ import '../../trails/data/gpx_loader.dart';
 import '../../trails/domain/track_route.dart';
 import '../domain/calorie_estimator.dart';
 import '../domain/leaderboard_eligibility.dart';
+import '../domain/session_distance_validator.dart';
 import '../domain/track_point.dart';
 import '../domain/tracking_repository.dart';
 import '../domain/tracking_session.dart';
@@ -32,6 +35,7 @@ import '../presentation/tracking_view_data.dart';
 import 'active_hike_session_store.dart';
 import 'hike_sync_outbox_worker.dart';
 import 'tracking_backend.dart';
+import 'tracking_session_checkpoint.dart';
 import 'tracking_status.dart';
 
 enum TrackingPhase {
@@ -44,6 +48,12 @@ enum TrackingPhase {
   stopping,
   finished,
   error,
+}
+
+enum TrackingStopOutcome {
+  saved,
+  discardedTooShort,
+  ignored,
 }
 
 /// Pengendali tunggal untuk layar rekam. Dibuat sekali agar rekaman iOS tidak
@@ -87,8 +97,9 @@ class TrackingController extends ChangeNotifier {
   Timer? _liveClockTimer;
   String? _timerSessionId;
   DateTime? _sessionStartedAtUtc;
-  DateTime? _pausedAtUtc;
-  int _accumulatedPausedSeconds = 0;
+  TrackingSessionCheckpointStore _checkpointStore =
+      TrackingSessionCheckpointStore.instance;
+  TrackingSessionCheckpoint? _checkpoint;
   bool _manualStopInProgress = false;
   LocationLease? _descentLease;
   bool _descentKeepAliveActive = false;
@@ -96,13 +107,38 @@ class TrackingController extends ChangeNotifier {
   bool? _lastSyncedNotifPaused;
   String? _lastSyncedNotifDistText;
   String? _lastSyncedNotifPaceText;
+  final Stopwatch _monotonicMovingStopwatch = Stopwatch();
+  int _sessionOfflineSeconds = 0;
+  int _sessionBacktrackingSeconds = 0;
+  bool _sessionOfflineMapDownloaded = false;
+  bool _lastTickWasOffline = false;
+  int _connectivitySampleTick = 0;
+
+  void markOfflineMapDownloaded(bool downloaded) {
+    _sessionOfflineMapDownloaded = downloaded;
+  }
+
+  void _resetAchievementSessionSignals() {
+    _monotonicMovingStopwatch
+      ..stop()
+      ..reset();
+    _sessionOfflineSeconds = 0;
+    _sessionBacktrackingSeconds = 0;
+    _sessionOfflineMapDownloaded = false;
+    _lastTickWasOffline = false;
+    _connectivitySampleTick = 0;
+  }
 
   int get liveMovingSeconds => liveMovingSecondsNotifier.value;
   int get liveElapsedSeconds => liveElapsedSecondsNotifier.value;
+  TrackingSessionCheckpoint? get checkpoint => _checkpoint;
+  String? get checkpointStatus => _checkpoint?.status;
+  int get currentActiveDurationMs => _computeActiveDurationMs();
+  Duration get activeDuration =>
+      Duration(milliseconds: currentActiveDurationMs);
   DateTime? get sessionStartedAtUtc =>
       _status?.startedAtUtc ?? _sessionStartedAtUtc;
-  Duration get elapsedDuration =>
-      Duration(seconds: liveElapsedSecondsNotifier.value);
+  Duration get elapsedDuration => activeDuration;
   String? get activeMountainId => _activeMountainId;
   String? get activeMountainName => _activeMountainName;
   String? get activeTrailName => _activeTrailName;
@@ -110,6 +146,23 @@ class TrackingController extends ChangeNotifier {
   String get activeActivityType => _status?.activityType ?? _activeActivityType;
   bool get isJoggingSession =>
       activeActivityType == TrackingSession.activityJogging;
+  double get currentDistanceM {
+    final dist = _status?.distanceM ?? 0.0;
+    return dist.isFinite && dist > 0 ? dist : 0.0;
+  }
+
+  /// Mengambil jarak sesi aktif terbaik dari status live maupun SQLite lokal.
+  Future<double> resolveCurrentDistanceM() async {
+    var best = currentDistanceM;
+    try {
+      final active = await _repository?.findActiveSession();
+      final dbDist = active?.distanceM ?? 0.0;
+      if (dbDist.isFinite && dbDist > best) {
+        best = dbDist;
+      }
+    } catch (_) {}
+    return best;
+  }
 
   /// Menetapkan gunung dan jalur yang sedang didaki agar tercatat di Riwayat
   /// dan disinkronkan ke server Hiqeo.
@@ -244,11 +297,13 @@ class TrackingController extends ChangeNotifier {
           ? AndroidForegroundTrackingBackend(
               repository: repository,
               clock: _clock,
+              checkpointStore: _checkpointStore,
               databasePath: file.path,
             )
           : IosLocalTrackingBackend(
               repository: repository,
               clock: _clock,
+              checkpointStore: _checkpointStore,
             );
       _realBackend = backend;
       _backend = backend;
@@ -290,40 +345,21 @@ class TrackingController extends ChangeNotifier {
           _activeRoute = ActiveHikeProgressTracker.instance.ascentRoute;
         }
       }
-      var running = false;
-      try {
-        running = await backend.isRunning();
-      } catch (_) {
-        running = false;
-      }
+      final canResumeForeground = _permission!.locationServiceEnabled &&
+          (_permission!.locationWhileInUse || _permission!.locationAlways);
+      final restoredActive = await _restoreActiveSessionIfAny(
+        backend: backend,
+        repository: repository,
+        canStartLocation:
+            _permission!.readyForBackground || canResumeForeground,
+        allowForegroundOnly: !_permission!.readyForBackground,
+      );
       lap('is_running');
-      if (running) {
-        _phase = TrackingPhase.preparing;
-        await backend.requestStatus();
-      } else if (active != null) {
-        _activeActivityType = active.activityType;
-        _sessionStartedAtUtc = active.startedAtUtc;
-        _recoveryPending = true;
-        final canResumeForeground = _permission!.locationServiceEnabled &&
-            (_permission!.locationWhileInUse || _permission!.locationAlways);
-        if (_permission!.readyForBackground || canResumeForeground) {
-          await _startBackend(
-            auto: true,
-            activityType: active.activityType,
-            allowForegroundOnly: !_permission!.readyForBackground,
-          );
-        } else {
-          _notice =
-              'Sesi aktif ditemukan. Aktifkan GPS dan izin lokasi agar rekaman dapat dilanjutkan.';
-          _phase = TrackingPhase.idle;
-        }
-      } else {
-        _phase = TrackingPhase.idle;
-        if (restoredHike != null &&
-            restoredHike.isActiveHike &&
-            restoredHike.mode == ActiveHikeMode.descent) {
-          unawaited(startDescentKeepAlive(restoredHike));
-        }
+      if (!restoredActive &&
+          restoredHike != null &&
+          restoredHike.isActiveHike &&
+          restoredHike.mode == ActiveHikeMode.descent) {
+        unawaited(startDescentKeepAlive(restoredHike));
       }
       _error = null;
       _initialized = true;
@@ -348,6 +384,95 @@ class TrackingController extends ChangeNotifier {
     }
   }
 
+  /// Memulihkan sesi aktif dari checkpoint lokal sebelum menyalakan timer apa pun.
+  /// Jika sesi tersimpan dalam status `paused`, sesi dipulihkan tetap terjeda
+  /// tanpa auto-resume dan tanpa menyalakan timer.
+  Future<bool> _restoreActiveSessionIfAny({
+    required TrackingBackend backend,
+    required TrackingRepository repository,
+    required bool canStartLocation,
+    required bool allowForegroundOnly,
+  }) async {
+    var running = false;
+    try {
+      running = await backend.isRunning();
+    } catch (_) {
+      running = false;
+    }
+    if (running) {
+      final persisted = await _checkpointStore.load();
+      if (persisted != null) {
+        _checkpoint = persisted;
+        _activeActivityType = persisted.activityType;
+        _sessionStartedAtUtc = persisted.startedAtUtc;
+        _timerSessionId = persisted.sessionId;
+      }
+      if (persisted?.isPaused == true) {
+        _phase = TrackingPhase.paused;
+        liveElapsedSecondsNotifier.value =
+            persisted!.activeDurationMs ~/ 1000;
+        _syncLiveClockTimer();
+      } else {
+        _phase = TrackingPhase.preparing;
+      }
+      await backend.requestStatus();
+      return true;
+    }
+
+    final active = await repository.findActiveSession();
+    if (active == null) {
+      _checkpoint = null;
+      await _checkpointStore.clear();
+      _phase = TrackingPhase.idle;
+      _syncLiveClockTimer();
+      return false;
+    }
+
+    final persisted = await _checkpointStore.load(expectedSessionId: active.id);
+    final checkpoint = persisted ??
+        TrackingSessionCheckpoint.start(
+          sessionId: active.id,
+          activityType: active.activityType,
+          startedAtMs: active.startedAtUtc.toUtc().millisecondsSinceEpoch,
+          ownerUserId: active.ownerUserId,
+        );
+    _checkpoint = checkpoint;
+    _activeActivityType = active.activityType;
+    _sessionStartedAtUtc = active.startedAtUtc;
+    _timerSessionId = active.id;
+
+    if (checkpoint.isPaused) {
+      _phase = TrackingPhase.paused;
+      _recoveryPending = false;
+      liveElapsedSecondsNotifier.value = checkpoint.activeDurationMs ~/ 1000;
+      liveMovingSecondsNotifier.value = active.movingSeconds;
+      _syncLiveClockTimer();
+      await _startBackend(
+        auto: true,
+        startPaused: true,
+        activityType: active.activityType,
+        allowForegroundOnly: allowForegroundOnly,
+      );
+      return true;
+    }
+
+    _recoveryPending = true;
+    if (canStartLocation) {
+      await _startBackend(
+        auto: true,
+        startPaused: false,
+        activityType: active.activityType,
+        allowForegroundOnly: allowForegroundOnly,
+      );
+    } else {
+      _notice =
+          'Sesi aktif ditemukan. Aktifkan GPS dan izin lokasi agar rekaman dapat dilanjutkan.';
+      _phase = TrackingPhase.idle;
+      _syncLiveClockTimer();
+    }
+    return true;
+  }
+
   @visibleForTesting
   Future<bool> Function()? startOverride;
 
@@ -358,11 +483,13 @@ class TrackingController extends ChangeNotifier {
     TrackingBackend? backend,
     TrackingRepository? repository,
     Clock? clock,
+    TrackingSessionCheckpointStore? checkpointStore,
   }) async {
     _liveClockTimer?.cancel();
     _liveClockTimer = null;
     if (clock != null) _clock = clock;
     if (repository != null) _repository = repository;
+    if (checkpointStore != null) _checkpointStore = checkpointStore;
     if (backend != null) {
       await _switchActiveBackend(backend);
       _realBackend = backend;
@@ -370,13 +497,60 @@ class TrackingController extends ChangeNotifier {
     _phase = TrackingPhase.idle;
     _status = null;
     _sessionStartedAtUtc = null;
-    _pausedAtUtc = null;
-    _accumulatedPausedSeconds = 0;
+    _checkpoint = null;
     _timerSessionId = null;
+    _recoveryPending = false;
     _manualStopInProgress = false;
+    _error = null;
+    _notice = null;
     liveMovingSecondsNotifier.value = 0;
     liveElapsedSecondsNotifier.value = 0;
     _initialized = true;
+  }
+
+  /// Mensimulasikan aplikasi mati total lalu cold-restart dari storage lokal.
+  @visibleForTesting
+  Future<void> reinitializeFromStorageForTesting({
+    required TrackingBackend backend,
+    required TrackingRepository repository,
+    required Clock clock,
+    TrackingSessionCheckpointStore? checkpointStore,
+    bool canStartLocation = true,
+    bool allowForegroundOnly = true,
+  }) async {
+    _liveClockTimer?.cancel();
+    _liveClockTimer = null;
+    _clock = clock;
+    _repository = repository;
+    _checkpointStore =
+        checkpointStore ?? TrackingSessionCheckpointStore();
+    _checkpointStore.clearCacheOnly();
+    await _switchActiveBackend(backend);
+    _realBackend = backend;
+    _status = null;
+    _checkpoint = null;
+    _timerSessionId = null;
+    _sessionStartedAtUtc = null;
+    _recoveryPending = false;
+    _manualStopInProgress = false;
+    _error = null;
+    _notice = null;
+    _lastSyncedNotifMovingSeconds = null;
+    _lastSyncedNotifPaused = null;
+    _lastSyncedNotifDistText = null;
+    _lastSyncedNotifPaceText = null;
+    liveMovingSecondsNotifier.value = 0;
+    liveElapsedSecondsNotifier.value = 0;
+    _phase = TrackingPhase.initializing;
+
+    await _restoreActiveSessionIfAny(
+      backend: backend,
+      repository: repository,
+      canStartLocation: canStartLocation,
+      allowForegroundOnly: allowForegroundOnly,
+    );
+    _initialized = true;
+    notifyListeners();
   }
 
   @visibleForTesting
@@ -394,18 +568,39 @@ class TrackingController extends ChangeNotifier {
     TrackingStatus? status,
     bool startLiveClock = false,
   }) {
-    _phase = recording ? TrackingPhase.recording : TrackingPhase.idle;
+    final paused = recording && (status?.isPaused ?? false);
+    _phase = !recording
+        ? TrackingPhase.idle
+        : (paused ? TrackingPhase.paused : TrackingPhase.recording);
     _status = status;
     _activeActivityType =
         status?.activityType ?? TrackingSession.activityHiking;
     _timerSessionId = status?.sessionId;
+    final nowUtc = _clock.nowUtc();
     _sessionStartedAtUtc =
-        recording ? (status?.startedAtUtc ?? _clock.nowUtc()) : null;
-    _pausedAtUtc = null;
-    _accumulatedPausedSeconds = 0;
+        recording ? (status?.startedAtUtc ?? nowUtc) : null;
+    if (recording) {
+      final startedMs =
+          (_sessionStartedAtUtc ?? nowUtc).toUtc().millisecondsSinceEpoch;
+      final activeMs = status?.effectiveActiveDurationMs ?? 0;
+      _checkpoint = TrackingSessionCheckpoint(
+        sessionId: status?.sessionId ?? 'test-session',
+        activityType: _activeActivityType,
+        status: paused
+            ? TrackingSessionCheckpoint.statusPaused
+            : TrackingSessionCheckpoint.statusRunning,
+        startedAtMs: startedMs,
+        activeDurationMs: activeMs,
+        lastResumedAtMs: paused ? null : nowUtc.millisecondsSinceEpoch,
+        pausedAtMs: paused ? nowUtc.millisecondsSinceEpoch : null,
+        totalPausedDurationMs: status?.totalPausedDurationMs ?? 0,
+      );
+    } else {
+      _checkpoint = null;
+    }
     liveMovingSecondsNotifier.value = status?.movingSeconds ?? 0;
     liveElapsedSecondsNotifier.value = status?.elapsedSeconds ?? 0;
-    if (recording && startLiveClock) {
+    if (recording && !paused && startLiveClock) {
       _syncLiveClockTimer();
     } else {
       _liveClockTimer?.cancel();
@@ -607,6 +802,7 @@ class TrackingController extends ChangeNotifier {
         repository: _repository!,
         clock: _clock,
         locationSource: _simulatedLocationSource!,
+        checkpointStore: _checkpointStore,
       );
     }
   }
@@ -620,6 +816,7 @@ class TrackingController extends ChangeNotifier {
 
   Future<bool> _startBackend({
     bool auto = false,
+    bool startPaused = false,
     String? activityType,
     bool allowForegroundOnly = false,
   }) async {
@@ -631,32 +828,50 @@ class TrackingController extends ChangeNotifier {
     _activeActivityType = resolvedType;
     _manualStopInProgress = false;
     _error = null;
-    _phase = TrackingPhase.preparing;
+    _phase = startPaused ? TrackingPhase.paused : TrackingPhase.preparing;
     if (!auto) {
       _status = null;
       _timerSessionId = null;
       _sessionStartedAtUtc = _clock.nowUtc();
-      _pausedAtUtc = null;
-      _accumulatedPausedSeconds = 0;
+      _checkpoint = null;
       _lastSyncedNotifMovingSeconds = null;
       _lastSyncedNotifPaused = null;
+      _resetAchievementSessionSignals();
       liveMovingSecondsNotifier.value = 0;
       liveElapsedSecondsNotifier.value = 0;
     } else {
       _sessionStartedAtUtc ??= _clock.nowUtc();
     }
-    _syncLiveClockTimer();
+    if (startPaused) {
+      _liveClockTimer?.cancel();
+      _liveClockTimer = null;
+    } else {
+      _syncLiveClockTimer();
+    }
     notifyListeners();
     try {
       await backend.start(
         activityType: resolvedType,
         allowForegroundOnly: allowForegroundOnly,
       );
-      if (_phase == TrackingPhase.preparing) {
+      final cachedCheckpoint = _checkpointStore.cached;
+      if (cachedCheckpoint != null) {
+        _checkpoint = cachedCheckpoint;
+        _timerSessionId = cachedCheckpoint.sessionId;
+        _sessionStartedAtUtc = cachedCheckpoint.startedAtUtc;
+      }
+      final isPausedNow = startPaused || (_checkpoint?.isPaused ?? false);
+      if (isPausedNow) {
+        _phase = TrackingPhase.paused;
+        if (_checkpoint != null) {
+          liveElapsedSecondsNotifier.value =
+              _checkpoint!.activeDurationMs ~/ 1000;
+        }
+      } else if (_phase == TrackingPhase.preparing) {
         _phase = TrackingPhase.recording;
       }
       _recoveryPending = false;
-      if (auto) {
+      if (auto && !isPausedNow) {
         _notice = 'Melanjutkan sesi yang belum selesai...';
       }
       _syncLiveClockTimer();
@@ -675,14 +890,30 @@ class TrackingController extends ChangeNotifier {
         ),
       );
       _phase = TrackingPhase.error;
-      _sessionStartedAtUtc = null;
-      _pausedAtUtc = null;
-      _accumulatedPausedSeconds = 0;
+      if (!startPaused) {
+        _sessionStartedAtUtc = null;
+        _checkpoint = null;
+      }
       _syncLiveClockTimer();
       _error = 'Rekaman belum bisa dimulai. Pastikan GPS aktif lalu coba lagi.';
       notifyListeners();
       return false;
     }
+  }
+
+  Future<void> _syncActiveHikePausedState({required bool isPaused}) async {
+    if (isJoggingSession) return;
+    final activeHike = ActiveHikeSessionStore.instance.cached;
+    if (activeHike == null ||
+        !activeHike.isActiveHike ||
+        activeHike.mode != ActiveHikeMode.ascent) {
+      return;
+    }
+    final desiredRecording = !isPaused;
+    if (activeHike.isRecording == desiredRecording) return;
+    await ActiveHikeSessionStore.instance.save(
+      activeHike.copyWith(isRecording: desiredRecording),
+    );
   }
 
   Future<void> pause() async {
@@ -693,10 +924,34 @@ class TrackingController extends ChangeNotifier {
       return;
     }
     try {
-      _pausedAtUtc ??= _clock.nowUtc();
+      final nowUtc = _clock.nowUtc();
+      final nowMs = nowUtc.millisecondsSinceEpoch;
+      final base = _checkpoint ??
+          TrackingSessionCheckpoint.start(
+            sessionId: _status?.sessionId ?? _timerSessionId ?? 'pending',
+            activityType: activeActivityType,
+            startedAtMs:
+                (_status?.startedAtUtc ?? _sessionStartedAtUtc ?? nowUtc)
+                    .toUtc()
+                    .millisecondsSinceEpoch,
+            ownerUserId: ActiveAccountScope.currentUserId(),
+          );
+      final pausedFallback = base.pauseAt(nowMs);
+      _checkpoint = pausedFallback;
       _phase = TrackingPhase.paused;
+      liveElapsedSecondsNotifier.value =
+          pausedFallback.activeDurationMs ~/ 1000;
       _syncLiveClockTimer();
       await backend.pause();
+      final stored = _checkpointStore.cached;
+      if (stored != null && stored.isPaused) {
+        _checkpoint = stored;
+      } else {
+        await _checkpointStore.save(pausedFallback);
+      }
+      liveElapsedSecondsNotifier.value =
+          _checkpoint!.activeDurationMs ~/ 1000;
+      await _syncActiveHikePausedState(isPaused: true);
       _syncBackendNotificationMovingTime(force: true);
     } catch (error, stackTrace) {
       if (kDebugMode) {
@@ -718,14 +973,17 @@ class TrackingController extends ChangeNotifier {
     final backend = _backend;
     if (backend == null || _phase != TrackingPhase.paused) return;
     try {
-      final pausedAt = _pausedAtUtc;
-      if (pausedAt != null) {
-        _accumulatedPausedSeconds +=
-            math.max(0, _clock.nowUtc().difference(pausedAt).inSeconds);
-        _pausedAtUtc = null;
+      final nowMs = _clock.nowUtc().millisecondsSinceEpoch;
+      await backend.resume();
+      final stored = _checkpointStore.cached;
+      if (stored != null && stored.isRunning) {
+        _checkpoint = stored;
+      } else if (_checkpoint != null) {
+        _checkpoint = _checkpoint!.resumeAt(nowMs);
+        await _checkpointStore.save(_checkpoint!);
       }
       _phase = TrackingPhase.recording;
-      await backend.resume();
+      await _syncActiveHikePausedState(isPaused: false);
       _onLiveClockTick(forceUpdateElapsed: true);
       _syncLiveClockTimer();
       _syncBackendNotificationMovingTime(force: true);
@@ -988,7 +1246,7 @@ class TrackingController extends ChangeNotifier {
     return (caloriesKcal: resolvedCalories, steps: resolvedSteps);
   }
 
-  Future<void> stop({
+  Future<TrackingStopOutcome> stop({
     bool reachedSummit = false,
     String? mountainId,
     String? mountainName,
@@ -998,12 +1256,12 @@ class TrackingController extends ChangeNotifier {
     int? steps,
   }) async {
     final backend = _backend;
-    if (backend == null) return;
-    if (_phase == TrackingPhase.stopping) return;
+    if (backend == null) return TrackingStopOutcome.ignored;
+    if (_phase == TrackingPhase.stopping) return TrackingStopOutcome.ignored;
     _manualStopInProgress = true;
     final finalElapsedSeconds = math.max(
       liveElapsedSecondsNotifier.value,
-      _computeWallClockElapsedSeconds(),
+      _computeActiveDurationMs() ~/ 1000,
     );
     _phase = TrackingPhase.stopping;
     _syncLiveClockTimer();
@@ -1021,6 +1279,36 @@ class TrackingController extends ChangeNotifier {
         : liveMovingSecondsNotifier.value;
     final resolvedActivity = activeActivityType;
     final isJogging = resolvedActivity == TrackingSession.activityJogging;
+    final effectiveDistanceM = math.max(
+      currentDistanceM,
+      (activeBeforeStop?.distanceM.isFinite ?? false)
+          ? activeBeforeStop!.distanceM
+          : 0.0,
+    );
+
+    if (!isValidSessionDistance(
+      activityType: resolvedActivity,
+      distanceM: effectiveDistanceM,
+    )) {
+      try {
+        await _discardSessionInternal(
+          backend: backend,
+          repo: repo,
+          isJogging: isJogging,
+          sessionIds: <String>{
+            if (sessionIdBeforeStop != null) sessionIdBeforeStop,
+            if (activeBeforeStop != null) activeBeforeStop.id,
+          },
+        );
+      } finally {
+        scheduleMicrotask(() {
+          _manualStopInProgress = false;
+        });
+      }
+      notifyListeners();
+      return TrackingStopOutcome.discardedTooShort;
+    }
+
     final resolvedReachedSummit = isJogging ? false : reachedSummit;
     final mountainContext = await _resolveMountainContext(
       isJogging: isJogging,
@@ -1036,6 +1324,7 @@ class TrackingController extends ChangeNotifier {
       movingSeconds: finalMovingSeconds,
     );
 
+    var outcome = TrackingStopOutcome.saved;
     try {
       final result = await backend.stop();
       final effectiveRoute = isJogging
@@ -1072,6 +1361,11 @@ class TrackingController extends ChangeNotifier {
       final finalReachedSummit = !isJogging &&
           (resolvedReachedSummit || (eligibility?.reachedFinalSummit ?? false));
 
+      final monotonicMovingSec = _monotonicMovingStopwatch.elapsed.inSeconds;
+      final offlineDurSec = _sessionOfflineSeconds;
+      final backtrackingSec = isJogging ? 0 : _sessionBacktrackingSeconds;
+      final offlineMapReady = !isJogging && _sessionOfflineMapDownloaded;
+
       final closedOrphan = await _closeActiveSessionIfAny(
         reachedSummit: finalReachedSummit,
         mountainId: mountainContext.mountainId,
@@ -1083,6 +1377,10 @@ class TrackingController extends ChangeNotifier {
         caloriesKcal: telemetry.caloriesKcal,
         steps: telemetry.steps,
         eligibility: eligibility,
+        offlineMapDownloaded: offlineMapReady,
+        offlineDurationSeconds: offlineDurSec,
+        backtrackingSeconds: backtrackingSec,
+        monotonicMovingSeconds: monotonicMovingSec > 0 ? monotonicMovingSec : null,
       );
       var savedByMetadata = false;
       if (sessionIdBeforeStop != null) {
@@ -1098,6 +1396,10 @@ class TrackingController extends ChangeNotifier {
           caloriesKcal: telemetry.caloriesKcal,
           steps: telemetry.steps,
           eligibility: eligibility,
+          offlineMapDownloaded: offlineMapReady,
+          offlineDurationSeconds: offlineDurSec,
+          backtrackingSeconds: backtrackingSec,
+          monotonicMovingSeconds: monotonicMovingSec > 0 ? monotonicMovingSec : null,
         );
       }
       if (!closedOrphan && !savedByMetadata && repo != null) {
@@ -1113,13 +1415,18 @@ class TrackingController extends ChangeNotifier {
           caloriesKcal: telemetry.caloriesKcal,
           steps: telemetry.steps,
           eligibility: eligibility,
+          offlineMapDownloaded: offlineMapReady,
+          offlineDurationSeconds: offlineDurSec,
+          backtrackingSeconds: backtrackingSec,
+          monotonicMovingSeconds: monotonicMovingSec > 0 ? monotonicMovingSec : null,
         );
       }
 
+      _resetAchievementSessionSignals();
       _phase = TrackingPhase.finished;
       _sessionStartedAtUtc = null;
-      _pausedAtUtc = null;
-      _accumulatedPausedSeconds = 0;
+      _checkpoint = null;
+      await _checkpointStore.clear(onlyIfSessionId: sessionIdBeforeStop);
       _syncLiveClockTimer();
       final notes = <String>[
         if (result.warning != null) result.warning!,
@@ -1149,6 +1456,7 @@ class TrackingController extends ChangeNotifier {
         ),
       );
     } catch (error, stackTrace) {
+      outcome = TrackingStopOutcome.ignored;
       if (kDebugMode) {
         debugPrint('TrackingController.stop failed: $error');
       }
@@ -1167,6 +1475,81 @@ class TrackingController extends ChangeNotifier {
       });
     }
     notifyListeners();
+    return outcome;
+  }
+
+  /// Menghentikan perekaman dan membuang sesi aktif secara bersih tanpa
+  /// menyimpan ke Riwayat, outbox sinkronisasi, Streak, Lencana, maupun Analitik.
+  Future<void> discardActiveSession() async {
+    final backend = _backend;
+    if (_phase == TrackingPhase.stopping) return;
+    _manualStopInProgress = true;
+    _phase = TrackingPhase.stopping;
+    _syncLiveClockTimer();
+    notifyListeners();
+    try {
+      final repo = _repository;
+      final activeBeforeStop = await repo?.findActiveSession();
+      final sessionIds = <String>{
+        if (_status?.sessionId != null) _status!.sessionId,
+        if (activeBeforeStop != null) activeBeforeStop.id,
+      };
+      await _discardSessionInternal(
+        backend: backend,
+        repo: repo,
+        isJogging: isJoggingSession,
+        sessionIds: sessionIds,
+      );
+    } finally {
+      scheduleMicrotask(() {
+        _manualStopInProgress = false;
+      });
+      notifyListeners();
+    }
+  }
+
+  Future<void> _discardSessionInternal({
+    required TrackingBackend? backend,
+    required TrackingRepository? repo,
+    required bool isJogging,
+    required Set<String> sessionIds,
+  }) async {
+    if (backend != null) {
+      try {
+        await backend.discard();
+      } catch (_) {}
+    }
+    if (repo != null) {
+      for (final sid in sessionIds) {
+        try {
+          if (repo is DriftTrackingRepository) {
+            await repo.discardSession(sid);
+          } else {
+            await repo.deleteSession(sid);
+          }
+        } catch (_) {}
+      }
+    }
+    _status = null;
+    _timerSessionId = null;
+    _sessionStartedAtUtc = null;
+    _checkpoint = null;
+    await _checkpointStore.clear();
+    _lastSyncedNotifMovingSeconds = null;
+    _lastSyncedNotifPaused = null;
+    _lastSyncedNotifDistText = null;
+    _lastSyncedNotifPaceText = null;
+    _resetAchievementSessionSignals();
+    liveMovingSecondsNotifier.value = 0;
+    liveElapsedSecondsNotifier.value = 0;
+    _error = null;
+    _notice = null;
+    _recoveryPending = false;
+    _phase = TrackingPhase.idle;
+    _syncLiveClockTimer();
+    if (!isJogging) {
+      await _resetPrepareHikeAfterStop();
+    }
   }
 
   Future<void> _resetPrepareHikeAfterStop() async {
@@ -1215,6 +1598,10 @@ class TrackingController extends ChangeNotifier {
     double? caloriesKcal,
     int? steps,
     LeaderboardEligibilityResult? eligibility,
+    bool offlineMapDownloaded = false,
+    int offlineDurationSeconds = 0,
+    int backtrackingSeconds = 0,
+    int? monotonicMovingSeconds,
   }) async {
     final repository = _repository;
     if (repository == null) return false;
@@ -1258,6 +1645,10 @@ class TrackingController extends ChangeNotifier {
       startToleranceM: isJogging ? null : (eligibility?.startToleranceM ?? active.startToleranceM),
       summitToleranceM: isJogging ? null : (eligibility?.summitToleranceM ?? active.summitToleranceM),
       leaderboardEligible: !isJogging && (eligibility?.isEligible ?? false),
+      offlineMapDownloaded: !isJogging && (offlineMapDownloaded || active.offlineMapDownloaded),
+      offlineDurationSeconds: math.max(offlineDurationSeconds, active.offlineDurationSeconds),
+      backtrackingSeconds: isJogging ? 0 : math.max(backtrackingSeconds, active.backtrackingSeconds),
+      monotonicMovingSeconds: monotonicMovingSeconds ?? active.monotonicMovingSeconds,
     );
     await repository.saveSession(completed);
     return true;
@@ -1275,6 +1666,10 @@ class TrackingController extends ChangeNotifier {
     double? caloriesKcal,
     int? steps,
     LeaderboardEligibilityResult? eligibility,
+    bool offlineMapDownloaded = false,
+    int offlineDurationSeconds = 0,
+    int backtrackingSeconds = 0,
+    int? monotonicMovingSeconds,
   }) async {
     final repository = _repository;
     if (repository == null) return false;
@@ -1323,6 +1718,10 @@ class TrackingController extends ChangeNotifier {
       summitToleranceM: isJogging ? null : (eligibility?.summitToleranceM ?? existing.summitToleranceM),
       leaderboardEligible:
           !isJogging && (eligibility?.isEligible ?? existing.leaderboardEligible),
+      offlineMapDownloaded: !isJogging && (offlineMapDownloaded || existing.offlineMapDownloaded),
+      offlineDurationSeconds: math.max(offlineDurationSeconds, existing.offlineDurationSeconds),
+      backtrackingSeconds: isJogging ? 0 : math.max(backtrackingSeconds, existing.backtrackingSeconds),
+      monotonicMovingSeconds: monotonicMovingSeconds ?? existing.monotonicMovingSeconds,
     );
     await repository.saveSession(updated);
     return true;
@@ -1340,6 +1739,10 @@ class TrackingController extends ChangeNotifier {
     double? caloriesKcal,
     int? steps,
     LeaderboardEligibilityResult? eligibility,
+    bool offlineMapDownloaded = false,
+    int offlineDurationSeconds = 0,
+    int backtrackingSeconds = 0,
+    int? monotonicMovingSeconds,
   }) async {
     final now = _clock.nowUtc();
     final status = _status;
@@ -1374,6 +1777,10 @@ class TrackingController extends ChangeNotifier {
       startToleranceM: isJogging ? null : eligibility?.startToleranceM,
       summitToleranceM: isJogging ? null : eligibility?.summitToleranceM,
       leaderboardEligible: !isJogging && (eligibility?.isEligible ?? false),
+      offlineMapDownloaded: !isJogging && offlineMapDownloaded,
+      offlineDurationSeconds: offlineDurationSeconds,
+      backtrackingSeconds: isJogging ? 0 : backtrackingSeconds,
+      monotonicMovingSeconds: monotonicMovingSeconds,
     );
     await repo.saveSession(session);
   }
@@ -1411,39 +1818,52 @@ class TrackingController extends ChangeNotifier {
     if (isRecording && !isPaused) {
       _onLiveClockTick(forceUpdateElapsed: true);
     }
-    if (!running && _phase == TrackingPhase.recording) {
+    if (_phase == TrackingPhase.paused) {
+      if (running) {
+        await backend.requestStatus();
+        _syncLiveClockTimer();
+        _syncBackendNotificationMovingTime(force: true);
+      } else if (_repository != null) {
+        final canResumeForeground = _permission!.locationServiceEnabled &&
+            (_permission!.locationWhileInUse || _permission!.locationAlways);
+        await _restoreActiveSessionIfAny(
+          backend: backend,
+          repository: _repository!,
+          canStartLocation:
+              _permission!.readyForBackground || canResumeForeground,
+          allowForegroundOnly: !_permission!.readyForBackground,
+        );
+      }
+    } else if (!running && _phase == TrackingPhase.recording) {
       final active = await _repository?.findActiveSession();
       if (active == null) {
         _phase = TrackingPhase.finished;
         _recoveryPending = false;
+        _checkpoint = null;
+        await _checkpointStore.clear();
         _notice = 'Layanan latar sudah berhenti dan tidak ada sesi aktif.';
         _syncLiveClockTimer();
       } else {
-        _recoveryPending = true;
         final canResumeForeground = _permission!.locationServiceEnabled &&
             (_permission!.locationWhileInUse || _permission!.locationAlways);
-        if (_permission!.readyForBackground || canResumeForeground) {
-          await _startBackend(
-            auto: true,
-            activityType: active.activityType,
-            allowForegroundOnly: !_permission!.readyForBackground,
-          );
-        } else {
-          _phase = TrackingPhase.idle;
-          _syncLiveClockTimer();
-          _notice = 'Layanan latar berhenti. Lengkapi izin agar sesi aktif '
-              'dapat dilanjutkan.';
-        }
-      }
-    } else if (!running && _recoveryPending) {
-      final canResumeForeground = _permission!.locationServiceEnabled &&
-          (_permission!.locationWhileInUse || _permission!.locationAlways);
-      if (_permission!.readyForBackground || canResumeForeground) {
-        await _startBackend(
-          auto: true,
+        await _restoreActiveSessionIfAny(
+          backend: backend,
+          repository: _repository!,
+          canStartLocation:
+              _permission!.readyForBackground || canResumeForeground,
           allowForegroundOnly: !_permission!.readyForBackground,
         );
       }
+    } else if (!running && _recoveryPending && _repository != null) {
+      final canResumeForeground = _permission!.locationServiceEnabled &&
+          (_permission!.locationWhileInUse || _permission!.locationAlways);
+      await _restoreActiveSessionIfAny(
+        backend: backend,
+        repository: _repository!,
+        canStartLocation:
+            _permission!.readyForBackground || canResumeForeground,
+        allowForegroundOnly: !_permission!.readyForBackground,
+      );
     }
     notifyListeners();
   }
@@ -1455,39 +1875,48 @@ class TrackingController extends ChangeNotifier {
     return opened;
   }
 
-  int _computeWallClockElapsedSeconds() {
-    final startedAt = _status?.startedAtUtc ?? _sessionStartedAtUtc;
-    if (startedAt == null) return 0;
-    final nowUtc = _clock.nowUtc();
-    final activePauseSec = _pausedAtUtc != null
-        ? math.max(0, nowUtc.difference(_pausedAtUtc!).inSeconds)
-        : 0;
-    return math.max(
-      0,
-      nowUtc.difference(startedAt).inSeconds -
-          _accumulatedPausedSeconds -
-          activePauseSec,
-    );
+  /// Menghitung durasi aktif dalam milidetik berdasarkan rumus checkpoint:
+  /// - `paused`: membeku total di `activeDurationMs`.
+  /// - `running`: `activeDurationMs + (nowMs - lastResumedAtMs)`.
+  int _computeActiveDurationMs() {
+    final cp = _checkpoint;
+    if (cp != null) {
+      return cp.currentActiveDurationMs(
+        _clock.nowUtc().millisecondsSinceEpoch,
+      );
+    }
+    final status = _status;
+    if (status != null) {
+      return status.effectiveActiveDurationMs;
+    }
+    return liveElapsedSecondsNotifier.value * 1000;
   }
 
   void _syncLiveClockTimer() {
     final active = (_phase == TrackingPhase.recording ||
             _phase == TrackingPhase.preparing) &&
         !isPaused &&
+        (_checkpoint?.isPaused != true) &&
         (_status != null || _sessionStartedAtUtc != null);
     if (active && _liveClockTimer == null) {
+      if (!_monotonicMovingStopwatch.isRunning) {
+        _monotonicMovingStopwatch.start();
+      }
       _liveClockTimer = Timer.periodic(
         const Duration(seconds: 1),
         (_) => _onLiveClockTick(),
       );
     } else if (!active && _liveClockTimer != null) {
+      if (_monotonicMovingStopwatch.isRunning) {
+        _monotonicMovingStopwatch.stop();
+      }
       _liveClockTimer?.cancel();
       _liveClockTimer = null;
     }
   }
 
   void _onLiveClockTick({bool forceUpdateElapsed = false}) {
-    if (isPaused) {
+    if (isPaused || _checkpoint?.isPaused == true) {
       _syncLiveClockTimer();
       return;
     }
@@ -1501,10 +1930,30 @@ class TrackingController extends ChangeNotifier {
     final status = _status;
     final nextElapsed = math.max(
       status?.elapsedSeconds ?? 0,
-      _computeWallClockElapsedSeconds(),
+      _computeActiveDurationMs() ~/ 1000,
     );
     if (nextElapsed != liveElapsedSecondsNotifier.value) {
       liveElapsedSecondsNotifier.value = nextElapsed;
+    }
+    if (!forceUpdateElapsed) {
+      if (!isJoggingSession &&
+          (_descentKeepAliveActive ||
+              ActiveHikeSessionStore.instance.cached?.mode ==
+                  ActiveHikeMode.descent)) {
+        _sessionBacktrackingSeconds++;
+      }
+      if (_lastTickWasOffline) {
+        _sessionOfflineSeconds++;
+      }
+      _connectivitySampleTick++;
+      if (_connectivitySampleTick == 1 || _connectivitySampleTick % 15 == 0) {
+        unawaited(() async {
+          try {
+            final results = await Connectivity().checkConnectivity();
+            _lastTickWasOffline = !hasInternetTransport(results);
+          } catch (_) {}
+        }());
+      }
     }
     if (status == null) {
       _syncBackendNotificationMovingTime();
@@ -1613,17 +2062,22 @@ class TrackingController extends ChangeNotifier {
       final activeBeforeStop = await repo?.findActiveSession();
       final sessionId = _status?.sessionId ?? activeBeforeStop?.id;
       final pointCount = _status?.pointCount ?? 0;
-      await backend.stop();
+      await backend.discard();
       if (repo != null && sessionId != null && pointCount == 0) {
-        await repo.deleteSession(sessionId);
+        if (repo is DriftTrackingRepository) {
+          await repo.discardSession(sessionId);
+        } else {
+          await repo.deleteSession(sessionId);
+        }
       }
       _status = null;
       _timerSessionId = null;
       _sessionStartedAtUtc = null;
-      _pausedAtUtc = null;
-      _accumulatedPausedSeconds = 0;
+      _checkpoint = null;
+      await _checkpointStore.clear(onlyIfSessionId: sessionId);
       _lastSyncedNotifMovingSeconds = null;
       _lastSyncedNotifPaused = null;
+      _resetAchievementSessionSignals();
       liveMovingSecondsNotifier.value = 0;
       liveElapsedSecondsNotifier.value = 0;
       _error = null;
@@ -1664,35 +2118,63 @@ class TrackingController extends ChangeNotifier {
         _status = status;
         final completed =
             status.sessionStatus == TrackingSessionStatus.completed;
+        final cachedCp = _checkpointStore.cached;
+        if (!completed) {
+          if (cachedCp != null && cachedCp.sessionId == status.sessionId) {
+            _checkpoint = cachedCp;
+          } else if (_checkpoint == null ||
+              _checkpoint!.sessionId != status.sessionId ||
+              _checkpoint!.isPaused != status.isPaused) {
+            final nowMs = _clock.nowUtc().millisecondsSinceEpoch;
+            _checkpoint = TrackingSessionCheckpoint(
+              sessionId: status.sessionId,
+              activityType: status.activityType,
+              status: status.isPaused
+                  ? TrackingSessionCheckpoint.statusPaused
+                  : TrackingSessionCheckpoint.statusRunning,
+              startedAtMs: status.startedAtUtc.toUtc().millisecondsSinceEpoch,
+              activeDurationMs: status.effectiveActiveDurationMs,
+              lastResumedAtMs: status.isPaused
+                  ? null
+                  : (status.lastResumedAtUtc
+                          ?.toUtc()
+                          .millisecondsSinceEpoch ??
+                      nowMs),
+              pausedAtMs: status.isPaused
+                  ? (status.pausedAtUtc?.toUtc().millisecondsSinceEpoch ??
+                      nowMs)
+                  : null,
+              totalPausedDurationMs: status.totalPausedDurationMs,
+            );
+          }
+        }
         final nextPhase = completed
             ? TrackingPhase.finished
             : (status.isPaused
                 ? TrackingPhase.paused
                 : TrackingPhase.recording);
-        if (nextPhase == TrackingPhase.paused &&
-            _phase != TrackingPhase.paused) {
-          _pausedAtUtc ??= _clock.nowUtc();
-        } else if (nextPhase == TrackingPhase.recording &&
-            _phase == TrackingPhase.paused &&
-            _pausedAtUtc != null) {
-          _accumulatedPausedSeconds +=
-              math.max(0, _clock.nowUtc().difference(_pausedAtUtc!).inSeconds);
-          _pausedAtUtc = null;
-        }
         _phase = nextPhase;
         _error = null;
-        if (_timerSessionId != status.sessionId) {
+        final isNewSession = _timerSessionId != status.sessionId;
+        if (isNewSession) {
           _timerSessionId = status.sessionId;
           _sessionStartedAtUtc ??= status.startedAtUtc;
+        }
+        if (status.isPaused) {
+          if (status.movingSeconds > liveMovingSecondsNotifier.value) {
+            liveMovingSecondsNotifier.value = status.movingSeconds;
+          }
+          liveElapsedSecondsNotifier.value = _computeActiveDurationMs() ~/ 1000;
+        } else if (isNewSession) {
           liveMovingSecondsNotifier.value = math.max(
             liveMovingSecondsNotifier.value,
             status.movingSeconds,
           );
           liveElapsedSecondsNotifier.value = math.max(
             liveElapsedSecondsNotifier.value,
-            math.max(status.elapsedSeconds, _computeWallClockElapsedSeconds()),
+            math.max(status.elapsedSeconds, _computeActiveDurationMs() ~/ 1000),
           );
-        } else if (!status.isPaused) {
+        } else {
           final currentMoving = liveMovingSecondsNotifier.value;
           final nextMoving = status.movingSeconds >= currentMoving
               ? status.movingSeconds
@@ -1702,7 +2184,7 @@ class TrackingController extends ChangeNotifier {
           }
           final nextElapsed = math.max(
             liveElapsedSecondsNotifier.value,
-            math.max(status.elapsedSeconds, _computeWallClockElapsedSeconds()),
+            math.max(status.elapsedSeconds, _computeActiveDurationMs() ~/ 1000),
           );
           if (nextElapsed != liveElapsedSecondsNotifier.value) {
             liveElapsedSecondsNotifier.value = nextElapsed;
@@ -1710,7 +2192,8 @@ class TrackingController extends ChangeNotifier {
         }
         _syncLiveClockTimer();
         _syncBackendNotificationMovingTime();
-        if (!status.isJogging &&
+        if (!status.isPaused &&
+            !status.isJogging &&
             status.lastValidPoint != null &&
             ActiveHikeSessionStore.instance.cached?.isActiveHike == true) {
           unawaited(
@@ -1719,7 +2202,9 @@ class TrackingController extends ChangeNotifier {
             ),
           );
         }
-        if (!simulationEnabled && status.lastValidPoint != null) {
+        if (!status.isPaused &&
+            !simulationEnabled &&
+            status.lastValidPoint != null) {
           final pt = status.lastValidPoint!;
           unawaited(
             AppPresenceService.instance.syncDeviceLocation(
@@ -1731,8 +2216,8 @@ class TrackingController extends ChangeNotifier {
         }
         if (completed) {
           _sessionStartedAtUtc = null;
-          _pausedAtUtc = null;
-          _accumulatedPausedSeconds = 0;
+          _checkpoint = null;
+          unawaited(_checkpointStore.clear(onlyIfSessionId: status.sessionId));
           DriftTrackingRepository.notifyExternalChange();
         }
       case TrackingStoppedEvent(:final status, :final warning):
@@ -1751,8 +2236,8 @@ class TrackingController extends ChangeNotifier {
         _error = null;
         _phase = TrackingPhase.finished;
         _sessionStartedAtUtc = null;
-        _pausedAtUtc = null;
-        _accumulatedPausedSeconds = 0;
+        _checkpoint = null;
+        unawaited(_checkpointStore.clear(onlyIfSessionId: status?.sessionId));
         _notice = warning;
         _syncLiveClockTimer();
         if (!wasStopping) {
@@ -1786,6 +2271,27 @@ class TrackingController extends ChangeNotifier {
     final existing = (repo != null && sessionId != null)
         ? await repo.findSession(sessionId)
         : null;
+    final effectiveDistanceM = math.max(
+      (status?.distanceM.isFinite ?? false) ? status!.distanceM : 0.0,
+      (existing?.distanceM.isFinite ?? false) ? existing!.distanceM : 0.0,
+    );
+    if (!isValidSessionDistance(
+      activityType: resolvedActivity,
+      distanceM: effectiveDistanceM,
+    )) {
+      await _discardSessionInternal(
+        backend: null,
+        repo: repo,
+        isJogging: isJogging,
+        sessionIds: <String>{
+          if (sessionId != null) sessionId,
+          if (existing != null) existing.id,
+        },
+      );
+      _notice = kShortSessionDiscardedSnackMessage;
+      notifyListeners();
+      return;
+    }
     final mountainContext = await _resolveMountainContext(
       isJogging: isJogging,
       activeSession: existing,
@@ -1864,8 +2370,7 @@ class TrackingController extends ChangeNotifier {
     _recoveryPending = false;
     _timerSessionId = null;
     _sessionStartedAtUtc = null;
-    _pausedAtUtc = null;
-    _accumulatedPausedSeconds = 0;
+    _checkpoint = null;
     _lastSyncedNotifMovingSeconds = null;
     _lastSyncedNotifPaused = null;
     liveMovingSecondsNotifier.value = 0;

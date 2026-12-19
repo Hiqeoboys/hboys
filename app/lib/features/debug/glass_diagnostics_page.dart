@@ -9,6 +9,7 @@ import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mapbox;
 import '../../core/config/hiqeo_api_config.dart';
 import '../../design/glass/glass_surface.dart';
 import '../../design/tokens.dart';
+import '../../infrastructure/map/mapbox_style_cleaner.dart';
 import '../../design/widgets/line_icons.dart';
 
 /// Apakah layar diagnostik "Uji kaca" boleh dibuka.
@@ -35,6 +36,7 @@ class _GlassDiagnosticsPageState extends State<GlassDiagnosticsPage> {
   bool _v6UseTextureView = false;
   TileMode _v3TileMode = TileMode.mirror;
   int _mapKeySeed = 0;
+  mapbox.MapboxMap? _v6Map;
 
   @override
   void initState() {
@@ -329,6 +331,7 @@ class _GlassDiagnosticsPageState extends State<GlassDiagnosticsPage> {
                             ? mapbox.MapboxStyles.DARK
                             : mapbox.MapboxStyles.OUTDOORS,
                         onMapCreated: (map) {
+                          _v6Map = map;
                           unawaited(
                             map
                                 .setCamera(
@@ -344,6 +347,15 @@ class _GlassDiagnosticsPageState extends State<GlassDiagnosticsPage> {
                                 )
                                 .catchError((Object _) {}),
                           );
+                          unawaited(
+                            hideMapboxDefaultPoiAndLabelLayers(map),
+                          );
+                        },
+                        onStyleLoadedListener: (_) {
+                          final map = _v6Map;
+                          if (map != null) {
+                            unawaited(hideMapboxDefaultPoiAndLabelLayers(map));
+                          }
                         },
                       )
                     else

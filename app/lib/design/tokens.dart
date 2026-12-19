@@ -220,6 +220,205 @@ class HiqeoColors extends ThemeExtension<HiqeoColors> {
   }
 }
 
+/// Sumber tunggal token warna Sport Science / Data Science (adaptif Dark/Light).
+///
+/// Seluruh teks UI umum WAJIB memakai token netral tema (`HiqeoColors` /
+/// `HiqeoPrismTheme`). Token ini HANYA dipakai oleh elemen visualisasi data
+/// (grafik, bar, donut, dot, garis seri) beserta nilai/delta/label statistik
+/// yang berpasangan langsung dengannya.
+@immutable
+class HiqeoAnalyticsColors extends ThemeExtension<HiqeoAnalyticsColors> {
+  const HiqeoAnalyticsColors({
+    required this.zoneClimb,
+    required this.zoneFlat,
+    required this.zoneDescent,
+    required this.zoneStop,
+    required this.acwrRecovery,
+    required this.acwrOptimal,
+    required this.acwrElevated,
+    required this.acwrHighRisk,
+    required this.statPositive,
+    required this.statCaution,
+    required this.gapSeries,
+    required this.altitudeLow,
+    required this.altitudeMid,
+    required this.altitudeHigh,
+    required this.paceEasy,
+    required this.paceModerate,
+    required this.paceFast,
+    required this.seriesHiking,
+    required this.seriesJogging,
+    required this.weatherRain,
+    required this.weatherSolar,
+    required this.weatherStorm,
+  });
+
+  /// Varian Alpine Frost (Light `#EEF2F7` / `#FFFFFF`) dengan kontras WCAG AA >= 4,5:1.
+  static const HiqeoAnalyticsColors light = HiqeoAnalyticsColors(
+    zoneClimb: Color(0xFF9A4406),
+    zoneFlat: Color(0xFF2B5C9E),
+    zoneDescent: Color(0xFF0F766E),
+    zoneStop: Color(0xFF526074),
+    acwrRecovery: Color(0xFF2B5C9E),
+    acwrOptimal: Color(0xFF0F766E),
+    acwrElevated: Color(0xFF9A4406),
+    acwrHighRisk: Color(0xFFB82934),
+    statPositive: Color(0xFF0F766E),
+    statCaution: Color(0xFFB82934),
+    gapSeries: Color(0xFF0F766E),
+    altitudeLow: Color(0xFF0F766E),
+    altitudeMid: Color(0xFF9A4406),
+    altitudeHigh: Color(0xFFB82934),
+    paceEasy: Color(0xFF2B5C9E),
+    paceModerate: Color(0xFF0F766E),
+    paceFast: Color(0xFF9A4406),
+    seriesHiking: Color(0xFFC2410C),
+    seriesJogging: Color(0xFF047857),
+    weatherRain: Color(0xFF0369A1),
+    weatherSolar: Color(0xFF9A4406),
+    weatherStorm: Color(0xFF4338CA),
+  );
+
+  /// Varian Obsidian (Dark `#080B12` / `#161B27`) dengan kontras WCAG AA >= 4,5:1.
+  static const HiqeoAnalyticsColors dark = HiqeoAnalyticsColors(
+    zoneClimb: Color(0xFFF2A65A),
+    zoneFlat: Color(0xFF7FA8D9),
+    zoneDescent: Color(0xFF56B89A),
+    zoneStop: Color(0xFF9BA6B8),
+    acwrRecovery: Color(0xFF7FA8D9),
+    acwrOptimal: Color(0xFF56B89A),
+    acwrElevated: Color(0xFFF2A65A),
+    acwrHighRisk: Color(0xFFF07C69),
+    statPositive: Color(0xFF56B89A),
+    statCaution: Color(0xFFF07C69),
+    gapSeries: Color(0xFF56B89A),
+    altitudeLow: Color(0xFF56B89A),
+    altitudeMid: Color(0xFFF2A65A),
+    altitudeHigh: Color(0xFFF07C69),
+    paceEasy: Color(0xFF7FA8D9),
+    paceModerate: Color(0xFF56B89A),
+    paceFast: Color(0xFFF2A65A),
+    seriesHiking: Color(0xFFFB923C),
+    seriesJogging: Color(0xFF34D399),
+    weatherRain: Color(0xFF60BDF5),
+    weatherSolar: Color(0xFFF5BF42),
+    weatherStorm: Color(0xFFA5B4FC),
+  );
+
+  final Color zoneClimb;
+  final Color zoneFlat;
+  final Color zoneDescent;
+  final Color zoneStop;
+  final Color acwrRecovery;
+  final Color acwrOptimal;
+  final Color acwrElevated;
+  final Color acwrHighRisk;
+  final Color statPositive;
+  final Color statCaution;
+  final Color gapSeries;
+  final Color altitudeLow;
+  final Color altitudeMid;
+  final Color altitudeHigh;
+  final Color paceEasy;
+  final Color paceModerate;
+  final Color paceFast;
+  final Color seriesHiking;
+  final Color seriesJogging;
+  final Color weatherRain;
+  final Color weatherSolar;
+  final Color weatherStorm;
+
+  static HiqeoAnalyticsColors of(BuildContext context) {
+    final theme = Theme.of(context);
+    final ext = theme.extension<HiqeoAnalyticsColors>();
+    if (ext != null) return ext;
+    return theme.brightness == Brightness.dark ? dark : light;
+  }
+
+  @override
+  HiqeoAnalyticsColors copyWith({
+    Color? zoneClimb,
+    Color? zoneFlat,
+    Color? zoneDescent,
+    Color? zoneStop,
+    Color? acwrRecovery,
+    Color? acwrOptimal,
+    Color? acwrElevated,
+    Color? acwrHighRisk,
+    Color? statPositive,
+    Color? statCaution,
+    Color? gapSeries,
+    Color? altitudeLow,
+    Color? altitudeMid,
+    Color? altitudeHigh,
+    Color? paceEasy,
+    Color? paceModerate,
+    Color? paceFast,
+    Color? seriesHiking,
+    Color? seriesJogging,
+    Color? weatherRain,
+    Color? weatherSolar,
+    Color? weatherStorm,
+  }) {
+    return HiqeoAnalyticsColors(
+      zoneClimb: zoneClimb ?? this.zoneClimb,
+      zoneFlat: zoneFlat ?? this.zoneFlat,
+      zoneDescent: zoneDescent ?? this.zoneDescent,
+      zoneStop: zoneStop ?? this.zoneStop,
+      acwrRecovery: acwrRecovery ?? this.acwrRecovery,
+      acwrOptimal: acwrOptimal ?? this.acwrOptimal,
+      acwrElevated: acwrElevated ?? this.acwrElevated,
+      acwrHighRisk: acwrHighRisk ?? this.acwrHighRisk,
+      statPositive: statPositive ?? this.statPositive,
+      statCaution: statCaution ?? this.statCaution,
+      gapSeries: gapSeries ?? this.gapSeries,
+      altitudeLow: altitudeLow ?? this.altitudeLow,
+      altitudeMid: altitudeMid ?? this.altitudeMid,
+      altitudeHigh: altitudeHigh ?? this.altitudeHigh,
+      paceEasy: paceEasy ?? this.paceEasy,
+      paceModerate: paceModerate ?? this.paceModerate,
+      paceFast: paceFast ?? this.paceFast,
+      seriesHiking: seriesHiking ?? this.seriesHiking,
+      seriesJogging: seriesJogging ?? this.seriesJogging,
+      weatherRain: weatherRain ?? this.weatherRain,
+      weatherSolar: weatherSolar ?? this.weatherSolar,
+      weatherStorm: weatherStorm ?? this.weatherStorm,
+    );
+  }
+
+  @override
+  HiqeoAnalyticsColors lerp(
+    covariant ThemeExtension<HiqeoAnalyticsColors>? other,
+    double t,
+  ) {
+    if (other is! HiqeoAnalyticsColors) return this;
+    return HiqeoAnalyticsColors(
+      zoneClimb: Color.lerp(zoneClimb, other.zoneClimb, t)!,
+      zoneFlat: Color.lerp(zoneFlat, other.zoneFlat, t)!,
+      zoneDescent: Color.lerp(zoneDescent, other.zoneDescent, t)!,
+      zoneStop: Color.lerp(zoneStop, other.zoneStop, t)!,
+      acwrRecovery: Color.lerp(acwrRecovery, other.acwrRecovery, t)!,
+      acwrOptimal: Color.lerp(acwrOptimal, other.acwrOptimal, t)!,
+      acwrElevated: Color.lerp(acwrElevated, other.acwrElevated, t)!,
+      acwrHighRisk: Color.lerp(acwrHighRisk, other.acwrHighRisk, t)!,
+      statPositive: Color.lerp(statPositive, other.statPositive, t)!,
+      statCaution: Color.lerp(statCaution, other.statCaution, t)!,
+      gapSeries: Color.lerp(gapSeries, other.gapSeries, t)!,
+      altitudeLow: Color.lerp(altitudeLow, other.altitudeLow, t)!,
+      altitudeMid: Color.lerp(altitudeMid, other.altitudeMid, t)!,
+      altitudeHigh: Color.lerp(altitudeHigh, other.altitudeHigh, t)!,
+      paceEasy: Color.lerp(paceEasy, other.paceEasy, t)!,
+      paceModerate: Color.lerp(paceModerate, other.paceModerate, t)!,
+      paceFast: Color.lerp(paceFast, other.paceFast, t)!,
+      seriesHiking: Color.lerp(seriesHiking, other.seriesHiking, t)!,
+      seriesJogging: Color.lerp(seriesJogging, other.seriesJogging, t)!,
+      weatherRain: Color.lerp(weatherRain, other.weatherRain, t)!,
+      weatherSolar: Color.lerp(weatherSolar, other.weatherSolar, t)!,
+      weatherStorm: Color.lerp(weatherStorm, other.weatherStorm, t)!,
+    );
+  }
+}
+
 /// Jarak antar elemen. Skala 4 px.
 class HiqeoSpacing {
   const HiqeoSpacing._();

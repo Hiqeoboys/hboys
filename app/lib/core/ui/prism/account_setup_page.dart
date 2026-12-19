@@ -619,15 +619,7 @@ class _AccountSetupPageState extends State<AccountSetupPage>
                                                     vertical: 6,
                                                   ),
                                                   decoration: BoxDecoration(
-                                                    color: welcomeMsg != null
-                                                        ? prism.emerald
-                                                            .withValues(
-                                                            alpha: 0.14,
-                                                          )
-                                                        : prism.accentTeal
-                                                            .withValues(
-                                                            alpha: 0.12,
-                                                          ),
+                                                    color: prism.cardBorderSubtle,
                                                     borderRadius:
                                                         BorderRadius.circular(
                                                       999,
@@ -639,9 +631,7 @@ class _AccountSetupPageState extends State<AccountSetupPage>
                                                       fontSize: 13,
                                                       fontWeight:
                                                           FontWeight.w700,
-                                                      color: welcomeMsg != null
-                                                          ? prism.emerald
-                                                          : prism.accentTeal,
+                                                      color: prism.textPrimary,
                                                     ),
                                                   ),
                                                 ),
@@ -699,9 +689,7 @@ class _AccountSetupPageState extends State<AccountSetupPage>
                                                 _usernameAvailable == true
                                                     ? FontWeight.w600
                                                     : FontWeight.w500,
-                                            color: _usernameAvailable == true
-                                                ? prism.emerald
-                                                : prism.textSecondary,
+                                            color: prism.textSecondary,
                                           ),
                                           suffix: _checkingUsername
                                               ? const Padding(

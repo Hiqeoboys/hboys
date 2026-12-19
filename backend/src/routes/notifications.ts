@@ -12,6 +12,7 @@ export async function registerNotificationRoutes(
     async (request) => {
       const q = z
         .object({ limit: z.coerce.number().int().min(1).max(100).default(50) })
+        .strict()
         .safeParse(request.query);
       const limit = q.success ? q.data.limit : 50;
 
@@ -32,7 +33,7 @@ export async function registerNotificationRoutes(
     '/v1/notifications/:id/read',
     { preHandler: deps.guards.requireAuth },
     async (request, reply) => {
-      const params = z.object({ id: z.string().uuid() }).safeParse(request.params);
+      const params = z.object({ id: z.string().uuid() }).strict().safeParse(request.params);
       if (!params.success) return reply.code(400).send({ code: 'INVALID_ID' });
 
       await deps.db.query(

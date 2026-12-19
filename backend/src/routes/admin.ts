@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { withTransaction } from '../db/pool.js';
 import { cacheDelPrefix, enqueueJob } from '../redis/client.js';
+import { extractRequestAuditContext, recordAdminAudit } from '../services/adminAudit.js';
 import type { AppDeps } from './deps.js';
 
 function parseIsoBefore(raw: string | undefined): string | null {
@@ -16,13 +17,49 @@ function clampLimit(raw: string | undefined, fallback = 51): number {
   return Math.min(100, Math.max(1, Math.trunc(n)));
 }
 
+const adminReportsQuerySchema = z
+  .object({
+    status: z.enum(['all', 'open', 'in_review', 'resolved', 'dismissed']).optional(),
+    category: z.enum(['all', 'account', 'chat', 'bug', 'jejak']).optional(),
+    before: z.string().max(64).optional(),
+    limit: z.string().max(8).optional(),
+  })
+  .strict();
+
+const adminVerificationsQuerySchema = z
+  .object({
+    status: z.enum(['all', 'pending', 'approved', 'rejected']).optional(),
+    method: z.enum(['all', 'manual_ktm', 'academic_email', 'academic_email_otp']).optional(),
+    before: z.string().max(64).optional(),
+    limit: z.string().max(8).optional(),
+  })
+  .strict();
+
+const adminSosQuerySchema = z
+  .object({
+    status: z.enum(['all', 'active', 'resolved', 'cancelled']).optional(),
+    before: z.string().max(64).optional(),
+    limit: z.string().max(8).optional(),
+  })
+  .strict();
+
+const adminAuditQuerySchema = z
+  .object({
+    scope: z.enum(['all', 'report', 'student_verification', 'db', 'security', 'other']).optional(),
+    before: z.string().max(64).optional(),
+    limit: z.string().max(8).optional(),
+  })
+  .strict();
+
 export async function registerAdminRoutes(
   app: FastifyInstance,
   deps: AppDeps,
 ): Promise<void> {
   const adminPre = { preHandler: deps.guards.requireAdmin };
+  const prefixes = ['/v1', '/api'] as const;
 
-  app.get('/v1/admin/overview', adminPre, async () => {
+  for (const prefix of prefixes) {
+  app.get(`${prefix}/admin/overview`, adminPre, async () => {
     const [kpi, recentReports, recentVerifications, recentSos] = await Promise.all([
       deps.db.query<{
         open_reports: number;
@@ -74,13 +111,10 @@ export async function registerAdminRoutes(
     };
   });
 
-  app.get('/v1/admin/reports', adminPre, async (request) => {
-    const q = request.query as {
-      status?: string;
-      category?: string;
-      before?: string;
-      limit?: string;
-    };
+  app.get(`${prefix}/admin/reports`, adminPre, async (request, reply) => {
+    const parsedQ = adminReportsQuerySchema.safeParse(request.query ?? {});
+    if (!parsedQ.success) return reply.code(400).send({ code: 'INVALID_QUERY' });
+    const q = parsedQ.data;
     const status = q.status && q.status !== 'all' ? q.status : null;
     const category = q.category && q.category !== 'all' ? q.category : null;
     const before = parseIsoBefore(q.before);
@@ -116,17 +150,19 @@ export async function registerAdminRoutes(
     };
   });
 
-  app.patch('/v1/admin/reports/:id', adminPre, async (request, reply) => {
-    const params = z.object({ id: z.string().uuid() }).safeParse(request.params);
+  app.patch(`${prefix}/admin/reports/:id`, adminPre, async (request, reply) => {
+    const params = z.object({ id: z.string().uuid() }).strict().safeParse(request.params);
     const body = z
       .object({
         status: z.enum(['open', 'in_review', 'resolved', 'dismissed']),
         admin_notes: z.string().max(2000).nullable().optional(),
       })
+      .strict()
       .safeParse(request.body);
     if (!params.success || !body.success) return reply.code(400).send({ code: 'INVALID_INPUT' });
 
     const adminId = request.authUser!.id;
+    const auditCtx = extractRequestAuditContext(request);
     const resolvedBy =
       body.data.status === 'resolved' || body.data.status === 'dismissed' ? adminId : null;
     const hasNotes = Object.prototype.hasOwnProperty.call(body.data, 'admin_notes');
@@ -149,18 +185,20 @@ export async function registerAdminRoutes(
         ],
       );
       if (!r.rows[0]) return null;
-      await tx.query(
-        `INSERT INTO public.admin_audit_logs (admin_id, action, target_type, target_id, metadata)
-         VALUES ($1, 'report.status_updated', 'user_report', $2, $3::jsonb)`,
-        [
-          adminId,
-          params.data.id,
-          JSON.stringify({
-            status: body.data.status,
-            has_notes: Boolean(body.data.admin_notes && body.data.admin_notes.trim().length > 0),
-          }),
-        ],
-      );
+      await recordAdminAudit(tx, {
+        adminId,
+        action: 'report.status_updated',
+        targetType: 'user_report',
+        targetTable: 'user_reports',
+        targetId: params.data.id,
+        afterSnapshot: r.rows[0] as unknown as Record<string, unknown>,
+        metadata: {
+          status: body.data.status,
+          has_notes: Boolean(body.data.admin_notes && body.data.admin_notes.trim().length > 0),
+        },
+        ipAddress: auditCtx.ipAddress,
+        userAgent: auditCtx.userAgent,
+      });
       return r.rows[0];
     });
     if (!updated) return reply.code(404).send({ code: 'REPORT_NOT_FOUND' });
@@ -182,13 +220,10 @@ export async function registerAdminRoutes(
     };
   });
 
-  app.get('/v1/admin/verifications', adminPre, async (request) => {
-    const q = request.query as {
-      status?: string;
-      method?: string;
-      before?: string;
-      limit?: string;
-    };
+  app.get(`${prefix}/admin/verifications`, adminPre, async (request, reply) => {
+    const parsedQ = adminVerificationsQuerySchema.safeParse(request.query ?? {});
+    if (!parsedQ.success) return reply.code(400).send({ code: 'INVALID_QUERY' });
+    const q = parsedQ.data;
     const status = q.status && q.status !== 'all' ? q.status : null;
     const method = q.method && q.method !== 'all' ? q.method : null;
     const before = parseIsoBefore(q.before);
@@ -236,7 +271,7 @@ export async function registerAdminRoutes(
     };
   });
 
-  app.get('/v1/admin/verifications/:id/document', adminPre, async (request, reply) => {
+  app.get(`${prefix}/admin/verifications/:id/document`, adminPre, async (request, reply) => {
     if (request.authUser!.role !== 'admin') {
       return reply.code(403).send({
         code: 'ADMIN_ONLY',
@@ -244,7 +279,7 @@ export async function registerAdminRoutes(
       });
     }
 
-    const params = z.object({ id: z.string().uuid() }).safeParse(request.params);
+    const params = z.object({ id: z.string().uuid() }).strict().safeParse(request.params);
     if (!params.success) return reply.code(400).send({ code: 'INVALID_ID' });
 
     const res = await deps.db.query<{ document_path: string | null; status: string }>(
@@ -269,11 +304,11 @@ export async function registerAdminRoutes(
       });
     }
 
-    const url = await deps.r2.presignGet(rawPath, 300);
-    return { url, signedUrl: url, expiresIn: 300 };
+    const url = await deps.r2.presignGet(rawPath, 180);
+    return { url, signedUrl: url, expiresIn: 180 };
   });
 
-  app.post('/v1/admin/verifications/:id/review', adminPre, async (request, reply) => {
+  app.post(`${prefix}/admin/verifications/:id/review`, adminPre, async (request, reply) => {
     if (request.authUser!.role !== 'admin') {
       return reply.code(403).send({
         code: 'ADMIN_ONLY',
@@ -281,7 +316,7 @@ export async function registerAdminRoutes(
       });
     }
 
-    const params = z.object({ id: z.string().uuid() }).safeParse(request.params);
+    const params = z.object({ id: z.string().uuid() }).strict().safeParse(request.params);
     const body = z
       .object({
         decision: z.enum(['approved', 'rejected']),
@@ -289,6 +324,7 @@ export async function registerAdminRoutes(
         admin_notes: z.string().max(2000).nullable().optional(),
         purge_document: z.boolean().default(true),
       })
+      .strict()
       .safeParse(request.body);
     if (!params.success || !body.success) return reply.code(400).send({ code: 'INVALID_REVIEW' });
 
@@ -301,6 +337,7 @@ export async function registerAdminRoutes(
     }
 
     const adminId = request.authUser!.id;
+    const auditCtx = extractRequestAuditContext(request);
     const auditAction =
       body.data.decision === 'approved'
         ? 'student_verification.approved'
@@ -354,20 +391,26 @@ export async function registerAdminRoutes(
         );
       }
 
-      await tx.query(
-        `INSERT INTO public.admin_audit_logs (admin_id, action, target_type, target_id, metadata)
-         VALUES ($1, $2, 'student_verification', $3, $4::jsonb)`,
-        [
-          adminId,
-          auditAction,
-          row.id,
-          JSON.stringify({
-            decision: body.data.decision,
-            rejection_reason: body.data.decision === 'rejected' ? cleanReason : null,
-            document_purged: Boolean(body.data.purge_document),
-          }),
-        ],
-      );
+      await recordAdminAudit(tx, {
+        adminId,
+        action: auditAction,
+        targetType: 'student_verification',
+        targetTable: 'student_verifications',
+        targetId: row.id,
+        beforeSnapshot: row as unknown as Record<string, unknown>,
+        afterSnapshot: {
+          status: body.data.decision,
+          rejection_reason: body.data.decision === 'rejected' ? cleanReason : null,
+          document_purged: Boolean(body.data.purge_document),
+        },
+        metadata: {
+          decision: body.data.decision,
+          rejection_reason: body.data.decision === 'rejected' ? cleanReason : null,
+          document_purged: Boolean(body.data.purge_document),
+        },
+        ipAddress: auditCtx.ipAddress,
+        userAgent: auditCtx.userAgent,
+      });
 
       return {
         row,
@@ -400,14 +443,14 @@ export async function registerAdminRoutes(
     };
   });
 
-  app.get('/v1/admin/mountains', adminPre, async () => {
+  app.get(`${prefix}/admin/mountains`, adminPre, async () => {
     const res = await deps.db.query(
       `SELECT * FROM public.mountain_trail_guides ORDER BY mountain_name ASC, route_name ASC`,
     );
     return { trails: res.rows };
   });
 
-  app.patch('/v1/admin/mountains/:trailId', adminPre, async (request, reply) => {
+  app.patch(`${prefix}/admin/mountains/:trailId`, adminPre, async (request, reply) => {
     if (request.authUser!.role !== 'admin') {
       return reply.code(403).send({
         code: 'ADMIN_ONLY',
@@ -417,6 +460,7 @@ export async function registerAdminRoutes(
 
     const params = z
       .object({ trailId: z.string().regex(/^[a-z0-9_]+$/) })
+      .strict()
       .safeParse(request.params);
     const body = z
       .object({
@@ -436,6 +480,7 @@ export async function registerAdminRoutes(
         safety_notes: z.string().max(2000).nullable().optional(),
         verify_action: z.enum(['draft', 'verify', 'unverify']).optional(),
       })
+      .strict()
       .safeParse(request.body);
     if (!params.success || !body.success) return reply.code(400).send({ code: 'INVALID_TRAIL_UPDATE' });
 
@@ -495,6 +540,7 @@ export async function registerAdminRoutes(
     }
     setClauses.push('updated_at = now()');
 
+    const auditCtx = extractRequestAuditContext(request);
     const updated = await withTransaction(deps.db, async (tx) => {
       const r = await tx.query<{ trail_status: string; verified_at: string | null }>(
         `UPDATE public.mountain_trail_guides
@@ -504,19 +550,21 @@ export async function registerAdminRoutes(
         values,
       );
       if (!r.rows[0]) return null;
-      await tx.query(
-        `INSERT INTO public.admin_audit_logs (admin_id, action, target_type, target_id, metadata)
-         VALUES ($1, 'mountain_guide.updated', 'mountain_trail_guide', $2, $3::jsonb)`,
-        [
-          request.authUser!.id,
-          params.data.trailId,
-          JSON.stringify({
-            trail_status: r.rows[0].trail_status,
-            verify_action: d.verify_action ?? 'verify',
-            verified: r.rows[0].verified_at !== null,
-          }),
-        ],
-      );
+      await recordAdminAudit(tx, {
+        adminId: request.authUser!.id,
+        action: 'mountain_guide.updated',
+        targetType: 'mountain_trail_guide',
+        targetTable: 'mountain_trail_guides',
+        targetId: params.data.trailId,
+        afterSnapshot: r.rows[0] as unknown as Record<string, unknown>,
+        metadata: {
+          trail_status: r.rows[0].trail_status,
+          verify_action: d.verify_action ?? 'verify',
+          verified: r.rows[0].verified_at !== null,
+        },
+        ipAddress: auditCtx.ipAddress,
+        userAgent: auditCtx.userAgent,
+      });
       return r.rows[0];
     });
 
@@ -525,8 +573,10 @@ export async function registerAdminRoutes(
     return { trail: updated };
   });
 
-  app.get('/v1/admin/sos', adminPre, async (request) => {
-    const q = request.query as { status?: string; before?: string; limit?: string };
+  app.get(`${prefix}/admin/sos`, adminPre, async (request, reply) => {
+    const parsedQ = adminSosQuerySchema.safeParse(request.query ?? {});
+    if (!parsedQ.success) return reply.code(400).send({ code: 'INVALID_QUERY' });
+    const q = parsedQ.data;
     const status = q.status && q.status !== 'all' ? q.status : null;
     const before = parseIsoBefore(q.before);
     const limit = clampLimit(q.limit);
@@ -556,8 +606,10 @@ export async function registerAdminRoutes(
     };
   });
 
-  app.get('/v1/admin/audit', adminPre, async (request) => {
-    const q = request.query as { scope?: string; before?: string; limit?: string };
+  app.get(`${prefix}/admin/audit`, adminPre, async (request, reply) => {
+    const parsedQ = adminAuditQuerySchema.safeParse(request.query ?? {});
+    if (!parsedQ.success) return reply.code(400).send({ code: 'INVALID_QUERY' });
+    const q = parsedQ.data;
     const scope = q.scope && q.scope !== 'all' ? q.scope : 'all';
     const before = parseIsoBefore(q.before);
     const limit = clampLimit(q.limit);
@@ -567,13 +619,22 @@ export async function registerAdminRoutes(
       scopeWhere = `l.action LIKE 'report.%'`;
     } else if (scope === 'student_verification') {
       scopeWhere = `l.action LIKE 'student_verification.%'`;
+    } else if (scope === 'db') {
+      scopeWhere = `l.action LIKE 'db.%'`;
+    } else if (scope === 'security') {
+      scopeWhere = `(l.action LIKE 'security.%' OR l.action LIKE 'monitoring.%')`;
     } else if (scope === 'other') {
-      scopeWhere = `l.action NOT LIKE 'report.%' AND l.action NOT LIKE 'student_verification.%'`;
+      scopeWhere = `l.action NOT LIKE 'report.%' AND l.action NOT LIKE 'student_verification.%' AND l.action NOT LIKE 'db.%' AND l.action NOT LIKE 'security.%' AND l.action NOT LIKE 'monitoring.%'`;
     }
 
     const [rowsRes, countRes] = await Promise.all([
       deps.db.query(
-        `SELECT l.*, p.username AS admin_username, p.email AS admin_email
+        `SELECT l.id, l.admin_id, l.action, l.target_type,
+                coalesce(l.target_table, l.target_type) AS target_table,
+                l.target_id, l.before_snapshot, l.after_snapshot,
+                l.ip_address::text AS ip_address, l.user_agent,
+                l.metadata, l.created_at,
+                p.username AS admin_username, p.email AS admin_email
          FROM public.admin_audit_logs l
          LEFT JOIN public.profiles p ON p.id = l.admin_id
          WHERE ${scopeWhere}
@@ -594,4 +655,5 @@ export async function registerAdminRoutes(
       totalCount: countRes.rows[0]?.count ?? rowsRes.rows.length,
     };
   });
+  }
 }

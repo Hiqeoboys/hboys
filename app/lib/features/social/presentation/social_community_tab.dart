@@ -12,6 +12,7 @@ import '../../../design/tokens.dart';
 import '../../../design/widgets/hiqeo_state_view.dart';
 import '../../../design/widgets/persistent_avatar_image.dart';
 import '../../plus/application/plus_scope.dart';
+import '../../plus/presentation/widgets/piko_plus_gateway_sheet.dart';
 import '../data/community_service.dart';
 import '../data/social_unread_store.dart';
 import 'community_chat_page.dart';
@@ -283,9 +284,19 @@ class _SocialCommunityTabState extends State<SocialCommunityTab> {
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: HiqeoTelemetrySurface(
+                key: const ValueKey<String>('community-upgrade-banner'),
                 borderRadius: 18,
                 padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                onTap: () => unawaited(
+                  showPikoPlusFeatureGateway(
+                    context,
+                    featureName: 'Buat Komunitas & Obrolan',
+                    requireFullPlan: true,
+                    featureSummary:
+                        'Buat komunitas baru dan kirim pesan di ruang komunitas dengan Hiqeo Plus Mahasiswa atau Tahunan.',
+                  ),
+                ),
                 child: Text(
                   'Kamu dapat bergabung dan membaca pesan komunitas. Berlangganan Paket Mahasiswa atau Paket Tahunan untuk membuat komunitas dan mengirim pesan.',
                   style: TextStyle(fontSize: 12.5, color: colors.textSecondary),

@@ -126,14 +126,18 @@ class HiqeoApiClient {
     _cachedProfileJson = userJson;
     await _store.write(_userKey, jsonEncode(userJson));
     final parsed = _userFromJson(userJson);
-    if (parsed != null && parsed.id != _currentUser?.id) {
+    if (parsed != null) {
+      final userChanged = parsed.id != _currentUser?.id;
       _currentUser = parsed;
-      ActiveAccountScope.setActiveUserId(parsed.id);
-      _authController.add(parsed);
+      if (userChanged) {
+        ActiveAccountScope.setActiveUserId(parsed.id);
+        _authController.add(parsed);
+      }
     }
   }
 
   Future<void> clearSession() async {
+    final prevUserId = _currentUser?.id;
     _hydrated = true;
     _accessToken = null;
     _refreshToken = null;
@@ -142,6 +146,24 @@ class HiqeoApiClient {
     await _store.delete(_accessKey);
     await _store.delete(_refreshKey);
     await _store.delete(_userKey);
+    try {
+      final prefs = await _prefsProvider();
+      final keysToRemove = prefs.getKeys().where((k) {
+        if (!k.startsWith(_cachePrefix)) return false;
+        if (k.contains('social_latest_unread') || k.contains('profile_me')) {
+          return true;
+        }
+        if (prevUserId != null &&
+            prevUserId.isNotEmpty &&
+            k.contains(prevUserId)) {
+          return true;
+        }
+        return false;
+      }).toList(growable: false);
+      for (final key in keysToRemove) {
+        await prefs.remove(key);
+      }
+    } catch (_) {}
     ActiveAccountScope.setActiveUserId(null);
     _authController.add(null);
   }
@@ -602,6 +624,16 @@ class HiqeoApiClient {
     final id = map['id']?.toString().trim() ?? '';
     if (id.isEmpty) return null;
     final providerStr = map['provider']?.toString().toLowerCase();
+    final role = map['role']?.toString().trim();
+    final rawOfficial = map['is_official'] ?? map['isOfficial'];
+    final isOfficial = rawOfficial == true ||
+        rawOfficial == 1 ||
+        rawOfficial?.toString().toLowerCase() == 'true' ||
+        (role != null && role.toLowerCase() == 'admin');
+    final rawCreated = map['created_at'] ?? map['createdAt'];
+    final createdAtUtc = rawCreated is String
+        ? DateTime.tryParse(rawCreated)?.toUtc()
+        : null;
     return AuthUser(
       id: id,
       email: map['email']?.toString(),
@@ -610,6 +642,9 @@ class HiqeoApiClient {
       provider: providerStr == 'apple'
           ? AuthProviderKind.apple
           : (providerStr == 'google' ? AuthProviderKind.google : null),
+      isOfficial: isOfficial,
+      role: (role != null && role.isNotEmpty) ? role : null,
+      createdAtUtc: createdAtUtc,
     );
   }
 }

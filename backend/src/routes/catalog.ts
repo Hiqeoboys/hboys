@@ -8,8 +8,16 @@ export async function registerCatalogRoutes(
   app: FastifyInstance,
   deps: AppDeps,
 ): Promise<void> {
-  app.get('/v1/catalog/mountains', async (request) => {
-    const q = request.query as { updated_after?: string };
+  app.get('/v1/catalog/mountains', async (request, reply) => {
+    const parsedQ = z
+      .object({
+        updated_after: z.string().max(64).optional(),
+        q: z.string().max(160).optional(),
+      })
+      .strict()
+      .safeParse(request.query ?? {});
+    if (!parsedQ.success) return reply.code(400).send({ code: 'INVALID_QUERY' });
+    const q = parsedQ.data;
     if (q.updated_after) {
       const parsed = Date.parse(q.updated_after);
       if (Number.isFinite(parsed)) {
@@ -39,6 +47,7 @@ export async function registerCatalogRoutes(
   app.get('/v1/catalog/mountains/:trailId', async (request, reply) => {
     const params = z
       .object({ trailId: z.string().regex(/^[a-z0-9_]+$/) })
+      .strict()
       .safeParse(request.params);
     if (!params.success) return reply.code(400).send({ code: 'INVALID_TRAIL_ID' });
 
@@ -60,6 +69,7 @@ export async function registerCatalogRoutes(
   app.get('/v1/catalog/gpx/:trailId', async (request, reply) => {
     const params = z
       .object({ trailId: z.string().regex(/^[a-z0-9_]+$/) })
+      .strict()
       .safeParse(request.params);
     if (!params.success) return reply.code(400).send({ code: 'INVALID_TRAIL_ID' });
 
@@ -119,6 +129,7 @@ export async function registerCatalogRoutes(
   app.get('/v1/catalog/mountains/:mountainId/gpx', async (request, reply) => {
     const params = z
       .object({ mountainId: z.string().regex(/^[a-z0-9_]+$/) })
+      .strict()
       .safeParse(request.params);
     const q = z
       .object({
@@ -127,6 +138,7 @@ export async function registerCatalogRoutes(
           .optional()
           .transform((v) => v === 'true' || v === '1'),
       })
+      .strict()
       .safeParse(request.query);
     if (!params.success || !q.success) {
       return reply.code(400).send({ code: 'INVALID_MOUNTAIN_ID' });
@@ -146,8 +158,16 @@ export async function registerCatalogRoutes(
     return { items: res.rows };
   });
 
-  app.get('/v1/catalog/tourism', async (request) => {
-    const q = request.query as { region?: string; category?: string };
+  app.get('/v1/catalog/tourism', async (request, reply) => {
+    const parsedQ = z
+      .object({
+        region: z.string().max(120).optional(),
+        category: z.string().max(80).optional(),
+      })
+      .strict()
+      .safeParse(request.query ?? {});
+    if (!parsedQ.success) return reply.code(400).send({ code: 'INVALID_QUERY' });
+    const q = parsedQ.data;
     const region = (q.region ?? '').trim();
     const category = (q.category ?? '').trim();
     const cacheKey = `catalog:tourism:${region || 'all'}:${category || 'all'}`;
@@ -173,6 +193,7 @@ export async function registerCatalogRoutes(
         lat: z.coerce.number().min(-90).max(90),
         lon: z.coerce.number().min(-180).max(180),
       })
+      .strict()
       .safeParse(request.query);
     if (!q.success) {
       return reply.code(400).send({ code: 'INVALID_COORDINATES' });

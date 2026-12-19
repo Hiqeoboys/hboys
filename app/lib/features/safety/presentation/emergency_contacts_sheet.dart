@@ -1156,13 +1156,13 @@ class _ConsentStatusPill extends StatelessWidget {
     final (String label, Color bg, Color fg) = switch (status) {
       EmergencyContactConsentStatus.granted => (
           'Aktif',
-          colors.success.withValues(alpha: 0.14),
-          colors.successText,
+          colors.hairline,
+          colors.textPrimary,
         ),
       EmergencyContactConsentStatus.pending => (
           'Menunggu',
-          colors.warning.withValues(alpha: 0.14),
-          colors.warningText,
+          colors.hairline,
+          colors.textSecondary,
         ),
       EmergencyContactConsentStatus.revoked => (
           'Ditolak',

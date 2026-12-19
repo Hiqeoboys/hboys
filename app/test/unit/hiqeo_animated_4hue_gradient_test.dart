@@ -351,10 +351,10 @@ void main() {
         );
 
         for (final preset in const <KartuPreset>[
-          KartuPreset.alpenglowDot,
-          KartuPreset.editorialPoster,
-          KartuPreset.radialDial,
-          KartuPreset.obsidianTopo,
+          KartuPreset.editorialStem,
+          KartuPreset.modularDeck,
+          KartuPreset.elevationTable,
+          KartuPreset.cockpitHud,
         ]) {
           await tester.pumpWidget(
             MaterialApp(
@@ -377,6 +377,74 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
           expect(find.byType(BackdropFilter), findsNothing);
+        }
+      },
+    );
+
+    testWidgets(
+      'HiqeoMeshGradientBackground & HiqeoHeroCard memakai RepaintBoundary statis, preset prismCobalt, 0 BackdropFilter di Dark/Light',
+      (tester) async {
+        const defaultPalette = HiqeoMeshPalette.prismCobalt();
+        expect(defaultPalette.topHighlight, const Color(0xFFF7F9FF));
+        expect(defaultPalette.bottomLeft, const Color(0xFF4658FF));
+        expect(defaultPalette.midLeft, const Color(0xFFC596FF));
+        expect(defaultPalette.centerRight, const Color(0xFF7BB3FF));
+
+        final ordered = HiqeoMeshPalette.orderFourHues(const <Color>[
+          Color(0xFF4658FF),
+          Color(0xFFF7F9FF),
+          Color(0xFF7BB3FF),
+          Color(0xFFC596FF),
+        ]);
+        expect(ordered.first, const Color(0xFFF7F9FF));
+        expect(ordered[2], const Color(0xFF4658FF));
+
+        for (final id in HiqeoMeshPaletteId.values) {
+          final mapped = HiqeoMeshPalette.fromId(id);
+          expect(mapped.colors, hasLength(4));
+        }
+
+        expect(
+          const HiqeoGradientCard(
+            palette: HiqeoMeshPaletteId.irisSilk,
+            child: SizedBox(),
+          ).animate,
+          isFalse,
+        );
+
+        for (final theme in <ThemeData>[hiqeoDarkTheme, hiqeoLightTheme]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: theme,
+              home: Scaffold(
+                body: HiqeoHeroCard(
+                  child: Builder(
+                    builder: (ctx) => Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          'Gunung Merbabu',
+                          style: TextStyle(
+                            color: HiqeoGradientCard.foregroundFor(ctx),
+                          ),
+                        ),
+                        const DotMatrixText('3145'),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          expect(tester.takeException(), isNull);
+          expect(find.byType(HiqeoMeshGradientBackground), findsOneWidget);
+          expect(find.byType(RepaintBoundary), findsAtLeastNWidgets(1));
+          expect(find.byType(BackdropFilter), findsNothing);
+          expect(
+            tester.widget<Text>(find.text('Gunung Merbabu')).style?.color,
+            const Color(0xFF0B1020),
+          );
         }
       },
     );

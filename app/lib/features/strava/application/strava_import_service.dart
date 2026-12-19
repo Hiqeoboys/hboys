@@ -12,6 +12,7 @@ import '../../../infrastructure/database/repositories/drift_tracking_repository.
 import '../../../infrastructure/location/pedometer_step_counter.dart';
 import '../../tracking/domain/calorie_estimator.dart';
 import '../../tracking/domain/motion_estimators.dart';
+import '../../tracking/domain/session_distance_validator.dart';
 import '../../tracking/domain/track_point.dart';
 import '../../tracking/domain/tracking_session.dart';
 import '../domain/strava_file_parser.dart';
@@ -238,6 +239,18 @@ class StravaImportService {
     } catch (_) {
       return const StravaImportError(
         'File aktivitas Strava rusak atau tidak dapat diproses.',
+      );
+    }
+
+    if (!isValidSessionDistance(
+      activityType: parsed.session.activityType,
+      distanceM: parsed.session.distanceM,
+    )) {
+      return StravaImportError(
+        importDistanceRejectionMessage(
+          activityType: parsed.session.activityType,
+          distanceM: parsed.session.distanceM,
+        ),
       );
     }
 
@@ -492,6 +505,15 @@ class StravaImportService {
         ),
         leaderboardEligible: false,
       );
+
+      if (!isSessionValidForPersistence(session)) {
+        return StravaImportError(
+          importDistanceRejectionMessage(
+            activityType: session.activityType,
+            distanceM: session.distanceM,
+          ),
+        );
+      }
 
       await _saveToLocalDb(session, points, repositoryOverride: repositoryOverride);
 

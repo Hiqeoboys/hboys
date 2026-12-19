@@ -15,7 +15,10 @@ import '../../../design/widgets/hiqeo_button.dart';
 import '../../../design/widgets/hiqeo_state_view.dart';
 import '../../../infrastructure/cache/public_profile_cache_service.dart';
 import '../../../infrastructure/api/hiqeo_backend_services.dart';
-import '../../auth/domain/username_policy.dart';
+import '../../achievements/data/achievement_sync_service.dart';
+import '../../achievements/domain/achievement_models.dart';
+import '../../achievements/domain/badge_catalog.dart';
+import '../../achievements/presentation/widgets/etched_hexagon_badge.dart';
 import '../../history/presentation/history_fullscreen_map_page.dart';
 import '../../history/presentation/widgets/history_route_tile_preview.dart';
 import '../../social/data/friends_service.dart';
@@ -37,6 +40,7 @@ class OtherUserProfilePage extends StatefulWidget {
     this.initialUsername,
     this.initialAvatarUrl,
     this.profileLoader,
+    this.achievementsLoader,
   });
 
   final String userId;
@@ -47,26 +51,43 @@ class OtherUserProfilePage extends StatefulWidget {
   @visibleForTesting
   final Future<OtherUserProfileData?> Function(String userId)? profileLoader;
 
+  @visibleForTesting
+  final Future<RemoteUserAchievements?> Function(String userId)?
+      achievementsLoader;
+
   @override
   State<OtherUserProfilePage> createState() => _OtherUserProfilePageState();
 }
 
 class _OtherUserProfilePageState extends State<OtherUserProfilePage> {
   OtherUserProfileData? _profile;
+  RemoteUserAchievements? _achievements;
   bool _loading = true;
   String? _error;
 
   @override
   void initState() {
     super.initState();
+    PublicProfileCacheService.instance.addListener(_onPublicCacheChanged);
     unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    PublicProfileCacheService.instance.removeListener(_onPublicCacheChanged);
+    super.dispose();
+  }
+
+  void _onPublicCacheChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void didUpdateWidget(covariant OtherUserProfilePage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.userId != widget.userId ||
-        oldWidget.profileLoader != widget.profileLoader) {
+        oldWidget.profileLoader != widget.profileLoader ||
+        oldWidget.achievementsLoader != widget.achievementsLoader) {
       unawaited(_load());
     }
   }
@@ -77,12 +98,21 @@ class _OtherUserProfilePageState extends State<OtherUserProfilePage> {
       _error = null;
     });
     try {
-      final data = widget.profileLoader != null
-          ? await widget.profileLoader!(widget.userId)
-          : await FriendsService.instance.fetchUserProfile(widget.userId);
+      final profileFuture = widget.profileLoader != null
+          ? widget.profileLoader!(widget.userId)
+          : FriendsService.instance.fetchUserProfile(widget.userId);
+      final achievementsFuture = (widget.achievementsLoader != null
+              ? widget.achievementsLoader!(widget.userId)
+              : AchievementSyncService.instance
+                  .fetchUserAchievements(widget.userId))
+          .catchError((Object _) => null);
+
+      final data = await profileFuture;
+      final achievements = await achievementsFuture;
       if (!mounted) return;
       setState(() {
         _profile = data;
+        _achievements = achievements;
         _loading = false;
       });
     } catch (e) {
@@ -232,17 +262,28 @@ class _OtherUserProfilePageState extends State<OtherUserProfilePage> {
         '';
     final avatarUrl =
         profile?.avatarUrl ?? widget.initialAvatarUrl ?? cached?.avatarUrl;
-    final isOfficial = (profile?.isOfficial == true) ||
-        (cached?.isOfficial == true) ||
-        UsernamePolicy.isOfficialUsername(username);
+    final currentUid = HiqeoBackendServices.currentUserIdOrNull;
+    final isOwnProfile = (profile?.isOwner == true) ||
+        (currentUid != null && currentUid == widget.userId);
+    final ownAccount =
+        isOwnProfile ? HiqeoBackendServices.sharedAccountController : null;
+    final ownProfile = ownAccount?.profile;
+    final ownAuthUser =
+        isOwnProfile ? HiqeoBackendServices.apiClient.currentUser : null;
+    final isOfficial = OfficialVerifiedBadge.shouldShow(
+      isOfficial: profile?.isOfficial ?? ownProfile?.isOfficial,
+      role: ownProfile?.role,
+      username: username.isNotEmpty ? username : ownProfile?.username,
+      cachedIsOfficial: cached?.isOfficial,
+      cachedUsername: cached?.username,
+      authUserIsOfficial: ownAuthUser?.isOfficial,
+      authUserRole: ownAuthUser?.role,
+    );
     final hasAvatar = (avatarUrl != null && avatarUrl.trim().isNotEmpty);
     final heroTag = profileAvatarHeroTag('other_${widget.userId}');
 
     final resolvedTier = _resolveDisplayTier(profile);
 
-    final currentUid = HiqeoBackendServices.currentUserIdOrNull;
-    final isOwnProfile = (profile?.isOwner == true) ||
-        (currentUid != null && currentUid == widget.userId);
     final canViewStats = profile == null ? true : profile.canViewStats;
 
     var movingSeconds = profile?.totalMovingSeconds ?? 0;
@@ -455,34 +496,43 @@ class _OtherUserProfilePageState extends State<OtherUserProfilePage> {
                                   ),
                                 ),
                                 if (profile != null) ...<Widget>[
-                                  const SizedBox(height: 22),
+                                  if (_achievements != null &&
+                                      _achievements!.canView) ...<Widget>[
+                                    const HiqeoOpenCanvasDivider(
+                                      verticalSpacing: 26,
+                                    ),
+                                    _OtherUserAchievementsSection(
+                                      achievements: _achievements!,
+                                      prism: prism,
+                                    ),
+                                  ],
+                                  const HiqeoOpenCanvasDivider(
+                                    verticalSpacing: 26,
+                                  ),
                                   Text(
                                     'Riwayat Aktivitas',
                                     style: TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                      color: colors.textPrimary,
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: -0.2,
+                                      color: prism.textPrimary,
                                     ),
                                   ),
-                                  const SizedBox(height: 10),
+                                  const SizedBox(height: 8),
                                   if (profile.recentHistory.isEmpty)
-                                    HiqeoTelemetrySurface(
+                                    Padding(
                                       key: const ValueKey<String>(
                                         'other-user-history-empty',
                                       ),
-                                      borderRadius: 18,
                                       padding: const EdgeInsets.symmetric(
-                                        horizontal: 16,
-                                        vertical: 18,
+                                        vertical: 14,
                                       ),
-                                      backgroundColor: prism.cardSurface,
-                                      borderColor: prism.cardBorderSubtle,
                                       child: Row(
                                         children: <Widget>[
                                           Icon(
                                             LucideIcons.footprints,
                                             size: 18,
-                                            color: colors.textSecondary,
+                                            color: prism.textSecondary,
                                           ),
                                           const SizedBox(width: 10),
                                           Expanded(
@@ -490,7 +540,7 @@ class _OtherUserProfilePageState extends State<OtherUserProfilePage> {
                                               'Belum ada riwayat aktivitas',
                                               style: TextStyle(
                                                 fontSize: 13.5,
-                                                color: colors.textSecondary,
+                                                color: prism.textSecondary,
                                               ),
                                             ),
                                           ),
@@ -498,14 +548,19 @@ class _OtherUserProfilePageState extends State<OtherUserProfilePage> {
                                       ),
                                     )
                                   else
-                                    for (final item
-                                        in profile.recentHistory) ...<Widget>[
-                                      _ActivityHistoryCard(
-                                        item: item,
-                                        colors: colors,
+                                    for (var i = 0;
+                                        i < profile.recentHistory.length;
+                                        i++) ...<Widget>[
+                                      if (i > 0)
+                                        Divider(
+                                          height: 1,
+                                          thickness: 0.75,
+                                          color: prism.cardBorderSubtle,
+                                        ),
+                                      _ActivityHistoryRow(
+                                        item: profile.recentHistory[i],
                                         prism: prism,
                                       ),
-                                      const SizedBox(height: 12),
                                     ],
                                 ],
                               ],
@@ -771,15 +826,155 @@ class _PrivateProfileNoticeCard extends StatelessWidget {
   }
 }
 
-class _ActivityHistoryCard extends StatelessWidget {
-  const _ActivityHistoryCard({
+/// Seksi Open Canvas Ritme & Lencana Pilihan milik pendaki lain.
+class _OtherUserAchievementsSection extends StatelessWidget {
+  const _OtherUserAchievementsSection({
+    required this.achievements,
+    required this.prism,
+  });
+
+  final RemoteUserAchievements achievements;
+  final HiqeoPrismTheme prism;
+
+  @override
+  Widget build(BuildContext context) {
+    final streak = achievements.streak;
+    final pinnedDefs = <BadgeDefinition>[
+      for (final b in achievements.pinnedBadges.take(3))
+        if (kHiqeoBadgeById[b.badgeId] case final def?) def,
+    ];
+
+    return Column(
+      key: const ValueKey<String>('other-user-achievements-section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Text(
+          'Ritme & Lencana Pilihan',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.2,
+            color: prism.textPrimary,
+          ),
+        ),
+        const SizedBox(height: 14),
+        if (streak != null)
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      '${streak.weeklyCurrent}',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: prism.textPrimary,
+                        fontFeatures: kHiqeoTabularFigures,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Minggu Beruntun',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: prism.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      '${streak.monthlyCurrent}',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: prism.textPrimary,
+                        fontFeatures: kHiqeoTabularFigures,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Bulan Puncak',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: prism.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        if (pinnedDefs.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 18),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              for (var i = 0; i < pinnedDefs.length; i++) ...<Widget>[
+                if (i > 0) const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    key: ValueKey<String>(
+                      'other-user-pinned-${pinnedDefs[i].id}',
+                    ),
+                    children: <Widget>[
+                      EtchedHexagonBadge(
+                        badgeId: pinnedDefs[i].id,
+                        pillar: pinnedDefs[i].pillar,
+                        tier: pinnedDefs[i].tier,
+                        unlocked: true,
+                        size: 52,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        pinnedDefs[i].name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          height: 1.25,
+                          fontWeight: FontWeight.w700,
+                          color: prism.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ] else ...<Widget>[
+          const SizedBox(height: 10),
+          Text(
+            'Belum ada lencana yang disematkan.',
+            style: TextStyle(
+              fontSize: 12.5,
+              color: prism.textSecondary,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Baris Riwayat Aktivitas Open Canvas tanpa bingkai kartu & tanpa kotak metrik kosong.
+class _ActivityHistoryRow extends StatelessWidget {
+  const _ActivityHistoryRow({
     required this.item,
-    required this.colors,
     required this.prism,
   });
 
   final ClimberActivityItem item;
-  final HiqeoColors colors;
   final HiqeoPrismTheme prism;
 
   void _openFullscreenMap(BuildContext context) {
@@ -814,297 +1009,199 @@ class _ActivityHistoryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isJogging = item.isJogging;
-    final accent = isJogging ? const Color(0xFF10B981) : colors.primary;
     final cleanTrail = item.trailName?.trim();
     final showTrailSubtitle = !isJogging &&
         cleanTrail != null &&
         cleanTrail.isNotEmpty &&
         cleanTrail.toLowerCase() != item.title.toLowerCase();
     final dateLabel = _formatIndonesianShortDate(item.startedAt);
-    final distValue =
-        '${(item.distanceM / 1000).clamp(0.0, 9999.0).toStringAsFixed(1).replaceAll('.', ',')} km';
-    final durationValue = _formatActivityDuration(item.movingSeconds);
-    final gainValue = item.elevationGainM > 0
-        ? '+${_formatIntGrouped(item.elevationGainM.round())} m'
-        : '-';
-    final maxElevationValue =
-        (item.maxElevationM != null && item.maxElevationM! > 0)
-            ? '${_formatIntGrouped(item.maxElevationM!.round())} mdpl'
-            : '-';
-    final paceRaw = item.avgPaceSecPerKm;
-    final paceFormatted = paceRaw != null ? formatPaceValue(paceRaw) : '-';
-    final paceValue = (paceFormatted != '—' && paceFormatted != '-')
-        ? '$paceFormatted /km'
-        : '-';
-    final caloriesValue = (item.calories != null && item.calories! > 0)
-        ? '${_formatIntGrouped(item.calories!.round())} kkal'
-        : '-';
-    final stepsValue = (item.steps != null && item.steps! > 0)
-        ? _formatIntGrouped(item.steps!)
-        : '-';
     final hasRoutePreview = item.routePoints.length >= 2;
 
-    return RepaintBoundary(
-      child: HiqeoTelemetrySurface(
-        key: ValueKey<String>('other-user-history-card-${item.id}'),
-        borderRadius: 20,
-        padding: const EdgeInsets.all(14),
-        backgroundColor: prism.cardSurface,
-        borderColor: prism.cardBorderSubtle,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.14),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    isJogging ? LucideIcons.footprints : LucideIcons.mountain,
-                    size: 18,
-                    color: accent,
-                  ),
+    final metrics = <(String label, String value)>[];
+    if (item.distanceM > 0) {
+      metrics.add((
+        'Jarak',
+        '${(item.distanceM / 1000).clamp(0.0, 9999.0).toStringAsFixed(1).replaceAll('.', ',')} km',
+      ));
+    }
+    if (item.movingSeconds > 0) {
+      metrics.add(('Durasi', _formatActivityDuration(item.movingSeconds)));
+    }
+    if (isJogging && item.avgPaceSecPerKm != null) {
+      final paceFormatted = formatPaceValue(item.avgPaceSecPerKm!);
+      if (paceFormatted != '\u2014' && paceFormatted != '-') {
+        metrics.add(('Pace', '$paceFormatted /km'));
+      }
+    }
+    if (item.elevationGainM > 0) {
+      metrics.add(('Tanjakan', '+${_formatIntGrouped(item.elevationGainM.round())} m'));
+    }
+    if (!isJogging &&
+        item.maxElevationM != null &&
+        item.maxElevationM! > 0) {
+      metrics.add((
+        'Elevasi Maks',
+        '${_formatIntGrouped(item.maxElevationM!.round())} mdpl',
+      ));
+    }
+    if (item.calories != null && item.calories! > 0) {
+      metrics.add(('Kalori', '${_formatIntGrouped(item.calories!.round())} kkal'));
+    }
+    if (item.steps != null && item.steps! > 0) {
+      metrics.add(('Langkah', _formatIntGrouped(item.steps!)));
+    }
+
+    return Padding(
+      key: ValueKey<String>('other-user-history-card-${item.id}'),
+      padding: const EdgeInsets.symmetric(vertical: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Text(
+                isJogging ? 'JOGGING' : 'PENDAKIAN',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1.0,
+                  color: prism.textSecondary,
                 ),
-                const SizedBox(width: 11),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        item.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: colors.textPrimary,
-                          height: 1.2,
+              ),
+              const Spacer(),
+              Text(
+                dateLabel,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: prism.textSecondary,
+                  fontFeatures: kHiqeoTabularFigures,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            item.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 16.5,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.25,
+              color: prism.textPrimary,
+              height: 1.2,
+            ),
+          ),
+          if (showTrailSubtitle) ...<Widget>[
+            const SizedBox(height: 2),
+            Text(
+              cleanTrail,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                color: prism.textSecondary,
+              ),
+            ),
+          ],
+          if (hasRoutePreview) ...<Widget>[
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: Semantics(
+                button: true,
+                label: 'Buka pratinjau rute ${item.title}',
+                child: GestureDetector(
+                  key: ValueKey<String>('other-user-history-map-${item.id}'),
+                  onTap: () => _openFullscreenMap(context),
+                  child: SizedBox(
+                    height: 148,
+                    width: double.infinity,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: <Widget>[
+                        HistoryRouteTilePreview(
+                          points: item.routePoints,
+                          isJogging: isJogging,
                         ),
-                      ),
-                      if (showTrailSubtitle) ...<Widget>[
-                        const SizedBox(height: 2),
-                        Text(
-                          cleanTrail,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: colors.textSecondary,
+                        Positioned(
+                          right: 10,
+                          bottom: 10,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xD90B121F),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.18),
+                              ),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Icon(
+                                  LucideIcons.maximize2,
+                                  size: 12,
+                                  color: Colors.white,
+                                ),
+                                SizedBox(width: 4),
+                                Text(
+                                  'Lihat peta',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ],
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: <Widget>[
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: accent.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        isJogging ? 'Jogging' : 'Pendakian',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          color: accent,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      dateLabel,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: colors.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-            if (hasRoutePreview) ...<Widget>[
-              const SizedBox(height: 12),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: Semantics(
-                  button: true,
-                  label: 'Buka pratinjau rute ${item.title}',
-                  child: GestureDetector(
-                    key: ValueKey<String>('other-user-history-map-${item.id}'),
-                    onTap: () => _openFullscreenMap(context),
-                    child: SizedBox(
-                      height: 148,
-                      width: double.infinity,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: <Widget>[
-                          HistoryRouteTilePreview(
-                            points: item.routePoints,
-                            isJogging: isJogging,
-                          ),
-                          Positioned(
-                            right: 10,
-                            bottom: 10,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 9,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0xD90B121F),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: Colors.white.withValues(alpha: 0.18),
-                                ),
-                              ),
-                              child: const Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: <Widget>[
-                                  Icon(
-                                    LucideIcons.maximize2,
-                                    size: 12,
-                                    color: Colors.white,
-                                  ),
-                                  SizedBox(width: 4),
-                                  Text(
-                                    'Lihat peta',
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
                     ),
                   ),
                 ),
               ),
-            ],
-            const SizedBox(height: 12),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: _ActivityMetricCell(
-                    label: 'Jarak',
-                    value: distValue,
-                    colors: colors,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _ActivityMetricCell(
-                    label: 'Durasi',
-                    value: durationValue,
-                    colors: colors,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _ActivityMetricCell(
-                    label: isJogging ? 'Pace' : 'Tanjakan',
-                    value: isJogging ? paceValue : gainValue,
-                    colors: colors,
-                  ),
-                ),
-              ],
             ),
-            const SizedBox(height: 8),
-            Row(
+          ],
+          if (metrics.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 18,
+              runSpacing: 10,
               children: <Widget>[
-                Expanded(
-                  child: _ActivityMetricCell(
-                    label: isJogging ? 'Tanjakan' : 'Elevasi Maks',
-                    value: isJogging ? gainValue : maxElevationValue,
-                    colors: colors,
+                for (final m in metrics)
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        m.$1,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          color: prism.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        m.$2,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: prism.textPrimary,
+                          fontFeatures: kHiqeoTabularFigures,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _ActivityMetricCell(
-                    label: 'Kalori',
-                    value: caloriesValue,
-                    colors: colors,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _ActivityMetricCell(
-                    label: 'Langkah',
-                    value: stepsValue,
-                    colors: colors,
-                  ),
-                ),
               ],
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ActivityMetricCell extends StatelessWidget {
-  const _ActivityMetricCell({
-    required this.label,
-    required this.value,
-    required this.colors,
-  });
-
-  final String label;
-  final String value;
-  final HiqeoColors colors;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-      decoration: BoxDecoration(
-        color: colors.hairline.withValues(alpha: 0.28),
-        borderRadius: BorderRadius.circular(11),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w500,
-              color: colors.textSecondary,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w700,
-              color: colors.textPrimary,
-              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-            ),
-          ),
         ],
       ),
     );

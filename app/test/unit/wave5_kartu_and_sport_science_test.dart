@@ -175,7 +175,7 @@ void main() {
           route: const <Offset>[Offset(0, 1), Offset(0.5, 0.2), Offset(1, 0.6)],
         );
 
-        // Tanpa foto -> garis rute jogging tampil tanpa TERTINGGI dan tanpa tanggal
+        // Tanpa foto -> garis rute tampil bersih tanpa kata Jogging atau TERTINGGI
         await tester.pumpWidget(
           MaterialApp(
             theme: hiqeoDarkTheme,
@@ -185,7 +185,7 @@ void main() {
                 height: 350,
                 child: KartuCard(
                   data: kartuJogging,
-                  preset: KartuPreset.map2d,
+                  preset: KartuPreset.routeSilhouette,
                 ),
               ),
             ),
@@ -195,10 +195,12 @@ void main() {
         expect(find.byKey(const ValueKey<String>('kartu-photo')), findsNothing);
         expect(find.byKey(const ValueKey<String>('kartu-route')), findsOneWidget);
         expect(find.text('TERTINGGI'), findsNothing);
-        expect(find.text(kartuJogging.dateText), findsNothing);
-        expect(find.text(kartuJogging.dateLabel), findsNothing);
+        expect(
+          find.textContaining(RegExp('jogging', caseSensitive: false)),
+          findsNothing,
+        );
 
-        // Dengan foto -> kartu-photo & kartu-route tampil
+        // Dengan foto -> kartu-photo & kartu-route tampil tanpa kata Jogging
         await tester.pumpWidget(
           MaterialApp(
             theme: hiqeoDarkTheme,
@@ -208,7 +210,7 @@ void main() {
                 height: 350,
                 child: KartuCard(
                   data: kartuJogging,
-                  preset: KartuPreset.alpenglowDot,
+                  preset: KartuPreset.routeSilhouette,
                   photoBytes: pngBytes,
                 ),
               ),
@@ -219,6 +221,10 @@ void main() {
         expect(find.byKey(const ValueKey<String>('kartu-photo')), findsOneWidget);
         expect(find.byKey(const ValueKey<String>('kartu-route')), findsOneWidget);
         expect(find.text('TERTINGGI'), findsNothing);
+        expect(
+          find.textContaining(RegExp('jogging', caseSensitive: false)),
+          findsNothing,
+        );
       },
     );
   });

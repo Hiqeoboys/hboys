@@ -7,13 +7,12 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../../core/utils/safe_url_launcher.dart';
+import '../../../../design/tokens.dart';
 import '../../domain/map_package.dart';
 import '../../domain/mountain_trail_guide.dart';
 
-/// Kartu inline "INFORMASI JALUR" pada halaman Detail Gunung.
-/// Didesain tanpa duplikasi metrik hero, tanpa `BackdropFilter`,
-/// serta konsisten pada tema Obsidian (`#080B12` / `#111622`) dan
-/// Alpine Frost (`#EEF2F7` / `#FFFFFF`).
+/// Bagian inline "INFORMASI JALUR" bergaya Open Canvas High-Tech & Sporty
+/// pada halaman Detail Gunung (tanpa kotak border/tonal surface pembungkus).
 class MountainTrailGuideCard extends StatefulWidget {
   const MountainTrailGuideCard({
     super.key,
@@ -67,6 +66,63 @@ class _MountainTrailGuideCardState extends State<MountainTrailGuideCard> {
     return <String>['Basecamp', ...names];
   }
 
+  /// Mendeteksi apakah pos memiliki sumber air dari nama pos atau info sumber air.
+  bool _stopHasWaterSource(String stopName, String? waterSourceInfo) {
+    final lower = stopName.toLowerCase();
+    const directHints = <String>[
+      'air',
+      'mata air',
+      'sumber',
+      'sungai',
+      'kali',
+      'sendang',
+      'danau',
+      'ranu',
+      'telaga',
+      'curug',
+      'cibereum',
+      'kalimati',
+      'kandang badak',
+      'segar',
+    ];
+    for (final hint in directHints) {
+      if (lower.contains(hint)) return true;
+    }
+    final info = waterSourceInfo?.toLowerCase().trim() ?? '';
+    if (info.isEmpty) return false;
+    // Cocokkan nomor pos (mis. "pos 2", "pos 3") atau nama spesifik yang disebut di waterSourceInfo.
+    final posMatch = RegExp(r'pos\s*(\d+)').firstMatch(lower);
+    if (posMatch != null) {
+      final numToken = posMatch.group(1)!;
+      if (RegExp('pos\\s*$numToken\\b').hasMatch(info)) return true;
+    }
+    final cleanTokens = lower
+        .split(RegExp(r'[\s/\-,]+'))
+        .where((w) => w.length >= 4 && w != 'basecamp' && w != 'puncak');
+    for (final token in cleanTokens) {
+      if (info.contains(token)) return true;
+    }
+    return false;
+  }
+
+  int _difficultyBarCount(MountainTrailGuide guide) {
+    switch (guide.difficultyLevel) {
+      case 'pemula':
+        return 1;
+      case 'menengah':
+        final gain = guide.elevationGainM ?? 0;
+        return gain >= 1100 ? 3 : 2;
+      case 'mahir':
+        return 4;
+    }
+    if (guide.beginnerFriendly == true) return 1;
+    final gain = guide.elevationGainM ?? 0;
+    if (gain >= 1400) return 4;
+    if (gain >= 900) return 3;
+    if (gain >= 450) return 2;
+    return 1;
+  }
+
   String _formatBookingLinkText(String? rawLabel) {
     final trimmed = rawLabel?.trim();
     if (trimmed == null || trimmed.isEmpty) {
@@ -106,142 +162,167 @@ class _MountainTrailGuideCardState extends State<MountainTrailGuideCard> {
   @override
   Widget build(BuildContext context) {
     final prism = HiqeoPrismTheme.of(context);
+    final colors = HiqeoColors.of(context);
     final guide = widget.guide;
-    final cardBg =
-        prism.isDark ? const Color(0xFF111622) : const Color(0xFFFFFFFF);
-    final hairline = prism.isDark
-        ? Colors.white.withValues(alpha: 0.09)
-        : const Color(0xFF0F172A).withValues(alpha: 0.08);
-    final greenText =
-        prism.isDark ? const Color(0xFF4ADE80) : const Color(0xFF15803D);
-    final amberText =
-        prism.isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
-    final redText =
-        prism.isDark ? const Color(0xFFF87171) : const Color(0xFFB91C1C);
-
+    final hairline = colors.hairline;
     final statusDotColor = switch (guide.trailStatus) {
-      'closed' => const Color(0xFFEF4444),
-      'restricted' => const Color(0xFFF59E0B),
-      _ => const Color(0xFF22C55E),
+      'closed' => colors.warning,
+      'restricted' => HiqeoAnalyticsColors.of(context).zoneClimb,
+      _ => colors.success,
     };
-    final statusTextColor = switch (guide.trailStatus) {
-      'closed' => redText,
-      'restricted' => amberText,
-      _ => greenText,
-    };
+    final statusTextColor = prism.textPrimary;
 
-    final difficultyText = guide.difficultyLabel;
-    final difficultyColor = switch (guide.difficultyLevel) {
-      'pemula' => greenText,
-      'mahir' => amberText,
-      _ => guide.beginnerFriendly == true ? greenText : prism.textPrimary,
-    };
+    final difficultyBars = _difficultyBarCount(guide);
+    final difficultyText = guide.difficultyLabel ??
+        switch (difficultyBars) {
+          1 => 'Pemula',
+          2 => 'Menengah',
+          3 => 'Menengah+',
+          _ => 'Mahir',
+        };
+    final difficultyColor = prism.textPrimary;
 
-    final guidePolicyText = guide.guidePolicyShortLabel;
-    final guidePolicyColor =
-        guide.guidePolicy == 'mandatory' ? amberText : prism.textPrimary;
+    final guidePolicyText = guide.guidePolicyShortLabel ?? 'Opsional';
+    final guidePolicyColor = prism.textPrimary;
+    final ticketTypeText = guide.bookingTypeShortLabel ?? 'Di Lokasi';
 
-    final ticketTypeText = guide.bookingTypeShortLabel;
-
-    final hasMetadataStrip = difficultyText != null ||
-        guidePolicyText != null ||
-        ticketTypeText != null;
     final hasHtmBlock = guide.htmEstimate != null ||
         guide.htmNote != null ||
         guide.bookingUrl != null;
     final hasRequirements = guide.requirements.isNotEmpty;
     final hasFieldConditions = guide.hasFieldNotesSection;
     final stops = _orderedStopSequence(guide);
-    final hasFooter =
-        guide.verifiedAtUtc != null || !guide.hasAdminCuration;
+    final hasFooter = guide.verifiedAtUtc != null || !guide.hasAdminCuration;
 
     final sections = <Widget>[];
 
     if (guide.trailStatusNote != null) {
       sections.add(
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-          child: Container(
-            key: const ValueKey<String>('guide-status-note-banner'),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: statusDotColor.withValues(alpha: prism.isDark ? 0.11 : 0.08),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: statusDotColor.withValues(alpha: 0.28),
+          key: const ValueKey<String>('guide-status-note-banner'),
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.only(top: 5),
+                child: Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: statusDotColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
               ),
-            ),
-            child: Text(
-              guide.trailStatusNote!,
-              style: TextStyle(
-                fontSize: 12.5,
-                height: 1.45,
-                fontWeight: FontWeight.w500,
-                color: prism.textPrimary,
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  guide.trailStatusNote!,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.45,
+                    fontWeight: FontWeight.w600,
+                    color: prism.textPrimary,
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
         ),
       );
     }
 
-    if (hasMetadataStrip) {
-      sections.add(
-        Padding(
-          key: const ValueKey<String>('guide-metadata-strip'),
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          child: IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Expanded(
-                  child: _MetadataColumn(
-                    label: 'TINGKAT',
-                    value: difficultyText ?? '-',
-                    valueColor:
-                        difficultyText != null ? difficultyColor : prism.textSecondary,
-                    prism: prism,
-                  ),
+    // Metadata 3 kolom: Tingkat Kesulitan (4-bar visual) | Pemandu | Tiket
+    sections.add(
+      Padding(
+        key: const ValueKey<String>('guide-metadata-strip'),
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Expanded(
+                flex: 11,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: <Widget>[
+                    Text(
+                      'TINGKAT',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.9,
+                        color: prism.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: <Widget>[
+                        _DifficultySignalBars(
+                          key: const ValueKey<String>(
+                            'guide-difficulty-4bars',
+                          ),
+                          level: difficultyBars,
+                          activeColor: difficultyColor,
+                          inactiveColor: hairline,
+                        ),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            difficultyText,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: difficultyColor,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
-                VerticalDivider(width: 1, thickness: 1, color: hairline),
-                Expanded(
-                  child: _MetadataColumn(
-                    label: 'PEMANDU',
-                    value: guidePolicyText ?? '-',
-                    valueColor: guidePolicyText != null
-                        ? guidePolicyColor
-                        : prism.textSecondary,
-                    prism: prism,
-                  ),
+              ),
+              VerticalDivider(width: 18, thickness: 0.75, color: hairline),
+              Expanded(
+                flex: 9,
+                child: _MetadataColumn(
+                  label: 'PEMANDU',
+                  value: guidePolicyText,
+                  valueColor: guidePolicyColor,
+                  prism: prism,
                 ),
-                VerticalDivider(width: 1, thickness: 1, color: hairline),
-                Expanded(
-                  child: _MetadataColumn(
-                    label: 'TIKET',
-                    value: ticketTypeText ?? '-',
-                    valueColor: ticketTypeText != null
-                        ? prism.textPrimary
-                        : prism.textSecondary,
-                    prism: prism,
-                  ),
+              ),
+              VerticalDivider(width: 18, thickness: 0.75, color: hairline),
+              Expanded(
+                flex: 9,
+                child: _MetadataColumn(
+                  label: 'TIKET',
+                  value: ticketTypeText,
+                  valueColor: prism.textPrimary,
+                  prism: prism,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
-      );
-    }
+      ),
+    );
 
     if (hasHtmBlock) {
-      final linkColor =
-          prism.isDark ? const Color(0xFF38BDF8) : const Color(0xFF0369A1);
+      final linkColor = prism.textPrimary;
       final normalizedHtm = guide.htmEstimate != null
           ? normalizeHtmEstimate(guide.htmEstimate!)
           : null;
       sections.add(
         Padding(
           key: const ValueKey<String>('guide-htm-section'),
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(vertical: 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
@@ -252,7 +333,7 @@ class _MountainTrailGuideCardState extends State<MountainTrailGuideCard> {
                   normalizedHtm,
                   style: TextStyle(
                     fontSize: 22,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w800,
                     letterSpacing: -0.4,
                     height: 1.2,
                     color: prism.textPrimary,
@@ -285,46 +366,43 @@ class _MountainTrailGuideCardState extends State<MountainTrailGuideCard> {
                 const SizedBox(height: 12),
                 Material(
                   color: Colors.transparent,
-                  borderRadius: BorderRadius.circular(12),
+                  shape: StadiumBorder(
+                    side: BorderSide(color: linkColor.withValues(alpha: 0.5)),
+                  ),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
                     key: const ValueKey<String>('mountain-info-booking-button'),
                     onTap: () => unawaited(_openBookingUrl(guide.bookingUrl!)),
-                    borderRadius: BorderRadius.circular(12),
-                    child: Ink(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: hairline, width: 1.0),
-                      ),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 44),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          child: Row(
-                            children: <Widget>[
-                              Expanded(
-                                child: Text(
-                                  _formatBookingLinkText(guide.bookingLabel),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: linkColor,
-                                  ),
+                    customBorder: const StadiumBorder(),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 44),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 10,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Flexible(
+                              child: Text(
+                                _formatBookingLinkText(guide.bookingLabel),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: linkColor,
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              Icon(
-                                LucideIcons.arrowUpRight,
-                                size: 16,
-                                color: linkColor,
-                              ),
-                            ],
-                          ),
+                            ),
+                            const SizedBox(width: 8),
+                            Icon(
+                              LucideIcons.arrowUpRight,
+                              size: 16,
+                              color: linkColor,
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -338,13 +416,10 @@ class _MountainTrailGuideCardState extends State<MountainTrailGuideCard> {
     }
 
     if (hasRequirements) {
-      final chipBg = prism.isDark
-          ? Colors.white.withValues(alpha: 0.05)
-          : const Color(0xFFF1F5F9);
       sections.add(
         Padding(
           key: const ValueKey<String>('guide-requirements-section'),
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(vertical: 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
@@ -357,19 +432,19 @@ class _MountainTrailGuideCardState extends State<MountainTrailGuideCard> {
                     .map(
                       (req) => Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
+                          horizontal: 11,
                           vertical: 6,
                         ),
                         decoration: BoxDecoration(
-                          color: chipBg,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: hairline),
+                          color: Colors.transparent,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: hairline, width: 0.9),
                         ),
                         child: Text(
                           req,
                           style: TextStyle(
                             fontSize: 12.5,
-                            fontWeight: FontWeight.w500,
+                            fontWeight: FontWeight.w600,
                             color: prism.textPrimary,
                           ),
                         ),
@@ -408,56 +483,15 @@ class _MountainTrailGuideCardState extends State<MountainTrailGuideCard> {
         );
       }
       if (guide.safetyNotes != null) {
-        const safetyColor = Color(0xFFF59E0B);
         fieldItems.add(
-          Container(
+          _FieldConditionRow(
             key: const ValueKey<String>('guide-safety-callout'),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: safetyColor.withValues(alpha: prism.isDark ? 0.10 : 0.08),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: safetyColor.withValues(alpha: 0.28),
-              ),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Padding(
-                  padding: const EdgeInsets.only(top: 1),
-                  child: Icon(
-                    LucideIcons.triangleAlert,
-                    size: 16,
-                    color: amberText,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        'Catatan Keselamatan',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          color: amberText,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        guide.safetyNotes!,
-                        style: TextStyle(
-                          fontSize: 13,
-                          height: 1.45,
-                          color: prism.textPrimary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+            icon: LucideIcons.triangleAlert,
+            iconColor: colors.warningText,
+            title: 'Catatan Keselamatan',
+            titleColor: prism.textPrimary,
+            body: guide.safetyNotes!,
+            prism: prism,
           ),
         );
       }
@@ -465,7 +499,7 @@ class _MountainTrailGuideCardState extends State<MountainTrailGuideCard> {
       sections.add(
         Padding(
           key: const ValueKey<String>('guide-field-conditions-section'),
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(vertical: 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
@@ -476,7 +510,7 @@ class _MountainTrailGuideCardState extends State<MountainTrailGuideCard> {
               const SizedBox(height: 12),
               for (var i = 0; i < fieldItems.length; i++) ...<Widget>[
                 fieldItems[i],
-                if (i < fieldItems.length - 1) const SizedBox(height: 12),
+                if (i < fieldItems.length - 1) const SizedBox(height: 14),
               ],
             ],
           ),
@@ -484,51 +518,54 @@ class _MountainTrailGuideCardState extends State<MountainTrailGuideCard> {
       );
     }
 
+    // Timeline vertikal Daftar Pos Jalur (dapat dibuka-tutup + penanda sumber air)
     if (stops.isNotEmpty) {
       sections.add(
         Column(
           key: const ValueKey<String>('guide-waypoints-accordion'),
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            InkWell(
-              key: const ValueKey<String>('guide-waypoints-toggle'),
-              onTap: () {
-                unawaited(HapticFeedback.selectionClick());
-                setState(() => _waypointsExpanded = !_waypointsExpanded);
-              },
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 48),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 12,
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      Icon(
-                        LucideIcons.mapPin,
-                        size: 16,
-                        color: prism.textSecondary,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'Daftar Pos Jalur (${stops.length} titik)',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                            color: prism.textPrimary,
+            Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                key: const ValueKey<String>('guide-waypoints-toggle'),
+                borderRadius: BorderRadius.circular(12),
+                onTap: () {
+                  unawaited(HapticFeedback.selectionClick());
+                  setState(() => _waypointsExpanded = !_waypointsExpanded);
+                },
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 52),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Row(
+                      children: <Widget>[
+                        Icon(
+                          LucideIcons.mapPin,
+                          size: 16,
+                          color: prism.textPrimary,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Daftar Pos Jalur (${stops.length} titik)',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: prism.textPrimary,
+                              fontFeatures: kHiqeoTabularFigures,
+                            ),
                           ),
                         ),
-                      ),
-                      Icon(
-                        _waypointsExpanded
-                            ? LucideIcons.chevronUp
-                            : LucideIcons.chevronDown,
-                        size: 18,
-                        color: prism.textSecondary,
-                      ),
-                    ],
+                        Icon(
+                          _waypointsExpanded
+                              ? LucideIcons.chevronUp
+                              : LucideIcons.chevronDown,
+                          size: 18,
+                          color: prism.textSecondary,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -536,7 +573,7 @@ class _MountainTrailGuideCardState extends State<MountainTrailGuideCard> {
             if (_waypointsExpanded)
               Padding(
                 key: const ValueKey<String>('guide-waypoints-stepper'),
-                padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
+                padding: const EdgeInsets.fromLTRB(4, 2, 0, 14),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
@@ -545,11 +582,16 @@ class _MountainTrailGuideCardState extends State<MountainTrailGuideCard> {
                         name: stops[i],
                         isFirst: i == 0,
                         isLast: i == stops.length - 1,
+                        hasWaterSource: _stopHasWaterSource(
+                          stops[i],
+                          guide.waterSourceInfo,
+                        ),
                         dotColor: _dotColorForStop(
                           name: stops[i],
                           index: i,
                           total: stops.length,
                         ),
+                        waterColor: prism.accentTeal,
                         railColor: hairline,
                         textColor: prism.textPrimary,
                       ),
@@ -565,7 +607,7 @@ class _MountainTrailGuideCardState extends State<MountainTrailGuideCard> {
       sections.add(
         Padding(
           key: const ValueKey<String>('guide-verification-footer'),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          padding: const EdgeInsets.symmetric(vertical: 12),
           child: Row(
             children: <Widget>[
               Icon(
@@ -611,49 +653,47 @@ class _MountainTrailGuideCardState extends State<MountainTrailGuideCard> {
                 'INFORMASI JALUR',
                 style: TextStyle(
                   fontSize: 12,
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w800,
                   letterSpacing: 1.2,
                   color: prism.textSecondary,
                 ),
               ),
             ),
-            if (guide.isStatusCurated)
-              Container(
-                key: const ValueKey<String>('mountain-info-status-badge'),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: statusDotColor.withValues(
-                    alpha: prism.isDark ? 0.14 : 0.10,
-                  ),
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: statusDotColor.withValues(alpha: 0.35),
-                  ),
+            Container(
+              key: const ValueKey<String>('mountain-info-status-badge'),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: statusDotColor.withValues(
+                  alpha: prism.isDark ? 0.14 : 0.10,
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        color: statusDotColor,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      guide.trailStatusShortLabel,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: statusTextColor,
-                      ),
-                    ),
-                  ],
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: statusDotColor.withValues(alpha: 0.35),
                 ),
               ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: statusDotColor,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    guide.trailStatusShortLabel,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: statusTextColor,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ],
         ),
         if (showTrailSelector) ...<Widget>[
@@ -679,31 +719,25 @@ class _MountainTrailGuideCardState extends State<MountainTrailGuideCard> {
             ),
           ),
         ],
-        const SizedBox(height: 10),
-        Material(
+        if (widget.isLoading && !guide.hasAdminCuration) ...<Widget>[
+          const SizedBox(height: 10),
+          LinearProgressIndicator(
+            minHeight: 2,
+            color: prism.accentTeal,
+            backgroundColor: hairline,
+          ),
+        ],
+        const SizedBox(height: 6),
+        Column(
           key: const ValueKey<String>('mountain-trail-guide-card'),
-          color: cardBg,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(22),
-            side: BorderSide(color: hairline, width: 1.0),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              if (widget.isLoading && !guide.hasAdminCuration)
-                LinearProgressIndicator(
-                  minHeight: 2,
-                  color: prism.accentTeal,
-                  backgroundColor: hairline,
-                ),
-              for (var i = 0; i < sections.length; i++) ...<Widget>[
-                sections[i],
-                if (i < sections.length - 1)
-                  Divider(height: 1, thickness: 1, color: hairline),
-              ],
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            for (var i = 0; i < sections.length; i++) ...<Widget>[
+              sections[i],
+              if (i < sections.length - 1)
+                Divider(height: 1, thickness: 0.75, color: hairline),
             ],
-          ),
+          ],
         ),
       ],
     );
@@ -728,6 +762,42 @@ class _MountainTrailGuideCardState extends State<MountainTrailGuideCard> {
       return const Color(0xFFEF4444);
     }
     return const Color(0xFFF59E0B);
+  }
+}
+
+/// Indikator visual tingkat kesulitan 4 batang vertikal progresif (sporty & high-tech).
+class _DifficultySignalBars extends StatelessWidget {
+  const _DifficultySignalBars({
+    super.key,
+    required this.level,
+    required this.activeColor,
+    required this.inactiveColor,
+  });
+
+  final int level; // 1..4
+  final Color activeColor;
+  final Color inactiveColor;
+
+  @override
+  Widget build(BuildContext context) {
+    const heights = <double>[6, 9, 12, 15];
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: <Widget>[
+        for (var i = 0; i < 4; i++) ...<Widget>[
+          if (i > 0) const SizedBox(width: 2.5),
+          Container(
+            width: 3.5,
+            height: heights[i],
+            decoration: BoxDecoration(
+              color: i < level ? activeColor : inactiveColor,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+        ],
+      ],
+    );
   }
 }
 
@@ -759,26 +829,20 @@ class _TrailFilterChip extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: 44),
         child: Center(
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
             decoration: BoxDecoration(
-              color: selected
-                  ? prism.accentTeal.withValues(alpha: prism.isDark ? 0.16 : 0.11)
-                  : (prism.isDark
-                      ? const Color(0xFF111622)
-                      : const Color(0xFFFFFFFF)),
+              color: selected ? prism.ctaBackground : Colors.transparent,
               borderRadius: BorderRadius.circular(999),
               border: Border.all(
-                color: selected
-                    ? prism.accentTeal.withValues(alpha: 0.45)
-                    : hairline,
+                color: selected ? prism.ctaBackground : hairline,
               ),
             ),
             child: Text(
               trail.name,
               style: TextStyle(
                 fontSize: 12.5,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                color: selected ? prism.accentTeal : prism.textSecondary,
+                fontWeight: FontWeight.w700,
+                color: selected ? prism.ctaForeground : prism.textSecondary,
               ),
             ),
           ),
@@ -803,37 +867,34 @@ class _MetadataColumn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: <Widget>[
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.9,
-              color: prism.textSecondary,
-            ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: <Widget>[
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.9,
+            color: prism.textSecondary,
           ),
-          const SizedBox(height: 5),
-          Text(
-            value,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              height: 1.25,
-              color: valueColor,
-            ),
+        ),
+        const SizedBox(height: 5),
+        Text(
+          value,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w800,
+            height: 1.25,
+            color: valueColor,
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -853,8 +914,8 @@ class _BlockOverline extends StatelessWidget {
       label,
       style: TextStyle(
         fontSize: 10.5,
-        fontWeight: FontWeight.w700,
-        letterSpacing: 0.9,
+        fontWeight: FontWeight.w800,
+        letterSpacing: 1.0,
         color: color,
       ),
     );
@@ -863,9 +924,11 @@ class _BlockOverline extends StatelessWidget {
 
 class _FieldConditionRow extends StatelessWidget {
   const _FieldConditionRow({
+    super.key,
     required this.icon,
     required this.iconColor,
     required this.title,
+    this.titleColor,
     required this.body,
     required this.prism,
   });
@@ -873,6 +936,7 @@ class _FieldConditionRow extends StatelessWidget {
   final IconData icon;
   final Color iconColor;
   final String title;
+  final Color? titleColor;
   final String body;
   final HiqeoPrismTheme prism;
 
@@ -895,7 +959,7 @@ class _FieldConditionRow extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,
-                  color: prism.textPrimary,
+                  color: titleColor ?? prism.textPrimary,
                 ),
               ),
               const SizedBox(height: 2),
@@ -920,7 +984,9 @@ class _WaypointStepperRow extends StatelessWidget {
     required this.name,
     required this.isFirst,
     required this.isLast,
+    required this.hasWaterSource,
     required this.dotColor,
+    required this.waterColor,
     required this.railColor,
     required this.textColor,
   });
@@ -928,7 +994,9 @@ class _WaypointStepperRow extends StatelessWidget {
   final String name;
   final bool isFirst;
   final bool isLast;
+  final bool hasWaterSource;
   final Color dotColor;
+  final Color waterColor;
   final Color railColor;
   final Color textColor;
 
@@ -968,17 +1036,45 @@ class _WaypointStepperRow extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 7),
-              child: Text(
-                name,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: (isFirst || isLast)
-                      ? FontWeight.w600
-                      : FontWeight.w500,
-                  height: 1.35,
-                  color: textColor,
-                ),
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      name,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: (isFirst || isLast)
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        height: 1.35,
+                        color: textColor,
+                      ),
+                    ),
+                  ),
+                  if (hasWaterSource) ...<Widget>[
+                    const SizedBox(width: 8),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Icon(
+                          LucideIcons.droplets,
+                          size: 13,
+                          color: waterColor,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Air',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: waterColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
               ),
             ),
           ),

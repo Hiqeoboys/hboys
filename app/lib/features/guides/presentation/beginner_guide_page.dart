@@ -6,8 +6,6 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../core/ui/prism/hiqeo_prism_theme.dart';
-import '../../../design/background/app_background.dart';
-import '../../../design/background/page_background.dart';
 import '../../../design/tokens.dart';
 import '../../../design/typography.dart';
 import '../../../design/widgets/hiqeo_page_header.dart';
@@ -15,7 +13,7 @@ import '../domain/beginner_guide_data.dart';
 import '../domain/field_sketch_spec.dart';
 import 'widgets/field_sketch_stepper.dart';
 
-/// Halaman Panduan Pemula (100% offline & gratis, 3 Bab, 9 Topik, tanpa kuis/pelacakan progres).
+/// Halaman Panduan Pemula (100% offline & gratis, 3 Bab, 9 Topik, bergaya Open Canvas).
 class BeginnerGuidePage extends StatefulWidget {
   const BeginnerGuidePage({super.key, this.initialTopicId});
 
@@ -79,127 +77,159 @@ class _BeginnerGuidePageState extends State<BeginnerGuidePage> {
   @override
   Widget build(BuildContext context) {
     final colors = HiqeoColors.of(context);
+    final prism = HiqeoPrismTheme.of(context);
     final chapters = _visibleChapters;
 
-    return PageBackground(
-      page: AppBackgroundPage.beranda,
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: const HiqeoSubpageHeader(title: 'Panduan Pemula'),
-        body: Column(
-          children: <Widget>[
-            // Bar filter bab
-            SizedBox(
-              height: 48,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                children: <Widget>[
-                  _ChapterChip(
-                    chipKey: const ValueKey<String>('guide-filter-semua'),
-                    label: 'Semua (9 Topik)',
-                    active: _selectedChapterId == 'semua',
-                    onTap: () => setState(() => _selectedChapterId = 'semua'),
-                  ),
-                  for (final ch in kBeginnerChapters) ...<Widget>[
-                    const SizedBox(width: 8),
-                    _ChapterChip(
-                      chipKey: ValueKey<String>('guide-filter-${ch.id}'),
-                      label: ch.filterLabel,
-                      active: _selectedChapterId == ch.id,
-                      onTap: () => setState(() => _selectedChapterId = ch.id),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(
-                  16,
-                  4,
-                  16,
-                  28 + MediaQuery.paddingOf(context).bottom,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Scaffold(
+      backgroundColor: prism.canvasColor,
+      appBar: const HiqeoSubpageHeader(title: 'Panduan Pemula'),
+      body: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          const Positioned.fill(child: HiqeoMicroDotGrid()),
+          Column(
+            children: <Widget>[
+              // Filter bab ramping
+              SizedBox(
+                height: 46,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
                   children: <Widget>[
-                    for (final chapter in chapters) ...<Widget>[
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              chapter.title,
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                                color: colors.textPrimary,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              chapter.subtitle,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: colors.textSecondary,
-                              ),
-                            ),
-                          ],
-                        ),
+                    _ChapterChip(
+                      chipKey: const ValueKey<String>('guide-filter-semua'),
+                      label: 'Semua (9 Topik)',
+                      active: _selectedChapterId == 'semua',
+                      onTap: () => setState(() => _selectedChapterId = 'semua'),
+                    ),
+                    for (final ch in kBeginnerChapters) ...<Widget>[
+                      const SizedBox(width: 8),
+                      _ChapterChip(
+                        chipKey: ValueKey<String>('guide-filter-${ch.id}'),
+                        label: ch.filterLabel,
+                        active: _selectedChapterId == ch.id,
+                        onTap: () => setState(() => _selectedChapterId = ch.id),
                       ),
-                      for (final topic in kBeginnerGuideTopics
-                          .where((t) => t.chapterId == chapter.id)) ...<Widget>[
-                        _BeginnerTopicCard(
-                          key: _topicKeys[topic.id],
-                          topic: topic,
-                          expanded: _expandedTopicId == topic.id,
-                          onToggle: () => _toggleTopic(topic.id),
-                          selectedTentType: _selectedTentType,
-                          selectedTentSize: _selectedTentSize,
-                          onTentTypeChanged: (t) =>
-                              setState(() => _selectedTentType = t),
-                          onTentSizeChanged: (s) =>
-                              setState(() => _selectedTentSize = s),
-                        ),
-                        const SizedBox(height: 10),
-                      ],
-                      const SizedBox(height: 8),
                     ],
-
-                    // Pintasan akhir halaman: Siapkan Pendakian & Panduan Keselamatan & Survival
-                    Text(
-                      'Langkah Berikutnya Sebelum Berangkat',
-                      style: HiqeoTypography.overline(colors.textSecondary),
-                    ),
-                    const SizedBox(height: 10),
-                    _BottomShortcutCard(
-                      cardKey:
-                          const ValueKey<String>('beginner-shortcut-siap-naik'),
-                      icon: LucideIcons.listChecks,
-                      title: 'Siapkan Pendakian',
-                      subtitle:
-                          'Cek daftar perlengkapan, gunung tujuan, dan kesiapan rombongan.',
-                      onTap: () => context.push('/siap-naik'),
-                    ),
-                    const SizedBox(height: 10),
-                    _BottomShortcutCard(
-                      cardKey: const ValueKey<String>('beginner-shortcut-safety'),
-                      icon: LucideIcons.shieldAlert,
-                      title: 'Panduan Keselamatan & Survival',
-                      subtitle:
-                          'Pelajari P3K gunung, hipotermia, petir, dan protokol tersesat.',
-                      onTap: () => context.push('/p3k'),
-                    ),
                   ],
                 ),
               ),
-            ),
-          ],
-        ),
+              const SizedBox(height: 6),
+              Divider(height: 1, thickness: 0.75, color: colors.hairline),
+              Expanded(
+                child: SingleChildScrollView(
+                  physics: const ClampingScrollPhysics(),
+                  padding: EdgeInsets.fromLTRB(
+                    20,
+                    16,
+                    20,
+                    32 + MediaQuery.paddingOf(context).bottom,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      for (var cIdx = 0; cIdx < chapters.length; cIdx++) ...<Widget>[
+                        if (cIdx > 0) const SizedBox(height: 24),
+                        _ChapterHeading(chapter: chapters[cIdx]),
+                        const SizedBox(height: 6),
+                        for (final entry in kBeginnerGuideTopics
+                            .where((t) => t.chapterId == chapters[cIdx].id)
+                            .toList(growable: false)
+                            .asMap()
+                            .entries) ...<Widget>[
+                          if (entry.key > 0)
+                            Divider(
+                              height: 1,
+                              thickness: 0.75,
+                              color: colors.hairline,
+                            ),
+                          _BeginnerTopicSection(
+                            key: _topicKeys[entry.value.id],
+                            topic: entry.value,
+                            expanded: _expandedTopicId == entry.value.id,
+                            onToggle: () => _toggleTopic(entry.value.id),
+                            selectedTentType: _selectedTentType,
+                            selectedTentSize: _selectedTentSize,
+                            onTentTypeChanged: (t) =>
+                                setState(() => _selectedTentType = t),
+                            onTentSizeChanged: (s) =>
+                                setState(() => _selectedTentSize = s),
+                          ),
+                        ],
+                      ],
+                      const HiqeoOpenCanvasDivider(verticalSpacing: 28),
+                      Text(
+                        'LANGKAH BERIKUTNYA SEBELUM BERANGKAT',
+                        style: HiqeoTypography.overline(colors.textSecondary),
+                      ),
+                      const SizedBox(height: 6),
+                      _BottomShortcutRow(
+                        rowKey: const ValueKey<String>(
+                          'beginner-shortcut-siap-naik',
+                        ),
+                        icon: LucideIcons.listChecks,
+                        title: 'Siapkan Pendakian',
+                        subtitle:
+                            'Cek daftar perlengkapan, gunung tujuan, dan kesiapan rombongan.',
+                        onTap: () => context.push('/siap-naik'),
+                      ),
+                      Divider(
+                        height: 1,
+                        thickness: 0.75,
+                        color: colors.hairline,
+                      ),
+                      _BottomShortcutRow(
+                        rowKey: const ValueKey<String>(
+                          'beginner-shortcut-safety',
+                        ),
+                        icon: LucideIcons.shieldAlert,
+                        title: 'Panduan Keselamatan & Survival',
+                        subtitle:
+                            'Pelajari P3K gunung, hipotermia, petir, dan protokol tersesat.',
+                        onTap: () => context.push('/p3k'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
+    );
+  }
+}
+
+class _ChapterHeading extends StatelessWidget {
+  const _ChapterHeading({required this.chapter});
+
+  final BeginnerGuideChapter chapter;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = HiqeoColors.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(
+          chapter.title,
+          style: TextStyle(
+            fontSize: 16.5,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.2,
+            color: colors.textPrimary,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          chapter.subtitle,
+          style: TextStyle(
+            fontSize: 12.5,
+            height: 1.4,
+            color: colors.textSecondary,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -234,15 +264,17 @@ class _ChapterChip extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
           child: Center(
-            child: Container(
-              height: 36,
+            child: AnimatedContainer(
+              duration: HiqeoMotion.fast,
+              height: 34,
               padding: const EdgeInsets.symmetric(horizontal: 14),
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: active ? colors.primary : colors.surface,
-                borderRadius: BorderRadius.circular(18),
+                color: active ? colors.primary : Colors.transparent,
+                borderRadius: BorderRadius.circular(17),
                 border: Border.all(
                   color: active ? colors.primary : colors.hairline,
+                  width: 0.9,
                 ),
               ),
               child: Text(
@@ -261,8 +293,8 @@ class _ChapterChip extends StatelessWidget {
   }
 }
 
-class _BeginnerTopicCard extends StatelessWidget {
-  const _BeginnerTopicCard({
+class _BeginnerTopicSection extends StatelessWidget {
+  const _BeginnerTopicSection({
     super.key,
     required this.topic,
     required this.expanded,
@@ -284,9 +316,10 @@ class _BeginnerTopicCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final prism = HiqeoPrismTheme.of(context);
+    final colors = HiqeoColors.of(context);
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
-        : const Duration(milliseconds: 250);
+        : const Duration(milliseconds: 240);
     final steps = topic.isInteractiveTent
         ? buildTentPitchingSteps(selectedTentType, selectedTentSize)
         : topic.steps;
@@ -294,109 +327,128 @@ class _BeginnerTopicCard extends StatelessWidget {
         ? tentSetupSummary(selectedTentType, selectedTentSize)
         : null;
 
-    return HiqeoTelemetrySurface(
-      borderRadius: 20,
-      padding: EdgeInsets.zero,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Semantics(
-            button: true,
-            expanded: expanded,
-            label: topic.title,
-            child: InkWell(
-              key: ValueKey<String>('beginner-topic-toggle-${topic.id}'),
-              borderRadius: BorderRadius.circular(20),
-              onTap: onToggle,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Text(
-                            topic.title,
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w800,
-                              color: prism.textPrimary,
-                            ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Semantics(
+          button: true,
+          expanded: expanded,
+          label: topic.title,
+          child: InkWell(
+            key: ValueKey<String>('beginner-topic-toggle-${topic.id}'),
+            borderRadius: BorderRadius.circular(12),
+            onTap: onToggle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 15),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          topic.title,
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.15,
+                            color: prism.textPrimary,
                           ),
-                          const SizedBox(height: 3),
-                          Text(
-                            topic.summary,
-                            maxLines: expanded ? 4 : 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: prism.textSecondary,
-                            ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          topic.summary,
+                          maxLines: expanded ? 4 : 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.8,
+                            height: 1.4,
+                            color: prism.textSecondary,
                           ),
-                        ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  if (!expanded)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: Text(
+                        '${steps.length} langkah',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: colors.textSecondary,
+                          fontFeatures: kHiqeoTabularFigures,
+                        ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    AnimatedRotation(
-                      key: ValueKey<String>(
-                        'beginner-topic-chevron-${topic.id}',
-                      ),
-                      turns: expanded ? 0.5 : 0.0,
-                      duration: duration,
-                      curve: Curves.easeInOutCubic,
-                      child: Icon(
-                        LucideIcons.chevronDown,
-                        size: 20,
-                        color: prism.textSecondary,
-                      ),
+                  AnimatedRotation(
+                    key: ValueKey<String>(
+                      'beginner-topic-chevron-${topic.id}',
                     ),
-                  ],
-                ),
+                    turns: expanded ? 0.5 : 0.0,
+                    duration: duration,
+                    curve: Curves.easeInOutCubic,
+                    child: Icon(
+                      LucideIcons.chevronDown,
+                      size: 20,
+                      color: prism.textSecondary,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
-          ClipRect(
-            child: AnimatedSize(
-              duration: duration,
-              curve: Curves.easeInOutCubic,
-              alignment: Alignment.topCenter,
-              child: expanded
-                  ? Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          if (topic.isInteractiveTent &&
-                              tentSummary != null) ...<Widget>[
-                            _TentConfigSelector(
-                              selectedType: selectedTentType,
-                              selectedSize: selectedTentSize,
-                              summary: tentSummary,
-                              onTypeChanged: onTentTypeChanged,
-                              onSizeChanged: onTentSizeChanged,
+        ),
+        ClipRect(
+          child: AnimatedSize(
+            duration: duration,
+            curve: Curves.easeInOutCubic,
+            alignment: Alignment.topCenter,
+            child: expanded
+                ? Padding(
+                    padding: const EdgeInsets.only(bottom: 20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        if (topic.isInteractiveTent &&
+                            tentSummary != null) ...<Widget>[
+                          _TentConfigSelector(
+                            selectedType: selectedTentType,
+                            selectedSize: selectedTentSize,
+                            summary: tentSummary,
+                            onTypeChanged: onTentTypeChanged,
+                            onSizeChanged: onTentSizeChanged,
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            child: Divider(
+                              height: 1,
+                              thickness: 0.75,
+                              color: colors.hairline,
                             ),
-                            const SizedBox(height: 12),
-                          ],
-                          IllustratedStepDeck(
-                            key: ValueKey<String>(
-                              topic.isInteractiveTent
-                                  ? 'deck-${topic.id}-${selectedTentType.name}'
-                                  : 'deck-${topic.id}',
-                            ),
-                            deckKeyPrefix: 'beginner-${topic.id}',
-                            sectionTitle: 'Langkah Teknis Bergambar',
-                            sectionIcon: LucideIcons.compass,
-                            steps: steps,
                           ),
                         ],
-                      ),
-                    )
-                  : const SizedBox.shrink(),
-            ),
+                        IllustratedStepDeck(
+                          key: ValueKey<String>(
+                            topic.isInteractiveTent
+                                ? 'deck-${topic.id}-${selectedTentType.name}'
+                                : 'deck-${topic.id}',
+                          ),
+                          deckKeyPrefix: 'beginner-${topic.id}',
+                          sectionTitle: 'Langkah Teknis Bergambar',
+                          sectionIcon: LucideIcons.compass,
+                          steps: steps,
+                        ),
+                      ],
+                    ),
+                  )
+                : const SizedBox.shrink(),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -419,88 +471,74 @@ class _TentConfigSelector extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = HiqeoColors.of(context);
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: colors.background.withValues(alpha: 0.72),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: colors.hairline),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(
-            'Pilih Jenis Tenda',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
-              color: colors.textPrimary,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(
+          'Pilih Jenis Tenda',
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w800,
+            color: colors.textPrimary,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: <Widget>[
+            for (final type in TentType.values)
+              _ChoicePill(
+                pillKey: ValueKey<String>('tent-type-${type.name}'),
+                label: type.label,
+                selected: type == selectedType,
+                onTap: () => onTypeChanged(type),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Text(
+          'Ukuran / Kapasitas Tenda',
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w800,
+            color: colors.textPrimary,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: <Widget>[
+            for (final size in TentSizeCategory.values)
+              _ChoicePill(
+                pillKey: ValueKey<String>('tent-size-${size.name}'),
+                label: size.label,
+                selected: size == selectedSize,
+                onTap: () => onSizeChanged(size),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 12,
+          runSpacing: 6,
+          children: <Widget>[
+            _SpecItem(icon: LucideIcons.users, label: summary.crewLabel),
+            _SpecItem(
+              icon: LucideIcons.mapPin,
+              label: 'Min. ${summary.stakesLabel}',
             ),
-          ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: <Widget>[
-              for (final type in TentType.values)
-                _ChoicePill(
-                  pillKey: ValueKey<String>('tent-type-${type.name}'),
-                  label: type.label,
-                  selected: type == selectedType,
-                  onTap: () => onTypeChanged(type),
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'Ukuran / Kapasitas Tenda',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
-              color: colors.textPrimary,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: <Widget>[
-              for (final size in TentSizeCategory.values)
-                _ChoicePill(
-                  pillKey: ValueKey<String>('tent-size-${size.name}'),
-                  label: size.label,
-                  selected: size == selectedSize,
-                  onTap: () => onSizeChanged(size),
-                ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: <Widget>[
-              _SpecTag(
-                icon: LucideIcons.users,
-                label: summary.crewLabel,
+            _SpecItem(icon: LucideIcons.ruler, label: summary.guylineLabel),
+            if (summary.ridgePoleNote != null)
+              _SpecItem(
+                icon: LucideIcons.compass,
+                label: summary.ridgePoleNote!,
+                accent: colors.textPrimary,
               ),
-              _SpecTag(
-                icon: LucideIcons.mapPin,
-                label: 'Min. ${summary.stakesLabel}',
-              ),
-              _SpecTag(
-                icon: LucideIcons.ruler,
-                label: summary.guylineLabel,
-              ),
-              if (summary.ridgePoleNote != null)
-                _SpecTag(
-                  icon: LucideIcons.compass,
-                  label: summary.ridgePoleNote!,
-                  accent: colors.successText,
-                ),
-            ],
-          ),
-        ],
-      ),
+          ],
+        ),
+      ],
     );
   }
 }
@@ -527,7 +565,7 @@ class _ChoicePill extends StatelessWidget {
       label: label,
       child: InkWell(
         key: pillKey,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         onTap: () {
           HapticFeedback.selectionClick();
           onTap();
@@ -535,13 +573,14 @@ class _ChoicePill extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 44),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: selected ? colors.primary : colors.surface,
-              borderRadius: BorderRadius.circular(14),
+              color: selected ? colors.primary : Colors.transparent,
+              borderRadius: BorderRadius.circular(12),
               border: Border.all(
                 color: selected ? colors.primary : colors.hairline,
+                width: 0.9,
               ),
             ),
             child: Text(
@@ -559,8 +598,8 @@ class _ChoicePill extends StatelessWidget {
   }
 }
 
-class _SpecTag extends StatelessWidget {
-  const _SpecTag({
+class _SpecItem extends StatelessWidget {
+  const _SpecItem({
     required this.icon,
     required this.label,
     this.accent,
@@ -574,44 +613,36 @@ class _SpecTag extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = HiqeoColors.of(context);
     final fg = accent ?? colors.textSecondary;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: colors.hairline),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Icon(icon, size: 14, color: fg),
-          const SizedBox(width: 5),
-          Flexible(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
-                color: fg,
-              ),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Icon(icon, size: 14, color: fg),
+        const SizedBox(width: 5),
+        Flexible(
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: fg,
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
 
-class _BottomShortcutCard extends StatelessWidget {
-  const _BottomShortcutCard({
-    this.cardKey,
+class _BottomShortcutRow extends StatelessWidget {
+  const _BottomShortcutRow({
+    this.rowKey,
     required this.icon,
     required this.title,
     required this.subtitle,
     required this.onTap,
   });
 
-  final Key? cardKey;
+  final Key? rowKey;
   final IconData icon;
   final String title;
   final String subtitle;
@@ -620,61 +651,50 @@ class _BottomShortcutCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final prism = HiqeoPrismTheme.of(context);
-    return HiqeoTelemetrySurface(
-      borderRadius: 20,
-      padding: EdgeInsets.zero,
-      child: Semantics(
-        button: true,
-        label: title,
-        child: InkWell(
-          key: cardKey,
-          borderRadius: BorderRadius.circular(20),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              children: <Widget>[
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: prism.ctaBackground.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Icon(icon, size: 20, color: prism.textPrimary),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        title,
-                        style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w800,
-                          color: prism.textPrimary,
-                        ),
+    return Semantics(
+      button: true,
+      label: title,
+      child: InkWell(
+        key: rowKey,
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          child: Row(
+            children: <Widget>[
+              Icon(icon, size: 20, color: prism.textPrimary),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w800,
+                        color: prism.textPrimary,
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle,
-                        style: TextStyle(
-                          fontSize: 12.2,
-                          color: prism.textSecondary,
-                        ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 12.2,
+                        height: 1.38,
+                        color: prism.textSecondary,
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 6),
-                Icon(
-                  LucideIcons.chevronRight,
-                  size: 18,
-                  color: prism.textSecondary,
-                ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                LucideIcons.chevronRight,
+                size: 18,
+                color: prism.textSecondary,
+              ),
+            ],
           ),
         ),
       ),

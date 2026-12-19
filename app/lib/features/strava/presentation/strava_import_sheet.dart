@@ -8,9 +8,9 @@ import '../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../core/utils/safe_url_launcher.dart';
 import '../../../design/tokens.dart';
 import '../../../infrastructure/database/repositories/drift_tracking_repository.dart';
-import '../../plus/application/plus_navigation.dart';
 import '../../plus/application/plus_scope.dart';
 import '../../plus/plus_dependencies.dart';
+import '../../plus/presentation/widgets/piko_plus_gateway_sheet.dart';
 import '../../tracking/domain/tracking_session.dart';
 import '../application/strava_import_service.dart';
 
@@ -187,8 +187,15 @@ class _StravaImportSheetState extends State<_StravaImportSheet> {
         });
         final notice = message ??
             'Kuota impor Strava paket Gratis (maksimal 3x) telah habis. Tingkatkan ke Hiqeo Plus untuk impor tanpa batas.';
+        final hostContext = Navigator.of(context, rootNavigator: true).context;
         Navigator.of(context).pop();
-        openPlusPaywall(context, notice: notice);
+        unawaited(
+          showPikoPlusFeatureGateway(
+            hostContext,
+            featureName: 'Impor Strava Tanpa Batas',
+            featureSummary: notice,
+          ),
+        );
       case StravaImportCancelled():
         setState(() => _busy = false);
       case StravaImportError(:final message):
@@ -309,11 +316,17 @@ class _StravaImportSheetState extends State<_StravaImportSheet> {
                     if (quota.isLimitReached)
                       TextButton(
                         onPressed: () {
+                          final hostContext =
+                              Navigator.of(context, rootNavigator: true)
+                                  .context;
                           Navigator.of(context).pop();
-                          openPlusPaywall(
-                            context,
-                            notice:
-                                'Kuota impor Strava paket Gratis (3x) sudah habis. Upgrade ke Plus untuk impor tanpa batas.',
+                          unawaited(
+                            showPikoPlusFeatureGateway(
+                              hostContext,
+                              featureName: 'Impor Strava Tanpa Batas',
+                              featureSummary:
+                                  'Kuota impor Strava paket Gratis (3x) sudah habis. Tingkatkan ke Hiqeo Plus untuk impor tanpa batas.',
+                            ),
                           );
                         },
                         style: TextButton.styleFrom(
@@ -480,9 +493,9 @@ class _StravaImportSheetState extends State<_StravaImportSheet> {
                 key: const ValueKey<String>('strava-import-success-card'),
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: prism.emerald.withValues(alpha: 0.12),
+                  color: prism.cardSurface,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: prism.emerald.withValues(alpha: 0.35)),
+                  border: Border.all(color: prism.cardBorderSubtle),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -494,7 +507,7 @@ class _StravaImportSheetState extends State<_StravaImportSheet> {
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w800,
-                        color: prism.emerald,
+                        color: prism.textPrimary,
                       ),
                     ),
                     const SizedBox(height: 4),

@@ -14,6 +14,7 @@ import '../plus/application/plus_scope.dart';
 import '../plus/domain/route_weather.dart';
 import '../plus/infrastructure/open_meteo_route_weather.dart';
 import '../plus/plus_content_dependencies.dart';
+import '../plus/presentation/widgets/piko_plus_gateway_sheet.dart';
 
 /// Ringkasan cuaca satu gunung pada kartu Cuaca Rute di Beranda.
 @immutable
@@ -529,7 +530,14 @@ class _HomeRouteWeatherCardState extends State<HomeRouteWeatherCard>
     final entry = _entries[_currentEntryIndex];
     final hasPlus = PlusScope.maybeOf(context)?.hasPlus ?? false;
     if (!hasPlus) {
-      openPlusPaywall(context);
+      unawaited(
+        showPikoPlusFeatureGateway(
+          context,
+          featureName: 'Cuaca Rute',
+          featureSummary:
+              'Buka prakiraan suhu puncak, peringatan bahaya, dan cuaca tiap pos secara offline dengan Hiqeo Plus.',
+        ),
+      );
       return;
     }
     final routeCtx = entry.routeContext ??

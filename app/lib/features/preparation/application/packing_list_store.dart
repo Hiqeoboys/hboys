@@ -263,6 +263,30 @@ class PackingListStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Menerapkan paket cepat 1-ketuk pada Tahap 1 secara atomik.
+  Future<void> applyPreset(Iterable<String> itemIds) async {
+    if (!_loaded) await load();
+    final validIds = catalog.map((e) => e.id).toSet();
+    final nextSelected = <String>{
+      for (final id in itemIds)
+        if (validIds.contains(id)) id,
+    };
+    _selectedIds = nextSelected;
+    _packedIds = _packedIds.intersection(_selectedIds);
+    _stage1Done = false;
+    await _persist();
+    notifyListeners();
+  }
+
+  /// Menandai seluruh barang Tahap 2 sebagai sudah/belum masuk tas dalam 1 ketukan.
+  Future<void> setAllPacked(bool packed) async {
+    if (!_loaded) await load();
+    if (_selectedIds.isEmpty) return;
+    _packedIds = packed ? Set<String>.from(_selectedIds) : <String>{};
+    await _persist();
+    notifyListeners();
+  }
+
   Future<void> clearAll() async {
     _selectedIds.clear();
     _packedIds.clear();

@@ -61,6 +61,7 @@ export async function registerJejakRoutes(
           contentType: z.string().min(3),
           bytes: z.number().int().positive(),
         })
+        .strict()
         .safeParse(request.body);
       if (!body.success) return reply.code(400).send({ code: 'INVALID_UPLOAD_INPUT' });
 
@@ -79,17 +80,19 @@ export async function registerJejakRoutes(
     '/v1/jejak/posts',
     { preHandler: deps.guards.requireAuth },
     async (request, reply) => {
-      const mediaSchema = z.object({
-        objectKey: z.string().min(5).max(400),
-        publicUrl: z.string().url().max(600),
-        mediaType: z.enum(['image', 'video']),
-        contentType: z.string().min(3).max(120),
-        byteSize: z.number().int().positive().optional(),
-        width: z.number().int().positive().optional(),
-        height: z.number().int().positive().optional(),
-        durationSec: z.number().int().min(1).max(60).optional(),
-        thumbnailUrl: z.string().url().optional(),
-      });
+      const mediaSchema = z
+        .object({
+          objectKey: z.string().min(5).max(400),
+          publicUrl: z.string().url().max(600),
+          mediaType: z.enum(['image', 'video']),
+          contentType: z.string().min(3).max(120),
+          byteSize: z.number().int().positive().optional(),
+          width: z.number().int().positive().optional(),
+          height: z.number().int().positive().optional(),
+          durationSec: z.number().int().min(1).max(60).optional(),
+          thumbnailUrl: z.string().url().optional(),
+        })
+        .strict();
       const body = z
         .object({
           caption: z.string().trim().min(1).max(4000),
@@ -100,6 +103,7 @@ export async function registerJejakRoutes(
           visibility: z.enum(['public', 'friends']).default('public'),
           media: z.array(mediaSchema).max(5).default([]),
         })
+        .strict()
         .safeParse(request.body);
       if (!body.success) return reply.code(400).send({ code: 'INVALID_JEJAK_POST' });
 
@@ -217,6 +221,7 @@ export async function registerJejakRoutes(
           mountainId: z.string().max(120).optional(),
           scope: z.enum(['all', 'friends']).default('all'),
         })
+        .strict()
         .safeParse(request.query);
       const opts = q.success ? q.data : { limit: 20, scope: 'all' as const };
       const uid = request.authUser!.id;
@@ -422,12 +427,13 @@ export async function registerJejakRoutes(
     '/v1/jejak/posts/:id/comments',
     { preHandler: deps.guards.requireAuth },
     async (request, reply) => {
-      const params = z.object({ id: z.string().uuid() }).safeParse(request.params);
+      const params = z.object({ id: z.string().uuid() }).strict().safeParse(request.params);
       const q = z
         .object({
           before: z.string().optional(),
           limit: z.coerce.number().int().min(1).max(50).default(25),
         })
+        .strict()
         .safeParse(request.query);
       if (!params.success || !q.success) return reply.code(400).send({ code: 'INVALID_QUERY' });
 
@@ -475,8 +481,8 @@ export async function registerJejakRoutes(
     '/v1/jejak/posts/:id/comments',
     { preHandler: deps.guards.requireAuth },
     async (request, reply) => {
-      const params = z.object({ id: z.string().uuid() }).safeParse(request.params);
-      const body = z.object({ content: z.string().trim().min(1).max(500) }).safeParse(request.body);
+      const params = z.object({ id: z.string().uuid() }).strict().safeParse(request.params);
+      const body = z.object({ content: z.string().trim().min(1).max(500) }).strict().safeParse(request.body);
       if (!params.success || !body.success) return reply.code(400).send({ code: 'INVALID_COMMENT' });
 
       const uid = request.authUser!.id;
@@ -500,12 +506,13 @@ export async function registerJejakRoutes(
     '/v1/jejak/posts/:id/report',
     { preHandler: deps.guards.requireAuth },
     async (request, reply) => {
-      const params = z.object({ id: z.string().uuid() }).safeParse(request.params);
+      const params = z.object({ id: z.string().uuid() }).strict().safeParse(request.params);
       const body = z
         .object({
           reason: z.string().trim().min(1).max(200),
           details: z.string().max(1000).nullable().optional(),
         })
+        .strict()
         .safeParse(request.body);
       if (!params.success || !body.success) return reply.code(400).send({ code: 'INVALID_REPORT' });
 

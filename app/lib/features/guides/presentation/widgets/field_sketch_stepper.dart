@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../../core/ui/prism/hiqeo_prism_theme.dart';
 import '../../../../design/glass/hiqeo_liquid_glass.dart';
 import '../../../../design/tokens.dart';
 import '../../domain/field_sketch_spec.dart';
@@ -587,8 +588,9 @@ class _FieldSketchZoomDialogState extends State<FieldSketchZoomDialog> {
   }
 }
 
-/// Pemutar langkah interaktif (1 Langkah = 1 Kanvas Sketsa) dengan sinkronisasi
-/// otomatis antara swipe/tap nomor langkah, tombol Sebelumnya/Berikutnya, & daftar langkah.
+/// Pemutar langkah interaktif (1 Langkah = 1 Kanvas Sketsa) dengan 1 instruksi
+/// aktif yang selalu sinkron dengan ilustrasi, indikator horizontal `1 · 2 · 3`,
+/// swipe kiri/kanan, serta tombol `<` dan `>`.
 class IllustratedStepDeck extends StatefulWidget {
   const IllustratedStepDeck({
     super.key,
@@ -664,14 +666,25 @@ class _IllustratedStepDeckState extends State<IllustratedStepDeck> {
     }
   }
 
+  String _activeHeading(GuideStep step, int index) {
+    final trimmed = step.title.trim();
+    if (trimmed.isEmpty || trimmed == 'Langkah ${index + 1}') {
+      return 'Langkah ${index + 1}';
+    }
+    return '${index + 1}. $trimmed';
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = HiqeoColors.of(context);
     final accent = widget.accentColor ?? colors.primary;
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
     if (widget.steps.isEmpty) return const SizedBox.shrink();
 
     final safeIndex = _currentIndex.clamp(0, widget.steps.length - 1);
     final activeStep = widget.steps[safeIndex];
+    final hasPrev = safeIndex > 0;
+    final hasNext = safeIndex < widget.steps.length - 1;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -679,14 +692,15 @@ class _IllustratedStepDeckState extends State<IllustratedStepDeck> {
         if (widget.sectionTitle != null) ...<Widget>[
           Row(
             children: <Widget>[
-              Icon(widget.sectionIcon, size: 17, color: accent),
-              const SizedBox(width: 6),
+              Icon(widget.sectionIcon, size: 15, color: accent),
+              const SizedBox(width: 7),
               Expanded(
                 child: Text(
                   widget.sectionTitle!,
                   style: TextStyle(
-                    fontSize: 13,
+                    fontSize: 12.5,
                     fontWeight: FontWeight.w800,
+                    letterSpacing: 0.2,
                     color: accent,
                   ),
                 ),
@@ -697,6 +711,7 @@ class _IllustratedStepDeckState extends State<IllustratedStepDeck> {
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
                   color: colors.textSecondary,
+                  fontFeatures: kHiqeoTabularFigures,
                 ),
               ),
             ],
@@ -704,9 +719,9 @@ class _IllustratedStepDeckState extends State<IllustratedStepDeck> {
           const SizedBox(height: 10),
         ],
 
-        // Kanvas sketsa per langkah (1 Langkah = 1 Sketsa, bisa digeser & tap-to-zoom)
+        // Ilustrasi langkah bergambar penuh & bersih (geser kiri/kanan & tap-to-zoom)
         SizedBox(
-          height: 198,
+          height: 210,
           child: PageView.builder(
             key: ValueKey<String>('${widget.deckKeyPrefix}-pageview'),
             controller: _pageController,
@@ -726,7 +741,8 @@ class _IllustratedStepDeckState extends State<IllustratedStepDeck> {
                   ),
                   sketchId: step.sketchId,
                   overlay: step.overlay,
-                  height: 196,
+                  height: 208,
+                  borderRadius: 16,
                   stepLabel: 'Langkah ${index + 1} dari ${widget.steps.length}',
                   stepTitle: step.title,
                   stepInstruction: step.instruction,
@@ -738,59 +754,76 @@ class _IllustratedStepDeckState extends State<IllustratedStepDeck> {
             },
           ),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 6),
 
-        // Baris nomor langkah + kontrol Sebelumnya/Berikutnya (>= 44x44 dp)
+        // Indikator langkah horizontal (1 · 2 · 3) + tombol < > (>= 44x44 dp)
         Row(
           children: <Widget>[
             Expanded(
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    for (var i = 0; i < widget.steps.length; i++)
-                      Padding(
-                        padding: EdgeInsets.only(
-                          right: i < widget.steps.length - 1 ? 6 : 0,
+                    for (var i = 0; i < widget.steps.length; i++) ...<Widget>[
+                      if (i > 0)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          child: Text(
+                            '·',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: colors.textSecondary.withValues(alpha: 0.45),
+                            ),
+                          ),
                         ),
-                        child: Semantics(
-                          button: true,
-                          selected: i == safeIndex,
-                          label: 'Pilih langkah ${i + 1}',
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => _goToStep(i),
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(
-                                minWidth: 44,
-                                minHeight: 44,
-                              ),
-                              child: Center(
-                                child: AnimatedContainer(
-                                  duration: HiqeoMotion.fast,
-                                  width: 34,
-                                  height: 34,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
+                      Semantics(
+                        button: true,
+                        selected: i == safeIndex,
+                        label: 'Pilih langkah ${i + 1}',
+                        child: GestureDetector(
+                          key: ValueKey<String>(
+                            '${widget.deckKeyPrefix}-step-dot-$i',
+                          ),
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => _goToStep(i),
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(
+                              minWidth: 44,
+                              minHeight: 44,
+                            ),
+                            child: Center(
+                              child: AnimatedContainer(
+                                duration: disableAnim
+                                    ? Duration.zero
+                                    : HiqeoMotion.fast,
+                                width: 30,
+                                height: 30,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: i == safeIndex
+                                      ? colors.primary
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(15),
+                                  border: Border.all(
                                     color: i == safeIndex
                                         ? colors.primary
-                                        : colors.background,
-                                    borderRadius: BorderRadius.circular(11),
-                                    border: Border.all(
-                                      color: i == safeIndex
-                                          ? colors.primary
-                                          : colors.hairline,
-                                    ),
+                                        : colors.hairline,
+                                    width: 0.9,
                                   ),
-                                  child: Text(
-                                    '${i + 1}',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w800,
-                                      color: i == safeIndex
-                                          ? colors.onPrimary
-                                          : colors.textSecondary,
-                                    ),
+                                ),
+                                child: Text(
+                                  '${i + 1}',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: i == safeIndex
+                                        ? FontWeight.w800
+                                        : FontWeight.w600,
+                                    color: i == safeIndex
+                                        ? colors.onPrimary
+                                        : colors.textSecondary,
+                                    fontFeatures: kHiqeoTabularFigures,
                                   ),
                                 ),
                               ),
@@ -798,105 +831,123 @@ class _IllustratedStepDeckState extends State<IllustratedStepDeck> {
                           ),
                         ),
                       ),
+                    ],
                   ],
                 ),
               ),
             ),
-            Semantics(
-              button: true,
-              enabled: safeIndex > 0,
-              label: 'Langkah sebelumnya',
-              child: IconButton(
-                onPressed:
-                    safeIndex > 0 ? () => _goToStep(safeIndex - 1) : null,
-                icon: const Icon(LucideIcons.chevronLeft),
-                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-              ),
+            const SizedBox(width: 6),
+            _StepNavButton(
+              semanticsLabel: 'Langkah sebelumnya',
+              icon: LucideIcons.chevronLeft,
+              enabled: hasPrev,
+              onTap: hasPrev ? () => _goToStep(safeIndex - 1) : null,
             ),
-            Semantics(
-              button: true,
-              enabled: safeIndex < widget.steps.length - 1,
-              label: 'Langkah berikutnya',
-              child: IconButton(
-                onPressed: safeIndex < widget.steps.length - 1
-                    ? () => _goToStep(safeIndex + 1)
-                    : null,
-                icon: const Icon(LucideIcons.chevronRight),
-                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-              ),
+            const SizedBox(width: 6),
+            _StepNavButton(
+              semanticsLabel: 'Langkah berikutnya',
+              icon: LucideIcons.chevronRight,
+              enabled: hasNext,
+              onTap: hasNext ? () => _goToStep(safeIndex + 1) : null,
             ),
           ],
         ),
-        const SizedBox(height: 6),
 
-        // Kartu ringkasan langkah aktif
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: accent.withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: accent.withValues(alpha: 0.24)),
+        Divider(height: 16, thickness: 0.75, color: colors.hairline),
+
+        // 1 instruksi tunggal aktif (Open Canvas, tanpa duplikasi & tanpa box-in-box)
+        AnimatedSwitcher(
+          duration: disableAnim
+              ? Duration.zero
+              : const Duration(milliseconds: 180),
+          switchInCurve: Curves.easeOut,
+          switchOutCurve: Curves.easeIn,
+          layoutBuilder: (currentChild, previousChildren) => Stack(
+            alignment: Alignment.topLeft,
+            children: <Widget>[
+              ...previousChildren,
+              if (currentChild != null) currentChild,
+            ],
           ),
           child: Column(
+            key: ValueKey<String>(
+              '${widget.deckKeyPrefix}-active-step-$safeIndex',
+            ),
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(
-                '${safeIndex + 1}. ${activeStep.title}',
+                _activeHeading(activeStep, safeIndex),
                 style: TextStyle(
-                  fontSize: 13.5,
+                  fontSize: 15,
                   fontWeight: FontWeight.w800,
+                  height: 1.32,
                   color: colors.textPrimary,
                 ),
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 6),
               Text(
                 activeStep.instruction,
                 style: TextStyle(
-                  fontSize: 13,
-                  height: 1.42,
+                  fontSize: 14,
+                  height: 1.54,
                   color: colors.textPrimary,
                 ),
               ),
-              if (activeStep.tip != null) ...<Widget>[
-                const SizedBox(height: 8),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Icon(
-                      LucideIcons.circleCheck,
-                      size: 16,
-                      color: colors.successText,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        activeStep.tip!,
-                        style: TextStyle(
-                          fontSize: 12.2,
-                          fontWeight: FontWeight.w600,
-                          color: colors.successText,
+              if (activeStep.tip != null || activeStep.warning != null) ...<Widget>[
+                const SizedBox(height: 12),
+                Divider(height: 1, thickness: 0.75, color: colors.hairline),
+                const SizedBox(height: 10),
+              ],
+              if (activeStep.tip != null)
+                Padding(
+                  padding: EdgeInsets.only(
+                    bottom: activeStep.warning != null ? 8 : 0,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Icon(
+                          LucideIcons.circleCheck,
+                          size: 16,
+                          color: colors.textPrimary,
                         ),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          activeStep.tip!,
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 1.44,
+                            fontWeight: FontWeight.w600,
+                            color: colors.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ],
-              if (activeStep.warning != null) ...<Widget>[
-                const SizedBox(height: 6),
+              if (activeStep.warning != null)
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Icon(
-                      LucideIcons.circleX,
-                      size: 16,
-                      color: colors.warningText,
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Icon(
+                        LucideIcons.circleX,
+                        size: 16,
+                        color: colors.warningText,
+                      ),
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         activeStep.warning!,
                         style: TextStyle(
-                          fontSize: 12.2,
+                          fontSize: 13,
+                          height: 1.44,
                           fontWeight: FontWeight.w600,
                           color: colors.warningText,
                         ),
@@ -904,60 +955,64 @@ class _IllustratedStepDeckState extends State<IllustratedStepDeck> {
                     ),
                   ],
                 ),
-              ],
             ],
           ),
         ),
-        const SizedBox(height: 8),
+      ],
+    );
+  }
+}
 
-        // Daftar klik semua langkah agar seluruh materi tetap terbaca cepat tanpa kehilangan teks
-        for (var i = 0; i < widget.steps.length; i++)
-          Padding(
-            padding: EdgeInsets.only(bottom: i < widget.steps.length - 1 ? 4 : 0),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(10),
-              onTap: () => _goToStep(i),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    SizedBox(
-                      width: 20,
-                      child: Text(
-                        '${i + 1}.',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: i == safeIndex
-                              ? FontWeight.w800
-                              : FontWeight.w600,
-                          color: i == safeIndex
-                              ? colors.primary
-                              : colors.textSecondary,
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      child: Text(
-                        widget.steps[i].instruction,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          height: 1.38,
-                          fontWeight: i == safeIndex
-                              ? FontWeight.w600
-                              : FontWeight.w400,
-                          color: i == safeIndex
-                              ? colors.textPrimary
-                              : colors.textSecondary,
-                        ),
-                      ),
-                    ),
-                  ],
+class _StepNavButton extends StatelessWidget {
+  const _StepNavButton({
+    required this.semanticsLabel,
+    required this.icon,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final String semanticsLabel;
+  final IconData icon;
+  final bool enabled;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = HiqeoColors.of(context);
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: semanticsLabel,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(22),
+        onTap: onTap,
+        child: SizedBox(
+          width: 44,
+          height: 44,
+          child: Center(
+            child: Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: enabled
+                      ? colors.hairline
+                      : colors.hairline.withValues(alpha: 0.45),
+                  width: 0.9,
                 ),
+              ),
+              child: Icon(
+                icon,
+                size: 17,
+                color: enabled
+                    ? colors.textPrimary
+                    : colors.textSecondary.withValues(alpha: 0.38),
               ),
             ),
           ),
-      ],
+        ),
+      ),
     );
   }
 }

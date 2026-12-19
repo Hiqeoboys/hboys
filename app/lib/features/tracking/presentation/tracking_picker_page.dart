@@ -10,6 +10,7 @@ import '../../../design/background/app_background.dart';
 import '../../../design/layout.dart';
 import '../../plus/application/plus_navigation.dart';
 import '../../plus/application/plus_scope.dart';
+import '../../plus/presentation/widgets/piko_plus_gateway_sheet.dart';
 import '../application/tracking_controller.dart';
 import '../domain/tracking_session.dart';
 import 'tracking_page.dart';
@@ -56,11 +57,14 @@ class TrackingPickerPage extends StatelessWidget {
     final plus = PlusScope.maybeOf(context);
     final hasFullPlan = plus?.hasFullPlanIncludingGrace ?? false;
     if (!hasFullPlan) {
-      openPlusPaywall(
-        context,
-        requireFullSocialPlan: true,
-        notice:
-            '$featureName khusus untuk pelanggan Hiqeo Plus Pelajar dan Tahunan.',
+      unawaited(
+        showPikoPlusFeatureGateway(
+          context,
+          featureName: featureName,
+          requireFullPlan: true,
+          featureSummary:
+              '$featureName khusus untuk pelanggan Hiqeo Plus Mahasiswa dan Tahunan.',
+        ),
       );
       return;
     }
@@ -147,8 +151,12 @@ class TrackingPickerPage extends StatelessWidget {
                                   children: <Widget>[
                                     Text(
                                       isJogging
-                                          ? 'Sesi Jogging sedang berjalan'
-                                          : 'Sesi Hiking sedang berjalan',
+                                          ? (controller.isPaused
+                                              ? 'Sesi Jogging dijeda'
+                                              : 'Sesi Jogging sedang berjalan')
+                                          : (controller.isPaused
+                                              ? 'Sesi Hiking dijeda'
+                                              : 'Sesi Hiking sedang berjalan'),
                                       style: TextStyle(
                                         fontSize: 14,
                                         fontWeight: FontWeight.w700,
@@ -156,7 +164,9 @@ class TrackingPickerPage extends StatelessWidget {
                                       ),
                                     ),
                                     Text(
-                                      'Waktu bergerak $timer · Ketuk untuk membuka',
+                                      controller.isPaused
+                                          ? 'Terjeda di $timer · Ketuk untuk membuka'
+                                          : 'Waktu bergerak $timer · Ketuk untuk membuka',
                                       style: TextStyle(
                                         fontSize: 12.5,
                                         color: prism.textSecondary,

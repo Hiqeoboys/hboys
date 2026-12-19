@@ -143,6 +143,13 @@ class HiqeoIdentityRepository implements ProfileRepository, KeyDirectory {
     DateTime? parseDt(Object? raw) =>
         raw is String ? DateTime.tryParse(raw)?.toUtc() : null;
 
+    final role = map['role']?.toString().trim();
+    final rawOfficial = map['is_official'] ?? map['isOfficial'];
+    final isOfficial = rawOfficial == true ||
+        rawOfficial == 1 ||
+        rawOfficial?.toString().toLowerCase() == 'true' ||
+        (role != null && role.toLowerCase() == 'admin');
+
     return UserProfile(
       userId: map['id']?.toString() ?? '',
       username: map['username']?.toString(),
@@ -156,7 +163,9 @@ class HiqeoIdentityRepository implements ProfileRepository, KeyDirectory {
       plusPlanId: map['plus_plan_id']?.toString(),
       plusStartedAtUtc: parseDt(map['plus_started_at']),
       plusExpiresAtUtc: parseDt(map['plus_expires_at']),
-      isOfficial: map['is_official'] == true,
+      isOfficial: isOfficial,
+      role: (role != null && role.isNotEmpty) ? role : null,
+      createdAtUtc: parseDt(map['created_at']),
       studentVerifiedAtUtc: parseDt(map['student_verified_at']),
       studentVerificationMethod: map['student_verification_method']?.toString(),
       studentInstitutionDomain: map['student_institution_domain']?.toString(),

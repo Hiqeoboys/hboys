@@ -25,6 +25,10 @@ class HistoryRouteTilePreview extends StatefulWidget {
     this.isJogging = false,
     this.isSatellite = false,
     this.showEndpoints = true,
+    this.activePoint,
+    this.activeProgress,
+    this.highlightStartIndex,
+    this.highlightEndIndex,
     this.onOfflineChanged,
   });
 
@@ -32,6 +36,10 @@ class HistoryRouteTilePreview extends StatefulWidget {
   final bool isJogging;
   final bool isSatellite;
   final bool showEndpoints;
+  final KartuGeoPoint? activePoint;
+  final double? activeProgress;
+  final int? highlightStartIndex;
+  final int? highlightEndIndex;
   final ValueChanged<bool>? onOfflineChanged;
 
   @override
@@ -192,6 +200,10 @@ class _HistoryRouteTilePreviewState extends State<HistoryRouteTilePreview> {
                     isJogging: widget.isJogging,
                     isSatellite: widget.isSatellite,
                     showEndpoints: widget.showEndpoints,
+                    activePoint: widget.activePoint,
+                    activeProgress: widget.activeProgress,
+                    highlightStartIndex: widget.highlightStartIndex,
+                    highlightEndIndex: widget.highlightEndIndex,
                   ),
                 ),
               ),
@@ -379,6 +391,10 @@ class _HistoryRouteOverlayPainter extends CustomPainter {
     required this.isJogging,
     this.isSatellite = false,
     this.showEndpoints = true,
+    this.activePoint,
+    this.activeProgress,
+    this.highlightStartIndex,
+    this.highlightEndIndex,
   });
 
   final _MercatorViewport viewport;
@@ -386,17 +402,21 @@ class _HistoryRouteOverlayPainter extends CustomPainter {
   final bool isJogging;
   final bool isSatellite;
   final bool showEndpoints;
+  final KartuGeoPoint? activePoint;
+  final double? activeProgress;
+  final int? highlightStartIndex;
+  final int? highlightEndIndex;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (points.isEmpty) return;
 
-    final path = Path();
-    final first = viewport.project(points.first);
-    path.moveTo(first.dx, first.dy);
-    for (var i = 1; i < points.length; i++) {
-      final p = viewport.project(points[i]);
-      path.lineTo(p.dx, p.dy);
+    final projected = <Offset>[
+      for (final pt in points) viewport.project(pt),
+    ];
+    final path = Path()..moveTo(projected.first.dx, projected.first.dy);
+    for (var i = 1; i < projected.length; i++) {
+      path.lineTo(projected[i].dx, projected[i].dy);
     }
 
     final coreColor = isSatellite
@@ -408,15 +428,43 @@ class _HistoryRouteOverlayPainter extends CustomPainter {
     final endColor =
         isJogging ? const Color(0xFF38BDF8) : const Color(0xFFF97316);
 
+    final progress = activeProgress?.clamp(0.0, 1.0);
+    final hasActivePlayback = progress != null && points.length >= 2;
+    final hasSegmentHighlight = highlightStartIndex != null &&
+        highlightEndIndex != null &&
+        projected.length >= 2 &&
+        highlightEndIndex! > highlightStartIndex!;
+    final hlStart = hasSegmentHighlight
+        ? highlightStartIndex!.clamp(0, projected.length - 2)
+        : 0;
+    final hlEnd = hasSegmentHighlight
+        ? highlightEndIndex!.clamp(hlStart + 1, projected.length - 1)
+        : projected.length - 1;
+
     if (points.length >= 2) {
+      if (!hasSegmentHighlight) {
+        canvas.drawPath(
+          path,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round
+            ..strokeWidth = 8.4
+            ..color = glowColor.withValues(
+              alpha: hasActivePlayback ? 0.14 : 0.28,
+            ),
+        );
+      }
       canvas.drawPath(
         path,
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeCap = StrokeCap.round
           ..strokeJoin = StrokeJoin.round
-          ..strokeWidth = 8.4
-          ..color = glowColor.withValues(alpha: 0.28),
+          ..strokeWidth = hasSegmentHighlight ? 4.4 : 6.2
+          ..color = hasSegmentHighlight
+              ? const Color(0x66090E1A)
+              : const Color(0xB3090E1A),
       );
       canvas.drawPath(
         path,
@@ -424,17 +472,81 @@ class _HistoryRouteOverlayPainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeCap = StrokeCap.round
           ..strokeJoin = StrokeJoin.round
-          ..strokeWidth = 6.2
-          ..color = const Color(0xB3090E1A),
+          ..strokeWidth = hasSegmentHighlight ? 2.4 : 3.8
+          ..color = hasSegmentHighlight
+              ? const Color(0xFF94A3B8).withValues(alpha: 0.45)
+              : (hasActivePlayback
+                  ? coreColor.withValues(alpha: 0.35)
+                  : coreColor),
       );
-      canvas.drawPath(
-        path,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round
-          ..strokeWidth = 3.8
-          ..color = coreColor,
+
+      if (hasSegmentHighlight) {
+        final segPath = Path()
+          ..moveTo(projected[hlStart].dx, projected[hlStart].dy);
+        for (var i = hlStart + 1; i <= hlEnd; i++) {
+          segPath.lineTo(projected[i].dx, projected[i].dy);
+        }
+        canvas.drawPath(
+          segPath,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round
+            ..strokeWidth = 8.4
+            ..color = glowColor.withValues(alpha: 0.32),
+        );
+        canvas.drawPath(
+          segPath,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round
+            ..strokeWidth = 4.2
+            ..color = coreColor,
+        );
+      }
+
+      if (hasActivePlayback && progress > 0.0) {
+        final rangeStart = hasSegmentHighlight ? hlStart : 0;
+        final rangeCount = (hasSegmentHighlight ? hlEnd : projected.length - 1) -
+            rangeStart;
+        final scaled = rangeStart + progress * rangeCount;
+        final lastIdx = scaled.floor().clamp(rangeStart, rangeStart + rangeCount);
+        final frac = (scaled - lastIdx).clamp(0.0, 1.0);
+        final activePath = Path()
+          ..moveTo(projected[rangeStart].dx, projected[rangeStart].dy);
+        for (var i = rangeStart + 1; i <= lastIdx; i++) {
+          activePath.lineTo(projected[i].dx, projected[i].dy);
+        }
+        if (lastIdx < rangeStart + rangeCount && frac > 0.0) {
+          final interp = Offset.lerp(
+            projected[lastIdx],
+            projected[lastIdx + 1],
+            frac,
+          )!;
+          activePath.lineTo(interp.dx, interp.dy);
+        }
+        canvas.drawPath(
+          activePath,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round
+            ..strokeWidth = 4.4
+            ..color = coreColor,
+        );
+      }
+    }
+
+    void drawStartSquare(Offset pos) {
+      final rect = Rect.fromCenter(center: pos, width: 9.0, height: 9.0);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect.inflate(1.5), const Radius.circular(2.5)),
+        Paint()..color = const Color(0x99090E1A),
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(2.0)),
+        Paint()..color = Colors.white,
       );
     }
 
@@ -456,11 +568,33 @@ class _HistoryRouteOverlayPainter extends CustomPainter {
       );
     }
 
-    if (showEndpoints || points.length == 1) {
-      drawMarker(first, const Color(0xFF22C55E));
+    if (hasSegmentHighlight) {
+      drawStartSquare(projected[hlStart]);
+      drawMarker(projected[hlEnd], const Color(0xFF090E1A));
+    } else if (showEndpoints || points.length == 1) {
+      drawStartSquare(projected.first);
       if (points.length >= 2) {
-        drawMarker(viewport.project(points.last), endColor);
+        drawMarker(projected.last, endColor);
       }
+    }
+
+    if (activePoint != null) {
+      final pos = viewport.project(activePoint!);
+      canvas.drawCircle(
+        pos,
+        13.0,
+        Paint()..color = coreColor.withValues(alpha: 0.28),
+      );
+      canvas.drawCircle(
+        pos,
+        7.5,
+        Paint()..color = Colors.white,
+      );
+      canvas.drawCircle(
+        pos,
+        4.6,
+        Paint()..color = coreColor,
+      );
     }
   }
 
@@ -470,6 +604,10 @@ class _HistoryRouteOverlayPainter extends CustomPainter {
       oldDelegate.isJogging != isJogging ||
       oldDelegate.isSatellite != isSatellite ||
       oldDelegate.showEndpoints != showEndpoints ||
+      oldDelegate.activePoint != activePoint ||
+      oldDelegate.activeProgress != activeProgress ||
+      oldDelegate.highlightStartIndex != highlightStartIndex ||
+      oldDelegate.highlightEndIndex != highlightEndIndex ||
       oldDelegate.viewport.zoom != viewport.zoom ||
       oldDelegate.viewport.originX != viewport.originX ||
       oldDelegate.viewport.originY != viewport.originY;

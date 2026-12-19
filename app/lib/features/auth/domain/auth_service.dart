@@ -53,6 +53,9 @@ class AuthUser {
     this.displayName,
     this.avatarUrl,
     this.provider,
+    this.isOfficial = false,
+    this.role,
+    this.createdAtUtc,
   });
 
   final String id;
@@ -67,6 +70,14 @@ class AuthUser {
 
   /// Penyedia yang dipakai untuk sesi ini; null bila tidak dapat dipastikan.
   final AuthProviderKind? provider;
+
+  /// Status akun terverifikasi / resmi / admin dari server auth & `/me`.
+  final bool isOfficial;
+  final String? role;
+  final DateTime? createdAtUtc;
+
+  bool get isVerifiedBadge =>
+      isOfficial || (role?.trim().toLowerCase() == 'admin');
 }
 
 class AccountException implements Exception {

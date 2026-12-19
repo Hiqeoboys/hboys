@@ -311,7 +311,9 @@ class MountainPackData {
   ) {
     return List<MountainPack>.unmodifiable(
       packs.map((p) {
-        final nextStatus = downloadedIds.contains(p.id)
+        final hasDownloaded = downloadedIds.contains(p.id) ||
+            p.package.trails.any((t) => downloadedIds.contains(t.id));
+        final nextStatus = hasDownloaded
             ? MountainDownloadStatus.downloaded
             : MountainDownloadStatus.notDownloaded;
         return p.status == nextStatus ? p : p.copyWith(status: nextStatus);

@@ -9,6 +9,7 @@ import '../infrastructure/api/hiqeo_backend_services.dart';
 
 import '../core/ui/prism/account_setup_page.dart';
 import '../design/tokens.dart';
+import '../features/achievements/presentation/achievements_page.dart';
 import '../features/auth/presentation/account_page.dart';
 import '../features/social/presentation/sosial_page.dart';
 import '../features/debug/glass_diagnostics_page.dart';
@@ -107,6 +108,11 @@ GoRouter buildHiqeoRouter() {
           path: '/riwayat',
           name: 'riwayat',
           builder: (context, state) => const HistoryPage(),
+        ),
+        GoRoute(
+          path: '/pencapaian',
+          name: 'pencapaian',
+          builder: (context, state) => const AchievementsPage(),
         ),
         GoRoute(
           path: '/teman',

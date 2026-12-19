@@ -30,6 +30,8 @@ class UserProfile {
     this.plusStartedAtUtc,
     this.plusExpiresAtUtc,
     this.isOfficial = false,
+    this.role,
+    this.createdAtUtc,
     this.studentVerifiedAtUtc,
     this.studentVerificationMethod,
     this.studentInstitutionDomain,
@@ -87,9 +89,14 @@ class UserProfile {
   final DateTime? plusStartedAtUtc;
   final DateTime? plusExpiresAtUtc;
   final bool isOfficial;
+  final String? role;
+  final DateTime? createdAtUtc;
   final DateTime? studentVerifiedAtUtc;
   final String? studentVerificationMethod;
   final String? studentInstitutionDomain;
+
+  bool get isVerifiedBadge =>
+      isOfficial || (role?.trim().toLowerCase() == 'admin');
 
   bool get isStudentVerified => studentVerifiedAtUtc != null;
 
@@ -155,6 +162,8 @@ class UserProfile {
     DateTime? plusStartedAtUtc,
     DateTime? plusExpiresAtUtc,
     bool? isOfficial,
+    String? role,
+    DateTime? createdAtUtc,
     DateTime? studentVerifiedAtUtc,
     String? studentVerificationMethod,
     String? studentInstitutionDomain,
@@ -177,6 +186,8 @@ class UserProfile {
       plusExpiresAtUtc:
           clearPlusExpiresAt ? null : (plusExpiresAtUtc ?? this.plusExpiresAtUtc),
       isOfficial: isOfficial ?? this.isOfficial,
+      role: role ?? this.role,
+      createdAtUtc: createdAtUtc ?? this.createdAtUtc,
       studentVerifiedAtUtc: studentVerifiedAtUtc ?? this.studentVerifiedAtUtc,
       studentVerificationMethod:
           studentVerificationMethod ?? this.studentVerificationMethod,

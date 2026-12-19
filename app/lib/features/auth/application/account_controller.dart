@@ -23,6 +23,7 @@ import '../../../infrastructure/storage/r2_uploader.dart';
 import '../../../infrastructure/api/app_presence_service.dart';
 import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../../home/beranda_page.dart';
+import '../../map/application/offline_map_access_guard.dart';
 import '../../notifications/data/user_notifications_service.dart';
 import '../../plus/application/plus_controller.dart';
 import '../../plus/infrastructure/hiqeo_cloud_backup_service.dart';
@@ -200,11 +201,22 @@ class AccountController extends ChangeNotifier {
     if (current != null) unawaited(_handleUser(current));
   }
 
-  Future<void> _resetLocalAccountState({required String? nextUserId}) async {
+  Future<void> _resetLocalAccountState({
+    required String? nextUserId,
+    String? previousUserId,
+  }) async {
     ActiveAccountScope.setActiveUserId(nextUserId);
+    await _plusController?.clearAccountPlus();
+    await OfflineMapAccessGuard.instance.resetForAccountChange(
+      nextUserId: nextUserId,
+      previousUserId: previousUserId,
+    );
     BerandaPage.clearAccountCaches();
-    SocialUnreadStore.instance.clearForAccountChange();
-    CommunityService.instance.clearForAccountChange();
+    SocialUnreadStore.instance.clearForAccountChange(userId: previousUserId);
+    CommunityService.instance.clearForAccountChange(userId: previousUserId);
+    if (HiqeoBackendServices.isAvailable) {
+      unawaited(HiqeoBackendServices.wsClient.disconnect());
+    }
     TrackingController.instance.resetForAccountChange();
     unawaited(DeviceNotificationGroupStore.instance.clearAll());
     await Future.wait<void>(<Future<void>>[
@@ -339,7 +351,10 @@ class AccountController extends ChangeNotifier {
           FriendsService.instance.clear();
         }
         _cloudBackupSyncedUserId = null;
-        await _resetLocalAccountState(nextUserId: afterUser?.id);
+        await _resetLocalAccountState(
+          nextUserId: afterUser?.id,
+          previousUserId: prevUserId,
+        );
       }
     } catch (error, stackTrace) {
       if (error is AccountException && error.code == 'AUTH_CANCELLED') {
@@ -559,6 +574,7 @@ class AccountController extends ChangeNotifier {
       );
       _profileResolved = true;
       _verifiedProfileIncompleteOnline = false;
+      SocialUnreadStore.instance.clearForAccountChange();
       await _persistProfileAndPlus(_profile!);
       return null;
     } catch (error, stackTrace) {
@@ -809,7 +825,10 @@ class AccountController extends ChangeNotifier {
       _linkingProvider = null;
       _linkingError = null;
       _linkingNotice = null;
-      await _resetLocalAccountState(nextUserId: null);
+      await _resetLocalAccountState(
+        nextUserId: null,
+        previousUserId: prevUserId,
+      );
       HiqeoMonitoring.clearUserContext();
       _notice = 'Sudah keluar.';
     } catch (error) {
@@ -855,7 +874,10 @@ class AccountController extends ChangeNotifier {
       _linkingProvider = null;
       _linkingError = null;
       _linkingNotice = null;
-      await _resetLocalAccountState(nextUserId: null);
+      await _resetLocalAccountState(
+        nextUserId: null,
+        previousUserId: prevUserId,
+      );
       HiqeoMonitoring.clearUserContext();
       _notice = 'Akun dan seluruh data berhasil dihapus.';
       return true;
@@ -888,7 +910,8 @@ class AccountController extends ChangeNotifier {
         publicKeyBase64: base64Encode(publicKey),
       );
       if (_user?.id != userId) return;
-      _profile = _mergeWithLocalProfile(profile);
+      _profile = _mergeWithLocalProfile(profile, authUser: _user);
+      SocialUnreadStore.instance.clearForAccountChange();
       await _persistProfileAndPlus(_profile!);
       _notice = 'Username @${profile.username} terdaftar.';
     } catch (error) {
@@ -897,6 +920,28 @@ class AccountController extends ChangeNotifier {
       _busy = false;
       _notify();
     }
+  }
+
+  DateTime? _lastSilentRefreshAtUtc;
+
+  /// Menyegarkan `/v1/profiles/me` di latar tanpa menampilkan status sibuk
+  /// agar perubahan status akun (mis. lencana verified/admin atau tier Plus)
+  /// langsung terlihat saat pengguna membuka halaman Profil.
+  Future<void> refreshProfileSilently({
+    Duration minInterval = const Duration(seconds: 30),
+  }) async {
+    final user = _user;
+    if (_disposed || user == null || !_isOnline || _busy || _loading) return;
+    final now = _clock.nowUtc();
+    if (_lastSilentRefreshAtUtc != null &&
+        now.difference(_lastSilentRefreshAtUtc!).abs() < minInterval) {
+      return;
+    }
+    _lastSilentRefreshAtUtc = now;
+    try {
+      await _fetchProfileFromServer(user, _generation);
+      _notify();
+    } catch (_) {}
   }
 
   Future<void> refresh() async {
@@ -976,7 +1021,10 @@ class AccountController extends ChangeNotifier {
       _linkingError = null;
       _linkingNotice = null;
       _loading = false;
-      await _resetLocalAccountState(nextUserId: null);
+      await _resetLocalAccountState(
+        nextUserId: null,
+        previousUserId: previousUserId,
+      );
       HiqeoMonitoring.clearUserContext();
       _notify();
       return;
@@ -1001,7 +1049,10 @@ class AccountController extends ChangeNotifier {
       _linkingProvider = null;
       _linkingError = null;
       _linkingNotice = null;
-      await _resetLocalAccountState(nextUserId: user.id);
+      await _resetLocalAccountState(
+        nextUserId: user.id,
+        previousUserId: previousUserId,
+      );
     } else {
       if (switchingUser) {
         _profile = null;
@@ -1011,8 +1062,16 @@ class AccountController extends ChangeNotifier {
         _linkingProvider = null;
         _linkingError = null;
         _linkingNotice = null;
+        if (_plusController != null &&
+            (_plusController.accountUserId == null ||
+                _plusController.accountUserId != user.id)) {
+          await _plusController.clearAccountPlus();
+        }
+        SocialUnreadStore.instance.clearForAccountChange();
+        CommunityService.instance.clearForAccountChange();
       }
       ActiveAccountScope.setActiveUserId(user.id);
+      await OfflineMapAccessGuard.instance.syncScopeOnSignIn(user.id);
     }
 
     // Daftarkan token FCM ke `profiles.fcm_token` setelah login berhasil.
@@ -1131,6 +1190,7 @@ class AccountController extends ChangeNotifier {
           _verifiedProfileIncompleteOnline = true;
         }
         _profile = null;
+        await _plusController?.clearAccountPlus();
       } else {
         _verifiedProfileIncompleteOnline = false;
       }
@@ -1240,6 +1300,14 @@ class AccountController extends ChangeNotifier {
         (existing?.isProfileComplete == true) ||
         (resolvedUsername?.trim().isNotEmpty == true &&
             resolvedName?.trim().isNotEmpty == true);
+    final resolvedRole = incoming.role?.trim().isNotEmpty == true
+        ? incoming.role
+        : (existing?.role?.trim().isNotEmpty == true
+            ? existing!.role
+            : authUser?.role);
+    final resolvedOfficial = incoming.isVerifiedBadge ||
+        (authUser?.isVerifiedBadge ?? false) ||
+        (resolvedRole?.trim().toLowerCase() == 'admin');
     return incoming.copyWith(
       username: resolvedUsername,
       fullName: resolvedName,
@@ -1248,6 +1316,11 @@ class AccountController extends ChangeNotifier {
       email: resolvedEmail,
       birthDate: incoming.birthDate ?? existing?.birthDate,
       isProfileComplete: resolvedComplete,
+      isOfficial: resolvedOfficial,
+      role: resolvedRole,
+      createdAtUtc: incoming.createdAtUtc ??
+          existing?.createdAtUtc ??
+          authUser?.createdAtUtc,
       studentVerifiedAtUtc:
           incoming.studentVerifiedAtUtc ?? existing?.studentVerifiedAtUtc,
       studentVerificationMethod:
@@ -1278,7 +1351,7 @@ class AccountController extends ChangeNotifier {
           username: profile.username,
           fullName: profile.fullName,
           avatarUrl: MediaUrlNormalizer.normalize(profile.avatarUrl),
-          isOfficial: profile.isOfficial ||
+          isOfficial: profile.isVerifiedBadge ||
               UsernamePolicy.isOfficialUsername(profile.username),
           hasPlusRim: profile.hasPlusRim,
           plusPlanId: profile.effectiveBorderPlanId,

@@ -63,12 +63,11 @@ dev_dependencies:
 flutter_launcher_icons:
   android: true
   ios: true
-  image_path: "assets/brand/logo.jpeg"
-  image_path_ios: "assets/brand/logo.jpeg"
-  adaptive_icon_background: "#080B12"
-  adaptive_icon_foreground: "assets/brand/logo_light_transparent.png"
-  adaptive_icon_foreground_inset: 20
-  adaptive_icon_monochrome: "assets/brand/logo_light_transparent.png"
+  image_path: "assets/brand/logo_launcher.png"
+  image_path_ios: "assets/brand/logo_launcher.png"
+  adaptive_icon_background: "assets/brand/logo_launcher_background.png"
+  adaptive_icon_foreground: "assets/brand/logo_launcher_foreground.png"
+  adaptive_icon_monochrome: "assets/brand/logo_launcher_foreground.png"
   remove_alpha_ios: true
 
 flutter:

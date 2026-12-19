@@ -8,8 +8,8 @@ import '../../tracking/domain/tracking_session.dart';
 
 /// Rentang analitik sesuai tab D4.
 ///
-/// "Terakhir" berarti lima pendakian selesai terbaru, bukan rentang hari,
-/// karena pendaki tidak selalu mendaki setiap bulan.
+/// "Terakhir" berarti lima sesi selesai terbaru, bukan rentang hari,
+/// karena pengguna tidak selalu beraktivitas setiap bulan.
 enum PlusAnalyticsRange { recent, year, all }
 
 extension PlusAnalyticsRangeLabel on PlusAnalyticsRange {
@@ -21,10 +21,68 @@ extension PlusAnalyticsRangeLabel on PlusAnalyticsRange {
 
   /// Penjelasan singkat di bawah tab agar "Terakhir" tidak ambigu.
   String get description => switch (this) {
-        PlusAnalyticsRange.recent => 'Lima pendakian selesai terbaru',
-        PlusAnalyticsRange.year => 'Pendakian selesai tahun ini',
+        PlusAnalyticsRange.recent => 'Lima sesi selesai terbaru',
+        PlusAnalyticsRange.year => 'Sesi selesai tahun ini',
         PlusAnalyticsRange.all => 'Seluruh riwayat di HP ini',
       };
+}
+
+/// Filter jenis aktivitas pada Analitik Lanjutan.
+enum PlusAnalyticsActivityFilter { all, hiking, jogging }
+
+extension PlusAnalyticsActivityFilterLabel on PlusAnalyticsActivityFilter {
+  String get label => switch (this) {
+        PlusAnalyticsActivityFilter.all => 'Semua',
+        PlusAnalyticsActivityFilter.hiking => 'Pendakian',
+        PlusAnalyticsActivityFilter.jogging => 'Jogging',
+      };
+}
+
+/// Distribusi zona pace latihan jogging (tanpa peringkat kecepatan).
+class JoggingPaceZone {
+  const JoggingPaceZone({
+    required this.label,
+    required this.rangeHint,
+    required this.seconds,
+    required this.distanceM,
+  });
+
+  final String label;
+  final String rangeHint;
+  final int seconds;
+  final double distanceM;
+}
+
+/// Metrik khusus sesi jogging: langkah, kadens (spm), dan zona pace.
+class JoggingAnalyticsSummary {
+  const JoggingAnalyticsSummary({
+    required this.totalSteps,
+    required this.averageStepsPerSession,
+    required this.cadenceSpm,
+    required this.averagePaceSecPerKm,
+    required this.usedStepEstimate,
+    required this.paceZones,
+  });
+
+  const JoggingAnalyticsSummary.empty()
+      : totalSteps = 0,
+        averageStepsPerSession = 0,
+        cadenceSpm = null,
+        averagePaceSecPerKm = null,
+        usedStepEstimate = false,
+        paceZones = const <JoggingPaceZone>[];
+
+  final int totalSteps;
+  final int averageStepsPerSession;
+  final double? cadenceSpm;
+  final double? averagePaceSecPerKm;
+  final bool usedStepEstimate;
+  final List<JoggingPaceZone> paceZones;
+
+  int get totalZoneSeconds =>
+      paceZones.fold<int>(0, (sum, z) => sum + z.seconds);
+
+  bool get hasPaceZones => totalZoneSeconds > 0;
 }
 
 enum SlopeKind { uphill, flat, downhill }
@@ -128,6 +186,7 @@ class HikeAnalytics {
     required this.verticalSpeedMPerHour,
     required this.records,
     required this.fatigue,
+    this.jogging = const JoggingAnalyticsSummary.empty(),
   });
 
   const HikeAnalytics.empty()
@@ -138,7 +197,8 @@ class HikeAnalytics {
         slopePaces = const <SlopePace>[],
         verticalSpeedMPerHour = null,
         records = const <PersonalRecord>[],
-        fatigue = const FatigueAnalysis.empty();
+        fatigue = const FatigueAnalysis.empty(),
+        jogging = const JoggingAnalyticsSummary.empty();
 
   final int sampleCount;
   final double distanceM;
@@ -148,15 +208,43 @@ class HikeAnalytics {
   final double? verticalSpeedMPerHour;
   final List<PersonalRecord> records;
   final FatigueAnalysis fatigue;
+  final JoggingAnalyticsSummary jogging;
 
   bool get isEmpty => sampleCount == 0;
 
-  static HikeAnalytics build(List<HikeSample> samples) {
+  static int estimateStepsForSession(
+    TrackingSession session, {
+    double heightCm = 170.0,
+  }) {
+    final recorded = session.steps;
+    if (recorded != null && recorded > 0) return recorded;
+    if (!session.distanceM.isFinite || session.distanceM <= 0) return 0;
+    final heightM = (heightCm > 50 ? heightCm : 170.0) / 100.0;
+    final avgGrade =
+        (canonicalSessionElevationGain(session) / math.max(session.distanceM, 1.0))
+            .clamp(0.0, 0.35);
+    final strideFactor = session.isJogging ? 0.50 : 0.415;
+    final strideM = (strideFactor * heightM) / (1.0 + 0.65 * avgGrade);
+    return strideM > 0 ? (session.distanceM / strideM).round() : 0;
+  }
+
+  static HikeAnalytics build(
+    List<HikeSample> samples, {
+    double heightCm = 170.0,
+  }) {
     if (samples.isEmpty) return const HikeAnalytics.empty();
 
     var distanceM = 0.0;
     var movingSeconds = 0;
     var elevationGainM = 0.0;
+    var totalSteps = 0;
+    var usedStepEstimate = false;
+    var easySec = 0;
+    var easyDist = 0.0;
+    var tempoSec = 0;
+    var tempoDist = 0.0;
+    var briskSec = 0;
+    var briskDist = 0.0;
     final slopeDistance = <SlopeKind, double>{
       for (final kind in SlopeKind.values) kind: 0,
     };
@@ -176,6 +264,12 @@ class HikeAnalytics {
       movingSeconds += session.movingSeconds;
       elevationGainM += canonicalSessionElevationGain(session);
 
+      if (session.steps == null || session.steps! <= 0) {
+        usedStepEstimate = true;
+      }
+      totalSteps += estimateStepsForSession(session, heightCm: heightCm);
+
+      var segmentZoneFound = false;
       for (var i = 1; i < sample.points.length; i++) {
         final previous = sample.points[i - 1];
         final current = sample.points[i];
@@ -186,6 +280,24 @@ class HikeAnalytics {
         if (seconds <= 0 || seconds > 60) continue;
         final segmentM = distanceMeters(previous.position, current.position);
         if (segmentM < 0.5) continue;
+
+        final segPaceSecPerKm = seconds / (segmentM / 1000.0);
+        if (segPaceSecPerKm.isFinite &&
+            segPaceSecPerKm >= 150 &&
+            segPaceSecPerKm <= 1800) {
+          segmentZoneFound = true;
+          if (segPaceSecPerKm < 330) {
+            briskSec += seconds.round();
+            briskDist += segmentM;
+          } else if (segPaceSecPerKm <= 420) {
+            tempoSec += seconds.round();
+            tempoDist += segmentM;
+          } else {
+            easySec += seconds.round();
+            easyDist += segmentM;
+          }
+        }
+
         final altitudeA = previous.altitudeM;
         final altitudeB = current.altitudeM;
         if (altitudeA == null || altitudeB == null) continue;
@@ -195,6 +307,22 @@ class HikeAnalytics {
             : (grade < -0.03 ? SlopeKind.downhill : SlopeKind.flat);
         slopeDistance[kind] = slopeDistance[kind]! + segmentM;
         slopeSeconds[kind] = slopeSeconds[kind]! + seconds.round();
+      }
+
+      if (!segmentZoneFound &&
+          session.distanceM >= 100 &&
+          session.movingSeconds > 0) {
+        final avgPace = session.movingSeconds / (session.distanceM / 1000.0);
+        if (avgPace < 330) {
+          briskSec += session.movingSeconds;
+          briskDist += session.distanceM;
+        } else if (avgPace <= 420) {
+          tempoSec += session.movingSeconds;
+          tempoDist += session.distanceM;
+        } else {
+          easySec += session.movingSeconds;
+          easyDist += session.distanceM;
+        }
       }
 
       final halves = _halves(sample);
@@ -218,6 +346,41 @@ class HikeAnalytics {
         firstSeconds > 0 &&
         secondSeconds > 0;
 
+    final cadenceSpm = (movingSeconds >= 30 && totalSteps > 0)
+        ? totalSteps / (movingSeconds / 60.0)
+        : null;
+    final avgPaceSecPerKm = (distanceM >= 100 && movingSeconds > 0)
+        ? movingSeconds / (distanceM / 1000.0)
+        : null;
+
+    final joggingSummary = JoggingAnalyticsSummary(
+      totalSteps: totalSteps,
+      averageStepsPerSession: (totalSteps / samples.length).round(),
+      cadenceSpm: cadenceSpm,
+      averagePaceSecPerKm: avgPaceSecPerKm,
+      usedStepEstimate: usedStepEstimate,
+      paceZones: <JoggingPaceZone>[
+        JoggingPaceZone(
+          label: 'Santai',
+          rangeHint: '>7:00 /km',
+          seconds: easySec,
+          distanceM: easyDist,
+        ),
+        JoggingPaceZone(
+          label: 'Sedang',
+          rangeHint: '5:30-7:00',
+          seconds: tempoSec,
+          distanceM: tempoDist,
+        ),
+        JoggingPaceZone(
+          label: 'Cepat',
+          rangeHint: '<5:30 /km',
+          seconds: briskSec,
+          distanceM: briskDist,
+        ),
+      ],
+    );
+
     return HikeAnalytics(
       sampleCount: samples.length,
       distanceM: distanceM,
@@ -240,6 +403,7 @@ class HikeAnalytics {
               sessionsUsed: fatigueSessions,
             )
           : const FatigueAnalysis.empty(),
+      jogging: joggingSummary,
     );
   }
 

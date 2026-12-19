@@ -9,6 +9,7 @@ import '../domain/tracking_diagnostics.dart';
 import '../domain/tracking_engine.dart';
 import '../domain/tracking_session.dart';
 import 'recording_session.dart';
+import 'tracking_session_checkpoint.dart';
 
 enum TrackingAccess {
   granted,
@@ -59,6 +60,8 @@ class TrackingRuntimeUpdate {
     required this.batteryPercent,
     required this.isPaused,
     this.diagnostics,
+    this.checkpoint,
+    this.activeDurationMs,
   });
 
   final TrackingSession session;
@@ -68,6 +71,8 @@ class TrackingRuntimeUpdate {
   final int? batteryPercent;
   final bool isPaused;
   final TrackingDiagnostics? diagnostics;
+  final TrackingSessionCheckpoint? checkpoint;
+  final int? activeDurationMs;
 }
 
 class TrackingRuntimeError {
@@ -89,6 +94,7 @@ class TrackingRuntime {
     PowerProfileManager? power,
     Clock clock = const SystemClock(),
     this.batteryPollInterval = const Duration(minutes: 1),
+    this.checkpointInterval = const Duration(seconds: 15),
     this.allowForegroundOnly = false,
   })  : _recording = recording,
         _location = location,
@@ -96,7 +102,8 @@ class TrackingRuntime {
         _onUpdate = onUpdate,
         _onError = onError,
         _power = power ?? PowerProfileManager(),
-        _clock = clock;
+        _clock = clock,
+        _paused = recording.isPaused;
 
   final RecordingSession _recording;
   final TrackingLocationSource _location;
@@ -106,11 +113,13 @@ class TrackingRuntime {
   final PowerProfileManager _power;
   final Clock _clock;
   final Duration batteryPollInterval;
+  final Duration checkpointInterval;
   final bool allowForegroundOnly;
 
   StreamSubscription<TrackPoint>? _subscription;
   Timer? _batteryTimer;
   Timer? _gpsRetryTimer;
+  Timer? _checkpointTimer;
   Future<void> _fixQueue = Future<void>.value();
   int? _batteryPercent;
   bool _started = false;
@@ -119,19 +128,43 @@ class TrackingRuntime {
 
   PowerProfile get profile => _power.profile;
   TrackingSession get session => _recording.session;
+  TrackingSessionCheckpoint get checkpoint => _recording.checkpoint;
   bool get isPaused => _paused;
 
-  Future<void> start() async {
-    if (_started) return;
+  Future<void> _ensureLocationAccess() async {
     final access = await _location.checkAccess();
     final allowed = access == TrackingAccess.granted ||
         (allowForegroundOnly && access == TrackingAccess.whileInUse);
     if (!allowed) {
       throw TrackingAccessException(access);
     }
+  }
+
+  void _startCheckpointTimer() {
+    _checkpointTimer?.cancel();
+    if (_stopped || _paused) return;
+    _checkpointTimer = Timer.periodic(
+      checkpointInterval,
+      (_) {
+        if (_started && !_stopped && !_paused) {
+          unawaited(_recording.persistCheckpoint());
+        }
+      },
+    );
+  }
+
+  Future<void> start() async {
+    if (_started) return;
+    _paused = _recording.isPaused;
+    if (!_paused) {
+      await _ensureLocationAccess();
+    }
     await _refreshBattery();
     _started = true;
-    await _startLocation();
+    if (!_paused) {
+      await _startLocation();
+      _startCheckpointTimer();
+    }
     _batteryTimer = Timer.periodic(
       batteryPollInterval,
       (_) => unawaited(_refreshBattery()),
@@ -219,10 +252,12 @@ class TrackingRuntime {
     _paused = true;
     _gpsRetryTimer?.cancel();
     _gpsRetryTimer = null;
+    _checkpointTimer?.cancel();
+    _checkpointTimer = null;
     await _subscription?.cancel();
     _subscription = null;
     await _fixQueue;
-    _recording.pauseRecording(_clock.nowUtc());
+    await _recording.pauseRecording(_clock.nowUtc());
     _emit();
   }
 
@@ -233,9 +268,11 @@ class TrackingRuntime {
 
   Future<void> resume() async {
     if (!_started || _stopped || !_paused) return;
-    _recording.resumeRecording(_clock.nowUtc());
+    await _ensureLocationAccess();
+    await _recording.resumeRecording(_clock.nowUtc());
     _paused = false;
     await _startLocation();
+    _startCheckpointTimer();
     _emit();
   }
 
@@ -245,6 +282,8 @@ class TrackingRuntime {
     _batteryTimer?.cancel();
     _gpsRetryTimer?.cancel();
     _gpsRetryTimer = null;
+    _checkpointTimer?.cancel();
+    _checkpointTimer = null;
     await _subscription?.cancel();
     _subscription = null;
     await _fixQueue;
@@ -261,6 +300,8 @@ class TrackingRuntime {
     _batteryTimer?.cancel();
     _gpsRetryTimer?.cancel();
     _gpsRetryTimer = null;
+    _checkpointTimer?.cancel();
+    _checkpointTimer = null;
     await _subscription?.cancel();
     _subscription = null;
     await _fixQueue;
@@ -277,6 +318,8 @@ class TrackingRuntime {
           batteryPercent: _batteryPercent,
           isPaused: _paused,
           diagnostics: _recording.diagnostics,
+          checkpoint: _recording.checkpoint,
+          activeDurationMs: _recording.currentActiveDurationMs(_clock.nowUtc()),
         ),
       );
     } catch (_) {

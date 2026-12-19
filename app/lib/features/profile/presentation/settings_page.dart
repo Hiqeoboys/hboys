@@ -22,7 +22,6 @@ import '../../../infrastructure/cache/hiqeo_media_cache_service.dart';
 import '../../auth/application/account_controller.dart';
 import '../../debug/glass_diagnostics_page.dart';
 import '../../onboarding/permission_service.dart';
-import '../application/body_metrics_store.dart';
 import '../application/profile_privacy_service.dart';
 import '../application/storage_settings_service.dart';
 
@@ -101,7 +100,6 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   late final ThemeModeController _theme;
   late final Listenable _settingsListenable;
-  final BodyMetricsStore _bodyMetrics = BodyMetricsStore.instance;
 
   PermissionReport? _permissions;
   bool _permissionsLoading = true;
@@ -128,8 +126,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     _theme = widget.themeController ?? ThemeModeController.instance;
-    _settingsListenable = Listenable.merge(<Listenable>[_theme, _bodyMetrics]);
-    unawaited(_bodyMetrics.load());
+    _settingsListenable = _theme;
     unawaited(_loadPermissions());
     unawaited(_loadCacheUsage());
     unawaited(_loadWifiOnlySetting());
@@ -426,9 +423,11 @@ class _SettingsPageState extends State<SettingsPage> {
     final colors = HiqeoColors.of(context);
     final theme = Theme.of(context);
 
-    return AppBackground(
-      page: AppBackgroundPage.pengaturan,
-      child: Scaffold(
+    return HiqeoSurfaceStyleScope(
+      framedCards: true,
+      child: AppBackground(
+        page: AppBackgroundPage.pengaturan,
+        child: Scaffold(
         backgroundColor: Colors.transparent,
         appBar: AppBar(
           backgroundColor: Colors.transparent,
@@ -512,6 +511,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
       ),
+      ),
     );
   }
 
@@ -591,24 +591,6 @@ class _SettingsPageState extends State<SettingsPage> {
             label: 'Minta pengecualian optimasi baterai',
             variant: HiqeoButtonVariant.secondary,
             onPressed: _handleRequestBatteryException,
-          ),
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 12),
-            child: Divider(height: 1),
-          ),
-          _StatusRow(
-            label: 'Data fisik (kalori & langkah)',
-            value:
-                '${_bodyMetrics.effectiveWeightKg.round()} kg · ${_bodyMetrics.effectiveHeightCm.round()} cm',
-          ),
-          const SizedBox(height: 8),
-          HiqeoButton(
-            key: const ValueKey<String>('settings-edit-body-metrics'),
-            label: 'Ubah berat & tinggi badan',
-            variant: HiqeoButtonVariant.secondary,
-            onPressed: () => unawaited(
-              showBodyMetricsDialog(context, store: _bodyMetrics),
-            ),
           ),
         ],
       ),

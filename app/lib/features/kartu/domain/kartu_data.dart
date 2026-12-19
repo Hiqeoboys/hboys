@@ -43,6 +43,9 @@ class KartuData {
     this.activityType = TrackingSession.activityHiking,
     this.maxElevationM,
     this.mountainName,
+    this.elevationLossM = 0,
+    this.steps,
+    this.caloriesKcal,
   });
 
   final String sessionId;
@@ -50,9 +53,12 @@ class KartuData {
   final double distanceM;
   final int movingSeconds;
   final double elevationGainM;
+  final double elevationLossM;
   final String activityType;
   final double? maxElevationM;
   final String? mountainName;
+  final int? steps;
+  final double? caloriesKcal;
   final List<KartuGeoPoint> geoPoints;
 
   bool get isJogging => activityType == TrackingSession.activityJogging;
@@ -226,6 +232,7 @@ class KartuData {
       distanceM: session.distanceM,
       movingSeconds: session.movingSeconds,
       elevationGainM: session.elevationGainM,
+      elevationLossM: session.elevationLossM,
       profile: profile,
       peakFraction: peakFraction,
       route: route,
@@ -233,6 +240,8 @@ class KartuData {
       activityType: session.activityType,
       maxElevationM: maxAltitude,
       mountainName: displayTitle,
+      steps: session.steps,
+      caloriesKcal: session.caloriesKcal,
     );
   }
 
@@ -451,6 +460,103 @@ class KartuData {
     return '${local.day} ${_monthsText[local.month - 1]} ${local.year}';
   }
 
+  String get distanceKmDigits => _decimal((distanceM / 1000.0).clamp(0.0, 9999.0));
+
+  String get cleanPaceLabel {
+    final raw = averagePaceLabel;
+    return raw == '\u2014' ? '-' : raw;
+  }
+
+  /// Jumlah langkah terformat (mis. "14.280"), atau null bila tidak direkam.
+  String? get stepsLabel {
+    final value = steps;
+    if (value == null || value <= 0) return null;
+    return _groupThousands(value);
+  }
+
+  /// Kalori terformat (mis. "640 kcal"), atau null bila tidak direkam.
+  String? get caloriesLabel {
+    final value = caloriesKcal;
+    if (value == null || !value.isFinite || value <= 0) return null;
+    return '${_groupThousands(value.round())} kcal';
+  }
+
+  /// Elevasi minimum nyata dari profil GPS (null bila profil tidak tersedia).
+  double? get minElevationM {
+    final pts = profile;
+    if (pts == null || pts.isEmpty) return null;
+    var minVal = double.infinity;
+    for (final p in pts) {
+      if (p.altitudeM.isFinite && p.altitudeM > 0 && p.altitudeM < minVal) {
+        minVal = p.altitudeM;
+      }
+    }
+    return minVal.isFinite ? minVal : null;
+  }
+
+  String get minElevationLabel {
+    final ele = minElevationM;
+    if (ele == null) return '-';
+    return '${_groupThousands(ele.round())} m';
+  }
+
+  String get maxElevationShortLabel {
+    final ele = maxElevationM;
+    if (ele == null || !ele.isFinite || ele <= 0) return '-';
+    return '${_groupThousands(ele.round())} m';
+  }
+
+  /// Skor intensitas objektif 1..5 berdasarkan jarak dan total tanjakan nyata.
+  int get effortScore1To5 {
+    final km = (distanceM / 1000.0).clamp(0.0, 200.0);
+    final gain = elevationGainM.clamp(0.0, 5000.0);
+    final score = (km / 4.0) + (gain / 350.0);
+    if (score >= 5.5) return 5;
+    if (score >= 4.0) return 4;
+    if (score >= 2.5) return 3;
+    if (score >= 1.2) return 2;
+    return 1;
+  }
+
+  /// Membagi profil elevasi nyata menjadi [count] bucket ternormalisasi 0.14..1.0.
+  List<double> elevationProfileBuckets(int count) {
+    final safeCount = count.clamp(4, 24);
+    final pts = profile;
+    if (pts == null || pts.length < 2) {
+      // Profil datar jujur saat sensor elevasi tidak mencatat variasi ketinggian.
+      return List<double>.filled(safeCount, 0.25, growable: false);
+    }
+    final raw = List<double>.filled(safeCount, pts.first.altitudeM);
+    for (var i = 0; i < safeCount; i++) {
+      final target = i / (safeCount - 1);
+      var nearest = pts.first;
+      var bestDist = (nearest.fraction - target).abs();
+      for (final p in pts) {
+        final d = (p.fraction - target).abs();
+        if (d < bestDist) {
+          bestDist = d;
+          nearest = p;
+        }
+      }
+      raw[i] = nearest.altitudeM;
+    }
+    var minEle = raw.first;
+    var maxEle = raw.first;
+    for (final v in raw) {
+      if (v < minEle) minEle = v;
+      if (v > maxEle) maxEle = v;
+    }
+    final span = (maxEle - minEle).abs();
+    if (span < 1.0) {
+      return List<double>.filled(safeCount, 0.40, growable: false);
+    }
+    return List<double>.generate(
+      safeCount,
+      (i) => (0.14 + ((raw[i] - minEle) / span) * 0.86).clamp(0.14, 1.0),
+      growable: false,
+    );
+  }
+
   /// Salinan dengan angka dikalikan [t] untuk animasi hitung-naik. Format label
   /// tidak berubah, jadi tampilan akhir sama dengan data asli.
   KartuData scaledBy(double t) {
@@ -461,6 +567,7 @@ class KartuData {
       distanceM: distanceM * fraction,
       movingSeconds: (movingSeconds * fraction).round(),
       elevationGainM: elevationGainM * fraction,
+      elevationLossM: elevationLossM * fraction,
       profile: profile,
       peakFraction: peakFraction,
       route: route,
@@ -469,6 +576,8 @@ class KartuData {
       maxElevationM:
           maxElevationM != null ? maxElevationM! * fraction : null,
       mountainName: mountainName,
+      steps: steps != null ? (steps! * fraction).round() : null,
+      caloriesKcal: caloriesKcal != null ? caloriesKcal! * fraction : null,
     );
   }
 

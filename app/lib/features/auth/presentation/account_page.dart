@@ -27,13 +27,13 @@ import '../../../design/widgets/fullscreen_avatar_viewer_page.dart';
 import '../../../design/widgets/hiqeo_button.dart';
 import '../../../design/widgets/hiqeo_logo.dart';
 import '../../../design/widgets/line_icons.dart';
+import '../../../infrastructure/cache/public_profile_cache_service.dart';
 import '../../../infrastructure/database/database_connection.dart';
 import '../../../infrastructure/storage/avatar_image_processor.dart';
 import '../../../infrastructure/storage/r2_uploader.dart';
 import '../../../infrastructure/api/hiqeo_backend_services.dart';
 import '../application/account_controller.dart';
 import '../domain/auth_service.dart';
-import '../domain/username_policy.dart';
 import 'change_username_sheet.dart';
 
 // Tampilkan kembali saat Sign in with Apple sudah aktif.
@@ -605,8 +605,16 @@ class _AccountPageState extends State<AccountPage> {
     final hasPhoto =
         localFile != null || (avatarUrl != null && avatarUrl.isNotEmpty);
     final avatarHeroTag = profileAvatarHeroTag('account_${user.id}');
-    final isOfficial = (profile?.isOfficial == true) ||
-        UsernamePolicy.isOfficialUsername(profile?.username);
+    final cachedSelf = PublicProfileCacheService.instance.getCached(user.id);
+    final isOfficial = OfficialVerifiedBadge.shouldShow(
+      isOfficial: profile?.isOfficial,
+      role: profile?.role,
+      username: profile?.username,
+      cachedIsOfficial: cachedSelf?.isOfficial,
+      cachedUsername: cachedSelf?.username,
+      authUserIsOfficial: user.isOfficial,
+      authUserRole: user.role,
+    );
 
     final avatarCircle = HiqeoUserAvatar(
       key: hasPhoto ? const ValueKey<String>('account-avatar-tap') : null,
@@ -736,10 +744,19 @@ class _AccountPageState extends State<AccountPage> {
                         ),
                       ),
                     ),
-                    if ((profile?.isOfficial == true) ||
-                        UsernamePolicy.isOfficialUsername(
-                          profile?.username,
-                        )) ...<Widget>[
+                    if (OfficialVerifiedBadge.shouldShow(
+                      isOfficial: profile?.isOfficial,
+                      role: profile?.role,
+                      username: profile?.username,
+                      cachedIsOfficial: PublicProfileCacheService.instance
+                          .getCached(user.id)
+                          ?.isOfficial,
+                      cachedUsername: PublicProfileCacheService.instance
+                          .getCached(user.id)
+                          ?.username,
+                      authUserIsOfficial: user.isOfficial,
+                      authUserRole: user.role,
+                    )) ...<Widget>[
                       const SizedBox(width: 6),
                       const OfficialVerifiedBadge(size: 20),
                     ],

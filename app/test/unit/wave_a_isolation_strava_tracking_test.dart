@@ -191,8 +191,8 @@ void main() {
         TrackingSession(
           id: 'hike-valid',
           startedAtUtc: _t0,
-          distanceM: 400,
-          movingSeconds: 600,
+          distanceM: 1400,
+          movingSeconds: 1800,
           elevationGainM: 34,
           status: TrackingSessionStatus.completed,
         ),
@@ -217,9 +217,9 @@ void main() {
 
       final summary = ProfileSummary.fromSessions(sessions);
       expect(summary.hikeCount, 1);
-      expect(summary.distanceM, 400);
+      expect(summary.distanceM, 1400);
       expect(summary.elevationGainM, 34); // TIDAK menjadi 34 + 9 = 43!
-      expect(summary.distanceLabel, '0,4 km');
+      expect(summary.distanceLabel, '1,4 km');
       expect(summary.elevationGainLabel, '34 m');
 
       final hikingForHistory = validCompletedHikingSessions(sessions);

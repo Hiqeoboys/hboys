@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../features/auth/domain/username_policy.dart';
 import '../tokens.dart';
 
 /// Lencana "Ultima" untuk akun pemilik Hiqeo Plus seumur hidup (`lifetime`,
@@ -56,7 +57,7 @@ class UltimaBadge extends StatelessWidget {
   }
 }
 
-/// Ikon centang terverifikasi untuk akun resmi Hiqeo Official (`@hiqeo`).
+/// Ikon centang terverifikasi untuk akun resmi / admin terverifikasi.
 class OfficialVerifiedBadge extends StatelessWidget {
   const OfficialVerifiedBadge({
     super.key,
@@ -64,6 +65,33 @@ class OfficialVerifiedBadge extends StatelessWidget {
   });
 
   final double size;
+
+  /// Kondisi tunggal lintas halaman Profil Sendiri, Profil Pendaki Lain,
+  /// Beranda, dan Akun agar status ceklis verified/admin selalu 100% konsisten.
+  static bool shouldShow({
+    bool? isOfficial,
+    String? role,
+    String? username,
+    bool? cachedIsOfficial,
+    String? cachedUsername,
+    bool? authUserIsOfficial,
+    String? authUserRole,
+  }) {
+    if (isOfficial == true ||
+        cachedIsOfficial == true ||
+        authUserIsOfficial == true) {
+      return true;
+    }
+    if (role != null && role.trim().toLowerCase() == 'admin') return true;
+    if (authUserRole != null && authUserRole.trim().toLowerCase() == 'admin') {
+      return true;
+    }
+    if (UsernamePolicy.isOfficialUsername(username) ||
+        UsernamePolicy.isOfficialUsername(cachedUsername)) {
+      return true;
+    }
+    return false;
+  }
 
   @override
   Widget build(BuildContext context) {

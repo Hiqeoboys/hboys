@@ -1,0 +1,80 @@
+# ==============================================================================
+# Hiqeo Backend API Hardened systemd Unit (Ubuntu 26.04 LTS arm64 / Node.js)
+# Target path: /etc/systemd/system/hiqeo-api.service
+#
+# Pre-requisites:
+#   - Non-root user `hiqeo` with shell `/usr/sbin/nologin`
+#   - /etc/hiqeo/backend.env owned by root:hiqeo with mode 0640 (or hiqeo:hiqeo 0600)
+#   - Backend built at /opt/hiqeo/backend/dist/server.js
+# ==============================================================================
+
+[Unit]
+Description=Hiqeo Backend API (Fastify Node.js arm64 — Localhost Only)
+Documentation=https://hiqeo.app
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hiqeo
+Group=hiqeo
+WorkingDirectory=/opt/hiqeo/backend
+EnvironmentFile=/etc/hiqeo/backend.env
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=NODE_OPTIONS=--max-old-space-size=512
+
+ExecStart=/usr/bin/node /opt/hiqeo/backend/dist/server.js
+Restart=always
+RestartSec=3s
+TimeoutStopSec=20s
+KillSignal=SIGTERM
+
+# Runtime & log directories managed cleanly by systemd
+RuntimeDirectory=hiqeo
+RuntimeDirectoryMode=0750
+LogsDirectory=hiqeo
+LogsDirectoryMode=0750
+
+# ------------------------------------------------------------------------------
+# Strict Kernel & Filesystem Sandboxing
+# NOTE: MemoryDenyWriteExecute=true MUST NOT be enabled because Node.js V8 JIT
+#       requires writable+executable memory pages and will crash on startup.
+# ------------------------------------------------------------------------------
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+UMask=0077
+
+# Strictly limit write access to runtime & log directories only
+ReadWritePaths=/var/log/hiqeo /run/hiqeo
+
+# Resource ceilings suitable for AWS EC2 Graviton (t4g.medium / arm64)
+LimitNOFILE=65536
+MemoryMax=768M
+TasksMax=256
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=hiqeo-api
+
+[Install]
+WantedBy=multi-user.target

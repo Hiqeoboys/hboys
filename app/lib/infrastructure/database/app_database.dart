@@ -290,7 +290,11 @@ class AppDatabase extends _$AppDatabase {
               start_tolerance_m REAL,
               summit_tolerance_m REAL,
               leaderboard_eligible INTEGER NOT NULL DEFAULT 0,
-              source TEXT NOT NULL DEFAULT 'hiqeo'
+              source TEXT NOT NULL DEFAULT 'hiqeo',
+              offline_map_downloaded INTEGER NOT NULL DEFAULT 0,
+              offline_duration_seconds INTEGER NOT NULL DEFAULT 0,
+              backtracking_seconds INTEGER NOT NULL DEFAULT 0,
+              monotonic_moving_seconds INTEGER
             )
           ''');
           final metaCols =
@@ -367,6 +371,10 @@ class AppDatabase extends _$AppDatabase {
             'summit_tolerance_m REAL',
             'leaderboard_eligible INTEGER NOT NULL DEFAULT 0',
             "source TEXT NOT NULL DEFAULT 'hiqeo'",
+            'offline_map_downloaded INTEGER NOT NULL DEFAULT 0',
+            'offline_duration_seconds INTEGER NOT NULL DEFAULT 0',
+            'backtracking_seconds INTEGER NOT NULL DEFAULT 0',
+            'monotonic_moving_seconds INTEGER',
           ]) {
             final colName = colDef.split(' ').first;
             if (!metaColNames.contains(colName)) {

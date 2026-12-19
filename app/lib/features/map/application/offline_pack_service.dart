@@ -58,6 +58,67 @@ class OfflineDownloadProgress {
   int get percentage => (fraction * 100).clamp(0, 100).round();
 }
 
+/// Snapshot status unduhan aktif/tersimpan terisolasi per jalur (`downloadKey`).
+class OfflineTrailDownloadState {
+  const OfflineTrailDownloadState({
+    required this.downloadKey,
+    required this.mountainId,
+    this.trailId,
+    required this.status,
+    this.isPaused = false,
+    this.fraction = 0.0,
+    this.completedBytes = 0,
+    this.totalBytes = 0,
+    this.statusMessage = '',
+    this.errorMessage,
+  });
+
+  final String downloadKey;
+  final String mountainId;
+  final String? trailId;
+  final MountainDownloadStatus status;
+  final bool isPaused;
+  final double fraction;
+  final int completedBytes;
+  final int totalBytes;
+  final String statusMessage;
+  final String? errorMessage;
+
+  bool get isActive =>
+      status == MountainDownloadStatus.downloading && !isPaused;
+  bool get isDownloadingOrPaused =>
+      status == MountainDownloadStatus.downloading;
+  bool get isDownloaded => status == MountainDownloadStatus.downloaded;
+  bool get isUpdateAvailable =>
+      status == MountainDownloadStatus.updateAvailable;
+  bool get isFailed => status == MountainDownloadStatus.failed;
+  int get percentage => (fraction * 100).clamp(0, 100).round();
+
+  OfflineTrailDownloadState copyWith({
+    MountainDownloadStatus? status,
+    bool? isPaused,
+    double? fraction,
+    int? completedBytes,
+    int? totalBytes,
+    String? statusMessage,
+    String? errorMessage,
+    bool clearError = false,
+  }) {
+    return OfflineTrailDownloadState(
+      downloadKey: downloadKey,
+      mountainId: mountainId,
+      trailId: trailId,
+      status: status ?? this.status,
+      isPaused: isPaused ?? this.isPaused,
+      fraction: fraction ?? this.fraction,
+      completedBytes: completedBytes ?? this.completedBytes,
+      totalBytes: totalBytes ?? this.totalBytes,
+      statusMessage: statusMessage ?? this.statusMessage,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+    );
+  }
+}
+
 /// Layanan resmi Mapbox untuk mengunduh dan mengelola paket peta offline.
 ///
 /// Mengikuti aturan Mapbox:
@@ -110,6 +171,19 @@ class OfflinePackService extends ChangeNotifier {
   static const int maxZoomLevel = 15;
   static const double defaultBufferMeters = 750.0;
 
+  /// Kunci unik unduhan & region Mapbox: utamakan [trailId] per jalur, jatuh ke [mountainId].
+  static String downloadKeyFor({
+    required String mountainId,
+    String? trailId,
+  }) {
+    final clean = trailId?.trim();
+    if (clean != null && clean.isNotEmpty) return clean;
+    return mountainId;
+  }
+
+  /// ID region Mapbox TileStore yang terisolasi per jalur.
+  static String tileRegionIdFor(String downloadKey) => 'pack_$downloadKey';
+
   /// Menyusun seluruh descriptor ubin offline dengan rentang zoom terkalibrasi:
   /// Default Outdoors (10-15), Satelit (10-14), dan Terrain DEM 3D (10-14).
   static List<TilesetDescriptorOptions> buildOfflineTilesetDescriptors({
@@ -152,6 +226,29 @@ class OfflinePackService extends ChangeNotifier {
   final Map<String, int> _downloadTokens = <String, int>{};
   final Map<String, double> _currentProgressFractions = {};
   final Map<String, int> _currentBytes = {};
+  final Map<String, OfflineTrailDownloadState> _taskStates =
+      <String, OfflineTrailDownloadState>{};
+  final Map<String, Future<void>> _inFlightTasks = <String, Future<void>>{};
+  final Map<String, int> _lastNotifiedPct = <String, int>{};
+  final Map<String, DateTime> _lastNotifiedAt = <String, DateTime>{};
+  final Set<String> _knownDownloadedKeys = <String>{};
+
+  /// Membaca state unduhan langsung (in-memory) milik satu jalur/paket.
+  OfflineTrailDownloadState? getTaskState(String downloadKey) =>
+      _taskStates[downloadKey];
+
+  /// Seluruh state unduhan aktif/terjeda/terakhir di memori aplikasi.
+  Map<String, OfflineTrailDownloadState> get taskStates =>
+      Map<String, OfflineTrailDownloadState>.unmodifiable(_taskStates);
+
+  bool isActivelyDownloading(String downloadKey) =>
+      _activeDownloads.contains(downloadKey);
+
+  bool isPaused(String downloadKey) => _pausedDownloads.contains(downloadKey);
+
+  bool isKnownDownloadedSync(String downloadKey) =>
+      _knownDownloadedKeys.contains(downloadKey) ||
+      (_taskStates[downloadKey]?.isDownloaded ?? false);
 
   int _nextDownloadToken(String packId) {
     final next = (_downloadTokens[packId] ?? 0) + 1;
@@ -186,7 +283,10 @@ class OfflinePackService extends ChangeNotifier {
       _storageSettings ??= StorageSettingsService.instance;
 
   /// Memeriksa kondisi koneksi dan ruang simpan sebelum memulai unduhan.
-  Future<PreDownloadCheckResult> checkPreDownload(MountainPack pack) async {
+  Future<PreDownloadCheckResult> checkPreDownload(
+    MountainPack pack, {
+    int? estimatedBytes,
+  }) async {
     // 1. Periksa internet
     try {
       final connectivityResults = await _effectiveConnectivity.checkConnectivity();
@@ -196,7 +296,8 @@ class OfflinePackService extends ChangeNotifier {
       }
 
       // 2. Periksa batas ruang simpan (>= 1.5x perkiraan ukuran)
-      final requiredBytes = (pack.sizeMb * 1.5 * 1024 * 1024).round();
+      final baseBytes = estimatedBytes ?? (pack.sizeMb * 1024 * 1024);
+      final requiredBytes = (baseBytes * 1.5).round();
       final freeSpace = await _checkFreeDiskSpaceBytes();
       if (freeSpace != null && freeSpace < requiredBytes) {
         return PreDownloadCheckResult.insufficientDiskSpace;
@@ -224,6 +325,9 @@ class OfflinePackService extends ChangeNotifier {
   /// Mendapatkan status unduhan lokal saat ini (disinkronkan dengan daftar
   /// `hiqeo_downloaded_mountain_ids` agar halaman Detail & Daftar selalu konsisten).
   Future<MountainDownloadStatus> getStatus(String packId, {int remoteVersion = 1}) async {
+    if (_activeDownloads.contains(packId) || _pausedDownloads.contains(packId)) {
+      return MountainDownloadStatus.downloading;
+    }
     final prefs = await _getPrefs();
     final statusStr = prefs.getString('$keyStatusPrefix$packId');
     final downloadedVer = prefs.getInt('$keyVersionPrefix$packId') ?? 1;
@@ -233,6 +337,7 @@ class OfflinePackService extends ChangeNotifier {
         (statusStr == null &&
             downloadedIds != null &&
             downloadedIds.contains(packId))) {
+      _knownDownloadedKeys.add(packId);
       if (remoteVersion > downloadedVer) {
         return MountainDownloadStatus.updateAvailable;
       }
@@ -243,6 +348,43 @@ class OfflinePackService extends ChangeNotifier {
       return MountainDownloadStatus.failed;
     }
     return MountainDownloadStatus.notDownloaded;
+  }
+
+  /// Mendapatkan status unduhan khusus satu jalur (fallback ke paket gunung
+  /// lama HANYA bila paket gunung lama berstatus sudah terunduh).
+  Future<MountainDownloadStatus> getTrailStatus({
+    required String mountainId,
+    String? trailId,
+    int remoteVersion = 1,
+  }) async {
+    final key = downloadKeyFor(mountainId: mountainId, trailId: trailId);
+    final direct = await getStatus(key, remoteVersion: remoteVersion);
+    if (direct != MountainDownloadStatus.notDownloaded || key == mountainId) {
+      return direct;
+    }
+    final legacy = await getStatus(mountainId, remoteVersion: remoteVersion);
+    if (legacy == MountainDownloadStatus.downloaded ||
+        legacy == MountainDownloadStatus.updateAvailable) {
+      return legacy;
+    }
+    return MountainDownloadStatus.notDownloaded;
+  }
+
+  /// Benar bila minimal satu jalur pada [pack] (atau paket lama gunung) telah terunduh.
+  Future<bool> hasAnyDownloadedTrail(MountainPack pack) async {
+    final legacy = await getStatus(pack.id, remoteVersion: pack.version);
+    if (legacy == MountainDownloadStatus.downloaded ||
+        legacy == MountainDownloadStatus.updateAvailable) {
+      return true;
+    }
+    for (final trail in pack.package.trails) {
+      final status = await getStatus(trail.id, remoteVersion: pack.version);
+      if (status == MountainDownloadStatus.downloaded ||
+          status == MountainDownloadStatus.updateAvailable) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /// Mengembalikan himpunan ID paket peta offline yang telah selesai diunduh.
@@ -309,10 +451,15 @@ class OfflinePackService extends ChangeNotifier {
   /// (atau koridor GPX ketat) dan TileStore SDK bila tersedia di perangkat.
   Future<OfflineMapSizeEstimate> estimatePackSize(
     MountainPack pack, {
+    String? trailId,
     ResolvedOfflineRegionGeometry? resolvedGeometry,
   }) async {
+    final downloadKey = downloadKeyFor(mountainId: pack.id, trailId: trailId);
     final geom = resolvedGeometry ??
-        await TrailGeoJsonRegistry.resolveGeometryForPack(pack);
+        await TrailGeoJsonRegistry.resolveGeometryForPack(
+          pack,
+          trailId: trailId,
+        );
     final minZoom = pack.package.offline.minZoom.clamp(minZoomLevel, 14);
     final maxZoom = pack.package.offline.maxZoom.clamp(minZoom, maxZoomLevel);
     final deterministic = OfflineMapSizeEstimator.estimateForGeometry(
@@ -321,10 +468,17 @@ class OfflinePackService extends ChangeNotifier {
       maxZoom: maxZoom,
     );
 
+    // Jangan panggil estimateTileRegion pada region yang sedang aktif diunduh
+    // agar tidak berbenturan dengan loadTileRegion native Mapbox.
+    if (_activeDownloads.contains(downloadKey) ||
+        _inFlightTasks.containsKey(downloadKey)) {
+      return deterministic;
+    }
+
     try {
       final store = await _getTileStore();
       final estimate = await store.estimateTileRegion(
-        'pack_${pack.id}',
+        tileRegionIdFor(downloadKey),
         TileRegionLoadOptions(
           geometry: geom.geoJsonGeometry,
           descriptorsOptions: buildOfflineTilesetDescriptors(
@@ -358,75 +512,220 @@ class OfflinePackService extends ChangeNotifier {
     return deterministic;
   }
 
-  /// Memulai atau melanjutkan proses unduhan paket peta offline.
+  /// Menjalankan unduhan di layanan global agar tetap hidup di latar belakang
+  /// walaupun halaman pemanggil sudah di-`dispose()`. Error ditangani internal
+  /// ke state jalur terkait sehingga tidak memicu unhandled exception.
+  Future<void> enqueueDownload(
+    MountainPack pack, {
+    String? trailId,
+    bool ignoreMobileData = false,
+    bool hasPlus = false,
+    void Function(OfflineDownloadProgress progress)? onProgress,
+  }) {
+    return startDownload(
+      pack,
+      trailId: trailId,
+      ignoreMobileData: ignoreMobileData,
+      hasPlus: hasPlus,
+      onProgress: onProgress,
+    ).catchError((Object _) {
+      // Kegagalan sudah dicatat pada `_taskStates` & SharedPreferences.
+    });
+  }
+
+  /// Memulai atau melanjutkan proses unduhan paket peta offline (terisolasi per [trailId]).
   /// Secara default [hasPlus] bernilai `false` sehingga tamu/anonim dan pengguna Free
   /// dibatasi maksimal 1 peta offline kecuali akun Plus terverifikasi.
   Future<void> startDownload(
     MountainPack pack, {
+    String? trailId,
     bool ignoreMobileData = false,
     bool hasPlus = false,
     void Function(OfflineDownloadProgress progress)? onProgress,
   }) async {
-    final packId = pack.id;
+    final downloadKey = downloadKeyFor(mountainId: pack.id, trailId: trailId);
+
+    // Jika jalur yang sama sudah aktif diunduh, sambungkan ke Future aktif
+    // (cegah bentrok loadTileRegion saat user keluar lalu masuk halaman lagi).
+    final existing = _inFlightTasks[downloadKey];
+    if (_activeDownloads.contains(downloadKey) && existing != null) {
+      return existing;
+    }
+
     if (!hasPlus) {
       final allowed = await canDownloadMoreForPlan(
         hasPlus: false,
-        packId: packId,
+        packId: downloadKey,
       );
       if (!allowed) {
         throw const OfflineMapLimitReachedException();
       }
     }
 
-    final resolvedGeom = await TrailGeoJsonRegistry.resolveGeometryForPack(pack);
-    final sizeEstimate = await estimatePackSize(
+    // Daftarkan state aktif seketika agar keluar-masuk halaman atau tap ganda
+    // selama fase persiapan tetap tersambung ke task global yang sama.
+    final token = _nextDownloadToken(downloadKey);
+    _activeDownloads.add(downloadKey);
+    _pausedDownloads.remove(downloadKey);
+
+    final fallbackTotalBytes = pack.sizeMb * 1024 * 1024;
+    final cachedFraction = _currentProgressFractions[downloadKey] ?? 0.0;
+    final initialFraction =
+        cachedFraction > 0 && cachedFraction < 1.0 ? cachedFraction : 0.05;
+    final initialBytes = _currentBytes[downloadKey] ??
+        (initialFraction * fallbackTotalBytes).round();
+
+    _taskStates[downloadKey] = OfflineTrailDownloadState(
+      downloadKey: downloadKey,
+      mountainId: pack.id,
+      trailId: trailId,
+      status: MountainDownloadStatus.downloading,
+      isPaused: false,
+      fraction: initialFraction,
+      completedBytes: initialBytes,
+      totalBytes: fallbackTotalBytes,
+      statusMessage: 'Menyiapkan unduhan…',
+    );
+    notifyListeners();
+
+    final future = _prepareAndExecuteDownloadTask(
+      pack: pack,
+      downloadKey: downloadKey,
+      trailId: trailId,
+      ignoreMobileData: ignoreMobileData,
+      token: token,
+      onProgress: onProgress,
+    );
+    _inFlightTasks[downloadKey] = future;
+    try {
+      await future;
+    } finally {
+      if (_downloadTokens[downloadKey] == token &&
+          identical(_inFlightTasks[downloadKey], future)) {
+        unawaited(_inFlightTasks.remove(downloadKey));
+      }
+    }
+  }
+
+  Future<void> _prepareAndExecuteDownloadTask({
+    required MountainPack pack,
+    required String downloadKey,
+    required String? trailId,
+    required bool ignoreMobileData,
+    required int token,
+    void Function(OfflineDownloadProgress progress)? onProgress,
+  }) async {
+    final resolvedGeom = await TrailGeoJsonRegistry.resolveGeometryForPack(
       pack,
-      resolvedGeometry: resolvedGeom,
+      trailId: trailId,
+    );
+    if (_isDownloadCancelled(downloadKey, token)) return;
+
+    final minZoom = pack.package.offline.minZoom.clamp(minZoomLevel, 14);
+    final maxZoom = pack.package.offline.maxZoom.clamp(minZoom, maxZoomLevel);
+    final sizeEstimate = OfflineMapSizeEstimator.estimateForGeometry(
+      resolvedGeom,
+      minZoom: minZoom,
+      maxZoom: maxZoom,
     );
 
     if (!ignoreMobileData) {
-      final check = await checkPreDownload(pack);
-      if (check == PreDownloadCheckResult.noInternet) {
-        throw StateError('Butuh koneksi internet untuk mengunduh peta.');
-      } else if (check == PreDownloadCheckResult.insufficientDiskSpace) {
-        final neededMb = (sizeEstimate.exactMb * 1.5).ceil();
-        throw StateError(
-          'Ruang penyimpanan tidak mencukupi (dibutuhkan minimal $neededMb MB).',
-        );
-      } else if (check == PreDownloadCheckResult.mobileDataWarning) {
-        throw StateError('mobile_data_warning');
+      final check = await checkPreDownload(
+        pack,
+        estimatedBytes: sizeEstimate.totalBytes,
+      );
+      if (check != PreDownloadCheckResult.ready) {
+        if (!_isDownloadCancelled(downloadKey, token)) {
+          _activeDownloads.remove(downloadKey);
+          _taskStates.remove(downloadKey);
+          notifyListeners();
+        }
+        if (check == PreDownloadCheckResult.noInternet) {
+          throw StateError('Butuh koneksi internet untuk mengunduh peta.');
+        } else if (check == PreDownloadCheckResult.insufficientDiskSpace) {
+          final neededMb = (sizeEstimate.exactMb * 1.5).ceil();
+          throw StateError(
+            'Ruang penyimpanan tidak mencukupi (dibutuhkan minimal $neededMb MB).',
+          );
+        } else if (check == PreDownloadCheckResult.mobileDataWarning) {
+          throw StateError('mobile_data_warning');
+        }
       }
     }
 
-    final token = _nextDownloadToken(packId);
-    _activeDownloads.add(packId);
-    _pausedDownloads.remove(packId);
+    if (_isDownloadCancelled(downloadKey, token)) return;
 
-    await _saveStatus(packId, MountainDownloadStatus.downloading);
-    if (_isDownloadCancelled(packId, token)) return;
-    notifyListeners();
+    final targetTotalBytes = sizeEstimate.totalBytes;
+    final savedFraction = await getSavedProgress(downloadKey);
+    if (_isDownloadCancelled(downloadKey, token)) return;
+    final startProgress = math.max(
+      _currentProgressFractions[downloadKey] ?? 0.0,
+      savedFraction > 0 && savedFraction < 1.0 ? savedFraction : 0.05,
+    );
+    final startBytes = _currentBytes[downloadKey] ??
+        (startProgress * targetTotalBytes).round();
 
-    var targetTotalBytes = sizeEstimate.totalBytes;
+    await _executeDownloadTask(
+      pack: pack,
+      downloadKey: downloadKey,
+      trailId: trailId,
+      resolvedGeom: resolvedGeom,
+      initialTotalBytes: targetTotalBytes,
+      startProgress: startProgress,
+      startBytes: startBytes,
+      token: token,
+      onProgress: onProgress,
+    );
+  }
+
+  Future<void> _executeDownloadTask({
+    required MountainPack pack,
+    required String downloadKey,
+    required String? trailId,
+    required ResolvedOfflineRegionGeometry resolvedGeom,
+    required int initialTotalBytes,
+    required double startProgress,
+    required int startBytes,
+    required int token,
+    void Function(OfflineDownloadProgress progress)? onProgress,
+  }) async {
+    var targetTotalBytes = initialTotalBytes;
     var styleCompletedBytes = 0;
-    final startProgress = _currentProgressFractions[packId] ?? 0.05;
-    _emitProgress(packId, startProgress, (startProgress * targetTotalBytes).round(), targetTotalBytes, 'Menyiapkan unduhan…');
+
+    await _saveStatus(downloadKey, MountainDownloadStatus.downloading);
+    if (_isDownloadCancelled(downloadKey, token)) return;
+
+    _emitProgress(
+      downloadKey,
+      startProgress,
+      startBytes,
+      targetTotalBytes,
+      'Menyiapkan unduhan…',
+      mountainId: pack.id,
+      trailId: trailId,
+      onProgress: onProgress,
+    );
 
     try {
       // 1. Unduh style pack jika belum
       styleCompletedBytes = await _downloadStylePack(
         pack,
+        downloadKey,
+        trailId,
         targetTotalBytes,
         onProgress,
         token: token,
       );
 
-      if (_isDownloadCancelled(packId, token)) {
+      if (_isDownloadCancelled(downloadKey, token)) {
         return;
       }
 
-      // 2. Unduh tile region dengan poligon GeoJSON / koridor ketat gunung terkait
+      // 2. Unduh tile region khusus poligon GeoJSON / koridor jalur terkait
       final finalTotalBytes = await _downloadTileRegion(
         pack,
+        downloadKey,
+        trailId,
         resolvedGeom,
         styleCompletedBytes,
         targetTotalBytes,
@@ -435,83 +734,156 @@ class OfflinePackService extends ChangeNotifier {
       );
       targetTotalBytes = math.max(targetTotalBytes, finalTotalBytes);
 
-      if (_isDownloadCancelled(packId, token)) {
+      if (_isDownloadCancelled(downloadKey, token)) {
         return;
       }
 
-      // 3. Unduh dan cache berkas GPX dari AWS API agar navigasi offline 100% berjalan
-      await _downloadLocalGpxFiles(pack);
+      // 3. Unduh dan cache berkas GPX jalur terkait agar navigasi offline 100% berjalan
+      await _downloadLocalGpxFiles(pack, trailId: trailId);
 
-      if (_isDownloadCancelled(packId, token)) {
+      if (_isDownloadCancelled(downloadKey, token)) {
         return;
       }
 
       // Unduhan berhasil secara penuh
-      _activeDownloads.remove(packId);
-      _currentProgressFractions[packId] = 1.0;
-      _emitProgress(packId, 1.0, targetTotalBytes, targetTotalBytes, 'Selesai diunduh');
+      _activeDownloads.remove(downloadKey);
+      _pausedDownloads.remove(downloadKey);
+      _knownDownloadedKeys.add(downloadKey);
+      _currentProgressFractions[downloadKey] = 1.0;
+      _currentBytes[downloadKey] = targetTotalBytes;
 
       final prefs = await _getPrefs();
-      await prefs.setString('$keyStatusPrefix$packId', MountainDownloadStatus.downloaded.name);
-      await prefs.setDouble('$keyProgressPrefix$packId', 1.0);
-      await prefs.setInt('$keyBytesPrefix$packId', targetTotalBytes);
-      await prefs.setInt('$keyVersionPrefix$packId', pack.version);
+      await prefs.setString(
+        '$keyStatusPrefix$downloadKey',
+        MountainDownloadStatus.downloaded.name,
+      );
+      await prefs.setDouble('$keyProgressPrefix$downloadKey', 1.0);
+      await prefs.setInt('$keyBytesPrefix$downloadKey', targetTotalBytes);
+      await prefs.setInt('$keyVersionPrefix$downloadKey', pack.version);
       await prefs.setInt(
-        '$keyModesVersionPrefix$packId',
+        '$keyModesVersionPrefix$downloadKey',
         currentOfflineModesVersion,
       );
-      await prefs.remove('$keyErrorPrefix$packId');
-      final syncedIds = (prefs.getStringList(keyDownloadedIds) ?? <String>[]).toSet();
-      syncedIds.add(packId);
+      await prefs.remove('$keyErrorPrefix$downloadKey');
+      final syncedIds =
+          (prefs.getStringList(keyDownloadedIds) ?? <String>[]).toSet();
+      syncedIds.add(downloadKey);
       await prefs.setStringList(keyDownloadedIds, syncedIds.toList());
 
-      notifyListeners();
+      _taskStates[downloadKey] = OfflineTrailDownloadState(
+        downloadKey: downloadKey,
+        mountainId: pack.id,
+        trailId: trailId,
+        status: MountainDownloadStatus.downloaded,
+        isPaused: false,
+        fraction: 1.0,
+        completedBytes: targetTotalBytes,
+        totalBytes: targetTotalBytes,
+        statusMessage: 'Selesai diunduh',
+      );
+      _emitProgress(
+        downloadKey,
+        1.0,
+        targetTotalBytes,
+        targetTotalBytes,
+        'Selesai diunduh',
+        mountainId: pack.id,
+        trailId: trailId,
+        onProgress: onProgress,
+        forceNotify: true,
+      );
     } catch (e) {
-      if (_isDownloadCancelled(packId, token)) {
+      if (_isDownloadCancelled(downloadKey, token)) {
         // Terjeda/dibatalkan sengaja oleh pengguna
         return;
       }
 
-      _activeDownloads.remove(packId);
+      _activeDownloads.remove(downloadKey);
       final errorMsg = _mapErrorMessage(e);
       final prefs = await _getPrefs();
-      await prefs.setString('$keyStatusPrefix$packId', MountainDownloadStatus.failed.name);
-      await prefs.setString('$keyErrorPrefix$packId', errorMsg);
+      await prefs.setString(
+        '$keyStatusPrefix$downloadKey',
+        MountainDownloadStatus.failed.name,
+      );
+      await prefs.setString('$keyErrorPrefix$downloadKey', errorMsg);
+
+      final lastFraction = _currentProgressFractions[downloadKey] ?? 0.0;
+      final lastBytes = _currentBytes[downloadKey] ?? 0;
+      _taskStates[downloadKey] = OfflineTrailDownloadState(
+        downloadKey: downloadKey,
+        mountainId: pack.id,
+        trailId: trailId,
+        status: MountainDownloadStatus.failed,
+        isPaused: false,
+        fraction: lastFraction,
+        completedBytes: lastBytes,
+        totalBytes: targetTotalBytes,
+        statusMessage: errorMsg,
+        errorMessage: errorMsg,
+      );
 
       _emitProgress(
-        packId,
-        _currentProgressFractions[packId] ?? 0.0,
-        _currentBytes[packId] ?? 0,
+        downloadKey,
+        lastFraction,
+        lastBytes,
         targetTotalBytes,
         errorMsg,
+        mountainId: pack.id,
+        trailId: trailId,
+        onProgress: onProgress,
+        forceNotify: true,
+        preserveTaskStatus: true,
       );
-      notifyListeners();
       rethrow;
     }
   }
 
-  /// Menjeda proses unduhan yang sedang berjalan.
+  /// Menjeda proses unduhan yang sedang berjalan khusus untuk [packId].
   Future<void> pauseDownload(String packId) async {
     _invalidateDownloadToken(packId);
     _activeDownloads.remove(packId);
     _pausedDownloads.add(packId);
 
-    final currentFraction = _currentProgressFractions[packId] ?? 0.0;
+    final currentFraction = _currentProgressFractions[packId] ??
+        _taskStates[packId]?.fraction ??
+        0.0;
+    final currentBytes =
+        _currentBytes[packId] ?? _taskStates[packId]?.completedBytes ?? 0;
+    final prev = _taskStates[packId];
+    _taskStates[packId] = OfflineTrailDownloadState(
+      downloadKey: packId,
+      mountainId: prev?.mountainId ?? packId,
+      trailId: prev?.trailId,
+      status: MountainDownloadStatus.downloading,
+      isPaused: true,
+      fraction: currentFraction,
+      completedBytes: currentBytes,
+      totalBytes: prev?.totalBytes ?? 0,
+      statusMessage: 'Unduhan terjeda',
+    );
+
     final prefs = await _getPrefs();
     await prefs.setDouble('$keyProgressPrefix$packId', currentFraction);
     // Tetap tandai status downloading dengan progres tersimpan agar bisa dilanjutkan
-    await prefs.setString('$keyStatusPrefix$packId', MountainDownloadStatus.downloading.name);
+    await prefs.setString(
+      '$keyStatusPrefix$packId',
+      MountainDownloadStatus.downloading.name,
+    );
 
     notifyListeners();
   }
 
-  /// Membatalkan unduhan dan menghapus progres sementara.
+  /// Membatalkan unduhan dan menghapus progres sementara khusus [packId].
   Future<void> cancelDownload(String packId) async {
     _invalidateDownloadToken(packId);
     _activeDownloads.remove(packId);
     _pausedDownloads.remove(packId);
+    unawaited(_inFlightTasks.remove(packId));
+    _taskStates.remove(packId);
     _currentProgressFractions.remove(packId);
     _currentBytes.remove(packId);
+    _lastNotifiedPct.remove(packId);
+    _lastNotifiedAt.remove(packId);
 
     final prefs = await _getPrefs();
     await prefs.remove('$keyStatusPrefix$packId');
@@ -521,7 +893,7 @@ class OfflinePackService extends ChangeNotifier {
 
     try {
       final store = await _getTileStore();
-      await store.removeRegion('pack_$packId');
+      await store.removeRegion(tileRegionIdFor(packId));
       await store.removeRegion('nama_$packId');
     } catch (_) {}
 
@@ -533,12 +905,17 @@ class OfflinePackService extends ChangeNotifier {
     _invalidateDownloadToken(packId);
     _activeDownloads.remove(packId);
     _pausedDownloads.remove(packId);
+    unawaited(_inFlightTasks.remove(packId));
+    _taskStates.remove(packId);
+    _knownDownloadedKeys.remove(packId);
     _currentProgressFractions.remove(packId);
     _currentBytes.remove(packId);
+    _lastNotifiedPct.remove(packId);
+    _lastNotifiedAt.remove(packId);
 
     try {
       final store = await _getTileStore();
-      await store.removeRegion('pack_$packId');
+      await store.removeRegion(tileRegionIdFor(packId));
       await store.removeRegion('nama_$packId');
     } catch (_) {}
 
@@ -596,6 +973,8 @@ class OfflinePackService extends ChangeNotifier {
 
   Future<int> _downloadStylePack(
     MountainPack pack,
+    String downloadKey,
+    String? trailId,
     int targetTotalBytes,
     void Function(OfflineDownloadProgress progress)? onProgress, {
     required int token,
@@ -606,7 +985,7 @@ class OfflinePackService extends ChangeNotifier {
       final totalStyles = offlineStyleUris.length;
       final styleBytesByIndex = <int, int>{};
       for (var i = 0; i < totalStyles; i++) {
-        if (_isDownloadCancelled(pack.id, token)) return cumulativeStyleBytes;
+        if (_isDownloadCancelled(downloadKey, token)) return cumulativeStyleBytes;
         final uri = offlineStyleUris[i];
         final sliceStart = 0.05 + (i / totalStyles) * 0.15;
         final sliceSpan = 0.15 / totalStyles;
@@ -616,14 +995,16 @@ class OfflinePackService extends ChangeNotifier {
             glyphsRasterizationMode:
                 GlyphsRasterizationMode.IDEOGRAPHS_RASTERIZED_LOCALLY,
             metadata: {
-              'pack_id': pack.id,
+              'pack_id': downloadKey,
+              'mountain_id': pack.id,
+              if (trailId != null) 'trail_id': trailId,
               'version': pack.version,
               'style_uri': uri,
             },
             acceptExpired: false,
           ),
           (progress) {
-            if (_isDownloadCancelled(pack.id, token)) return;
+            if (_isDownloadCancelled(downloadKey, token)) return;
             final completed = progress.completedResourceCount;
             final required = progress.requiredResourceCount > 0
                 ? progress.requiredResourceCount
@@ -641,12 +1022,15 @@ class OfflinePackService extends ChangeNotifier {
                 ? 'Mengunduh gaya peta standar…'
                 : 'Mengunduh gaya peta satelit…';
             _emitProgress(
-              pack.id,
+              downloadKey,
               fraction,
               reportedBytes,
               effectiveTotal,
               msg,
               isStylePack: true,
+              mountainId: pack.id,
+              trailId: trailId,
+              onProgress: onProgress,
             );
           },
         );
@@ -658,9 +1042,18 @@ class OfflinePackService extends ChangeNotifier {
     } catch (e) {
       if (_isMissingMapboxPlugin(e)) {
         await Future<void>.delayed(const Duration(milliseconds: 20));
-        if (_isDownloadCancelled(pack.id, token)) return 0;
+        if (_isDownloadCancelled(downloadKey, token)) return 0;
         final simBytes = (0.15 * targetTotalBytes).round();
-        _emitProgress(pack.id, 0.20, simBytes, targetTotalBytes, 'Elemen gaya siap');
+        _emitProgress(
+          downloadKey,
+          0.20,
+          simBytes,
+          targetTotalBytes,
+          'Elemen gaya siap',
+          mountainId: pack.id,
+          trailId: trailId,
+          onProgress: onProgress,
+        );
         return simBytes;
       }
       rethrow;
@@ -669,6 +1062,8 @@ class OfflinePackService extends ChangeNotifier {
 
   Future<int> _downloadTileRegion(
     MountainPack pack,
+    String downloadKey,
+    String? trailId,
     ResolvedOfflineRegionGeometry resolvedGeom,
     int styleCompletedBytes,
     int targetTotalBytes,
@@ -685,7 +1080,9 @@ class OfflinePackService extends ChangeNotifier {
         maxZoom: maxZoom,
       ),
       metadata: {
-        'pack_id': pack.id,
+        'pack_id': downloadKey,
+        'mountain_id': pack.id,
+        if (trailId != null) 'trail_id': trailId,
         'version': pack.version,
         'uses_geojson': resolvedGeom.usesGeoJson,
         'offline_modes_version': currentOfflineModesVersion,
@@ -702,10 +1099,10 @@ class OfflinePackService extends ChangeNotifier {
       var tileRequired = 1;
 
       final region = await store.loadTileRegion(
-        'pack_${pack.id}',
+        tileRegionIdFor(downloadKey),
         loadOptions,
         (progress) {
-          if (_isDownloadCancelled(pack.id, token)) return;
+          if (_isDownloadCancelled(downloadKey, token)) return;
           tileCompleted = progress.completedResourceCount;
           tileRequired = progress.requiredResourceCount > 0
               ? progress.requiredResourceCount
@@ -717,11 +1114,14 @@ class OfflinePackService extends ChangeNotifier {
               : (overallFraction * targetTotalBytes).round();
           if (bytes > peakTotalBytes) peakTotalBytes = bytes;
           _emitProgress(
-            pack.id,
+            downloadKey,
             overallFraction,
             bytes,
             peakTotalBytes,
             'Mengunduh ubin peta…',
+            mountainId: pack.id,
+            trailId: trailId,
+            onProgress: onProgress,
           );
         },
       );
@@ -731,15 +1131,18 @@ class OfflinePackService extends ChangeNotifier {
       if (_isMissingMapboxPlugin(e)) {
         final steps = [0.42, 0.68, 0.95];
         for (final s in steps) {
-          if (_isDownloadCancelled(pack.id, token)) return peakTotalBytes;
+          if (_isDownloadCancelled(downloadKey, token)) return peakTotalBytes;
           await Future<void>.delayed(const Duration(milliseconds: 30));
-          if (_isDownloadCancelled(pack.id, token)) return peakTotalBytes;
+          if (_isDownloadCancelled(downloadKey, token)) return peakTotalBytes;
           _emitProgress(
-            pack.id,
+            downloadKey,
             s,
             (s * peakTotalBytes).round(),
             peakTotalBytes,
             'Mengunduh ubin peta…',
+            mountainId: pack.id,
+            trailId: trailId,
+            onProgress: onProgress,
           );
         }
         return peakTotalBytes;
@@ -748,17 +1151,23 @@ class OfflinePackService extends ChangeNotifier {
     }
   }
 
-  Future<void> _downloadLocalGpxFiles(MountainPack pack) async {
+  Future<void> _downloadLocalGpxFiles(
+    MountainPack pack, {
+    String? trailId,
+  }) async {
     try {
-      final ids = <String>{
-        for (final trail in pack.package.trails) trail.id,
-        if (pack.gpxAssetPath != null && pack.gpxAssetPath!.isNotEmpty)
-          GpxLoader.resolveTrailId(pack.gpxAssetPath!) ?? '',
-      }..removeWhere((id) => id.isEmpty);
+      final cleanTrail = trailId?.trim();
+      final ids = (cleanTrail != null && cleanTrail.isNotEmpty)
+          ? <String>{cleanTrail}
+          : (<String>{
+              for (final trail in pack.package.trails) trail.id,
+              if (pack.gpxAssetPath != null && pack.gpxAssetPath!.isNotEmpty)
+                GpxLoader.resolveTrailId(pack.gpxAssetPath!) ?? '',
+            }..removeWhere((id) => id.isEmpty));
 
-      for (final trailId in ids) {
+      for (final id in ids) {
         try {
-          await GpxLoader.downloadAndCacheTrailGpx(trailId);
+          await GpxLoader.downloadAndCacheTrailGpx(id);
         } catch (_) {
           // Lanjutkan jalur lain apabila satu jalur sementara tidak terjangkau.
         }
@@ -782,13 +1191,36 @@ class OfflinePackService extends ChangeNotifier {
     int totalBytes,
     String statusMessage, {
     bool isStylePack = false,
+    String? mountainId,
+    String? trailId,
+    void Function(OfflineDownloadProgress progress)? onProgress,
+    bool forceNotify = false,
+    bool preserveTaskStatus = false,
   }) {
-    _currentProgressFractions[packId] = fraction;
+    final clampedFraction = fraction.clamp(0.0, 1.0);
+    _currentProgressFractions[packId] = clampedFraction;
     _currentBytes[packId] = completedBytes;
+
+    if (!preserveTaskStatus) {
+      final prev = _taskStates[packId];
+      _taskStates[packId] = OfflineTrailDownloadState(
+        downloadKey: packId,
+        mountainId: mountainId ?? prev?.mountainId ?? packId,
+        trailId: trailId ?? prev?.trailId,
+        status: clampedFraction >= 1.0
+            ? MountainDownloadStatus.downloaded
+            : MountainDownloadStatus.downloading,
+        isPaused: false,
+        fraction: clampedFraction,
+        completedBytes: completedBytes,
+        totalBytes: totalBytes,
+        statusMessage: statusMessage,
+      );
+    }
 
     final progress = OfflineDownloadProgress(
       packId: packId,
-      fraction: fraction,
+      fraction: clampedFraction,
       completedBytes: completedBytes,
       totalBytes: totalBytes,
       statusMessage: statusMessage,
@@ -797,6 +1229,21 @@ class OfflinePackService extends ChangeNotifier {
 
     if (_progressControllers.containsKey(packId) && !_progressControllers[packId]!.isClosed) {
       _progressControllers[packId]!.add(progress);
+    }
+    onProgress?.call(progress);
+
+    final pct = progress.percentage;
+    final now = DateTime.now();
+    final lastPct = _lastNotifiedPct[packId];
+    final lastAt = _lastNotifiedAt[packId];
+    if (forceNotify ||
+        clampedFraction >= 1.0 ||
+        lastPct != pct ||
+        lastAt == null ||
+        now.difference(lastAt) >= const Duration(milliseconds: 120)) {
+      _lastNotifiedPct[packId] = pct;
+      _lastNotifiedAt[packId] = now;
+      notifyListeners();
     }
   }
 

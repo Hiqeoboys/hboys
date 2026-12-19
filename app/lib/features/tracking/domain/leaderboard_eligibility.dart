@@ -4,7 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:geo_utils/geo_utils.dart';
 
 import '../../trails/domain/track_route.dart';
+import 'session_distance_validator.dart';
 import 'track_point.dart';
+import 'tracking_session.dart';
 
 /// Radius jarak tunggal (meter) untuk memicu auto-complete pendakian saat tiba
 /// di Puncak (mode naik) maupun saat tiba di Basecamp (mode turun).
@@ -142,17 +144,25 @@ LeaderboardEligibilityResult evaluateLeaderboardEligibility({
       ? trackedDistanceM
       : computedPathM;
   final requiredMinDistanceM = math.max(250.0, trailDist * 0.40);
+  final meetsGlobalMinDistance = isValidSessionDistance(
+    activityType: TrackingSession.activityHiking,
+    distanceM: effectiveDistanceM,
+  );
 
   final startedNearTrailhead = startDistanceM <= tol.startToleranceM;
   final reachedFinalSummit =
       bestSummitDist <= tol.summitToleranceM && bestSummitIdx > 0;
-  final minimumDistanceSatisfied = effectiveDistanceM >= requiredMinDistanceM;
+  final minimumDistanceSatisfied =
+      meetsGlobalMinDistance && effectiveDistanceM >= requiredMinDistanceM;
 
   final isEligible =
       startedNearTrailhead && reachedFinalSummit && minimumDistanceSatisfied;
 
   final String reason;
-  if (!startedNearTrailhead) {
+  if (!meetsGlobalMinDistance) {
+    reason =
+        'Jarak tempuh pendakian belum melebihi batas minimum 1 km (${effectiveDistanceM.round()} m).';
+  } else if (!startedNearTrailhead) {
     reason =
         'Tracking dimulai ${startDistanceM.round()} m dari titik awal (batas ${tol.startToleranceM.round()} m).';
   } else if (!reachedFinalSummit) {

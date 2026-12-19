@@ -1,0 +1,33 @@
+# ==============================================================================
+# Hiqeo Cloudflare Tunnel Config (Ubuntu 26.04 LTS arm64, Post-Quantum QUIC)
+# Copy to: /etc/cloudflared/config.yml (chmod 640, chown root:cloudflared)
+#
+# Combined with systemd override `--post-quantum --protocol quic`, this allows
+# closing ALL public inbound ports (0 open ports) in AWS EC2 Security Group.
+# ==============================================================================
+
+tunnel: REPLACE_WITH_TUNNEL_UUID
+credentials-file: /etc/cloudflared/REPLACE_WITH_TUNNEL_UUID.json
+
+# Enforce QUIC transport (paired with --post-quantum flag in systemd override)
+protocol: quic
+
+# Local metrics endpoint strictly on loopback (never 0.0.0.0)
+metrics: 127.0.0.1:20241
+
+ingress:
+  # Forward api.<domain> over TLS 1.3 to local Nginx PQC proxy on 127.0.0.1:443
+  - hostname: api.hiqeo.app
+    service: https://127.0.0.1:443
+    originRequest:
+      originServerName: api.hiqeo.app
+      http2Origin: true
+      noTLSVerify: false
+      caPool: /etc/ssl/hiqeo/origin-ca-bundle.pem
+      connectTimeout: 10s
+      tlsTimeout: 10s
+      keepAliveConnections: 64
+      keepAliveTimeout: 90s
+
+  # Catch-all rule required by cloudflared (rejects all unmatched hostnames)
+  - service: http_status:404

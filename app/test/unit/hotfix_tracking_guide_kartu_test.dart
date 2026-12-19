@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -120,6 +119,12 @@ class _FakeBackendNoFix implements TrackingBackend {
   }
 
   @override
+  Future<TrackingStopResult> discard() async {
+    running = false;
+    return const TrackingStopResult(clean: true);
+  }
+
+  @override
   Future<void> dispose() async {
     await _events.close();
   }
@@ -176,8 +181,10 @@ void main() {
         TrackingController.instance.tickLiveClockForTesting();
         expect(TrackingController.instance.liveElapsedSeconds, 127);
 
-        await TrackingController.instance.stop();
-        expect(TrackingController.instance.liveElapsedSeconds, 127);
+        // Sesi 0 m di bawah batas minimum dibuang bersih saat stop()
+        final outcome = await TrackingController.instance.stop();
+        expect(outcome, TrackingStopOutcome.discardedTooShort);
+        expect(TrackingController.instance.liveElapsedSeconds, 0);
       },
     );
     test(
@@ -464,7 +471,7 @@ void main() {
     });
 
     testWidgets(
-      'KartuCard preset 2D & 3D memakai peta geografis nyata (HistoryRouteTilePreview) bukan grid abstrak / wireframe biru saat koordinat tersedia',
+      'KartuCard preset rute baru merender vektor rute bersih 0 derajat & HiqeoRoute3DMapView memakai peta geografis nyata (HistoryRouteTilePreview)',
       (tester) async {
         final data = KartuData(
           sessionId: 'sesi-kartu-geo',
@@ -494,21 +501,19 @@ void main() {
                 child: Column(
                   children: <Widget>[
                     SizedBox(
-                      width: 200,
-                      height: 250,
+                      width: 240,
+                      height: 300,
                       child: KartuCard(
                         data: data,
-                        preset: KartuPreset.map2d,
-                        mapSnapshotBytes: null,
+                        preset: KartuPreset.routeSilhouette,
                       ),
                     ),
                     SizedBox(
-                      width: 200,
-                      height: 250,
+                      width: 240,
+                      height: 300,
                       child: KartuCard(
                         data: data,
-                        preset: KartuPreset.map3d,
-                        mapSnapshotBytes: null,
+                        preset: KartuPreset.cockpitHud,
                       ),
                     ),
                     SizedBox(
@@ -526,9 +531,11 @@ void main() {
         );
         await tester.pump();
 
-        expect(find.byType(HistoryRouteTilePreview), findsNWidgets(3));
+        expect(find.byKey(const ValueKey<String>('kartu-route')), findsOneWidget);
+        expect(find.byKey(const ValueKey<String>('kartu-cockpit-route')), findsOneWidget);
+        expect(find.byType(HistoryRouteTilePreview), findsOneWidget);
         expect(find.byType(HiqeoRoute3DMapView), findsOneWidget);
-        expect(Uint8List(0).length, 0);
+        expect(find.textContaining('Bukittunggul'), findsNothing);
       },
     );
   });

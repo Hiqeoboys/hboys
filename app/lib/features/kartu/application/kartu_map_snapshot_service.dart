@@ -13,6 +13,7 @@ import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mbx;
 import 'package:path_provider/path_provider.dart';
 
 import '../../../core/config/hiqeo_api_config.dart';
+import '../../../infrastructure/map/mapbox_style_cleaner.dart';
 import '../../map/domain/track_geojson.dart';
 import '../domain/kartu_data.dart';
 
@@ -239,6 +240,7 @@ class KartuMapSnapshotService {
         is3d ? mbx.MapboxStyles.SATELLITE_STREETS : mbx.MapboxStyles.OUTDOORS,
       );
       await styleCompleter.future.timeout(const Duration(seconds: 5));
+      await hideMapboxDefaultPoiAndLabelLayers(snapshotter);
 
       if (is3d) {
         try {

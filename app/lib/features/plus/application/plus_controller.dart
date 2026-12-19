@@ -75,6 +75,7 @@ class PlusController extends ChangeNotifier {
   bool _configFetchFailed = false;
 
   PlusAccess get access => _access;
+  String? get accountUserId => _accountGrant?.userId;
   bool get hasPlus => _access.hasPlus;
   bool get hasFullSocialAccess => _access.hasFullSocialAccess;
   bool get hasFullPlanIncludingGrace => _access.hasFullPlanIncludingGrace;
@@ -181,6 +182,16 @@ class PlusController extends ChangeNotifier {
     DateTime? startedAtUtc,
     DateTime? expiresAtUtc,
   }) async {
+    final previousUid = _accountGrant?.userId;
+    if (_payload != null &&
+        (!isPlus ||
+            (previousUid != null && previousUid != userId) ||
+            (_payload!.subject.isNotEmpty && _payload!.subject != userId))) {
+      _payload = null;
+      try {
+        await _entitlementStore.clearToken();
+      } catch (_) {}
+    }
     final normalizedPlan = planId?.trim().isNotEmpty == true
         ? planId!.trim()
         : (isPlus ? 'lifetime' : null);
@@ -188,7 +199,8 @@ class PlusController extends ChangeNotifier {
       userId: userId,
       isPlus: isPlus,
       planId: normalizedPlan,
-      startedAtUtc: startedAtUtc?.toUtc() ?? _accountGrant?.startedAtUtc,
+      startedAtUtc: startedAtUtc?.toUtc() ??
+          (previousUid == userId ? _accountGrant?.startedAtUtc : null),
       expiresAtUtc: expiresAtUtc?.toUtc(),
       syncedAtUtc: _clock.nowUtc(),
     );
@@ -298,10 +310,16 @@ class PlusController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// Menghapus cache status Hiqeo Plus akun saat pengguna keluar/ganti/hapus akun.
+  /// Menghapus cache status Hiqeo Plus akun & token lokal saat pengguna
+  /// keluar, ganti akun, masuk mode anonim, atau menghapus akun.
   Future<void> clearAccountPlus() async {
     final prevUid = _accountGrant?.userId;
+    final hadState = _accountGrant != null ||
+        _payload != null ||
+        _access != PlusAccess.free ||
+        _subscriptionHistory.isNotEmpty;
     _accountGrant = null;
+    _payload = null;
     _subscriptionHistory = const <PlusSubscriptionHistoryEntry>[];
     if (prevUid != null && prevUid.isNotEmpty) {
       try {
@@ -312,8 +330,11 @@ class PlusController extends ChangeNotifier {
     try {
       await _accountPlusStore?.clear();
     } catch (_) {}
+    try {
+      await _entitlementStore.clearToken();
+    } catch (_) {}
     final changed = await _evaluateAndPersist();
-    if (changed) notifyListeners();
+    if (changed || hadState) notifyListeners();
   }
 
   /// Mengambil konfigurasi dari server bila cache belum ada atau sudah lewat

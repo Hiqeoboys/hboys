@@ -721,13 +721,15 @@ class _SosPageState extends State<SosPage> {
         ? buildWave2SosStatusBanners(_sosOutcome)
         : const <SosDeliveryBannerItem>[];
 
-    return PopScope<void>(
-      canPop: !_active,
-      onPopInvokedWithResult: (didPop, result) {
-        if (didPop) return;
-        unawaited(_requestClose());
-      },
-      child: AppBackground(
+    return HiqeoSurfaceStyleScope(
+      framedCards: true,
+      child: PopScope<void>(
+        canPop: !_active,
+        onPopInvokedWithResult: (didPop, result) {
+          if (didPop) return;
+          unawaited(_requestClose());
+        },
+        child: AppBackground(
         page: AppBackgroundPage.pengaturan,
         showAura: false,
         child: Scaffold(
@@ -1293,6 +1295,7 @@ class _SosPageState extends State<SosPage> {
             ),
           ),
         ),
+      ),
       ),
     );
   }

@@ -38,6 +38,9 @@ ThemeData buildHiqeoTheme(HiqeoColors colors) {
     extensions: <ThemeExtension<dynamic>>[
       colors,
       colors.brightness == Brightness.dark
+          ? HiqeoAnalyticsColors.dark
+          : HiqeoAnalyticsColors.light,
+      colors.brightness == Brightness.dark
           ? HiqeoPrismTheme.obsidian
           : HiqeoPrismTheme.alpineFrost,
     ],

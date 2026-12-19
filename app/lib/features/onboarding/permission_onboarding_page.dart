@@ -429,7 +429,7 @@ class _CheckItem extends StatelessWidget {
         ok ? 'Siap' : 'Belum',
         style: TextStyle(
           fontWeight: FontWeight.w600,
-          color: ok ? colors.successText : colors.textSecondary,
+          color: ok ? colors.textPrimary : colors.textSecondary,
         ),
       ),
     );

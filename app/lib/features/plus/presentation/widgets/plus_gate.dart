@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../../design/tokens.dart';
@@ -5,6 +7,7 @@ import '../../../../design/widgets/hiqeo_button.dart';
 import '../../../../design/widgets/line_icons.dart';
 import '../../application/plus_navigation.dart';
 import '../../application/plus_scope.dart';
+import 'piko_plus_gateway_sheet.dart';
 import 'plus_widgets.dart';
 
 /// Menampilkan [child] hanya bila status Plus aktif (termasuk masa tenggang).
@@ -111,9 +114,13 @@ class PlusLockedView extends StatelessWidget {
         const SizedBox(height: HiqeoSpacing.lg),
         HiqeoButton(
           label: 'Buka Hiqeo Plus',
-          onPressed: () => openPlusPaywall(
-            context,
-            requireFullSocialPlan: requireFullPlan,
+          onPressed: () => unawaited(
+            showPikoPlusFeatureGateway(
+              context,
+              featureName: title,
+              featureSummary: description,
+              requireFullPlan: requireFullPlan,
+            ),
           ),
         ),
         const SizedBox(height: HiqeoSpacing.md),
