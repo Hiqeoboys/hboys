@@ -62,7 +62,8 @@ else
   fail "OpenSSL 3.5+ required for native ML-KEM, found: ${OPENSSL_VER}"
 fi
 
-if openssl list -groups 2>/dev/null | grep -qi 'X25519MLKEM768'; then
+if openssl list -tls1_3 -tls-groups 2>/dev/null | grep -qi 'X25519MLKEM768' \
+  || openssl list -tls-groups 2>/dev/null | grep -qi 'X25519MLKEM768'; then
   pass "OpenSSL native PQC group X25519MLKEM768 available"
 else
   fail "X25519MLKEM768 group NOT available in OpenSSL"
