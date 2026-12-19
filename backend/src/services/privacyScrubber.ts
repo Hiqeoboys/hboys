@@ -11,10 +11,10 @@ const SIGNED_QUERY_PATTERN =
   /([?&](?:X-Amz-Signature|X-Amz-Credential|X-Amz-Security-Token|token|access_token|refresh_token|key|secret|sig)=)[^&\s]+/gi;
 const EMAIL_PATTERN = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 const PHONE_ID_PATTERN = /(?:\+62|62|0)8[1-9][0-9\s-]{6,12}\b/g;
-// Strip ANSI escapes and Unicode bidi override / control characters (preserve \n and \t)
+// Strip ANSI escapes, carriage returns, Unicode line/bidi overrides, and control chars (preserve \n only when allowed)
 const UNSAFE_CONTROL_PATTERN =
   // eslint-disable-next-line no-control-regex
-  /(?:\u001b\[[0-9;]*[a-zA-Z]|[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u202A-\u202E\u2066-\u2069])/g;
+  /(?:\u001b\[[0-9;]*[a-zA-Z]|[\u0000-\u0008\u000B-\u000D\u000E-\u001F\u007F\u2028\u2029\u202A-\u202E\u2066-\u2069])/g;
 
 export function stripUnsafeControlChars(raw: string): string {
   return raw.replace(UNSAFE_CONTROL_PATTERN, '');
@@ -64,10 +64,16 @@ export function maskEmailAddress(email: string | null | undefined): string | nul
 export function scrubTextForLog(
   raw: string | null | undefined,
   maxLength = 2000,
-  opts: { scrubPii?: boolean } = {},
+  opts: { scrubPii?: boolean; allowNewlines?: boolean } = {},
 ): string {
   if (!raw) return '';
-  let out = stripUnsafeControlChars(raw)
+  let out = raw;
+  if (opts.allowNewlines) {
+    out = out.replace(/\r\n/g, '\n');
+  } else {
+    out = out.replace(/[\r\n\t\u2028\u2029]+/g, ' ');
+  }
+  out = stripUnsafeControlChars(out)
     .replace(JWT_PATTERN, '[REDACTED_JWT]')
     .replace(BEARER_PATTERN, 'Bearer [REDACTED]')
     .replace(SIGNED_QUERY_PATTERN, '$1[REDACTED]');
@@ -76,6 +82,10 @@ export function scrubTextForLog(
     out = out
       .replace(EMAIL_PATTERN, '[REDACTED_EMAIL]')
       .replace(PHONE_ID_PATTERN, '[REDACTED_PHONE]');
+  }
+
+  if (!opts.allowNewlines) {
+    out = out.replace(/\s{2,}/g, ' ').trim();
   }
 
   if (out.length > maxLength) {

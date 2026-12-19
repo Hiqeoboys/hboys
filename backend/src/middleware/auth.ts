@@ -181,8 +181,7 @@ export function createAuthGuards(
 
       if (
         revokedAfterSec !== null &&
-        typeof claims.iat === 'number' &&
-        claims.iat <= revokedAfterSec
+        (typeof claims.iat !== 'number' || claims.iat <= revokedAfterSec)
       ) {
         await reply.code(401).send({
           code: 'SESSION_REVOKED',
@@ -324,20 +323,18 @@ export function createAuthGuards(
     }
 
     // (d) Verify SHA-256-hashed admin session stored in PostgreSQL
+    // Always fail closed if a session token is explicitly presented and invalid/revoked.
     const adminSessionToken = extractAdminSessionToken(request);
     if (env.ADMIN_SESSION_REQUIRED || adminSessionToken) {
       const session = await verifyAdminSession(db, adminSessionToken, request.authUser.id);
       if (!session) {
-        if (env.ADMIN_SESSION_REQUIRED) {
-          await reply.code(401).send({
-            code: 'ADMIN_SESSION_REQUIRED',
-            message: 'Sesi admin aman tidak valid atau telah kedaluwarsa. Silakan masuk ulang.',
-          });
-          return;
-        }
-      } else {
-        request.adminSession = session;
+        await reply.code(401).send({
+          code: 'ADMIN_SESSION_REQUIRED',
+          message: 'Sesi admin aman tidak valid atau telah kedaluwarsa. Silakan masuk ulang.',
+        });
+        return;
       }
+      request.adminSession = session;
     }
 
     // (e) Enforce MFA verification (TOTP / Passkey) on the DB admin session

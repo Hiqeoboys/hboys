@@ -148,13 +148,48 @@ export async function registerAdminAuthRoutes(
         }
 
         const uid = request.authUser!.id;
+        const rawSessionToken = extractAdminSessionToken(request);
+        const existingSession = await verifyAdminSession(deps.db, rawSessionToken, uid);
+        if (!existingSession) {
+          return reply.code(401).send({
+            code: 'ADMIN_SESSION_REQUIRED',
+            message: 'Sesi admin aktif diperlukan untuk mendaftarkan MFA.',
+          });
+        }
+
         const secret = generateTotpSecret();
         const encrypted = encryptMfaSecret(secret, deps.env.ADMIN_MFA_ENCRYPTION_KEY);
         const label = encodeURIComponent(request.authUser!.email || request.authUser!.username || uid);
         const otpauthUri = `otpauth://totp/HiqeoAdmin:${label}?secret=${secret}&issuer=HiqeoAdmin&algorithm=SHA1&digits=6&period=30`;
 
         const auditCtx = extractRequestAuditContext(request);
-        await withTransaction(deps.db, async (tx) => {
+        const enrollOutcome = await withTransaction(deps.db, async (tx) => {
+          const curRes = await tx.query<MfaFactorRow>(
+            `SELECT user_id, totp_secret_enc, totp_enabled, passkey_credential_id, last_used_totp_step
+             FROM public.admin_mfa_factors
+             WHERE user_id = $1
+             FOR UPDATE`,
+            [uid],
+          );
+          const curFactor = curRes.rows[0];
+          const alreadyEnrolled = Boolean(
+            curFactor && (curFactor.totp_enabled || curFactor.passkey_credential_id),
+          );
+          if (alreadyEnrolled && !existingSession.mfa_verified_at) {
+            return {
+              ok: false as const,
+              code: 'MFA_ALREADY_ENROLLED',
+              message: 'Faktor MFA sudah terdaftar. Selesaikan verifikasi MFA terlebih dahulu sebelum rotasi.',
+            };
+          }
+          if (deps.env.ADMIN_MFA_REQUIRED && !existingSession.mfa_verified_at) {
+            return {
+              ok: false as const,
+              code: 'MFA_CLI_ENROLLMENT_REQUIRED',
+              message: 'Enrollment MFA awal wajib dilakukan melalui CLI infrastruktur sebelum sesi terverifikasi.',
+            };
+          }
+
           await tx.query(
             `INSERT INTO public.admin_mfa_factors (user_id, totp_secret_enc, totp_enabled, updated_at)
              VALUES ($1, $2, true, now())
@@ -175,7 +210,15 @@ export async function registerAdminAuthRoutes(
             ipAddress: auditCtx.ipAddress,
             userAgent: auditCtx.userAgent,
           });
+          return { ok: true as const };
         });
+
+        if (!enrollOutcome.ok) {
+          return reply.code(403).send({
+            code: enrollOutcome.code,
+            message: enrollOutcome.message,
+          });
+        }
 
         return { ok: true, secret, otpauthUri };
       },
@@ -281,13 +324,13 @@ export async function registerAdminAuthRoutes(
               [uid, totpCheck.matchedStep],
             );
           } else {
-            if (
-              !factor.passkey_credential_id ||
-              !parsed.data.passkeyCredentialId ||
-              factor.passkey_credential_id !== parsed.data.passkeyCredentialId
-            ) {
-              return { ok: false as const, code: 'MFA_PASSKEY_INVALID', message: 'Kredensial Passkey tidak cocok.' };
-            }
+            // Static passkeyCredentialId equality is NOT WebAuthn cryptographic proof; reject until full challenge-response is implemented.
+            return {
+              ok: false as const,
+              status: 403 as const,
+              code: 'MFA_PASSKEY_UNSUPPORTED',
+              message: 'Verifikasi Passkey memerlukan tantangan kriptografis WebAuthn; gunakan TOTP 6 digit.',
+            };
           }
 
           // Rotate admin session on MFA elevation (anti-session-fixation)
@@ -319,7 +362,8 @@ export async function registerAdminAuthRoutes(
         });
 
         if (!outcome.ok) {
-          return reply.code(401).send({ code: outcome.code, message: outcome.message });
+          const status = 'status' in outcome && outcome.status ? outcome.status : 401;
+          return reply.code(status).send({ code: outcome.code, message: outcome.message });
         }
 
         await deps.redis.del(`admin:mfa:attempts:${uid}:${ipHash}`);
@@ -338,7 +382,7 @@ export async function registerAdminAuthRoutes(
     app.post(`${prefix}/admin/auth/logout`, preMfa, async (request) => {
       const rawSessionToken = extractAdminSessionToken(request);
       if (rawSessionToken) {
-        await revokeAdminSession(deps.db, rawSessionToken);
+        await revokeAdminSession(deps.db, rawSessionToken, request.authUser!.id);
       }
       return { ok: true };
     });

@@ -10,7 +10,7 @@ import {
   resolveExtensionForUpload,
   type UploadKind,
 } from '../services/r2.js';
-import { hasFullPlusSocial } from '../utils/plus.js';
+import { hasFullPlusSocial, isActivePlus } from '../utils/plus.js';
 import type { AppDeps } from './deps.js';
 
 const AVATAR_READ_RE =
@@ -209,6 +209,21 @@ export async function registerMediaRoutes(
       }
 
       const d = { kind, contentType: raw.contentType, bytes: totalBytes, communityId };
+
+      if (d.kind === 'jejak-media') {
+        if (
+          !isActivePlus({
+            is_plus: request.authUser!.isPlus,
+            plus_plan_id: request.authUser!.plusPlanId,
+            plus_expires_at: request.authUser!.plusExpiresAt,
+          })
+        ) {
+          return reply.code(403).send({
+            code: 'HIQEO_PLUS_REQUIRED',
+            message: 'Unggah media di Jejak memerlukan langganan Hiqeo Plus aktif.',
+          });
+        }
+      }
 
       if (d.kind === 'community-media') {
         if (

@@ -72,10 +72,10 @@ export async function registerProfileRoutes(
         [uid],
       );
       const row = res.rows[0];
+      if (!row) return { profile: null };
+      const { password_hash: _pw, ...safeRow } = row as Record<string, unknown>;
       return {
-        profile: row
-          ? { ...row, is_official: Boolean(row.is_official || row.role === 'admin') }
-          : null,
+        profile: { ...safeRow, is_official: Boolean(safeRow.is_official || safeRow.role === 'admin') },
       };
     },
   );
@@ -127,10 +127,10 @@ export async function registerProfileRoutes(
       );
       await deps.guards.invalidateUserCache(uid);
       const row = updated.rows[0];
+      if (!row) return { profile: row };
+      const { password_hash: _pw, ...safeRow } = row as Record<string, unknown>;
       return {
-        profile: row
-          ? { ...row, is_official: Boolean(row.is_official || row.role === 'admin') }
-          : row,
+        profile: { ...safeRow, is_official: Boolean(safeRow.is_official || safeRow.role === 'admin') },
       };
     },
   );

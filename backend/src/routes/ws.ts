@@ -30,20 +30,46 @@ export async function registerWsRoutes(
     }
 
     let userId: string;
+    let tokenIat: number | undefined;
     try {
       const claims = await verifyAccessToken(rawToken, deps.env);
       userId = claims.sub;
+      tokenIat = claims.iat;
     } catch {
       socket.close(4001, 'INVALID_TOKEN');
       return;
     }
 
-    const userCheck = await deps.db.query(
-      `SELECT 1 FROM public.profiles WHERE id = $1 LIMIT 1`,
+    const userCheck = await deps.db.query<{ sessions_revoked_after?: string | Date | null }>(
+      `SELECT sessions_revoked_after FROM public.profiles WHERE id = $1 LIMIT 1`,
       [userId],
     );
     if (userCheck.rows.length === 0) {
       socket.close(4001, 'ACCOUNT_NOT_FOUND');
+      return;
+    }
+
+    const dbRevokedRaw = userCheck.rows[0]?.sessions_revoked_after;
+    const dbRevokedMs =
+      dbRevokedRaw instanceof Date
+        ? dbRevokedRaw.getTime()
+        : dbRevokedRaw
+          ? Date.parse(String(dbRevokedRaw))
+          : NaN;
+    let revokedAfterSec = Number.isFinite(dbRevokedMs) ? Math.floor(dbRevokedMs / 1000) : null;
+    try {
+      const redisRevoked = await deps.redis.get(`auth:revoked_after:${userId}`);
+      if (redisRevoked) {
+        const parsed = Number.parseInt(redisRevoked, 10);
+        if (Number.isFinite(parsed)) {
+          revokedAfterSec = revokedAfterSec !== null ? Math.max(revokedAfterSec, parsed) : parsed;
+        }
+      }
+    } catch {
+      // non-fatal redis fallback to DB revocation timestamp
+    }
+    if (revokedAfterSec !== null && (typeof tokenIat !== 'number' || tokenIat <= revokedAfterSec)) {
+      socket.close(4001, 'SESSION_REVOKED');
       return;
     }
 

@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { AppEnv } from '../config/env.js';
 import { incrementRateCounter, type RedisLike } from '../redis/client.js';
@@ -12,6 +13,30 @@ import {
 const ACCOUNT_RATE_LIMIT_PER_MIN = 180;
 const AUTH_ROUTE_LIMIT_PER_MIN = 20;
 const ADMIN_ROUTE_LIMIT_PER_MIN = 90;
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+function readCookieFromHeader(rawCookie: string | undefined, name: string): string | null {
+  if (!rawCookie) return null;
+  for (const part of rawCookie.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    if (part.slice(0, idx).trim() === name) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return part.slice(idx + 1).trim();
+      }
+    }
+  }
+  return null;
+}
+
+function constantTimeStrEqual(a: string, b: string): boolean {
+  const aBuf = Buffer.from(a, 'utf8');
+  const bBuf = Buffer.from(b, 'utf8');
+  if (aBuf.length !== bBuf.length) return false;
+  return timingSafeEqual(aBuf, bBuf);
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -36,6 +61,53 @@ export function registerSecurityGuard(
 
     if (pathOnly === '/health') {
       return;
+    }
+
+    // Enforce strict Origin allowlist & double-submit CSRF on mutating requests
+    if (MUTATING_METHODS.has(request.method.toUpperCase())) {
+      const originRaw = request.headers.origin;
+      if (typeof originRaw === 'string' && originRaw.trim().length > 0) {
+        const origin = originRaw.trim();
+        if (
+          origin === 'null' ||
+          env.corsAllowedOrigins.length === 0 ||
+          !env.corsAllowedOrigins.includes(origin)
+        ) {
+          return reply.code(403).send({
+            code: 'FORBIDDEN_ORIGIN',
+            message: 'Header Origin tidak diizinkan untuk operasi mutasi.',
+          });
+        }
+      }
+
+      const cookieHeader = typeof request.headers.cookie === 'string' ? request.headers.cookie : undefined;
+      const hasBearer =
+        typeof request.headers.authorization === 'string' &&
+        request.headers.authorization.toLowerCase().startsWith('bearer ');
+      const hasBffSig = typeof request.headers['x-hiqeo-signature'] === 'string';
+      const hasAuthCookie = Boolean(
+        readCookieFromHeader(cookieHeader, 'hiqeo_access_token') ||
+          readCookieFromHeader(cookieHeader, '__Host-hiqeo_admin_session') ||
+          readCookieFromHeader(cookieHeader, 'hiqeo_admin_session'),
+      );
+      if (hasAuthCookie && !hasBearer && !hasBffSig) {
+        const csrfHeader =
+          typeof request.headers['x-hiqeo-csrf'] === 'string'
+            ? request.headers['x-hiqeo-csrf'].trim()
+            : '';
+        const csrfCookie = (
+          readCookieFromHeader(cookieHeader, '__Host-hiqeo_admin_csrf') ||
+          readCookieFromHeader(cookieHeader, 'hiqeo_admin_csrf') ||
+          readCookieFromHeader(cookieHeader, 'hiqeo_csrf') ||
+          ''
+        ).trim();
+        if (csrfHeader.length < 32 || csrfCookie.length < 32 || !constantTimeStrEqual(csrfHeader, csrfCookie)) {
+          return reply.code(403).send({
+            code: 'CSRF_TOKEN_INVALID',
+            message: 'Verifikasi token CSRF gagal untuk sesi berbasis cookie.',
+          });
+        }
+      }
     }
 
     const block = await monitor.isIpTemporarilyBlocked(clientIp);

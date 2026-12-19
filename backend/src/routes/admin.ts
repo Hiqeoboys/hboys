@@ -17,12 +17,23 @@ function clampLimit(raw: string | undefined, fallback = 51): number {
   return Math.min(100, Math.max(1, Math.trunc(n)));
 }
 
+const ISO_BEFORE_RE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+const strictBeforeSchema = z
+  .string()
+  .max(64)
+  .refine((v) => ISO_BEFORE_RE.test(v.trim()) && Number.isFinite(Date.parse(v.trim())), {
+    message: 'Format cursor waktu tidak valid.',
+  });
+
+const strictLimitSchema = z.string().regex(/^\d+$/).max(8);
+
 const adminReportsQuerySchema = z
   .object({
     status: z.enum(['all', 'open', 'in_review', 'resolved', 'dismissed']).optional(),
     category: z.enum(['all', 'account', 'chat', 'bug', 'jejak']).optional(),
-    before: z.string().max(64).optional(),
-    limit: z.string().max(8).optional(),
+    before: strictBeforeSchema.optional(),
+    limit: strictLimitSchema.optional(),
   })
   .strict();
 
@@ -30,24 +41,24 @@ const adminVerificationsQuerySchema = z
   .object({
     status: z.enum(['all', 'pending', 'approved', 'rejected']).optional(),
     method: z.enum(['all', 'manual_ktm', 'academic_email', 'academic_email_otp']).optional(),
-    before: z.string().max(64).optional(),
-    limit: z.string().max(8).optional(),
+    before: strictBeforeSchema.optional(),
+    limit: strictLimitSchema.optional(),
   })
   .strict();
 
 const adminSosQuerySchema = z
   .object({
     status: z.enum(['all', 'active', 'resolved', 'cancelled']).optional(),
-    before: z.string().max(64).optional(),
-    limit: z.string().max(8).optional(),
+    before: strictBeforeSchema.optional(),
+    limit: strictLimitSchema.optional(),
   })
   .strict();
 
 const adminAuditQuerySchema = z
   .object({
     scope: z.enum(['all', 'report', 'student_verification', 'db', 'security', 'other']).optional(),
-    before: z.string().max(64).optional(),
-    limit: z.string().max(8).optional(),
+    before: strictBeforeSchema.optional(),
+    limit: strictLimitSchema.optional(),
   })
   .strict();
 

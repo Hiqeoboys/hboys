@@ -6,6 +6,7 @@ import { incrementRateCounter } from '../redis/client.js';
 import { extractRequestAuditContext, recordAdminAudit } from '../services/adminAudit.js';
 import { verifyAccessToken } from '../services/jwt.js';
 import { hashIpAddress, normalizeIp } from '../services/privacyScrubber.js';
+import { matchSqlInjectionPattern } from '../services/securityMonitor.js';
 import type { AppDeps } from './deps.js';
 
 const RANGE_TO_HOURS: Record<string, number> = {
@@ -38,27 +39,52 @@ const clientErrorIngestSchema = z
   })
   .strict();
 
+const ISO_CURSOR_RE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+const ALLOWED_MONITOR_EVENT_TYPES = [
+  'all',
+  'auth_bruteforce',
+  'rate_limit_spike',
+  'injection_probe',
+  'idor_enumeration',
+  'honeypot_hit',
+  'scraper_anomaly',
+  'gps_speed_anomaly',
+  'leaderboard_manipulation',
+  'token_reuse_detected',
+  'ir_state_change',
+  'bff_signature_invalid',
+  'mfa_bruteforce',
+] as const;
+
+const strictBeforeCursorSchema = z
+  .string()
+  .max(64)
+  .refine((v) => ISO_CURSOR_RE.test(v.trim()) && Number.isFinite(Date.parse(v.trim())), {
+    message: 'Format cursor waktu tidak valid.',
+  });
+
 const monitoringErrorsQuerySchema = z
   .object({
-    source: z.string().max(16).optional(),
-    level: z.string().max(16).optional(),
-    range: z.string().max(16).optional(),
-    resolved: z.string().max(16).optional(),
+    source: z.enum(['all', 'backend', 'flutter', 'web']).optional(),
+    level: z.enum(['all', 'warn', 'error', 'fatal']).optional(),
+    range: z.enum(['1h', '6h', '24h', '7d', '30d']).optional(),
+    resolved: z.enum(['all', 'open', 'resolved']).optional(),
     q: z.string().max(160).optional(),
-    before: z.string().max(64).optional(),
-    limit: z.string().max(8).optional(),
+    before: strictBeforeCursorSchema.optional(),
+    limit: z.string().regex(/^\d+$/).max(8).optional(),
   })
   .strict();
 
 const monitoringEventsQuerySchema = z
   .object({
-    severity: z.string().max(16).optional(),
-    status: z.string().max(24).optional(),
-    eventType: z.string().max(64).optional(),
-    range: z.string().max(16).optional(),
+    severity: z.enum(['all', 'low', 'medium', 'high', 'critical']).optional(),
+    status: z.enum(['all', 'open', 'acknowledged', 'mitigated', 'false_positive']).optional(),
+    eventType: z.enum(ALLOWED_MONITOR_EVENT_TYPES).optional(),
+    range: z.enum(['1h', '6h', '24h', '7d', '30d']).optional(),
     q: z.string().max(160).optional(),
-    before: z.string().max(64).optional(),
-    limit: z.string().max(8).optional(),
+    before: strictBeforeCursorSchema.optional(),
+    limit: z.string().regex(/^\d+$/).max(8).optional(),
   })
   .strict();
 
@@ -330,12 +356,21 @@ export async function registerMonitoringRoutes(
     if (!parsedQ.success) return reply.code(400).send({ code: 'INVALID_QUERY' });
     const q = parsedQ.data;
 
-    const source = q.source && ['backend', 'flutter', 'web'].includes(q.source) ? q.source : null;
-    const level = q.level && ['warn', 'error', 'fatal'].includes(q.level) ? q.level : null;
+    const source = q.source && q.source !== 'all' ? q.source : null;
+    const level = q.level && q.level !== 'all' ? q.level : null;
     const sinceIso = resolveRangeSinceIso(q.range, '24h');
     const resolvedFilter =
       q.resolved === 'open' || q.resolved === 'resolved' ? q.resolved : 'all';
     const search = (q.q ?? '').trim().slice(0, 120);
+    if (search) {
+      const sqliHit = matchSqlInjectionPattern(search);
+      if (sqliHit) {
+        return reply.code(400).send({
+          code: 'SQLI_PAYLOAD_REJECTED',
+          message: 'Parameter pencarian log mengandung pola tidak diizinkan.',
+        });
+      }
+    }
     const searchPattern = search ? `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
     const before = parseIsoCursor(q.before);
     const limit = clampLimit(q.limit, 50);
@@ -441,17 +476,20 @@ export async function registerMonitoringRoutes(
     if (!parsedQ.success) return reply.code(400).send({ code: 'INVALID_QUERY' });
     const q = parsedQ.data;
 
-    const severity =
-      q.severity && ['low', 'medium', 'high', 'critical'].includes(q.severity)
-        ? q.severity
-        : null;
-    const status =
-      q.status && ['open', 'acknowledged', 'mitigated', 'false_positive'].includes(q.status)
-        ? q.status
-        : null;
-    const eventType = q.eventType && q.eventType !== 'all' ? q.eventType.slice(0, 64) : null;
+    const severity = q.severity && q.severity !== 'all' ? q.severity : null;
+    const status = q.status && q.status !== 'all' ? q.status : null;
+    const eventType = q.eventType && q.eventType !== 'all' ? q.eventType : null;
     const sinceIso = resolveRangeSinceIso(q.range, '24h');
     const search = (q.q ?? '').trim().slice(0, 120);
+    if (search) {
+      const sqliHit = matchSqlInjectionPattern(search);
+      if (sqliHit) {
+        return reply.code(400).send({
+          code: 'SQLI_PAYLOAD_REJECTED',
+          message: 'Parameter pencarian insiden mengandung pola tidak diizinkan.',
+        });
+      }
+    }
     const searchPattern = search ? `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
     const before = parseIsoCursor(q.before);
     const limit = clampLimit(q.limit, 50);

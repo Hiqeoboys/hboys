@@ -321,7 +321,12 @@ export const ADMIN_DB_TABLES: readonly AdminTableDef[] = Object.freeze([
     label: 'Sesi Aktivitas (hike_sessions)',
     description: 'Audit integritas sesi pendakian dan kelayakan leaderboard tanpa menyentuh payload GPS mentah.',
     category: 'activity',
-    primaryKey: { name: 'id', quoted: '"id"', type: 'text' },
+    primaryKey: {
+      name: 'id',
+      quoted: '"id"',
+      type: 'text',
+      pattern: /^[A-Za-z0-9_.:-]{1,128}$/,
+    },
     defaultSort: { column: 'created_at', quoted: '"created_at"', direction: 'DESC', type: 'timestamptz' },
     sensitiveRead: false,
     canCreate: false,

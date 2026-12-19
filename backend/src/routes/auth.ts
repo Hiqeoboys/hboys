@@ -415,7 +415,7 @@ export async function registerAuthRoutes(
         eventType: 'token_reuse_detected',
         severity: 'high',
         riskScore: 86,
-        ip: request.ip,
+        ip: request.trustedIp ?? request.ip,
         httpMethod: 'POST',
         targetEndpoint: '/v1/auth/refresh',
         userAgent: typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : null,

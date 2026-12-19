@@ -187,6 +187,22 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
       });
     }
 
+    if (typed.code === 'FORBIDDEN_PROTOTYPE_KEY') {
+      void securityMonitor.recordSecurityEvent({
+        eventType: 'injection_probe',
+        severity: 'critical',
+        riskScore: 95,
+        ip: clientIp,
+        userId: request.authUser?.id ?? null,
+        httpMethod: request.method,
+        targetEndpoint: (request.raw.url ?? request.url ?? '/').split('?')[0] ?? '/',
+        userAgent: typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : null,
+        evidenceSummary: 'Percobaan prototype pollution ditolak pada parser JSON.',
+        evidenceMetadata: { probe_category: 'prototype_pollution', stage: 'json_parser' },
+        dedupeWindowSec: 30,
+      });
+    }
+
     // Never leak SQL statements, PostgreSQL constraint names, or stack traces in 4xx responses either
     const rawMsg = typeof typed.message === 'string' ? typed.message : 'Permintaan tidak valid.';
     const safeMsg =

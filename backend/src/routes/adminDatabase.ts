@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { withTransaction } from '../db/pool.js';
 import { cacheDelPrefix } from '../redis/client.js';
 import { extractRequestAuditContext, recordAdminAudit } from '../services/adminAudit.js';
+import { matchSqlInjectionPattern } from '../services/securityMonitor.js';
 import {
   ADMIN_DB_TABLES,
   decodeDbCursor,
@@ -51,7 +52,7 @@ async function runPostMutationCaches(
 
 const dbRowsQuerySchema = z
   .object({
-    limit: z.string().max(8).optional(),
+    limit: z.string().regex(/^\d+$/).max(8).optional(),
     cursor: z.string().max(512).optional(),
     q: z.string().max(160).optional(),
     filterCol: z.string().max(64).optional(),
@@ -111,6 +112,30 @@ export async function registerAdminDatabaseRoutes(
 
     const limit = clampExplorerLimit(q.limit, 25);
     const search = (q.q ?? '').trim().slice(0, 120);
+
+    // Explicitly reject SQLi probe strings in free-text query/filter inputs
+    const sqliHit =
+      (search ? matchSqlInjectionPattern(search) : null) ??
+      (q.filterVal ? matchSqlInjectionPattern(q.filterVal) : null);
+    if (sqliHit) {
+      await deps.securityMonitor.recordSecurityEvent({
+        eventType: 'injection_probe',
+        severity: 'critical',
+        riskScore: 94,
+        ip: request.trustedIp ?? request.ip,
+        userId: request.authUser?.id ?? null,
+        httpMethod: request.method,
+        targetEndpoint: `${prefix}/admin/db/tables/${tableDef.name}/rows`,
+        userAgent: typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : null,
+        evidenceSummary: `Payload SQLi (${sqliHit.name}) ditolak pada Admin DB Explorer tabel ${tableDef.name}.`,
+        evidenceMetadata: { probe_category: 'sqli', indicator: sqliHit.name, snippet: sqliHit.snippet },
+        dedupeWindowSec: 30,
+      });
+      return reply.code(400).send({
+        code: 'SQLI_PAYLOAD_REJECTED',
+        message: 'Parameter pencarian atau filter mengandung pola tidak diizinkan.',
+      });
+    }
 
     // Resolve sort column strictly via allowlist
     let sortColQuoted = tableDef.defaultSort.quoted;

@@ -102,12 +102,34 @@ const SCANNER_UA_PATTERN =
 
 const SQLI_PATTERNS: ReadonlyArray<{ name: string; re: RegExp }> = [
   { name: 'union_select', re: /\bunion(?:\s+all)?\s+select\b/i },
-  { name: 'tautology_or', re: /(?:'|%27)\s*or\s+(?:1\s*=\s*1|'1'\s*=\s*'1'|true)\b/i },
+  { name: 'tautology_or', re: /(?:'|%27)\s*(?:or|and)\s+(?:\d+\s*=\s*\d+|'[^']+'\s*=\s*'[^']+'|true|false)\b/i },
+  { name: 'boolean_subquery', re: /\b(?:and|or)\s+\(\s*select\b/i },
   { name: 'time_sleep', re: /\b(?:pg_sleep|sleep|benchmark)\s*\(\s*\d+/i },
   { name: 'waitfor_delay', re: /\bwaitfor\s+delay\b/i },
   { name: 'info_schema', re: /\binformation_schema\.(?:tables|columns)\b/i },
-  { name: 'stacked_drop', re: /;\s*(?:drop|truncate|alter)\s+(?:table|role|database)\b/i },
+  { name: 'stacked_query', re: /;\s*(?:drop|truncate|alter|select|delete|update|insert)\b/i },
 ];
+
+export function matchSqlInjectionPattern(raw: string): { name: string; snippet: string } | null {
+  const candidates = [raw.slice(0, 1500)];
+  try {
+    const decoded = decodeURIComponent(raw);
+    if (decoded !== raw) candidates.push(decoded.slice(0, 1500));
+  } catch {
+    // ignore malformed URI encoding
+  }
+  for (const sample of candidates) {
+    for (const rule of SQLI_PATTERNS) {
+      if (rule.re.test(sample)) {
+        return {
+          name: rule.name,
+          snippet: scrubTextForLog(sample, 180, { scrubPii: true }),
+        };
+      }
+    }
+  }
+  return null;
+}
 
 const XSS_PATTERNS: ReadonlyArray<{ name: string; re: RegExp }> = [
   { name: 'script_tag', re: /<\s*script\b/i },
@@ -328,7 +350,7 @@ export function createSecurityMonitor(
     try {
       const cleanMessage = scrubTextForLog(input.message, 2000, { scrubPii: true }) || 'Unknown error';
       const cleanStack = input.stackTrace
-        ? scrubTextForLog(input.stackTrace, 14_000, { scrubPii: true })
+        ? scrubTextForLog(input.stackTrace, 14_000, { scrubPii: true, allowNewlines: true })
         : null;
       const cleanRoute = input.route ? scrubTextForLog(input.route, 255, { scrubPii: true }) : null;
       const cleanCode = input.errorCode ? scrubTextForLog(input.errorCode, 120) : null;
@@ -394,9 +416,18 @@ export function createSecurityMonitor(
       const dedupeSec = input.dedupeWindowSec ?? 0;
       if (dedupeSec > 0) {
         const dedupeKey = `sec:dedupe:${input.eventType}:${ipHash}:${cleanEndpoint.slice(0, 64)}`;
-        const seen = await redis.get(dedupeKey);
-        if (seen) return null;
-        await redis.set(dedupeKey, '1', 'EX', dedupeSec);
+        if (typeof redis.incr === 'function') {
+          const count = await redis.incr(dedupeKey);
+          if (count === 1) {
+            await redis.expire?.(dedupeKey, dedupeSec);
+          } else {
+            return null;
+          }
+        } else {
+          const seen = await redis.get(dedupeKey);
+          if (seen) return null;
+          await redis.set(dedupeKey, '1', 'EX', dedupeSec);
+        }
       }
 
       const safeMeta = redactStructuredValue(input.evidenceMetadata ?? {}, {
@@ -474,13 +505,18 @@ export function createSecurityMonitor(
         [cleanIp],
       );
       const row = res.rows[0];
-      if (!row) {
+      if (!row || !row.expires_at) {
         await redis.set(cacheKey, '0', 'EX', 15);
         return { blocked: false };
       }
       const expiresIso =
         row.expires_at instanceof Date ? row.expires_at.toISOString() : String(row.expires_at);
-      const retryAfterSec = Math.max(1, Math.ceil((Date.parse(expiresIso) - Date.now()) / 1000));
+      const expMs = Date.parse(expiresIso);
+      if (!Number.isFinite(expMs) || expMs <= Date.now()) {
+        await redis.set(cacheKey, '0', 'EX', 15);
+        return { blocked: false };
+      }
+      const retryAfterSec = Math.max(1, Math.ceil((expMs - Date.now()) / 1000));
       await redis.set(
         cacheKey,
         JSON.stringify({ reason: row.reason, expiresAt: expiresIso }),
@@ -689,6 +725,18 @@ export function createSecurityMonitor(
         [input.userId],
       );
       const revokedTokens = rtRes.rowCount ?? 0;
+
+      // Also revoke any dedicated DB admin sessions owned by this user
+      try {
+        await tx.query(
+          `UPDATE public.admin_sessions
+           SET revoked_at = now()
+           WHERE user_id = $1 AND revoked_at IS NULL`,
+          [input.userId],
+        );
+      } catch {
+        // Non-fatal in minimal test schemas without admin_sessions
+      }
 
       if (input.eventId) {
         await tx.query(

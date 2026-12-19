@@ -463,9 +463,17 @@ test('Admin DB Explorer enforces allowlist, parameterized queries, masking, RBAC
   }
 
   // 3. List sensitive table (profiles) clamps limit <= 100, masks email, uses params, and logs db.read_sensitive
+  const sqliSearchBlocked = await app.inject({
+    method: 'GET',
+    url: `/v1/admin/db/tables/profiles/rows?q=${encodeURIComponent("hiker' OR 1=1--")}`,
+    headers: { authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(sqliSearchBlocked.statusCode, 400);
+  assert.equal(sqliSearchBlocked.json().code, 'SQLI_PAYLOAD_REJECTED');
+
   const listRes = await app.inject({
     method: 'GET',
-    url: `/v1/admin/db/tables/profiles/rows?limit=9999&q=${encodeURIComponent("hiker' OR 1=1--")}`,
+    url: `/v1/admin/db/tables/profiles/rows?limit=9999&q=${encodeURIComponent("O'Brien_%")}`,
     headers: {
       authorization: `Bearer ${adminToken}`,
       'user-agent': 'HiqeoAdminTest/1.0',
@@ -481,7 +489,7 @@ test('Admin DB Explorer enforces allowlist, parameterized queries, masking, RBAC
   // Confirm raw search input was NEVER interpolated into SQL
   const selectCall = ctx.executedAdminSql.find((q) => q.sql.includes('FROM "public"."profiles"'));
   assert.ok(selectCall);
-  assert.equal(selectCall.sql.includes("hiker' OR 1=1"), false);
+  assert.equal(selectCall.sql.includes("O'Brien"), false);
   assert.ok(selectCall.sql.includes('ILIKE $1'));
 
   // 4. Reject disallowed column update (password_hash) and self-demotion

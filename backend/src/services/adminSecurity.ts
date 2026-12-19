@@ -253,9 +253,19 @@ export async function verifyAdminSession(
 export async function revokeAdminSession(
   db: DbQueryable,
   rawToken: string | null | undefined,
+  expectedUserId?: string,
 ): Promise<void> {
   if (!rawToken || rawToken.trim().length < 24) return;
   const tokenHash = hashAdminSessionToken(rawToken);
+  if (expectedUserId) {
+    await db.query(
+      `UPDATE public.admin_sessions
+       SET revoked_at = now()
+       WHERE token_hash = $1 AND user_id = $2 AND revoked_at IS NULL`,
+      [tokenHash, expectedUserId],
+    );
+    return;
+  }
   await db.query(
     `UPDATE public.admin_sessions
      SET revoked_at = now()
