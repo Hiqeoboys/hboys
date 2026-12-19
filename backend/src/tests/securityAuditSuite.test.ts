@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { SignJWT } from 'jose';
@@ -19,6 +19,7 @@ import type { OAuthVerifier } from '../services/oauth.js';
 import type { R2Service } from '../services/r2.js';
 
 const WEB_ROOT = resolve(process.cwd(), '../app/web');
+const HAS_WEB_REPO = existsSync(resolve(WEB_ROOT, 'src'));
 const INFRA_ROOT = resolve(process.cwd(), '../infra/ec2-ubuntu');
 
 interface StoredSecurityEvent {
@@ -1213,13 +1214,15 @@ test('AUDIT-3: Foreign Origin, missing CSRF on cookie mutation, X-Forwarded-Host
   assert.equal(({} as Record<string, unknown>).polluted, undefined);
   assert.ok(ctx.securityEvents.some((e) => e.event_type === 'injection_probe'));
 
-  // 3e. Static audit of web BFF verifyStrictOriginHeaders against X-Forwarded-Host header read
-  const webSecuritySrc = readFileSync(resolve(WEB_ROOT, 'src/lib/api/security.ts'), 'utf8');
-  assert.equal(
-    /\.get\(\s*['"]x-forwarded-host['"]\s*\)/i.test(webSecuritySrc),
-    false,
-    'Web BFF verifyStrictOriginHeaders must not read spoofable X-Forwarded-Host to whitelist Origin',
-  );
+  // 3e. Static audit of web BFF verifyStrictOriginHeaders against X-Forwarded-Host header read (when sibling app/web repo is present)
+  if (HAS_WEB_REPO) {
+    const webSecuritySrc = readFileSync(resolve(WEB_ROOT, 'src/lib/api/security.ts'), 'utf8');
+    assert.equal(
+      /\.get\(\s*['"]x-forwarded-host['"]\s*\)/i.test(webSecuritySrc),
+      false,
+      'Web BFF verifyStrictOriginHeaders must not read spoofable X-Forwarded-Host to whitelist Origin',
+    );
+  }
 
   await app.close();
 });
@@ -1440,19 +1443,21 @@ test('AUDIT-5: Flutter error ingest neutralizes CRLF/newline log forging and adm
   assert.equal(readRes.statusCode, 200);
   assert.match(String(readRes.headers['content-type'] ?? ''), /^application\/json/i);
 
-  // Verify ZERO dangerous HTML sinks in all web admin UI components
-  const adminCompDir = resolve(WEB_ROOT, 'src/components/admin');
-  const adminCompFiles = readdirSync(adminCompDir).filter((f) => f.endsWith('.tsx'));
-  assert.ok(adminCompFiles.length >= 8);
-  for (const file of adminCompFiles) {
-    const src = readFileSync(resolve(adminCompDir, file), 'utf8');
-    assert.equal(
-      /\b(dangerouslySetInnerHTML|innerHTML|outerHTML|document\.write|eval\s*\(|new Function\s*\()/.test(
-        src,
-      ),
-      false,
-      `Unsafe HTML/JS sink detected in admin component ${file}`,
-    );
+  // Verify ZERO dangerous HTML sinks in all web admin UI components (when sibling app/web repo is present)
+  if (HAS_WEB_REPO) {
+    const adminCompDir = resolve(WEB_ROOT, 'src/components/admin');
+    const adminCompFiles = readdirSync(adminCompDir).filter((f) => f.endsWith('.tsx'));
+    assert.ok(adminCompFiles.length >= 8);
+    for (const file of adminCompFiles) {
+      const src = readFileSync(resolve(adminCompDir, file), 'utf8');
+      assert.equal(
+        /\b(dangerouslySetInnerHTML|innerHTML|outerHTML|document\.write|eval\s*\(|new Function\s*\()/.test(
+          src,
+        ),
+        false,
+        `Unsafe HTML/JS sink detected in admin component ${file}`,
+      );
+    }
   }
 
   await app.close();
@@ -1497,66 +1502,68 @@ test('AUDIT-6: Zero secret/credential leaks in HTTP responses, web admin client 
   assert.equal(dbListRes.body.includes('password_hash'), false);
   assert.equal(dbListRes.body.includes('scrypt$'), false);
 
-  // 6b. Web client files must never access server-only secrets via process.env
-  const walkTsFiles = (dir: string): string[] => {
-    const out: string[] = [];
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = resolve(dir, entry.name);
-      if (entry.isDirectory()) out.push(...walkTsFiles(full));
-      else if (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx')) out.push(full);
-    }
-    return out;
-  };
-  const webSrcFiles = walkTsFiles(resolve(WEB_ROOT, 'src'));
-  const FORBIDDEN_CLIENT_ENV_RE =
-    /process\.env\.(BFF_HMAC_SECRET|JWT_ACCESS_SECRET|JWT_REFRESH_SECRET|DATABASE_URL|ADMIN_DATABASE_URL|ADMIN_MFA_ENCRYPTION_KEY|R2_SECRET_ACCESS_KEY|SENTRY_AUTH_TOKEN|ADMIN_ALERT_WEBHOOK_URL|NEXT_PUBLIC_[A-Z0-9_]*(?:SECRET|PASSWORD|PRIVATE_KEY))/;
+  // 6b–6e. Web admin client bundle, Sentry scrubber & Next.js config audits (when sibling app/web repo is present)
+  if (HAS_WEB_REPO) {
+    const walkTsFiles = (dir: string): string[] => {
+      const out: string[] = [];
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = resolve(dir, entry.name);
+        if (entry.isDirectory()) out.push(...walkTsFiles(full));
+        else if (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx')) out.push(full);
+      }
+      return out;
+    };
+    const webSrcFiles = walkTsFiles(resolve(WEB_ROOT, 'src'));
+    const FORBIDDEN_CLIENT_ENV_RE =
+      /process\.env\.(BFF_HMAC_SECRET|JWT_ACCESS_SECRET|JWT_REFRESH_SECRET|DATABASE_URL|ADMIN_DATABASE_URL|ADMIN_MFA_ENCRYPTION_KEY|R2_SECRET_ACCESS_KEY|SENTRY_AUTH_TOKEN|ADMIN_ALERT_WEBHOOK_URL|NEXT_PUBLIC_[A-Z0-9_]*(?:SECRET|PASSWORD|PRIVATE_KEY))/;
 
-  for (const file of webSrcFiles) {
-    const src = readFileSync(file, 'utf8');
-    const isClientFile = /^\s*['"]use client['"];?/m.test(src);
-    if (isClientFile) {
+    for (const file of webSrcFiles) {
+      const src = readFileSync(file, 'utf8');
+      const isClientFile = /^\s*['"]use client['"];?/m.test(src);
+      if (isClientFile) {
+        assert.equal(
+          FORBIDDEN_CLIENT_ENV_RE.test(src),
+          false,
+          `Server-only secret env referenced inside client component: ${file}`,
+        );
+      }
+    }
+
+    // 6c. Sentry client/server/edge configs must NOT hardcode DSN and MUST wire scrubSentryEvent
+    for (const sentryFile of [
+      resolve(WEB_ROOT, 'src/instrumentation-client.ts'),
+      resolve(WEB_ROOT, 'sentry.server.config.ts'),
+      resolve(WEB_ROOT, 'sentry.edge.config.ts'),
+    ]) {
+      const src = readFileSync(sentryFile, 'utf8');
       assert.equal(
-        FORBIDDEN_CLIENT_ENV_RE.test(src),
+        /https:\/\/[0-9a-f]{16,}@o\d+\.ingest/i.test(src),
         false,
-        `Server-only secret env referenced inside client component: ${file}`,
+        `Hardcoded Sentry DSN found in ${sentryFile}`,
+      );
+      assert.ok(
+        src.includes('scrubSentryEvent'),
+        `Missing scrubSentryEvent beforeSend scrubber in ${sentryFile}`,
       );
     }
-  }
 
-  // 6c. Sentry client/server/edge configs must NOT hardcode DSN and MUST wire scrubSentryEvent
-  for (const sentryFile of [
-    resolve(WEB_ROOT, 'src/instrumentation-client.ts'),
-    resolve(WEB_ROOT, 'sentry.server.config.ts'),
-    resolve(WEB_ROOT, 'sentry.edge.config.ts'),
-  ]) {
-    const src = readFileSync(sentryFile, 'utf8');
+    // 6d. /sentry-example-page must not stay active in production or leak org/project URLs
+    const examplePageSrc = readFileSync(
+      resolve(WEB_ROOT, 'src/app/sentry-example-page/page.tsx'),
+      'utf8',
+    );
     assert.equal(
-      /https:\/\/[0-9a-f]{16,}@o\d+\.ingest/i.test(src),
+      /hboyz\.sentry\.io|project=4512516030070784/i.test(examplePageSrc),
       false,
-      `Hardcoded Sentry DSN found in ${sentryFile}`,
+      'sentry-example-page must not leak internal Sentry org/project URL into client bundle',
     );
-    assert.ok(
-      src.includes('scrubSentryEvent'),
-      `Missing scrubSentryEvent beforeSend scrubber in ${sentryFile}`,
-    );
+
+    // 6e. next.config.ts disables browser source maps and deletes uploaded Sentry sourcemaps
+    const nextConfigSrc = readFileSync(resolve(WEB_ROOT, 'next.config.ts'), 'utf8');
+    assert.ok(nextConfigSrc.includes('poweredByHeader: false'));
+    assert.ok(nextConfigSrc.includes('productionBrowserSourceMaps: false'));
+    assert.ok(nextConfigSrc.includes('deleteSourcemapsAfterUpload: true'));
   }
-
-  // 6d. /sentry-example-page must not stay active in production or leak org/project URLs
-  const examplePageSrc = readFileSync(
-    resolve(WEB_ROOT, 'src/app/sentry-example-page/page.tsx'),
-    'utf8',
-  );
-  assert.equal(
-    /hboyz\.sentry\.io|project=4512516030070784/i.test(examplePageSrc),
-    false,
-    'sentry-example-page must not leak internal Sentry org/project URL into client bundle',
-  );
-
-  // 6e. next.config.ts disables browser source maps and deletes uploaded Sentry sourcemaps
-  const nextConfigSrc = readFileSync(resolve(WEB_ROOT, 'next.config.ts'), 'utf8');
-  assert.ok(nextConfigSrc.includes('poweredByHeader: false'));
-  assert.ok(nextConfigSrc.includes('productionBrowserSourceMaps: false'));
-  assert.ok(nextConfigSrc.includes('deleteSourcemapsAfterUpload: true'));
 
   // 6f. TLS 1.3 Post-Quantum (X25519MLKEM768) & proxy header stripping verification
   const nginxConf = readFileSync(resolve(INFRA_ROOT, 'nginx-pqc.conf'), 'utf8');
