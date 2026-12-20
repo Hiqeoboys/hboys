@@ -4,6 +4,9 @@
 # Skrip shell wajib LF, kalau tidak CI Linux gagal menjalankannya.
 *.sh text eol=lf
 
+# Skrip batch Windows wajib CRLF, kalau tidak cmd.exe salah membaca label goto (gradlew.bat).
+*.bat text eol=crlf
+
 # Berkas biner: jangan disentuh normalisasi.
 *.png binary
 *.jpg binary
