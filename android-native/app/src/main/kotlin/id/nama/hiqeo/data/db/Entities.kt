@@ -110,3 +110,42 @@ data class EmergencyContactEntity(
 private fun requireCoordinate(lat: Double, lon: Double) {
     require(lat in -90.0..90.0 && lon in -180.0..180.0) { "Koordinat di luar rentang: $lat,$lon" }
 }
+
+/**
+ * Tabel mentah drift `session_metadata` (dibuat lewat customStatement di Flutter). Kolom dan default sama,
+ * kecuali `session_id` di Room NOT NULL. Tanpa FK ke `sessions`, sama dengan drift: dihapus manual.
+ */
+@Entity(
+    tableName = "session_metadata",
+    indices = [
+        Index(value = ["owner_user_id"], name = "idx_session_metadata_owner"),
+        Index(value = ["sync_status"], name = "idx_session_metadata_sync"),
+    ],
+)
+data class SessionMetadataEntity(
+    @PrimaryKey @ColumnInfo(name = "session_id") val sessionId: String,
+    @ColumnInfo(name = "reached_summit", defaultValue = "0") val reachedSummit: Boolean = false,
+    @ColumnInfo(name = "mountain_name") val mountainName: String? = null,
+    @ColumnInfo(name = "trail_name") val trailName: String? = null,
+    @ColumnInfo(name = "activity_type", defaultValue = "'hiking'") val activityType: String = "hiking",
+    @ColumnInfo(name = "owner_user_id") val ownerUserId: String? = null,
+    @ColumnInfo(name = "local_uuid") val localUuid: String? = null,
+    @ColumnInfo(name = "sync_status", defaultValue = "'pending'") val syncStatus: String = "pending",
+    /** Milidetik epoch, sama dengan drift (bukan teks ISO). */
+    @ColumnInfo(name = "synced_at_utc") val syncedAtUtcMs: Long? = null,
+    @ColumnInfo(name = "mountain_id") val mountainId: String? = null,
+    @ColumnInfo(name = "max_elevation_m") val maxElevationM: Double? = null,
+    @ColumnInfo(name = "calories_kcal") val caloriesKcal: Double? = null,
+    val steps: Int? = null,
+    @ColumnInfo(name = "trail_distance_m") val trailDistanceM: Double? = null,
+    @ColumnInfo(name = "start_distance_m") val startDistanceM: Double? = null,
+    @ColumnInfo(name = "summit_distance_m") val summitDistanceM: Double? = null,
+    @ColumnInfo(name = "start_tolerance_m") val startToleranceM: Double? = null,
+    @ColumnInfo(name = "summit_tolerance_m") val summitToleranceM: Double? = null,
+    @ColumnInfo(name = "leaderboard_eligible", defaultValue = "0") val leaderboardEligible: Boolean = false,
+    @ColumnInfo(defaultValue = "'hiqeo'") val source: String = "hiqeo",
+    @ColumnInfo(name = "offline_map_downloaded", defaultValue = "0") val offlineMapDownloaded: Boolean = false,
+    @ColumnInfo(name = "offline_duration_seconds", defaultValue = "0") val offlineDurationSeconds: Int = 0,
+    @ColumnInfo(name = "backtracking_seconds", defaultValue = "0") val backtrackingSeconds: Int = 0,
+    @ColumnInfo(name = "monotonic_moving_seconds") val monotonicMovingSeconds: Int? = null,
+)

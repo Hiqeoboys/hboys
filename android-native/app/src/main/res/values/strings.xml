@@ -50,4 +50,8 @@
     <string name="map_heading">Arah hadap %1$d°</string>
     <string name="map_calibrate">Kalibrasi kompas: gerakkan HP membentuk angka 8</string>
     <string name="map_guide_status">Status jalur: %1$s</string>
+    <string name="tracking_channel_name">Rekaman pendakian</string>
+    <string name="tracking_recovery_channel_name">Pemulihan rekaman</string>
+    <string name="tracking_recovery_title">Rekaman pendakian terhenti</string>
+    <string name="tracking_recovery_text">Ketuk untuk membuka Hiqeo dan melanjutkan sesi yang belum selesai.</string>
 </resources>

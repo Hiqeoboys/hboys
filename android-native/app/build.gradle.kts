@@ -80,7 +80,12 @@ dependencies {
 
     implementation(libs.hilt.android)
     implementation(libs.hilt.lifecycle.viewmodel.compose)
+    implementation(libs.hilt.work)
     ksp(libs.hilt.compiler)
+    ksp(libs.hilt.androidx.compiler)
+
+    implementation(libs.work.runtime.ktx)
+    implementation(libs.play.services.location)
 
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
@@ -107,4 +112,6 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.work.testing)
 }

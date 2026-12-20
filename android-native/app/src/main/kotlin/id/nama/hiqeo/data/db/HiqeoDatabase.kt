@@ -3,6 +3,8 @@ package id.nama.hiqeo.data.db
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /** DAO ditambahkan di fase yang memakai tabelnya (tracking Fase 3, SOS dan kontak Fase 4). */
 @Database(
@@ -11,9 +13,35 @@ import androidx.room.TypeConverters
         TrackPointEntity::class,
         SosEventEntity::class,
         EmergencyContactEntity::class,
+        SessionMetadataEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
-abstract class HiqeoDatabase : RoomDatabase()
+abstract class HiqeoDatabase : RoomDatabase() {
+    abstract fun trackingDao(): TrackingDao
+
+    companion object {
+        /** v1 ke v2: tambah `session_metadata`. Tabel lain tidak disentuh, jadi sesi dan titik tetap utuh. */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `session_metadata` (`session_id` TEXT NOT NULL, " +
+                        "`reached_summit` INTEGER NOT NULL DEFAULT 0, `mountain_name` TEXT, `trail_name` TEXT, " +
+                        "`activity_type` TEXT NOT NULL DEFAULT 'hiking', `owner_user_id` TEXT, `local_uuid` TEXT, " +
+                        "`sync_status` TEXT NOT NULL DEFAULT 'pending', `synced_at_utc` INTEGER, `mountain_id` TEXT, " +
+                        "`max_elevation_m` REAL, `calories_kcal` REAL, `steps` INTEGER, `trail_distance_m` REAL, " +
+                        "`start_distance_m` REAL, `summit_distance_m` REAL, `start_tolerance_m` REAL, " +
+                        "`summit_tolerance_m` REAL, `leaderboard_eligible` INTEGER NOT NULL DEFAULT 0, " +
+                        "`source` TEXT NOT NULL DEFAULT 'hiqeo', `offline_map_downloaded` INTEGER NOT NULL DEFAULT 0, " +
+                        "`offline_duration_seconds` INTEGER NOT NULL DEFAULT 0, " +
+                        "`backtracking_seconds` INTEGER NOT NULL DEFAULT 0, `monotonic_moving_seconds` INTEGER, " +
+                        "PRIMARY KEY(`session_id`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_session_metadata_owner` ON `session_metadata` (`owner_user_id`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_session_metadata_sync` ON `session_metadata` (`sync_status`)")
+            }
+        }
+    }
+}

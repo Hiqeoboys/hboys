@@ -54,6 +54,9 @@ import id.nama.hiqeo.feature.map.ui.MountainDetailScreen
 import id.nama.hiqeo.feature.map.ui.MountainListScreen
 import id.nama.hiqeo.feature.map.ui.Trail3DScreen
 import id.nama.hiqeo.feature.map.ui.TrailMapScreen
+import id.nama.hiqeo.feature.tracking.ui.LacakHomeScreen
+import id.nama.hiqeo.feature.tracking.ui.LiveTrackingScreen
+import id.nama.hiqeo.feature.tracking.ui.SiapNaikScreen
 import id.nama.hiqeo.ui.background.AppBackground
 import id.nama.hiqeo.ui.glass.GlassSurface
 import id.nama.hiqeo.ui.glass.LocalHazeState
@@ -83,14 +86,13 @@ import kotlinx.serialization.Serializable
 @Serializable data class PetaJalur(val mountainId: String, val trailId: String)
 @Serializable data class PetaJalur3D(val mountainId: String, val trailId: String)
 @Serializable data class FullScreenStub(val stub: StubRoute)
+@Serializable object SiapNaikRoute
+@Serializable object LacakLive
 @Serializable object Akun
 @Serializable object LengkapiProfil
 
 /** Rute penuh layar Flutter yang belum di-port, beserta fase pengerjaannya. */
 enum class StubRoute(val path: String, val title: String, val phase: Int) {
-    SiapNaik("/siap-naik", "Siap Naik", 3),
-    LacakHiking("/lacak/hiking", "Hiking", 3),
-    LacakJogging("/lacak/jogging", "Jogging", 3),
     Sos("/sos", "SOS", 4),
     P3k("/p3k", "P3K", 4),
     PanduanPemula("/panduan-pemula", "Panduan Pemula", 4),
@@ -145,6 +147,13 @@ fun HiqeoNavHost(authViewModel: AuthViewModel) {
                     }
                     composable<PetaJalur> { TrailMapScreen(onBack = navController::popBackStack) }
                     composable<PetaJalur3D> { Trail3DScreen(onBack = navController::popBackStack) }
+                    composable<SiapNaikRoute> {
+                        SiapNaikScreen(
+                            onBack = navController::popBackStack,
+                            onStarted = { navController.navigate(LacakLive) { popUpTo<SiapNaikRoute> { inclusive = true } } },
+                        )
+                    }
+                    composable<LacakLive> { LiveTrackingScreen(onBack = navController::popBackStack, onClosed = { navController.popBackStack() }) }
                     composable<FullScreenStub> { backStack ->
                         val stub = backStack.toRoute<FullScreenStub>().stub
                         StubScreen(stub.title, stub.phase, onBack = navController::popBackStack)
@@ -186,7 +195,8 @@ private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController
             TabHome(
                 title = stringResource(R.string.app_name),
                 subtitle = if (state.signedIn && username != null) stringResource(R.string.home_signed_in, username) else stringResource(R.string.home_guest),
-                links = listOf(StubRoute.SiapNaik, StubRoute.PanduanPemula, StubRoute.P3k, StubRoute.Sos).map { it.title to { open(it) } } +
+                links = listOf("Siap Naik" to { nav.navigate(SiapNaikRoute) }) +
+                    listOf(StubRoute.PanduanPemula, StubRoute.P3k, StubRoute.Sos).map { it.title to { open(it) } } +
                     (stringResource(R.string.home_open_account) to { nav.navigate(Akun) }),
             )
         }
@@ -196,7 +206,11 @@ private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController
     }
     navigation<LacakGraph>(startDestination = LacakHome) {
         composable<LacakHome> {
-            TabHome("Track", null, listOf(StubRoute.LacakHiking, StubRoute.LacakJogging, StubRoute.Riwayat).map { it.title to { open(it) } })
+            LacakHomeScreen(
+                onHiking = { nav.navigate(SiapNaikRoute) },
+                onOpenLive = { nav.navigate(LacakLive) },
+                onRiwayat = { open(StubRoute.Riwayat) },
+            )
         }
     }
     navigation<GrupGraph>(startDestination = GrupHome) {

@@ -17,6 +17,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import id.nama.hiqeo.data.db.HiqeoDatabase
+import id.nama.hiqeo.data.db.TrackingDao
 import javax.inject.Singleton
 
 @Module
@@ -44,5 +45,10 @@ object DataModule {
     @Provides
     @Singleton
     fun database(@ApplicationContext context: Context): HiqeoDatabase =
-        Room.databaseBuilder(context, HiqeoDatabase::class.java, "hiqeo.db").build()
+        Room.databaseBuilder(context, HiqeoDatabase::class.java, "hiqeo.db")
+            .addMigrations(HiqeoDatabase.MIGRATION_1_2)
+            .build()
+
+    @Provides
+    fun trackingDao(db: HiqeoDatabase): TrackingDao = db.trackingDao()
 }

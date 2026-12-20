@@ -30,6 +30,11 @@ class MountainCatalogRepository @Inject constructor(
     private val catalog by lazy { GpxCatalog.parse(checkNotNull(readAsset(GpxCatalog.ASSET_PATH)) { "Katalog GPX bundel hilang" }) }
     private val packs by lazy { catalog.buildPacks(::readAsset) }
 
+    /** Nama gunung katalog untuk trailId, atau mountainId bila trailId tidak ada di katalog. */
+    fun mountainDisplayName(mountainId: String?, trailId: String?): String? =
+        (catalog.entries.firstOrNull { trailId != null && it.trailId == trailId } ?: catalog.entries.firstOrNull { it.mountainId == mountainId })
+            ?.mountainName
+
     suspend fun packs(): List<MountainPack> = withContext(Dispatchers.IO) { packs }
 
     suspend fun pack(id: String): MountainPack? = packs().firstOrNull { it.id == id }

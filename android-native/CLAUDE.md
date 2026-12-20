@@ -31,9 +31,9 @@ Port aplikasi Flutter Hiqeo (`../app`) ke Kotlin + Jetpack Compose. Proyek Flutt
 
 ## Stack
 
-Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation Compose (rute type-safe), Hilt + KSP, Retrofit 3 + OkHttp 5 + kotlinx.serialization, Room 2.8, DataStore Preferences, Tink, Credential Manager + `googleid`, AndroidX Browser (Custom Tabs), Mapbox Maps 11 (OfflineManager + TileStore), Haze, AndroidX WebKit. Tes: JUnit4, Robolectric (Room dan `android.net.Uri`), OkHttp MockWebServer. Versi ada di `gradle/libs.versions.toml`.
+Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation Compose (rute type-safe), Hilt + KSP, Retrofit 3 + OkHttp 5 + kotlinx.serialization, Room 2.8, DataStore Preferences, Tink, Credential Manager + `googleid`, AndroidX Browser (Custom Tabs), Mapbox Maps 11 (OfflineManager + TileStore), Haze, AndroidX WebKit, Play Services Location 21.3, WorkManager 2.11 + `androidx.hilt:hilt-work`. Tes: JUnit4, Robolectric (Room dan `android.net.Uri`), OkHttp MockWebServer. Versi ada di `gradle/libs.versions.toml`.
 
-Fase berikutnya: FusedLocationProviderClient, foreground service `location`, WorkManager, Firebase Messaging, CameraX, Media3.
+Fase berikutnya: Firebase Messaging, CameraX, Media3.
 
 ## Aset peta (Fase 2)
 
@@ -85,10 +85,22 @@ Fase berikutnya: FusedLocationProviderClient, foreground service `location`, Wor
 - Parser GPX memakai SAX JDK. Input yang memuat `<!DOCTYPE` atau `<!ENTITY` ditolak, dan entitas eksternal tidak pernah di-resolve.
 - `OfflineGetCache` menyimpan cache di `noBackupFilesDir/api_cache/<key>.json` dengan format `{ts, payload}`. Cache hanya dipakai untuk status 0, 504, dan ≥ 500. Cache ini belum dipisah per akun, jadi pakai hanya untuk data publik.
 
+### Tracking dan sync (Fase 3)
+
+- `POST /v1/hikes/sync` memakai `hikeSessionSchema` `.strict()`. `buildHikeSyncPayload` hanya mengirim kunci di `HIKE_SYNC_ALLOWED_KEYS`. `leaderboard_eligible`, `start_tolerance_m`, dan `summit_tolerance_m` tidak pernah dikirim; Flutter mengirimnya dan ditolak skema. `moving_seconds` 60–604800, `max_elevation_m` ≤ 8850, `route_points` ≤ 10000.
+- Galat sync: `API_NOT_CONFIGURED` dan 401 menghentikan flush tanpa retry otomatis. Status 0/408/429/≥500 diulang lewat `HikeSyncWorker`. 4xx lain permanen: sesi ditandai `failed`, lalu flush lanjut ke sesi berikutnya. 403 hanya `STRAVA_IMPORT_LIMIT_REACHED` untuk impor `source='strava'`; native selalu mengirim `hiqeo`.
+- Setelah sesi disimpan, `HikeSyncer.flushPending()` dicoba sekali langsung. Worker diantrekan hanya bila hasilnya Retry, dan juga saat aplikasi dibuka. Worker: unique work `hike_sync` (KEEP), `NetworkType.CONNECTED`, backoff eksponensial 10 detik, maksimal 8 percobaan.
+- WorkManager diinisialisasi on-demand: `WorkManagerInitializer` dihapus dari manifest, `HiqeoApp` mengimplementasikan `Configuration.Provider` dengan `HiltWorkerFactory`.
+- `TrackingService` adalah foreground service `location` (tanpa `ACCESS_BACKGROUND_LOCATION`). Bila `startForeground` dilempar `SecurityException`/`ForegroundServiceStartNotAllowedException` saat restart sistem, service menampilkan notifikasi pemulihan lalu `stopSelf()`. `onDestroy` membatalkan scope (FLP, LocationManager, sensor tekanan dilepas di `awaitClose`), melepas step counter dan wake lock.
+- Izin: lokasi presisi wajib. `ACTIVITY_RECOGNITION` (API 29+) dan `POST_NOTIFICATIONS` (API 33+) diminta tetapi opsional. Tanpa barometer atau step sensor, rekaman tetap jalan (elevasi GPS, langkah diperkirakan dari jarak).
+- `TrackingController` (singleton) memegang state UI dan finalisasi. Service memegang `TrackingRuntime`. Sesi aktif yang tertinggal dipulihkan dari Room + checkpoint DataStore (`tracking_state`, kunci `hiqeo_tracking_session_checkpoint_v1`, JSON sama dengan Flutter) saat `MainActivity` resumed.
+- Start service dijaga watchdog: permintaan start disimpan sampai service attach (`pendingStartRequest`). Bila 10 detik tanpa host, start dikirim ulang sekali; 10 detik lagi tanpa host, fase menjadi Error. `stop()`/discard melepas host segera, supaya `onDestroy` instance lama yang telat tidak menimpa start baru.
+- Penyederhanaan yang disengaja: berat 65 kg dan tinggi 170 cm default (profil tubuh menyusul), sinyal pencapaian (offline/backtracking/stopwatch monotonik) belum dihitung, baseline step counter tidak bertahan saat proses mati, panel simulasi debug tidak di-port, mode turun tidak merekam sesi.
+
 ### Endpoint fase berikutnya (inventaris dari `../app/lib`)
 
 - Fase 2 (sudah): `/v1/catalog/mountains` dan `/v1/catalog/gpx/{trailId}`, keduanya publik (`NO_AUTH`). `/v1/catalog/mountains/{id}` belum dipakai.
-- Fase 3: `/v1/hikes`, `/v1/hikes/sync`, `/v1/backups/sessions`.
+- Fase 3 (sudah): `/v1/hikes/sync`. Ditunda: `GET /v1/hikes` (hidrasi riwayat) ke Fase 5, `/v1/backups/sessions` ke Fase 6.
 - Fase 4: `/v1/sos/activate`, `/v1/sos/{id}/cancel`, `/v1/safety/contacts`, `/v1/safety/contacts/{id}`, `/v1/safety/contacts/{id}/respond`.
 - Fase 5: `/v1/communities/*`, WebSocket (`subscribe_community`, `unsubscribe_community`), `/v1/jejak/*`, `/v1/friends/*`, `/v1/mutes`, `/v1/reports`, `/v1/notifications/*`, `/v1/presence/heartbeat`, `/v1/media/presign`, `/v1/profiles/{id}`, `/v1/profiles/batch`, `/v1/profiles/lookup`, `/v1/profiles/search`, `/api/achievements/*`, `/api/users/{id}/achievements`.
 - Fase 6: `/v1/strava/*`, `/v1/leaderboard`, `/v1/forecast`, Open-Meteo, Mapbox Static.
@@ -98,14 +110,15 @@ Fase berikutnya: FusedLocationProviderClient, foreground service `location`, Wor
 Room `hiqeo.db`. Nama tabel, kolom, dan indeks sama dengan drift (`../app/lib/infrastructure/database/app_database.dart`). Tanggal disimpan sebagai teks ISO-8601 UTC, sama seperti drift (`store_date_time_values_as_text`), supaya impor DB Flutter tetap mungkin.
 
 - `sessions`, `track_points` (FK `session_id` cascade), `sos_events`, `emergency_contacts`.
-- Tabel mentah drift yang belum dipindah: `session_metadata` (Fase 3), `cached_user_profiles` dan `cached_public_profiles` (Fase 5), `local_hiqeo_emergency_contacts` (Fase 4). Antrean SOS Flutter ada di SharedPreferences dan pindah ke Room di Fase 4.
+- `session_metadata` (Room v2, `MIGRATION_1_2`): kolom sama dengan tabel mentah drift, kecuali `session_id` NOT NULL. Tanpa FK, seperti drift. Aturan `ON CONFLICT DO UPDATE` drift ada di `mergeMetadata`. Sesi disimpan dengan upsert, bukan REPLACE, supaya `track_points` tidak ikut terhapus cascade. Baris dibatasi pemilik: bila ada user aktif, owner harus sama; tanpa user, owner harus null atau `guest`.
+- Tabel mentah drift yang belum dipindah: `cached_user_profiles` dan `cached_public_profiles` (Fase 5), `local_hiqeo_emergency_contacts` (Fase 4). Antrean SOS Flutter ada di SharedPreferences dan pindah ke Room di Fase 4.
 - DAO dibuat di fase yang memakainya. Skema diekspor ke `app/schemas/`.
 
 ## Roadmap
 
 1. Fondasi: Gradle, flavor, klien API + refresh JWT, Room 4 tabel, auth Google/Apple + deep link, onboarding username.
 2. (Kode selesai, menunggu uji manual di emulator) Shell 5 tab (`beranda`, `peta`, `lacak`, `grup`, `profil`) + rute penuh layar sebagai stub, design token (warna, Plus Jakarta Sans, glass dengan fallback tanpa blur, motion), port `geo_utils`, katalog gunung + 37 GeoJSON bundel, parser GPX, Mapbox `OfflineManager`/`TileStore` (region `pack_<key>`), tampilan 3D via WebView, cache GET offline.
-3. Tracking: foreground service `location`, FusedLocation, barometer/pedometer, port `TrackingEngine` + domain, checkpoint recovery, tabel `session_metadata` (migrasi Room v2), `HikeSyncOutboxWorker` sebagai WorkManager.
+3. (Kode selesai, menunggu uji manual di emulator) Tracking: foreground service `location`, FusedLocation, barometer/pedometer, port `TrackingEngine` + domain, checkpoint recovery, tabel `session_metadata` (migrasi Room v2), `HikeSyncWorker` (WorkManager). UI: tab Lacak, Siap Naik inti (tanpa cuaca), layar rekaman live, mode turun.
 4. Safety: SOS tahan 3 detik + hitung mundur + kategori + tangga status, antrean SOS di Room + WorkManager, kontak darurat, P3K, slide-to-call 115/112 (`ACTION_DIAL`), FCM + overlay SOS terdekat.
 5. Sosial dan akun: komunitas + WebSocket, jejak, teman, mute, report, notifikasi, presence, CameraX + upload R2, profil, riwayat, pencapaian.
 6. Kartu Pendakian (20 preset, PNG 1080×1350, video), Strava, Plus (billing tetap mock, Open-Meteo, Ed25519, recap, leaderboard, verifikasi pelajar, backup cloud, ekspor GPX).

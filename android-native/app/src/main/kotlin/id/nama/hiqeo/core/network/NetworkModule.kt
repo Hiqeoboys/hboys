@@ -84,6 +84,10 @@ object NetworkModule {
     @Singleton
     fun catalogApi(retrofit: Retrofit): CatalogApi = retrofit.create(CatalogApi::class.java)
 
+    @Provides
+    @Singleton
+    fun hikeApi(retrofit: Retrofit): HikeApi = retrofit.create(HikeApi::class.java)
+
     // noBackupFilesDir: cache boleh hilang dan tidak ikut backup.
     @Provides
     @Singleton

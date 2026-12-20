@@ -6,7 +6,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import dagger.hilt.android.AndroidEntryPoint
+import id.nama.hiqeo.feature.tracking.application.TrackingController
+import id.nama.hiqeo.feature.tracking.service.hasFineLocation
+import id.nama.hiqeo.feature.tracking.service.isLocationEnabled
+import id.nama.hiqeo.feature.trails.data.GpxRepository
+import javax.inject.Inject
+import kotlinx.coroutines.launch
 import id.nama.hiqeo.feature.auth.AuthViewModel
 import id.nama.hiqeo.feature.auth.oauthCodeFrom
 import id.nama.hiqeo.ui.HiqeoNavHost
@@ -16,6 +25,10 @@ import id.nama.hiqeo.ui.theme.HiqeoTheme
 class MainActivity : ComponentActivity() {
     private val authViewModel: AuthViewModel by viewModels()
 
+    @Inject lateinit var trackingController: TrackingController
+
+    @Inject lateinit var gpxRepository: GpxRepository
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -23,6 +36,12 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) handleDeepLink(intent)
         setContent {
             HiqeoTheme { HiqeoNavHost(authViewModel) }
+        }
+        // Sesi aktif yang tertinggal (proses dibunuh OS) dilanjutkan saat aplikasi terlihat, tempat FGS lokasi boleh dimulai.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                trackingController.recoverIfNeeded(hasFineLocation(this@MainActivity) && isLocationEnabled(this@MainActivity), gpxRepository::load)
+            }
         }
     }
 
