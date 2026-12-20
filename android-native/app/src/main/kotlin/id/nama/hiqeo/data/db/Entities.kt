@@ -1,0 +1,112 @@
+package id.nama.hiqeo.data.db
+
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import java.time.Instant
+
+// Nama tabel, kolom, dan indeks sama dengan drift (app/lib/infrastructure/database/app_database.dart).
+// Room tidak mendukung CHECK, jadi aturan CHECK drift ditegakkan di blok init.
+
+@Entity(
+    tableName = "sessions",
+    indices = [Index(value = ["started_at_utc"], name = "sessions_started")],
+)
+data class SessionEntity(
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "started_at_utc") val startedAtUtc: Instant,
+    @ColumnInfo(name = "ended_at_utc") val endedAtUtc: Instant? = null,
+    @ColumnInfo(name = "group_id") val groupId: String? = null,
+    @ColumnInfo(name = "trail_id") val trailId: String? = null,
+    @ColumnInfo(name = "distance_m", defaultValue = "0.0") val distanceM: Double = 0.0,
+    @ColumnInfo(name = "moving_seconds", defaultValue = "0") val movingSeconds: Int = 0,
+    @ColumnInfo(name = "elevation_gain_m", defaultValue = "0.0") val elevationGainM: Double = 0.0,
+    @ColumnInfo(name = "elevation_loss_m", defaultValue = "0.0") val elevationLossM: Double = 0.0,
+    @ColumnInfo(defaultValue = "'active'") val status: String = "active",
+) {
+    init {
+        require(distanceM >= 0 && movingSeconds >= 0 && elevationGainM >= 0 && elevationLossM >= 0) {
+            "Metrik sesi tidak boleh negatif"
+        }
+        require(status in setOf("active", "completed")) { "Status sesi tidak dikenal: $status" }
+    }
+}
+
+@Entity(
+    tableName = "track_points",
+    foreignKeys = [
+        ForeignKey(
+            entity = SessionEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["session_id"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index(value = ["session_id", "recorded_at_utc"], name = "track_points_session_time")],
+)
+data class TrackPointEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "session_id") val sessionId: String,
+    val lat: Double,
+    val lon: Double,
+    @ColumnInfo(name = "altitude_m") val altitudeM: Double? = null,
+    @ColumnInfo(name = "accuracy_m") val accuracyM: Double,
+    @ColumnInfo(name = "speed_mps") val speedMps: Double? = null,
+    @ColumnInfo(name = "recorded_at_utc") val recordedAtUtc: Instant,
+) {
+    init {
+        requireCoordinate(lat, lon)
+    }
+}
+
+@Entity(
+    tableName = "sos_events",
+    indices = [Index(value = ["status", "created_at_utc"], name = "sos_status_created")],
+)
+data class SosEventEntity(
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "author_id") val authorId: String,
+    @ColumnInfo(name = "group_id") val groupId: String? = null,
+    @ColumnInfo(name = "category_code") val categoryCode: Int,
+    val lat: Double,
+    val lon: Double,
+    @ColumnInfo(name = "accuracy_m") val accuracyM: Int? = null,
+    @ColumnInfo(name = "battery_percent") val batteryPercent: Int? = null,
+    @ColumnInfo(name = "created_at_utc") val createdAtUtc: Instant,
+    @ColumnInfo(name = "received_at_utc") val receivedAtUtc: Instant,
+    @ColumnInfo(defaultValue = "'active'") val status: String = "active",
+    @ColumnInfo(name = "cancelled_at_utc") val cancelledAtUtc: Instant? = null,
+) {
+    init {
+        requireCoordinate(lat, lon)
+        require(status in setOf("active", "cancelled", "resolved")) { "Status SOS tidak dikenal: $status" }
+    }
+}
+
+@Entity(
+    tableName = "emergency_contacts",
+    indices = [Index(value = ["user_id"], name = "contacts_user")],
+)
+data class EmergencyContactEntity(
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "user_id") val userId: String,
+    val name: String,
+    @ColumnInfo(name = "phone_e164") val phoneE164: String,
+    @ColumnInfo(defaultValue = "'sms'") val channel: String = "sms",
+    @ColumnInfo(name = "consent_status", defaultValue = "'pending'") val consentStatus: String = "pending",
+    @ColumnInfo(name = "consent_at_utc") val consentAtUtc: Instant? = null,
+    @ColumnInfo(name = "created_at_utc") val createdAtUtc: Instant,
+) {
+    init {
+        require(name.isNotEmpty()) { "Nama kontak wajib diisi" }
+        require(phoneE164.length in 9..16) { "Nomor E.164 harus 9-16 karakter" }
+        require(channel in setOf("sms", "whatsapp")) { "Kanal tidak dikenal: $channel" }
+        require(consentStatus in setOf("pending", "granted", "revoked")) { "Status izin tidak dikenal: $consentStatus" }
+    }
+}
+
+private fun requireCoordinate(lat: Double, lon: Double) {
+    require(lat in -90.0..90.0 && lon in -180.0..180.0) { "Koordinat di luar rentang: $lat,$lon" }
+}

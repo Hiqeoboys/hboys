@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_guest">Mode tamu. Semua fitur offline tetap jalan.</string>
+    <string name="home_signed_in">Masuk sebagai @%1$s</string>
+    <string name="home_open_account">Akun</string>
+
+    <string name="account_title">Akun</string>
+    <string name="account_guest_note">Masuk untuk grup, SOS ke kontak darurat, dan cadangan jejak.</string>
+    <string name="account_sign_in_google">Masuk dengan Google</string>
+    <string name="account_sign_in_apple">Masuk dengan Apple</string>
+    <string name="account_linked">Tertaut: %1$s</string>
+    <string name="account_link_google">Tautkan Google</string>
+    <string name="account_edit_profile">Ubah profil</string>
+    <string name="account_sign_out">Keluar</string>
+    <string name="account_delete">Hapus akun</string>
+    <string name="account_delete_title">Hapus akun?</string>
+    <string name="account_delete_body">Profil dan datamu di server dihapus permanen. Data di HP ini tetap ada.</string>
+    <string name="account_delete_confirm">Hapus permanen</string>
+    <string name="cancel">Batal</string>
+
+    <string name="onboarding_title">Lengkapi profil</string>
+    <string name="onboarding_username">Username</string>
+    <string name="onboarding_full_name">Nama</string>
+    <string name="onboarding_birth_date">Tanggal lahir</string>
+    <string name="onboarding_pick_date">Pilih tanggal</string>
+    <string name="onboarding_save">Simpan</string>
+    <string name="ok">OK</string>
+</resources>

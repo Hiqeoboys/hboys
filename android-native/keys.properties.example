@@ -1,0 +1,6 @@
+# Salin ke keys.properties (tidak di-commit). Semua nilai publik; jangan taruh secret server di sini.
+# Kunci berawalan nama flavor (dev., staging., prod.) menimpa kunci tanpa awalan.
+HIQEO_API_BASE_URL=https://api.hiqeo.com
+GOOGLE_WEB_CLIENT_ID=YOUR_GOOGLE_WEB_CLIENT_ID.apps.googleusercontent.com
+ENABLE_APPLE_SIGN_IN=false
+# staging.HIQEO_API_BASE_URL=
