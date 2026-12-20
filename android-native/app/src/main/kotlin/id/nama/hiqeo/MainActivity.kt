@@ -1,7 +1,18 @@
 package id.nama.hiqeo
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import id.nama.hiqeo.core.push.PushTokenRegistrar
+import id.nama.hiqeo.core.push.SafetyAlerts
+import id.nama.hiqeo.core.push.SafetyNotifications
+import id.nama.hiqeo.core.push.SosAlert
+import id.nama.hiqeo.feature.safety.isPushConfigured
+import kotlinx.serialization.json.Json
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -29,20 +40,48 @@ class MainActivity : ComponentActivity() {
 
     @Inject lateinit var gpxRepository: GpxRepository
 
+    @Inject lateinit var alerts: SafetyAlerts
+
+    @Inject lateinit var pushRegistrar: PushTokenRegistrar
+
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         // Saat activity dibuat ulang, intent lama masih membawa kode OAuth yang sudah terpakai.
-        if (savedInstanceState == null) handleDeepLink(intent)
+        if (savedInstanceState == null) {
+            handleDeepLink(intent)
+            requestNotificationPermissionIfNeeded()
+        }
         setContent {
-            HiqeoTheme { HiqeoNavHost(authViewModel) }
+            HiqeoTheme { HiqeoNavHost(authViewModel, alerts) }
         }
         // Sesi aktif yang tertinggal (proses dibunuh OS) dilanjutkan saat aplikasi terlihat, tempat FGS lokasi boleh dimulai.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 trackingController.recoverIfNeeded(hasFineLocation(this@MainActivity) && isLocationEnabled(this@MainActivity), gpxRepository::load)
+                // Supaya server bisa memilih perangkat ini sebagai penerima SOS sekitar (dibatasi tiap 10 menit).
+                pushRegistrar.syncDeviceLocation()
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        alerts.appInForeground = true
+    }
+
+    override fun onPause() {
+        alerts.appInForeground = false
+        super.onPause()
+    }
+
+    /** Penerima SOS sekitar butuh notifikasi; diminta sekali per peluncuran, Android sendiri berhenti bertanya setelah ditolak dua kali. */
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !isPushConfigured(this)) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -52,5 +91,14 @@ class MainActivity : ComponentActivity() {
 
     private fun handleDeepLink(intent: Intent?) {
         oauthCodeFrom(intent?.dataString)?.let(authViewModel::completeOAuth)
+        // Ketukan notifikasi push: SOS dibuka sebagai overlay di layar aktif, permintaan kontak membuka layar kontak.
+        intent?.getStringExtra(SafetyNotifications.EXTRA_ALERT)?.let { raw ->
+            runCatching { Json.decodeFromString(SosAlert.serializer(), raw) }.getOrNull()?.let(alerts::show)
+            intent.removeExtra(SafetyNotifications.EXTRA_ALERT)
+        }
+        if (intent?.getBooleanExtra(SafetyNotifications.EXTRA_OPEN_CONTACTS, false) == true) {
+            alerts.requestOpenContacts()
+            intent.removeExtra(SafetyNotifications.EXTRA_OPEN_CONTACTS)
+        }
     }
 }

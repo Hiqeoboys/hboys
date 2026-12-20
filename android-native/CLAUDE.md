@@ -31,9 +31,9 @@ Port aplikasi Flutter Hiqeo (`../app`) ke Kotlin + Jetpack Compose. Proyek Flutt
 
 ## Stack
 
-Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation Compose (rute type-safe), Hilt + KSP, Retrofit 3 + OkHttp 5 + kotlinx.serialization, Room 2.8, DataStore Preferences, Tink, Credential Manager + `googleid`, AndroidX Browser (Custom Tabs), Mapbox Maps 11 (OfflineManager + TileStore), Haze, AndroidX WebKit, Play Services Location 21.3, WorkManager 2.11 + `androidx.hilt:hilt-work`. Tes: JUnit4, Robolectric (Room dan `android.net.Uri`), OkHttp MockWebServer. Versi ada di `gradle/libs.versions.toml`.
+Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation Compose (rute type-safe), Hilt + KSP, Retrofit 3 + OkHttp 5 + kotlinx.serialization, Room 2.8, DataStore Preferences, Tink, Credential Manager + `googleid`, AndroidX Browser (Custom Tabs), Mapbox Maps 11 (OfflineManager + TileStore), Haze, AndroidX WebKit, Play Services Location 21.3, WorkManager 2.11 + `androidx.hilt:hilt-work`, Firebase Messaging (BOM 35.3.0, tanpa plugin google-services). Tes: JUnit4, Robolectric (Room dan `android.net.Uri`), OkHttp MockWebServer. Versi ada di `gradle/libs.versions.toml`.
 
-Fase berikutnya: Firebase Messaging, CameraX, Media3.
+Fase berikutnya: CameraX, Media3.
 
 ## Aset peta (Fase 2)
 
@@ -97,12 +97,26 @@ Fase berikutnya: Firebase Messaging, CameraX, Media3.
 - Start service dijaga watchdog: permintaan start disimpan sampai service attach (`pendingStartRequest`). Bila 10 detik tanpa host, start dikirim ulang sekali; 10 detik lagi tanpa host, fase menjadi Error. `stop()`/discard melepas host segera, supaya `onDestroy` instance lama yang telat tidak menimpa start baru.
 - Penyederhanaan yang disengaja: berat 65 kg dan tinggi 170 cm default (profil tubuh menyusul), sinyal pencapaian (offline/backtracking/stopwatch monotonik) belum dihitung, baseline step counter tidak bertahan saat proses mati, panel simulasi debug tidak di-port, mode turun tidak merekam sesi.
 
+### Safety (Fase 4)
+
+- `POST /v1/sos/activate` `.strict()`: `buildSosActivatePayload` hanya mengirim `SOS_ACTIVATE_ALLOWED_KEYS`. `author_id`/`status` (dikirim Flutter) ditolak skema. `accuracy_m` bilangan bulat; server menolak > 1500 m, jadi fix lebih buruk tidak dikirim. `sos_mode` selalu `solo_hike`. Respons `{ok, sosId, nearbyCount, anonymousNearbyCount, emergencyContactsNotified}`; id ganda dijawab dedup dengan hitungan nol.
+- `POST /v1/sos/{id}/cancel` tanpa body. 404 `SOS_NOT_FOUND` dianggap selesai.
+- `SosSyncer`: kirim langsung dulu (timeout 8 detik aktivasi, 6 detik batal), baru masuk tabel `sos_sync_queue` (kolom `action` = `activate|cancel`). Satu mutex untuk kirim, batal, dan flush. Batal saat aktivasi masih di antrean menghapus barisnya, jadi SOS tidak pernah sampai server. Klasifikasi galat sama dengan `HikeSyncer.classify`; 400/403 permanen. Antrean > 12 jam dibuang.
+- `SosSyncWorker`: unique work `sos_sync`, `NetworkType.CONNECTED`. Saat Retry worker mengantre dirinya sendiri (`APPEND_OR_REPLACE`) dengan `setInitialDelay` = `min(300, 5·2^min(n,5) + 0..3)` detik. Dijadwal saat aplikasi dibuka (KEEP) dan saat login.
+- Status SOS jujur: banner hanya untuk tahap yang tercapai (`buildSosStatusBanners`). "Pendaki sekitar" hanya bila `nearbyCount > 0`, "kontak darurat" hanya bila `emergencyContactsNotified > 0`.
+- Geser SOS hanya aktif saat sesi mendaki atau mode turun. Slide-to-call 112/115 (`ACTION_DIAL`, tanpa `CALL_PHONE`) dan SMS selalu tersedia. WhatsApp dibuka otomatis sekali per SOS (flag di ViewModel) bila online dan ada kontak; `ActivityNotFoundException` jatuh ke wa.me lalu notice SMS.
+- Senter Morse + sirene (`SosAlarm`, stream alarm, volume tidak dipaksa) dimiliki `SosViewModel`: `stop()` dipanggil saat batal dan `onCleared()`, selalu mematikan senter dan melepas `MediaPlayer`. Belum ada service SOS, jadi alarm berhenti saat layar SOS ditutup.
+- Kontak darurat: `GET/POST /v1/safety/contacts`, `DELETE /v1/safety/contacts/{id}`, `POST /v1/safety/contacts/{id}/respond {accept}`. Native hanya membuat kontak `phone` (maks 3); permintaan `hiqeo_account` masuk bisa diterima/ditolak, mengundang akun Hiqeo menyusul di Fase 5. Kontak tamu disimpan dengan owner `local-device` dan tidak dipindah saat login. Kontak yang ditambah offline ber-id `local-` dan didorong saat sync berikutnya (409 = sudah ada, baris lokal dibuang).
+- FCM tanpa `google-services.json`: `FirebaseInitProvider` dihapus di manifest, `HiqeoApp` memanggil `FirebaseApp.initializeApp` hanya bila keempat `BuildConfig.FIREBASE_*` terisi. Semua akses `FirebaseMessaging` dijaga `isPushConfigured`. Token: `POST /v1/notifications/fcm-token` (login) atau `POST /v1/presence/anonymous-device` (tamu, `NO_AUTH`), dilepas dengan `DELETE /v1/notifications/fcm-token` saat logout. Lokasi perangkat `PUT /v1/presence/device-location` maks tiap 10 menit.
+- Push backend data-only. `decidePush` hanya menangani `sos`, `sos_nearby` (ditolak bila jarak server atau GPS perangkat > 5 km, port `strict_5km`) dan `emergency_contact_request`; tipe lain diabaikan sampai Fase 5. SOS dari diri sendiri diabaikan, satu `sosId` hanya diperingatkan sekali. Aplikasi di depan: overlay Compose (tanpa `SYSTEM_ALERT_WINDOW`); di belakang: notifikasi kanal `hiqeo_sos_urgent` tanpa full-screen intent.
+- P3K: `assets/guides/first_aid.json` dibuat `node tools/sync-first-aid.mjs` dari `first_aid_data.dart` + `field_sketch_spec.dart` (16 topik). Hanya 37 sketsa `p3k_*` yang dibundel; 6 topik survival tampil tanpa gambar. Panduan Pemula masih stub.
+
 ### Endpoint fase berikutnya (inventaris dari `../app/lib`)
 
 - Fase 2 (sudah): `/v1/catalog/mountains` dan `/v1/catalog/gpx/{trailId}`, keduanya publik (`NO_AUTH`). `/v1/catalog/mountains/{id}` belum dipakai.
 - Fase 3 (sudah): `/v1/hikes/sync`. Ditunda: `GET /v1/hikes` (hidrasi riwayat) ke Fase 5, `/v1/backups/sessions` ke Fase 6.
-- Fase 4: `/v1/sos/activate`, `/v1/sos/{id}/cancel`, `/v1/safety/contacts`, `/v1/safety/contacts/{id}`, `/v1/safety/contacts/{id}/respond`.
-- Fase 5: `/v1/communities/*`, WebSocket (`subscribe_community`, `unsubscribe_community`), `/v1/jejak/*`, `/v1/friends/*`, `/v1/mutes`, `/v1/reports`, `/v1/notifications/*`, `/v1/presence/heartbeat`, `/v1/media/presign`, `/v1/profiles/{id}`, `/v1/profiles/batch`, `/v1/profiles/lookup`, `/v1/profiles/search`, `/api/achievements/*`, `/api/users/{id}/achievements`.
+- Fase 4 (sudah): `/v1/sos/activate`, `/v1/sos/{id}/cancel`, `/v1/safety/contacts`, `/v1/safety/contacts/{id}`, `/v1/safety/contacts/{id}/respond`, `/v1/notifications/fcm-token`, `/v1/presence/anonymous-device`, `/v1/presence/device-location`.
+- Fase 5: `/v1/communities/*`, WebSocket (`subscribe_community`, `unsubscribe_community`), `/v1/jejak/*`, `/v1/friends/*`, `/v1/mutes`, `/v1/reports`, `/v1/notifications/*` (selain fcm-token), `/v1/presence/heartbeat`, `/v1/media/presign`, `/v1/profiles/{id}`, `/v1/profiles/batch`, `/v1/profiles/lookup`, `/v1/profiles/search`, `/api/achievements/*`, `/api/users/{id}/achievements`.
 - Fase 6: `/v1/strava/*`, `/v1/leaderboard`, `/v1/forecast`, Open-Meteo, Mapbox Static.
 
 ## Database lokal
@@ -111,7 +125,8 @@ Room `hiqeo.db`. Nama tabel, kolom, dan indeks sama dengan drift (`../app/lib/in
 
 - `sessions`, `track_points` (FK `session_id` cascade), `sos_events`, `emergency_contacts`.
 - `session_metadata` (Room v2, `MIGRATION_1_2`): kolom sama dengan tabel mentah drift, kecuali `session_id` NOT NULL. Tanpa FK, seperti drift. Aturan `ON CONFLICT DO UPDATE` drift ada di `mergeMetadata`. Sesi disimpan dengan upsert, bukan REPLACE, supaya `track_points` tidak ikut terhapus cascade. Baris dibatasi pemilik: bila ada user aktif, owner harus sama; tanpa user, owner harus null atau `guest`.
-- Tabel mentah drift yang belum dipindah: `cached_user_profiles` dan `cached_public_profiles` (Fase 5), `local_hiqeo_emergency_contacts` (Fase 4). Antrean SOS Flutter ada di SharedPreferences dan pindah ke Room di Fase 4.
+- `sos_sync_queue` (Room v3, `MIGRATION_2_3`): satu baris per SOS (`sos_id` PK, FK ke `sos_events` cascade), `action`, `payload_json`, `queued_at_utc`, `attempts`. Pengganti antrean SharedPreferences Flutter. Karena cascade, `sos_events` ditulis dengan `@Insert`, tidak pernah REPLACE.
+- Tabel mentah drift yang belum dipindah: `cached_user_profiles`, `cached_public_profiles`, dan `local_hiqeo_emergency_contacts` (Fase 5, bersama undangan kontak akun Hiqeo).
 - DAO dibuat di fase yang memakainya. Skema diekspor ke `app/schemas/`.
 
 ## Roadmap
@@ -119,7 +134,7 @@ Room `hiqeo.db`. Nama tabel, kolom, dan indeks sama dengan drift (`../app/lib/in
 1. Fondasi: Gradle, flavor, klien API + refresh JWT, Room 4 tabel, auth Google/Apple + deep link, onboarding username.
 2. (Kode selesai, menunggu uji manual di emulator) Shell 5 tab (`beranda`, `peta`, `lacak`, `grup`, `profil`) + rute penuh layar sebagai stub, design token (warna, Plus Jakarta Sans, glass dengan fallback tanpa blur, motion), port `geo_utils`, katalog gunung + 37 GeoJSON bundel, parser GPX, Mapbox `OfflineManager`/`TileStore` (region `pack_<key>`), tampilan 3D via WebView, cache GET offline.
 3. (Kode selesai, menunggu uji manual di emulator) Tracking: foreground service `location`, FusedLocation, barometer/pedometer, port `TrackingEngine` + domain, checkpoint recovery, tabel `session_metadata` (migrasi Room v2), `HikeSyncWorker` (WorkManager). UI: tab Lacak, Siap Naik inti (tanpa cuaca), layar rekaman live, mode turun.
-4. Safety: SOS tahan 3 detik + hitung mundur + kategori + tangga status, antrean SOS di Room + WorkManager, kontak darurat, P3K, slide-to-call 115/112 (`ACTION_DIAL`), FCM + overlay SOS terdekat.
+4. (Kode selesai, menunggu uji manual di emulator dan perangkat nyata) Safety: SOS tahan 3 detik + hitung mundur + kategori + tangga status, antrean SOS di Room + WorkManager, kontak darurat, P3K, slide-to-call 115/112 (`ACTION_DIAL`), FCM + overlay SOS terdekat.
 5. Sosial dan akun: komunitas + WebSocket, jejak, teman, mute, report, notifikasi, presence, CameraX + upload R2, profil, riwayat, pencapaian.
 6. Kartu Pendakian (20 preset, PNG 1080×1350, video), Strava, Plus (billing tetap mock, Open-Meteo, Ed25519, recap, leaderboard, verifikasi pelajar, backup cloud, ekspor GPX).
 

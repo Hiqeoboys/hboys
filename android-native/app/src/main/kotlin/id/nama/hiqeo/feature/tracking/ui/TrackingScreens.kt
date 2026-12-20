@@ -19,12 +19,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -181,7 +181,7 @@ private fun Checklist(pack: MountainPack, trail: MapTrail, offlineReady: Boolean
 
 /** Rekaman live (hiking atau jogging), konfirmasi selesai, dialog puncak, dan mode turun. */
 @Composable
-fun LiveTrackingScreen(onBack: () -> Unit, onClosed: () -> Unit, viewModel: TrackingViewModel = hiltViewModel()) {
+fun LiveTrackingScreen(onBack: () -> Unit, onClosed: () -> Unit, onSos: () -> Unit, viewModel: TrackingViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val descent by viewModel.descent.collectAsStateWithLifecycle()
     val now by produceState(Instant.now()) {
@@ -191,7 +191,7 @@ fun LiveTrackingScreen(onBack: () -> Unit, onClosed: () -> Unit, viewModel: Trac
         }
     }
     var confirmStop by remember { mutableStateOf(false) }
-    DisposableEffect(Unit) { onDispose { viewModel.stopDescent() } }
+    // Mode turun berhenti di TrackingViewModel.onCleared, bukan saat layar ini tertutup layar SOS atau dirotasi.
     LaunchedEffect(state.lastOutcome) {
         if (state.lastOutcome == TrackingStopOutcome.DiscardedTooShort) onClosed()
     }
@@ -204,6 +204,13 @@ fun LiveTrackingScreen(onBack: () -> Unit, onClosed: () -> Unit, viewModel: Trac
             verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.md),
         ) {
             (state.error ?: state.notice)?.let { Banner(it, viewModel::clearMessages) }
+            if (state.isActive && !state.isJogging || descent != null) {
+                Button(
+                    onClick = onSos,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("SOS Darurat") }
+            }
             if (descent != null) {
                 DescentPanel(state, descent!!)
             } else {

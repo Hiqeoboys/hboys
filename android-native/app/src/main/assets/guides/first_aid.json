@@ -1,0 +1,459 @@
+{
+ "categories": [
+  "Semua",
+  "Suhu & Ketinggian",
+  "Cedera & Luka",
+  "Hewan & Alergi",
+  "Cuaca & Navigasi",
+  "Survival & Tersesat"
+ ],
+ "topics": [
+  {
+   "id": "hipotermia",
+   "title": "Hipotermia (Ringan, Sedang, Berat)",
+   "category": "Suhu & Ketinggian",
+   "summary": "Penurunan suhu inti tubuh di bawah 35°C akibat paparan angin, hujan, pakaian basah, dan kelelahan.",
+   "isSurvivalChapter": false,
+   "dangerSigns": [
+    "Menggigil berhenti total padahal korban masih sangat kedinginan (tanda hipotermia sedang–berat).",
+    "Bicara melantur, bingung berat, apatis, atau kesadaran menurun hingga pingsan.",
+    "Napas dan denyut nadi sangat lambat, kulit pucat/kebiruan, atau otot kaku."
+   ],
+   "firstAidSteps": [
+    "Pindahkan korban ke tempat terlindung dari angin dan hujan (tenda atau bivak).",
+    "Ganti segera seluruh pakaian basah dengan pakaian kering; tutup kepala, leher, tangan, dan kaki.",
+    "Isolasi dari tanah memakai matras tebal, lalu bungkus dengan sleeping bag dan selimut foil darurat (hipotermia wrap).",
+    "Hipotermia ringan (sadar penuh & bisa menelan): beri minuman hangat manis dan kalori tinggi; kompres hangat di ketiak, dada, dan selangkangan.",
+    "Hipotermia berat: tangani tubuh korban secara SANGAT LEMBUT (horizontal) dan lakukan evakuasi medis segera; siapkan RJP bila napas/nadi hilang."
+   ],
+   "prohibitionsAndMyths": [
+    "JANGAN menggosok-gosok kulit atau anggota gerak korban secara keras (berisiko memicu henti jantung/afterdrop).",
+    "JANGAN memberikan alkohol, kopi berkafein tinggi, atau minuman kepada korban yang mengantuk berat/tidak sadar.",
+    "MITOS BERBAHAYA: \"Kontak kulit-ke-kulit telanjang lebih cepat menghangatkan\". Hindari di lapangan terbuka karena justru mempercepat kehilangan panas kedua orang; gunakan insulasi kering dan sumber panas eksternal terbungkus kain."
+   ],
+   "stepImages": [
+    "p3k_hypo_shelter",
+    "p3k_hypo_dry_clothes",
+    "p3k_hypo_burrito_wrap",
+    "p3k_hypo_warm_drinks",
+    "p3k_hypo_gentle_evac"
+   ]
+  },
+  {
+   "id": "ams_hape_hace",
+   "title": "Penyakit Ketinggian (AMS, HAPE, HACE)",
+   "category": "Suhu & Ketinggian",
+   "summary": "Gangguan adaptasi oksigen rendah pada ketinggian >2.500 mdpl meliputi Acute Mountain Sickness, edema paru, dan edema otak.",
+   "isSurvivalChapter": false,
+   "dangerSigns": [
+    "HACE: sakit kepala hebat tak membaik, hilang keseimbangan (ataksia/jalan sempoyongan), halusinasi, atau penurunan kesadaran.",
+    "HAPE: sesak napas bahkan saat istirahat, batuk kering berubah berdahak merah muda/berbusa, bibir/kuku membiru, suara napas berderak.",
+    "AMS berat: muntah terus-menerus dan tidak mampu makan/minum."
+   ],
+   "firstAidSteps": [
+    "AMS ringan (pusing, mual ringan, lemas): BERHENTI naik ketinggian, istirahat, hidrasi cukup, dan pantau ketat 12–24 jam.",
+    "Bila gejala tidak membaik dalam 24 jam atau muncul tanda HAPE/HACE: SEGERA TURUN ketinggian minimal 300–1.000 meter (evakuasi adalah terapi utama!).",
+    "Jaga korban tetap hangat dan posisi setengah duduk pada kecurigaan HAPE; kurangi beban kerja fisik korban saat turun.",
+    "Jika tersedia sesuai resep dokter/protokol WMS: oksigen portabel, asetazolamid (AMS), deksametason (HACE), atau nifedipin (HAPE)."
+   ],
+   "prohibitionsAndMyths": [
+    "JANGAN pernah memaksa naik ketinggian (\"mumpung dekat puncak\") saat gejala AMS/HAPE/HACE sudah muncul.",
+    "JANGAN biarkan penderita gejala ketinggian tidur sendirian atau turun sendirian tanpa pendamping.",
+    "MITOS BERBAHAYA: \"Orang bugar dan atlet tidak bisa kena AMS/HAPE/HACE\". Kebugaran fisik tidak melindungi dari penyakit ketinggian; laju kenaikan dan aklimatisasi yang menentukan."
+   ],
+   "stepImages": [
+    "p3k_ams_stop_climb",
+    "p3k_ams_descend_300m",
+    "p3k_ams_semi_sitting",
+    "p3k_ams_oxygen_meds"
+   ]
+  },
+  {
+   "id": "keseleo_patah_tulang",
+   "title": "Keseleo / Terkilir & Patah Tulang (Bidai Darurat)",
+   "category": "Cedera & Luka",
+   "summary": "Cedera ligamen sendi atau fraktur tulang akibat terpeleset di jalur licin, berbatu, atau turunan curam.",
+   "isSurvivalChapter": false,
+   "dangerSigns": [
+    "Patah tulang terbuka (tulang menembus kulit) atau pendarahan aktif hebat.",
+    "Bagian ujung jari/kaki di bawah cedera tampak pucat, dingin, kebiruan, mati rasa, atau nadi tidak teraba.",
+    "Kecurigaan cedera tulang belakang/leher (jatuh dari tebing) atau patah panggul/paha."
+   ],
+   "firstAidSteps": [
+    "Hentikan pergerakan dan cek sirkulasi, sensasi, serta gerak jari di distal cedera (CSM).",
+    "Keseleo ringan: istirahatkan sendi, kompres dingin 15–20 menit (balut kain), balut elastis sedang tanpa mencekik, dan elevasikan.",
+    "Patah tulang: imobilisasi dengan bidai darurat (trekking pole, ranting lurus, atau matras gulung) yang dilapisi kain lembut, melewati DUA sendi (di atas dan di bawah area patah).",
+    "Ikat bidai cukup kuat agar tidak bergeser namun tetap longgar bagi aliran darah; cek ulang CSM tiap 15–30 menit dan panggil evakuasi."
+   ],
+   "prohibitionsAndMyths": [
+    "JANGAN memijat, mengurut, atau menarik paksa tulang/sendi yang bengkok atau dislokasi.",
+    "JANGAN mendorong tulang yang mencuat keluar kembali ke dalam luka (cukup tutup steril lembap dan bidai di posisi ditemukan).",
+    "JANGAN memindahkan korban cedera tulang belakang tanpa stabilisasi kepala-leher kecuali ada bahaya langsung (longsor/api)."
+   ],
+   "stepImages": [
+    "p3k_fracture_csm_check",
+    "p3k_sprain_rice",
+    "p3k_fracture_splint_two_joints",
+    "p3k_fracture_tie_recheck"
+   ]
+  },
+  {
+   "id": "luka_pendarahan_bakar",
+   "title": "Luka Terbuka, Pendarahan Hebat & Luka Bakar",
+   "category": "Cedera & Luka",
+   "summary": "Penanganan cepat pendarahan mengancam nyawa (standar Stop the Bleed / AHA) dan luka bakar kompor lapangan.",
+   "isSurvivalChapter": false,
+   "dangerSigns": [
+    "Darah memancar deras atau terus merembes menembus kasa tekan (pendarahan arteri/hebat).",
+    "Tanda syok: pucat, keringat dingin, napas cepat, nadi cepat lemah, pusing hebat/pingsan.",
+    "Luka bakar luas (>10% tubuh), mengenai wajah/jalan napas, tangan, kaki, sendi besar, atau luka bakar listrik/kimia."
+   ],
+   "firstAidSteps": [
+    "Pendarahan hebat: tekan langsung titik pendarahan dengan kasa/kain bersih secara kuat dan konstan minimal 10–15 menit; tambahkan kasa di atasnya jika tembus.",
+    "Jika pendarahan ekstremitas tak terkendali dengan tekanan langsung: pasang torniket komersial 5–7 cm di atas luka (bukan di sendi) dan catat waktu pemasangan; aktifkan SOS.",
+    "Luka sayat/lecet ringan: cuci bersih dengan air mengalir matang/bersih, tutup kasa steril dan plester.",
+    "Luka bakar kompor/air panas: dinginkan segera dengan air mengalir sejuk (bukan es) selama 10–20 menit, lepaskan jam/cincin sebelum bengkak, lalu tutup longgar kasa steril tidak lengket."
+   ],
+   "prohibitionsAndMyths": [
+    "JANGAN mengoleskan pasta gigi, mentega, kopi, minyak goreng, kecap, atau dedaunan mentah pada luka bakar maupun luka terbuka.",
+    "JANGAN memecahkan lepuhan (blister) luka bakar karena meningkatkan risiko infeksi berat.",
+    "JANGAN mencabut benda tajam/ranting yang menancap dalam (stabilkan di posisinya dengan bantalan kasa lalu evakuasi)."
+   ],
+   "stepImages": [
+    "p3k_bleed_direct_pressure",
+    "p3k_bleed_tourniquet",
+    "p3k_wound_clean_dress",
+    "p3k_burn_cool_water"
+   ]
+  },
+  {
+   "id": "gigitan_ular_serangga",
+   "title": "Gigitan Ular Berbisa & Sengatan Serangga / Lebah",
+   "category": "Hewan & Alergi",
+   "summary": "Protokol standar WHO & WMS untuk memperlambat penyebaran bisa dan mencegah syok.",
+   "isSurvivalChapter": false,
+   "dangerSigns": [
+    "Bengkak menjalar cepat, nyeri hebat, memar/lepuh luas, atau pendarahan gusi/luka tak berhenti.",
+    "Kelopak mata turun (ptosis), pandangan ganda, sulit menelan/berbicara, lemas otot, atau sesak napas.",
+    "Sengatan lebah/tawon multipel atau muncul bentol seluruh tubuh/bengkak bibir-tenggorokan (anafilaksis)."
+   ],
+   "firstAidSteps": [
+    "Jauhkan korban dari lokasi ular/sarang lebah; tenangkan korban agar detak jantung tidak memacu penyebaran bisa.",
+    "Lepaskan cincin, gelang, jam, dan sepatu/kaus kaki ketat di sekitar gigitan sebelum pembengkakan terjadi.",
+    "Imobilisasi anggota gerak yang digigit dengan bidai longgar dan posisikan sejajar atau sedikit di bawah jantung; evakuasi korban dengan tandu/bantuan (jangan biarkan berjalan jauh bila memungkinkan).",
+    "Sengatan lebah: kikis sengat mendatar dengan kartu (jangan dijepit pinset), cuci bersih, kompres dingin untuk nyeri/bengkak."
+   ],
+   "prohibitionsAndMyths": [
+    "JANGAN menyedot bisa dengan mulut, menyayat/mengiris luka, atau membakar luka gigitan.",
+    "JANGAN mengikat torniket ketat (mematikan jaringan dan berisiko amputasi).",
+    "JANGAN menangkap atau membunuh ular untuk dibawa (cukup ingat ciri atau foto dari jarak aman jika memungkinkan)."
+   ],
+   "stepImages": [
+    "p3k_snake_calm_move_away",
+    "p3k_snake_remove_rings",
+    "p3k_snake_immobilize_splint",
+    "p3k_bee_scrape_card"
+   ]
+  },
+  {
+   "id": "dehidrasi_heat_stroke",
+   "title": "Dehidrasi, Heat Exhaustion & Heat Stroke",
+   "category": "Suhu & Ketinggian",
+   "summary": "Gangguan cairan dan suhu tubuh berlebih akibat terik sabana, kelembapan tinggi, dan kurang elektrolit.",
+   "isSurvivalChapter": false,
+   "dangerSigns": [
+    "Heat Stroke (DARURAT MEDIS): suhu tubuh sangat panas (>40°C), bingung/mengigau, kejang, perilaku aneh, atau pingsan.",
+    "Tidak bisa minum karena muntah terus-menerus atau tidak buang air kecil >8 jam dengan urine sangat pekat.",
+    "Denyut nadi sangat cepat dan lemah disertai pusing berat saat berdiri."
+   ],
+   "firstAidSteps": [
+    "Pindahkan segera ke tempat teduh, lepaskan carrier dan pakaian berlapis/ketat.",
+    "Heat Exhaustion (sadar, lemas, kram, mual): beri minum air + oralit/elektrolit sedikit demi sedikit, basahi kulit dan kipasi.",
+    "Heat Stroke: DINGINKAN SEGERA secara agresif (siram/basahi seluruh tubuh dengan air dingin, kompres es/air dingin di leher, ketiak, dan selangkangan sambil dikipasi terus-menerus) lalu evakuasi segera."
+   ],
+   "prohibitionsAndMyths": [
+    "JANGAN memaksa memberi minum pada korban yang setengah sadar, kebingungan berat, atau pingsan (risiko tersedak).",
+    "JANGAN menunda pendinginan pada Heat Stroke, karena setiap menit keterlambatan meningkatkan kerusakan organ.",
+    "JANGAN memberikan obat penurun demam (parasetamol/ibuprofen) untuk Heat Stroke karena mekanismenya berbeda dan berisiko memperberat hati/ginjal."
+   ],
+   "stepImages": [
+    "p3k_heat_shade_remove_pack",
+    "p3k_heat_electrolyte",
+    "p3k_heat_stroke_aggressive_cool"
+   ]
+  },
+  {
+   "id": "hipoglikemia_keracunan",
+   "title": "Hipoglikemia & Keracunan Makanan/Tanaman",
+   "category": "Suhu & Ketinggian",
+   "summary": "Penurunan gula darah mendadak (\"bonking\") atau gejala keracunan akibat air tidak steril, makanan basi, maupun tanaman liar.",
+   "isSurvivalChapter": false,
+   "dangerSigns": [
+    "Kebingungan mendadak, kejang, atau penurunan kesadaran/pingsan.",
+    "Muntah darah, diare hebat terus-menerus dengan tanda dehidrasi berat, atau sesak napas.",
+    "Nyeri perut hebat yang tidak kunjung mereda atau detak jantung tidak teratur."
+   ],
+   "firstAidSteps": [
+    "Hipoglikemia (gemetar, keringat dingin, pucat, lemas mendadak) saat SADAR: segera berikan 15–20 g gula cepat serap (madu, gula pasir/aren, permen manis, jus), evaluasi 15 menit, lalu lanjutkan karbohidrat kompleks.",
+    "Bila korban tidak sadar: miringkan ke posisi pemulihan (recovery position), jaga jalan napas, panggil SOS segera.",
+    "Keracunan makanan/air: fokus rehidrasi oral dengan oralit/air matang sedikit demi sedikit namun sering; simpan sampel makanan/tanaman yang dikonsumsi untuk tim medis."
+   ],
+   "prohibitionsAndMyths": [
+    "JANGAN memaksa memuntahkan isi perut pada kasus keracunan (berisiko aspirasi paru dan melukai kerongkongan).",
+    "JANGAN memasukkan makanan, gula cair, atau minuman ke mulut korban yang sudah pingsan/kejang.",
+    "MITOS BERBAHAYA: \"Air sungai gunung yang jernih pasti aman diminum langsung\". Tetap rebus mendidih minimal 1–3 menit atau gunakan filter mikrobiologi."
+   ],
+   "stepImages": [
+    "p3k_hypoglycemia_sugar",
+    "p3k_recovery_position",
+    "p3k_poison_rehydrate_sample"
+   ]
+  },
+  {
+   "id": "petir_badai",
+   "title": "Tersambar Petir & Prosedur Berlindung dari Badai",
+   "category": "Cuaca & Navigasi",
+   "summary": "Tindakan penyelamatan korban sambaran petir (standar AHA/WMS) dan posisi aman saat badai petir di punggungan gunung.",
+   "isSurvivalChapter": false,
+   "dangerSigns": [
+    "Korban tidak bernapas atau tidak ada denyut nadi (henti napas/henti jantung akibat arus listrik).",
+    "Luka bakar masuk/keluar arus, gangguan pendengaran/penglihatan, kelumpuhan sementara, atau bingung berat.",
+    "Kilat dan guntur berjarak <30 detik (badai petir berada dalam radius bahaya <10 km)."
+   ],
+   "firstAidSteps": [
+    "Pencegahan di jalur: SEGERA turun dari puncak, punggungan terbuka, dan area berair; hindari pohon tunggal tertinggi; cari lereng lebih rendah dengan pepohonan seragam.",
+    "Posisi darurat jika terjebak di tempat terbuka: jongkok di atas matras/carrier kering dengan kedua kaki merapat (hanya ujung kaki menyentuh tanah), tundukkan kepala, tutup telinga, jaga jarak minimal 10–15 meter antar pendaki.",
+    "Pertolongan korban sambaran: korban petir AMAN disentuh (tidak menyimpan muatan listrik!). Utamakan korban yang tampak tidak bernapas/tidak responsif: lakukan RJP (kompresi dada & napas buatan) segera dan aktifkan SOS."
+   ],
+   "prohibitionsAndMyths": [
+    "MITOS BERBAHAYA: \"Korban tersambar petir masih mengandung listrik sehingga berbahaya disentuh\". SALAH TOTAL: segera sentuh dan lakukan RJP bila tidak bernapas!",
+    "JANGAN berbaring telentang langsung di tanah basah (memperbesar beda potensial arus tanah / ground current).",
+    "JANGAN berteduh di bawah pohon tunggal, gua dangkal/ceruk batu, atau menempel pada tiang logam/tenda ber-frame logam di area terbuka."
+   ],
+   "stepImages": [
+    "p3k_lightning_descend_ridge",
+    "p3k_lightning_crouch",
+    "p3k_lightning_cpr_safe_touch"
+   ]
+  },
+  {
+   "id": "anafilaksis_asma",
+   "title": "Reaksi Alergi Berat (Anafilaksis) & Asma",
+   "category": "Hewan & Alergi",
+   "summary": "Kegawatdaruratan penyempitan jalan napas akibat alergi makanan/sengatan atau serangan asma terpicu udara dingin gunung.",
+   "isSurvivalChapter": false,
+   "dangerSigns": [
+    "Pembengkakan cepat pada bibir, lidah, wajah, atau tenggorokan disertai suara serak/mengi.",
+    "Sesak napas berat, kesulitan berbicara dalam kalimat utuh, dada terasa tercekik.",
+    "Pusing hebat, kulit pucat/kebiruan, tekanan darah turun mendadak, atau pingsan."
+   ],
+   "firstAidSteps": [
+    "Anafilaksis: segera gunakan auto-injektor epinefrin (EpiPen) di paha luar bila korban membawanya; baringkan korban dengan kaki sedikit ditinggikan (atau duduk tegak bila sesak napas dominan).",
+    "Serangan Asma: bantu korban duduk condong sedikit ke depan (tripod position), tenangkan napas, bantu gunakan inhaler pereda cepat (salbutamol) sesuai dosis pribadinya, dan hangatkan udara yang dihirup memakai buff/masker.",
+    "Longgarkan tali carrier, kerah jaket, dan pakaian ketat di dada/leher; aktifkan SOS & siapkan evakuasi segera."
+   ],
+   "prohibitionsAndMyths": [
+    "JANGAN menyuruh korban anafilaksis berdiri atau berjalan tiba-tiba (risiko syok fatal / empty ventricle syndrome).",
+    "JANGAN hanya mengandalkan antihistamin tablet atau minyak angin untuk reaksi anafilaksis berat.",
+    "JANGAN meninggalkan korban sendirian meski gejala sempat mereda (reaksi bifasik dapat kambuh beberapa jam kemudian)."
+   ],
+   "stepImages": [
+    "p3k_ana_epipen_position",
+    "p3k_asthma_tripod_inhaler",
+    "p3k_airway_loosen_sos"
+   ]
+  },
+  {
+   "id": "tersesat_stop",
+   "title": "Tersesat di Gunung (Prinsip STOP & Hemat Energi)",
+   "category": "Cuaca & Navigasi",
+   "summary": "Protokol Basarnas & survival gunung saat kehilangan jalur untuk mencegah kepanikan, hipotermia, dan salah arah.",
+   "isSurvivalChapter": false,
+   "dangerSigns": [
+    "Hari menjelang gelap, kabut pekat, hujan deras, atau suhu turun drastis.",
+    "Air minum/logistik menipis, baterai HP kritis, atau ada anggota mengalami cedera/hipotermia.",
+    "Tidak berhasil kembali ke jalur utama setelah evaluasi tenang."
+   ],
+   "firstAidSteps": [
+    "S: Stop (Berhenti). Hentikan langkah seketika begitu sadar jalur tidak dikenal; jangan terus memaksa jalan.",
+    "T: Think (Berpikir Tenang). Atur napas, minum air, makan camilan manis untuk menjaga fokus otak; ingat kembali titik jalur terakhir yang pasti benar.",
+    "O: Observe (Amati). Periksa peta offline & titik GPS di Hiqeo, kompas, sisa logistik, cuaca, dan lokasi aman untuk berlindung.",
+    "P: Plan (Rencanakan). Bila jalur asli dekat dan terverifikasi GPS, kembali perlahan sambil menandai jejak; jika ragu atau gelap, BERTAHAN DI SATU TEMPAT TERBUKA yang aman, bangun bivak hangat, hemat baterai (mode pesawat), dan bunyikan peluit 3x tiap 1 menit (kode SOS internasional)."
+   ],
+   "prohibitionsAndMyths": [
+    "JANGAN panik dan berlari atau memotong kompas menuruni jurang/sungai terjal tanpa peta (penyebab utama kecelakaan fatal pendaki tersesat).",
+    "JANGAN berpencar mencari jalan sendiri-sendiri; seluruh anggota rombongan WAJIB tetap bersama.",
+    "JANGAN terus berjalan malam hari saat kabut/hujan tanpa jalur jelas: berhenti lebih awal untuk mendirikan shelter jauh lebih aman daripada kehabisan tenaga."
+   ],
+   "stepImages": [
+    "p3k_stop_freeze",
+    "p3k_stop_think",
+    "p3k_stop_observe",
+    "p3k_stop_plan_stay_put"
+   ]
+  },
+  {
+   "id": "survival_stop_3jam",
+   "title": "Prinsip STOP & Aturan Emas 3 Jam Pertama",
+   "category": "Survival & Tersesat",
+   "summary": "Langkah krusial 3 jam pertama saat tersesat agar tidak jatuh ke tebing sungai gunung Indonesia.",
+   "isSurvivalChapter": true,
+   "dangerSigns": [
+    "Jejak jalur pendakian hilang total disertai kabut tebal atau hari mulai gelap.",
+    "Anggota tim terpancing menuruni lembah sungai liar tanpa melihat tebing di bawah.",
+    "Kepanikan memicu keputusan berpisah mencari jalur masing-masing."
+   ],
+   "firstAidSteps": [
+    "Terapkan urutan STOP (Stop, Think, Observe, Plan) segera setelah sadar keluar jalur untuk menghentikan kesalahan arah makin jauh.",
+    "Hentikan seluruh pergerakan seketika bila kabut pekat, hujan deras, atau menjelang gelap agar tidak terperosok ke jurang.",
+    "KHUSUS GUNUNG INDONESIA: JANGAN menuruni alur sungai liar karena sering berujung air terjun vertikal terjal dan batu lumut licin.",
+    "Tetap diam di titik aman dekat lokasi terakhir atau naik perlahan ke punggungan terbuka saat hari terang untuk mendapat sinyal GPS dan jangkauan pandang SAR."
+   ],
+   "prohibitionsAndMyths": [
+    "MITOS BERBAHAYA: \"Ikuti aliran sungai pasti tembus ke kampung\". Di gunung tropis Indonesia, sungai hutan sering berakhir di tebing air terjun curam tanpa jalur keluar.",
+    "JANGAN berpencar dari rombongan saat mencari jalur balik."
+   ],
+   "stepImages": [
+    null,
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "id": "survival_rule_of_3",
+   "title": "Prioritas Survival (Aturan Angka 3 / Rule of 3)",
+   "category": "Survival & Tersesat",
+   "summary": "Urutan prioritas bertahan hidup agar tenaga tidak terbuang mencari hal yang salah lebih dulu.",
+   "isSurvivalChapter": true,
+   "dangerSigns": [
+    "Suhu malam turun drastis sementara penyintas membuang energi mencari makanan sebelum membuat shelter.",
+    "Stok air bersih menipis tanpa rencana penampungan hujan atau embun."
+   ],
+   "firstAidSteps": [
+    "Pahami hierarki Rule of 3: manusia rata-rata bertahan 3 jam tanpa perlindungan cuaca ekstrem, 3 hari tanpa air, dan 3 minggu tanpa makanan.",
+    "Prioritas 3 JAM: fokus pertama adalah menahan angin/hujan, menjaga pakaian tetap kering, dan memutus kontak dingin tanah.",
+    "Prioritas 3 HARI: kumpulkan dan murnikan air dari hujan, embun, atau sumber aman sebelum dehidrasi menurunkan fokus otak.",
+    "Prioritas 3 MINGGU: hemat kalori dengan istirahat cukup di shelter sebelum memikirkan sumber makanan darurat."
+   ],
+   "prohibitionsAndMyths": [
+    "JANGAN menghabiskan tenaga seharian berburu makanan saat malam dingin sudah dekat dan shelter belum berdiri.",
+    "JANGAN menahan diri minum air bersih yang ada terlalu ketat sampai dehidrasi berat (minum sedikit tetapi teratur)."
+   ],
+   "stepImages": [
+    null,
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "id": "survival_bivak_darurat",
+   "title": "Membangun Shelter Darurat (Bivak Ponco & Alam)",
+   "category": "Survival & Tersesat",
+   "summary": "Teknik membuat bivak A-frame / lean-to dan kasur daun kering 15-20 cm pemutus dingin tanah.",
+   "isSurvivalChapter": true,
+   "dangerSigns": [
+    "Angin kencang menyapu area punggungan tanpa perlindungan.",
+    "Tanah camp lembap atau basah berisiko menyedot panas tubuh saat tidur malam."
+   ],
+   "firstAidSteps": [
+    "Pilih lokasi aman dari dahan rapuh dan cekungan air, lalu bentangkan tali ridgeline di antara dua batang pohon kokoh.",
+    "Model A-Frame: sampirkan ponco/flysheet di atas tali ridgeline rendah dan pasak kedua sisi ke tanah untuk perlindungan penuh dari angin dua arah.",
+    "Model Lean-To: ikat satu sisi atas ponco ke tali/dahan dan pasak sisi bawah rapat ke tanah menghadap arah datangnya angin dominan.",
+    "WAJIB buat alas tidur (insulating bed) setebal 15-20 cm dari tumpukan daun kering, ranting kecil, dan pakis kering untuk memutus konduksi panas ke tanah lembap."
+   ],
+   "prohibitionsAndMyths": [
+    "JANGAN tidur langsung di atas tanah atau hanya beralas plastik tipis tanpa lapisan daun kering tebal (tanah menyerap panas jauh lebih cepat daripada udara).",
+    "JANGAN membangun bivak terlalu tinggi sehingga angin bebas masuk dari samping."
+   ],
+   "stepImages": [
+    null,
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "id": "survival_air_darurat",
+   "title": "Mencari, Menampung, & Memurnikan Air",
+   "category": "Survival & Tersesat",
+   "summary": "Cara mendapatkan air hujan, embun pagi, tumbuhan aman, penyaringan arang, dan perebusan.",
+   "isSurvivalChapter": true,
+   "dangerSigns": [
+    "Bibir pecah, pusing berdiri, dan urine sangat pekat atau tidak buang air >8 jam.",
+    "Cairan tumbuhan berwarna putih susu, berbau menyengat, atau terasa pahit/gatal."
+   ],
+   "firstAidSteps": [
+    "Tadah hujan langsung menggunakan ponco atau flysheet yang dibentuk corong huruf V menuju botol atau wadah bersih.",
+    "Kumpulkan embun pagi dari dedaunan rumput bersih memakai kain/kaos bersih lalu peras ke dalam botol.",
+    "Air tumbuhan (rotan/liana): potong batang berdiameter sedang dan periksa airnya jernih tidak berbau tajam serta tidak bergetah putih susu.",
+    "Saring air keruh melalui lapisan kerikil, pasir bersih, arang tumbuk, dan kain, lalu WAJIB rebus mendidih minimal 1-3 menit sebelum diminum."
+   ],
+   "prohibitionsAndMyths": [
+    "JANGAN minum urine, darah, atau air tumbuhan bergetah putih susu (beracun dan memperparah dehidrasi).",
+    "JANGAN mengandalkan kain saring saja tanpa perebusan untuk menghilangkan bakteri/parasit gunung."
+   ],
+   "stepImages": [
+    null,
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "id": "survival_api_sar_baterai",
+   "title": "Api di Hutan Lembap, Sinyal SAR, & Baterai HP",
+   "category": "Survival & Tersesat",
+   "summary": "Teknik kayu kering inti (feather stick), sinyal darurat 3 repetisi, dan urutan hemat baterai HP.",
+   "isSurvivalChapter": true,
+   "dangerSigns": [
+    "Seluruh kayu permukaan basah kuyup oleh hujan dan baterai ponsel tersisa <25%.",
+    "Terdengar suara helikopter atau tim pencari di kejauhan."
+   ],
+   "firstAidSteps": [
+    "Belah ranting mati (bukan kayu lapuk di tanah) menggunakan pisau/batu untuk mengambil bagian inti dalam yang masih kering, lalu serut tipis membentuk feather stick.",
+    "Susun tinder kering di tengah kerucut ranting kecil (teepee) di atas alas batu/kulit kayu kering agar tidak menyerap lembap tanah.",
+    "Kirim sinyal darurat internasional 3 repetisi tiap 1 menit: 3 tiupan peluit panjang, 3 kilatan senter ke langit/lereng seberang, atau 3 kepulan asap daun hijau saat siang.",
+    "Urutan baterai HP: kunci koordinat GPS dahulu -> kirim atau antrekan Hiqeo SOS -> langsung aktifkan Mode Pesawat & penghemat baterai ekstrem."
+   ],
+   "prohibitionsAndMyths": [
+    "JANGAN membiarkan layar HP menyala terus mencari sinyal di area blank-spot (menghabiskan baterai dalam hitungan jam).",
+    "JANGAN meninggalkan api menyala tanpa sekat tanah/batu pembersih dari dedaunan kering sekitar."
+   ],
+   "stepImages": [
+    null,
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "id": "survival_mental_pangan",
+   "title": "Ketahanan Mental & Pangan Darurat Multi-Hari",
+   "category": "Survival & Tersesat",
+   "summary": "Menjaga ritme psikologis melawan panik, manajemen ransum, dan protokol ketat cegah keracunan tumbuhan.",
+   "isSurvivalChapter": true,
+   "dangerSigns": [
+    "Keputusasaan, apatis berat, atau nekat makan buah/jamur liar tanpa uji keamanan.",
+    "Ransum tersisa dihabiskan sekaligus pada hari pertama karena panik."
+   ],
+   "firstAidSteps": [
+    "Bangun rutinitas kecil harian: periksa pengikat bivak pagi hari, keringkan kaus kaki, kumpulkan air, dan bunyikan sinyal SAR pada jadwal tetap untuk menjaga mental tetap terkendali.",
+    "Bagi sisa makanan dan minuman menjadi porsi-porsi kecil terjadwal setiap beberapa jam; utamakan pasokan air sebelum makanan padat.",
+    "Bila terpaksa menguji tumbuhan liar tak dikenal (hanya bila persediaan habis total): lakukan uji tempel kulit 15 menit -> sudut bibir 15 menit -> ujung lidah tanpa ditelan; hentikan seketika jika gatal, panas, atau pahit.",
+    "PATUHI LARANGAN MUTLAK: jangan pernah memakan jamur liar apa pun maupun buah berwarna mencolok atau bergetah putih susu."
+   ],
+   "prohibitionsAndMyths": [
+    "DILARANG MUTLAK makan jamur liar gunung (banyak spesies beracun mematikan sulit dibedakan secara visual).",
+    "MITOS BERBAHAYA: \"Jika dimakan burung atau monyet berarti aman untuk manusia\". Sistem pencernaan satwa liar berbeda dan tetap bisa beracun fatal bagi manusia."
+   ],
+   "stepImages": [
+    null,
+    null,
+    null,
+    null
+   ]
+  }
+ ]
+}

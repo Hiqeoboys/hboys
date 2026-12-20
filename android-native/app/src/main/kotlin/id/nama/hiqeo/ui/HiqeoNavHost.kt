@@ -50,6 +50,12 @@ import id.nama.hiqeo.feature.auth.AccountScreen
 import id.nama.hiqeo.feature.auth.AuthUiState
 import id.nama.hiqeo.feature.auth.AuthViewModel
 import id.nama.hiqeo.feature.auth.ProfileOnboardingScreen
+import id.nama.hiqeo.core.push.SafetyAlerts
+import id.nama.hiqeo.feature.safety.ui.EmergencyContactsScreen
+import id.nama.hiqeo.feature.safety.ui.FirstAidDetailScreen
+import id.nama.hiqeo.feature.safety.ui.FirstAidListScreen
+import id.nama.hiqeo.feature.safety.ui.NearbySosOverlay
+import id.nama.hiqeo.feature.safety.ui.SosScreen
 import id.nama.hiqeo.feature.map.ui.MountainDetailScreen
 import id.nama.hiqeo.feature.map.ui.MountainListScreen
 import id.nama.hiqeo.feature.map.ui.Trail3DScreen
@@ -90,11 +96,13 @@ import kotlinx.serialization.Serializable
 @Serializable object LacakLive
 @Serializable object Akun
 @Serializable object LengkapiProfil
+@Serializable object SosRoute
+@Serializable object P3kRoute
+@Serializable data class P3kDetail(val topicId: String)
+@Serializable object KontakDarurat
 
 /** Rute penuh layar Flutter yang belum di-port, beserta fase pengerjaannya. */
 enum class StubRoute(val path: String, val title: String, val phase: Int) {
-    Sos("/sos", "SOS", 4),
-    P3k("/p3k", "P3K", 4),
     PanduanPemula("/panduan-pemula", "Panduan Pemula", 4),
     Riwayat("/riwayat", "Riwayat", 5),
     Pencapaian("/pencapaian", "Pencapaian", 5),
@@ -115,7 +123,7 @@ private val tabs = listOf(
 )
 
 @Composable
-fun HiqeoNavHost(authViewModel: AuthViewModel) {
+fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts) {
     val navController = rememberNavController()
     val state by authViewModel.state.collectAsStateWithLifecycle()
     val entry by navController.currentBackStackEntryAsState()
@@ -124,8 +132,17 @@ fun HiqeoNavHost(authViewModel: AuthViewModel) {
     val showNavBar = tabs.any { destination?.hasRoute(it.home) == true }
     val hazeState = rememberHazeState()
 
+    val sosAlert by alerts.alert.collectAsStateWithLifecycle()
+    val openContacts by alerts.openContacts.collectAsStateWithLifecycle()
+
     LaunchedEffect(state.needsOnboarding) {
         if (state.needsOnboarding) navController.navigate(LengkapiProfil) { launchSingleTop = true }
+    }
+    LaunchedEffect(openContacts) {
+        if (openContacts) {
+            alerts.consumeOpenContacts()
+            navController.navigate(KontakDarurat) { launchSingleTop = true }
+        }
     }
 
     CompositionLocalProvider(LocalHazeState provides hazeState) {
@@ -153,7 +170,21 @@ fun HiqeoNavHost(authViewModel: AuthViewModel) {
                             onStarted = { navController.navigate(LacakLive) { popUpTo<SiapNaikRoute> { inclusive = true } } },
                         )
                     }
-                    composable<LacakLive> { LiveTrackingScreen(onBack = navController::popBackStack, onClosed = { navController.popBackStack() }) }
+                    composable<LacakLive> {
+                        LiveTrackingScreen(onBack = navController::popBackStack, onClosed = { navController.popBackStack() }, onSos = { navController.navigate(SosRoute) })
+                    }
+                    composable<SosRoute> {
+                        SosScreen(
+                            onBack = navController::popBackStack,
+                            onContacts = { navController.navigate(KontakDarurat) },
+                            onFirstAid = { navController.navigate(P3kRoute) },
+                        )
+                    }
+                    composable<P3kRoute> { FirstAidListScreen(onBack = navController::popBackStack, onOpen = { navController.navigate(P3kDetail(it)) }) }
+                    composable<P3kDetail> { backStack ->
+                        FirstAidDetailScreen(backStack.toRoute<P3kDetail>().topicId, onBack = navController::popBackStack)
+                    }
+                    composable<KontakDarurat> { EmergencyContactsScreen(onBack = navController::popBackStack) }
                     composable<FullScreenStub> { backStack ->
                         val stub = backStack.toRoute<FullScreenStub>().stub
                         StubScreen(stub.title, stub.phase, onBack = navController::popBackStack)
@@ -174,6 +205,7 @@ fun HiqeoNavHost(authViewModel: AuthViewModel) {
             ) {
                 HiqeoNavBar(tabs.map { it.item }, selectedTab, onSelect = { navController.switchTab(tabs[it].graph) })
             }
+            sosAlert?.let { NearbySosOverlay(it, onDismiss = alerts::dismiss, modifier = Modifier.align(Alignment.TopCenter)) }
         }
     }
 }
@@ -195,9 +227,13 @@ private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController
             TabHome(
                 title = stringResource(R.string.app_name),
                 subtitle = if (state.signedIn && username != null) stringResource(R.string.home_signed_in, username) else stringResource(R.string.home_guest),
-                links = listOf("Siap Naik" to { nav.navigate(SiapNaikRoute) }) +
-                    listOf(StubRoute.PanduanPemula, StubRoute.P3k, StubRoute.Sos).map { it.title to { open(it) } } +
-                    (stringResource(R.string.home_open_account) to { nav.navigate(Akun) }),
+                links = listOf(
+                    "Siap Naik" to { nav.navigate(SiapNaikRoute) },
+                    StubRoute.PanduanPemula.title to { open(StubRoute.PanduanPemula) },
+                    "P3K" to { nav.navigate(P3kRoute) },
+                    "SOS" to { nav.navigate(SosRoute) },
+                    stringResource(R.string.home_open_account) to { nav.navigate(Akun) },
+                ),
             )
         }
     }
@@ -222,7 +258,7 @@ private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController
         composable<ProfilHome> {
             TabHome(
                 "Profil", null,
-                listOf(stringResource(R.string.home_open_account) to { nav.navigate(Akun) }) +
+                listOf(stringResource(R.string.home_open_account) to { nav.navigate(Akun) }, "Kontak Darurat" to { nav.navigate(KontakDarurat) }) +
                     listOf(StubRoute.Pencapaian, StubRoute.Kartu, StubRoute.Pengaturan).map { it.title to { open(it) } },
             )
         }

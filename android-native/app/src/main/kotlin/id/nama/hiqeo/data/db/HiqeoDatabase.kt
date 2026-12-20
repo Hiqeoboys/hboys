@@ -14,13 +14,15 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SosEventEntity::class,
         EmergencyContactEntity::class,
         SessionMetadataEntity::class,
+        SosSyncQueueEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
 abstract class HiqeoDatabase : RoomDatabase() {
     abstract fun trackingDao(): TrackingDao
+    abstract fun safetyDao(): SafetyDao
 
     companion object {
         /** v1 ke v2: tambah `session_metadata`. Tabel lain tidak disentuh, jadi sesi dan titik tetap utuh. */
@@ -41,6 +43,17 @@ abstract class HiqeoDatabase : RoomDatabase() {
                 )
                 db.execSQL("CREATE INDEX IF NOT EXISTS `idx_session_metadata_owner` ON `session_metadata` (`owner_user_id`)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `idx_session_metadata_sync` ON `session_metadata` (`sync_status`)")
+            }
+        }
+
+        /** v2 ke v3: tambah `sos_sync_queue`. `sos_events` dan `emergency_contacts` tidak diubah. */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `sos_sync_queue` (`sos_id` TEXT NOT NULL, `action` TEXT NOT NULL, " +
+                        "`payload_json` TEXT NOT NULL, `queued_at_utc` TEXT NOT NULL, `attempts` INTEGER NOT NULL DEFAULT 0, " +
+                        "PRIMARY KEY(`sos_id`), FOREIGN KEY(`sos_id`) REFERENCES `sos_events`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                )
             }
         }
     }

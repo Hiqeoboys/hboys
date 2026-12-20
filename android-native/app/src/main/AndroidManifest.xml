@@ -50,6 +50,21 @@
             android:exported="false"
             android:foregroundServiceType="location" />
 
+        <!-- Payload backend data-only: semua push lewat onMessageReceived. -->
+        <service
+            android:name=".core.push.HiqeoMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!-- FirebaseApp diinisialisasi manual di HiqeoApp dari keys.properties (tanpa google-services.json). -->
+        <provider
+            android:name="com.google.firebase.provider.FirebaseInitProvider"
+            android:authorities="${applicationId}.firebaseinitprovider"
+            tools:node="remove" />
+
         <!-- WorkManager diinisialisasi lewat HiqeoApp (Configuration.Provider + HiltWorkerFactory). -->
         <provider
             android:name="androidx.startup.InitializationProvider"

@@ -51,6 +51,10 @@ android {
                 // Token rahasia sk. bisa diekstrak dari APK; hanya token publik pk. yang boleh dibundel.
                 require(!mapboxToken.startsWith("sk.")) { "MAPBOX_ACCESS_TOKEN ($flavor) harus token publik pk., bukan sk." }
                 buildConfigField("String", "MAPBOX_ACCESS_TOKEN", "\"$mapboxToken\"")
+                // Nilai publik dari google-services.json (tanpa plugin google-services). Kosong berarti push nonaktif.
+                listOf("FIREBASE_APP_ID", "FIREBASE_API_KEY", "FIREBASE_PROJECT_ID", "FIREBASE_GCM_SENDER_ID").forEach {
+                    buildConfigField("String", it, "\"${key(flavor, it)}\"")
+                }
             }
         }
     }
@@ -86,6 +90,8 @@ dependencies {
 
     implementation(libs.work.runtime.ktx)
     implementation(libs.play.services.location)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
 
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)

@@ -23,6 +23,7 @@ import id.nama.hiqeo.core.network.dto.ProfilePatch
 import id.nama.hiqeo.core.network.dto.RegisterRequest
 import id.nama.hiqeo.core.network.dto.TokenPairResponse
 import id.nama.hiqeo.core.network.dto.UsernameRequest
+import id.nama.hiqeo.core.push.PushTokenRegistrar
 import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -37,6 +38,7 @@ class AuthRepository @Inject constructor(
     private val identityKeys: IdentityKeyStore,
     private val google: GoogleCredentialClient,
     private val json: Json,
+    private val pushRegistrar: PushTokenRegistrar,
 ) {
     val session: StateFlow<StoredSession?> = tokenStore.session
 
@@ -103,6 +105,8 @@ class AuthRepository @Inject constructor(
 
     suspend fun signOut(context: Context) {
         val refreshToken = tokenStore.session.value?.refreshToken
+        // Token FCM dilepas selagi token akses masih ada, supaya perangkat ini tidak lagi menerima push SOS akun.
+        pushRegistrar.unregister()
         try {
             apiCall(json) { authApi.logout(LogoutRequest(refreshToken)) }
         } catch (_: ApiException) {

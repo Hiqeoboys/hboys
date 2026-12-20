@@ -95,6 +95,7 @@ class TrackingViewModel @Inject constructor(
         val reversed = route.reversed()
         val guard = FinishArrivalGuard()
         mutableDescent.value = DescentState(computeNextPostProgress(reversed, null, isDescentMode = true))
+        controller.setDescentActive(true)
         descentJob?.cancel()
         descentJob = viewModelScope.launch {
             AndroidLocationSource(context).positions(1.seconds).catch { }.collect { fix ->
@@ -110,5 +111,8 @@ class TrackingViewModel @Inject constructor(
     fun stopDescent() {
         descentJob?.cancel()
         descentJob = null
+        controller.setDescentActive(false)
     }
+
+    override fun onCleared() = stopDescent()
 }

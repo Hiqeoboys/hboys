@@ -54,4 +54,7 @@
     <string name="tracking_recovery_channel_name">Pemulihan rekaman</string>
     <string name="tracking_recovery_title">Rekaman pendakian terhenti</string>
     <string name="tracking_recovery_text">Ketuk untuk membuka Hiqeo dan melanjutkan sesi yang belum selesai.</string>
+    <string name="push_channel_sos">SOS darurat</string>
+    <string name="push_channel_sos_desc">Peringatan SOS dari kontak darurat atau pendaki dalam radius 5 km.</string>
+    <string name="push_channel_social">Sosial &amp; persiapan</string>
 </resources>

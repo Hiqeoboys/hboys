@@ -107,6 +107,32 @@ data class EmergencyContactEntity(
     }
 }
 
+/**
+ * Antrean kirim SOS (Room v3, pengganti `hiqeo_pending_sos_queue_v1` SharedPreferences Flutter). Satu baris berarti
+ * masih ada pekerjaan ke server: `activate` (body JSON `.strict()` siap kirim) atau `cancel`. Baris dihapus setelah
+ * server menerima, saat ditolak permanen, atau setelah 12 jam.
+ */
+@Entity(
+    tableName = "sos_sync_queue",
+    foreignKeys = [ForeignKey(entity = SosEventEntity::class, parentColumns = ["id"], childColumns = ["sos_id"], onDelete = ForeignKey.CASCADE)],
+)
+data class SosSyncQueueEntity(
+    @PrimaryKey @ColumnInfo(name = "sos_id") val sosId: String,
+    val action: String,
+    @ColumnInfo(name = "payload_json") val payloadJson: String,
+    @ColumnInfo(name = "queued_at_utc") val queuedAtUtc: Instant,
+    @ColumnInfo(defaultValue = "0") val attempts: Int = 0,
+) {
+    init {
+        require(action == ACTION_ACTIVATE || action == ACTION_CANCEL) { "Aksi antrean SOS tidak dikenal: $action" }
+    }
+
+    companion object {
+        const val ACTION_ACTIVATE = "activate"
+        const val ACTION_CANCEL = "cancel"
+    }
+}
+
 private fun requireCoordinate(lat: Double, lon: Double) {
     require(lat in -90.0..90.0 && lon in -180.0..180.0) { "Koordinat di luar rentang: $lat,$lon" }
 }

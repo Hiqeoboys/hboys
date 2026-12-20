@@ -62,6 +62,8 @@ data class TrackingUiState(
     val error: String? = null,
     val notice: String? = null,
     val lastOutcome: TrackingStopOutcome? = null,
+    /** Mode turun aktif (tidak merekam sesi); geser SOS tetap diizinkan. */
+    val descentActive: Boolean = false,
 ) {
     val isActive: Boolean get() = phase == TrackingPhase.Preparing || phase == TrackingPhase.Recording || phase == TrackingPhase.Paused || phase == TrackingPhase.Stopping
     val isJogging: Boolean get() = activityType == TrackingSession.ACTIVITY_JOGGING
@@ -271,6 +273,8 @@ class TrackingController(
     }
 
     fun clearMessages() = mutableState.update { it.copy(error = null, notice = null) }
+
+    fun setDescentActive(active: Boolean) = mutableState.update { it.copy(descentActive = active) }
 
     fun reset() {
         if (!state.value.isActive) mutableState.value = TrackingUiState()
