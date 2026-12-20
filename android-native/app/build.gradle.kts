@@ -47,6 +47,10 @@ android {
                 buildConfigField("String", "HIQEO_API_BASE_URL", "\"${key(flavor, "HIQEO_API_BASE_URL")}\"")
                 buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${key(flavor, "GOOGLE_WEB_CLIENT_ID")}\"")
                 buildConfigField("boolean", "ENABLE_APPLE_SIGN_IN", (key(flavor, "ENABLE_APPLE_SIGN_IN") == "true").toString())
+                val mapboxToken = key(flavor, "MAPBOX_ACCESS_TOKEN")
+                // Token rahasia sk. bisa diekstrak dari APK; hanya token publik pk. yang boleh dibundel.
+                require(!mapboxToken.startsWith("sk.")) { "MAPBOX_ACCESS_TOKEN ($flavor) harus token publik pk., bukan sk." }
+                buildConfigField("String", "MAPBOX_ACCESS_TOKEN", "\"$mapboxToken\"")
             }
         }
     }
@@ -75,6 +79,7 @@ dependencies {
     implementation(libs.navigation.compose)
 
     implementation(libs.hilt.android)
+    implementation(libs.hilt.lifecycle.viewmodel.compose)
     ksp(libs.hilt.compiler)
 
     implementation(libs.room.runtime)
@@ -93,6 +98,10 @@ dependencies {
     implementation(libs.credentials.play.services)
     implementation(libs.googleid)
     implementation(libs.browser)
+    implementation(libs.webkit)
+
+    implementation(libs.mapbox.maps)
+    implementation(libs.haze)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

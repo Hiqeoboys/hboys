@@ -3,4 +3,8 @@
 HIQEO_API_BASE_URL=https://api.hiqeo.com
 GOOGLE_WEB_CLIENT_ID=YOUR_GOOGLE_WEB_CLIENT_ID.apps.googleusercontent.com
 ENABLE_APPLE_SIGN_IN=false
+# Token publik Mapbox (pk.) untuk peta 2D dan unduhan offline. Token sk. ditolak saat build.
+MAPBOX_ACCESS_TOKEN=pk.YOUR_MAPBOX_PUBLIC_TOKEN
+# Opsional: repo release Mapbox publik. Bila diisi (token sk. DOWNLOADS:READ), hanya dibaca settings.gradle.kts.
+# MAPBOX_DOWNLOADS_TOKEN=
 # staging.HIQEO_API_BASE_URL=

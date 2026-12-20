@@ -1,75 +1,241 @@
 package id.nama.hiqeo.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.navigation
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import id.nama.hiqeo.R
 import id.nama.hiqeo.feature.auth.AccountScreen
 import id.nama.hiqeo.feature.auth.AuthUiState
 import id.nama.hiqeo.feature.auth.AuthViewModel
 import id.nama.hiqeo.feature.auth.ProfileOnboardingScreen
+import id.nama.hiqeo.feature.map.ui.MountainDetailScreen
+import id.nama.hiqeo.feature.map.ui.MountainListScreen
+import id.nama.hiqeo.feature.map.ui.Trail3DScreen
+import id.nama.hiqeo.feature.map.ui.TrailMapScreen
+import id.nama.hiqeo.ui.background.AppBackground
+import id.nama.hiqeo.ui.glass.GlassSurface
+import id.nama.hiqeo.ui.glass.LocalHazeState
+import id.nama.hiqeo.ui.nav.HiqeoNavBar
+import id.nama.hiqeo.ui.nav.NavBarItem
+import id.nama.hiqeo.ui.nav.NavBarReservedHeight
+import id.nama.hiqeo.ui.theme.HiqeoMotion
+import id.nama.hiqeo.ui.theme.HiqeoSpacing
+import id.nama.hiqeo.ui.theme.LocalHiqeoColors
+import kotlin.reflect.KClass
 import kotlinx.serialization.Serializable
 
-// Rute sementara Fase 1. Shell 5 tab menggantikan Beranda di Fase 2.
-@Serializable
-object Beranda
+// Tab: tiap tab satu graf bersarang agar back stack-nya disimpan saat berpindah tab (setara StatefulShellRoute.indexedStack).
+@Serializable object BerandaGraph
+@Serializable object BerandaHome
+@Serializable object PetaGraph
+@Serializable object PetaHome
+@Serializable object LacakGraph
+@Serializable object LacakHome
+@Serializable object GrupGraph
+@Serializable object GrupHome
+@Serializable object ProfilGraph
+@Serializable object ProfilHome
 
-@Serializable
-object Akun
+// Rute penuh layar (navbar disembunyikan).
+@Serializable data class PetaDetail(val mountainId: String)
+@Serializable data class PetaJalur(val mountainId: String, val trailId: String)
+@Serializable data class PetaJalur3D(val mountainId: String, val trailId: String)
+@Serializable data class FullScreenStub(val stub: StubRoute)
+@Serializable object Akun
+@Serializable object LengkapiProfil
 
-@Serializable
-object LengkapiProfil
+/** Rute penuh layar Flutter yang belum di-port, beserta fase pengerjaannya. */
+enum class StubRoute(val path: String, val title: String, val phase: Int) {
+    SiapNaik("/siap-naik", "Siap Naik", 3),
+    LacakHiking("/lacak/hiking", "Hiking", 3),
+    LacakJogging("/lacak/jogging", "Jogging", 3),
+    Sos("/sos", "SOS", 4),
+    P3k("/p3k", "P3K", 4),
+    PanduanPemula("/panduan-pemula", "Panduan Pemula", 4),
+    Riwayat("/riwayat", "Riwayat", 5),
+    Pencapaian("/pencapaian", "Pencapaian", 5),
+    Teman("/teman", "Teman", 5),
+    Notifikasi("/notifikasi", "Notifikasi", 5),
+    Pengaturan("/pengaturan", "Pengaturan", 5),
+    Kartu("/kartu", "Kartu Pendakian", 6),
+}
+
+private class Tab(val graph: Any, val home: KClass<*>, val item: NavBarItem)
+
+private val tabs = listOf(
+    Tab(BerandaGraph, BerandaHome::class, NavBarItem("Beranda", R.drawable.ic_lucide_house)),
+    Tab(PetaGraph, PetaHome::class, NavBarItem("Peta", R.drawable.ic_lucide_map)),
+    Tab(LacakGraph, LacakHome::class, NavBarItem("Track", R.drawable.ic_lucide_activity)),
+    Tab(GrupGraph, GrupHome::class, NavBarItem("Sosial", R.drawable.ic_lucide_users)),
+    Tab(ProfilGraph, ProfilHome::class, NavBarItem("Profil", R.drawable.ic_lucide_user)),
+)
 
 @Composable
 fun HiqeoNavHost(authViewModel: AuthViewModel) {
     val navController = rememberNavController()
     val state by authViewModel.state.collectAsStateWithLifecycle()
+    val entry by navController.currentBackStackEntryAsState()
+    val destination = entry?.destination
+    val selectedTab = tabs.indexOfFirst { tab -> destination?.hierarchy?.any { it.hasRoute(tab.graph::class) } == true }.coerceAtLeast(0)
+    val showNavBar = tabs.any { destination?.hasRoute(it.home) == true }
+    val hazeState = rememberHazeState()
 
     LaunchedEffect(state.needsOnboarding) {
         if (state.needsOnboarding) navController.navigate(LengkapiProfil) { launchSingleTop = true }
     }
 
-    NavHost(navController, startDestination = Beranda) {
-        composable<Beranda> { BerandaPlaceholder(state, onOpenAccount = { navController.navigate(Akun) }) }
-        composable<Akun> {
-            AccountScreen(state, authViewModel, onEditProfile = { navController.navigate(LengkapiProfil) })
-        }
-        composable<LengkapiProfil> {
-            ProfileOnboardingScreen(state, authViewModel, onDone = { navController.popBackStack() })
+    CompositionLocalProvider(LocalHazeState provides hazeState) {
+        Box(Modifier.fillMaxSize()) {
+            AppBackground(Modifier.hazeSource(hazeState)) {
+                NavHost(
+                    navController,
+                    startDestination = BerandaGraph,
+                    enterTransition = { fadeIn(tween(HiqeoMotion.SCREEN_FADE_MS)) },
+                    exitTransition = { fadeOut(tween(HiqeoMotion.TAB_FADE_MS)) },
+                ) {
+                    tabGraphs(navController, state)
+                    composable<PetaDetail> {
+                        MountainDetailScreen(
+                            onBack = navController::popBackStack,
+                            onOpenTrail = { m, t -> navController.navigate(PetaJalur(m, t)) },
+                            onOpenTrail3D = { m, t -> navController.navigate(PetaJalur3D(m, t)) },
+                        )
+                    }
+                    composable<PetaJalur> { TrailMapScreen(onBack = navController::popBackStack) }
+                    composable<PetaJalur3D> { Trail3DScreen(onBack = navController::popBackStack) }
+                    composable<FullScreenStub> { backStack ->
+                        val stub = backStack.toRoute<FullScreenStub>().stub
+                        StubScreen(stub.title, stub.phase, onBack = navController::popBackStack)
+                    }
+                    composable<Akun> {
+                        AccountScreen(state, authViewModel, onEditProfile = { navController.navigate(LengkapiProfil) })
+                    }
+                    composable<LengkapiProfil> {
+                        ProfileOnboardingScreen(state, authViewModel, onDone = { navController.popBackStack() })
+                    }
+                }
+            }
+            AnimatedVisibility(
+                showNavBar,
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
+                enter = slideInVertically(tween(HiqeoMotion.NAV_HIDE_MS, easing = HiqeoMotion.navHide)) { it * 2 },
+                exit = slideOutVertically(tween(HiqeoMotion.NAV_HIDE_MS, easing = HiqeoMotion.navHide)) { it * 2 },
+            ) {
+                HiqeoNavBar(tabs.map { it.item }, selectedTab, onSelect = { navController.switchTab(tabs[it].graph) })
+            }
         }
     }
 }
 
+private fun NavHostController.switchTab(graph: Any) {
+    val start = this.graph.findStartDestination().id
+    navigate(graph) {
+        popUpTo(start) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
+
+private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController, state: AuthUiState) {
+    fun open(stub: StubRoute) = nav.navigate(FullScreenStub(stub))
+    navigation<BerandaGraph>(startDestination = BerandaHome) {
+        composable<BerandaHome> {
+            val username = state.user?.username
+            TabHome(
+                title = stringResource(R.string.app_name),
+                subtitle = if (state.signedIn && username != null) stringResource(R.string.home_signed_in, username) else stringResource(R.string.home_guest),
+                links = listOf(StubRoute.SiapNaik, StubRoute.PanduanPemula, StubRoute.P3k, StubRoute.Sos).map { it.title to { open(it) } } +
+                    (stringResource(R.string.home_open_account) to { nav.navigate(Akun) }),
+            )
+        }
+    }
+    navigation<PetaGraph>(startDestination = PetaHome) {
+        composable<PetaHome> { MountainListScreen(onOpen = { nav.navigate(PetaDetail(it)) }) }
+    }
+    navigation<LacakGraph>(startDestination = LacakHome) {
+        composable<LacakHome> {
+            TabHome("Track", null, listOf(StubRoute.LacakHiking, StubRoute.LacakJogging, StubRoute.Riwayat).map { it.title to { open(it) } })
+        }
+    }
+    navigation<GrupGraph>(startDestination = GrupHome) {
+        composable<GrupHome> {
+            TabHome("Sosial", null, listOf(StubRoute.Teman, StubRoute.Notifikasi).map { it.title to { open(it) } })
+        }
+    }
+    navigation<ProfilGraph>(startDestination = ProfilHome) {
+        composable<ProfilHome> {
+            TabHome(
+                "Profil", null,
+                listOf(stringResource(R.string.home_open_account) to { nav.navigate(Akun) }) +
+                    listOf(StubRoute.Pencapaian, StubRoute.Kartu, StubRoute.Pengaturan).map { it.title to { open(it) } },
+            )
+        }
+    }
+}
+
+/** Isi sementara tab Fase 2: judul + tautan ke rute penuh layar. */
 @Composable
-private fun BerandaPlaceholder(state: AuthUiState, onOpenAccount: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .safeDrawingPadding()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+private fun TabHome(title: String, subtitle: String?, links: List<Pair<String, () -> Unit>>) {
+    val insets = WindowInsets.safeDrawing.asPaddingValues()
+    val dir = LocalLayoutDirection.current
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = insets.calculateStartPadding(dir) + HiqeoSpacing.lg,
+            end = insets.calculateEndPadding(dir) + HiqeoSpacing.lg,
+            top = insets.calculateTopPadding() + HiqeoSpacing.lg,
+            bottom = insets.calculateBottomPadding() + NavBarReservedHeight,
+        ),
+        verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.md),
     ) {
-        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium)
-        val username = state.user?.username
-        Text(
-            if (state.signedIn && username != null) stringResource(R.string.home_signed_in, username)
-            else stringResource(R.string.home_guest),
-        )
-        Button(onClick = onOpenAccount) { Text(stringResource(R.string.home_open_account)) }
+        item { Text(title, style = MaterialTheme.typography.displaySmall) }
+        subtitle?.let { item { Text(it, style = MaterialTheme.typography.bodyMedium, color = LocalHiqeoColors.current.textSecondary) } }
+        items(links, key = { it.first }) { (label, onClick) ->
+            GlassSurface(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+                Text(label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = HiqeoSpacing.xl, vertical = 18.dp))
+            }
+        }
     }
 }

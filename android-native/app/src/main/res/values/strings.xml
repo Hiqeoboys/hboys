@@ -25,4 +25,29 @@
     <string name="onboarding_pick_date">Pilih tanggal</string>
     <string name="onboarding_save">Simpan</string>
     <string name="ok">OK</string>
+    <string name="back">Kembali</string>
+
+    <string name="stub_title">Segera hadir</string>
+    <string name="stub_body">Layar ini dipindahkan ke Android native di Fase %1$d.</string>
+
+    <string name="map_title">Peta</string>
+    <string name="map_search">Cari gunung atau provinsi</string>
+    <string name="map_all_provinces">Semua</string>
+    <string name="map_empty">Tidak ada gunung yang cocok.</string>
+    <string name="map_trails">Jalur</string>
+    <string name="map_download">Unduh peta offline</string>
+    <string name="map_cancel_download">Batalkan unduhan</string>
+    <string name="map_delete_download">Hapus peta offline</string>
+    <string name="map_open_2d">Peta 2D</string>
+    <string name="map_open_3d">Tampilan 3D</string>
+    <string name="map_estimate">Perkiraan ukuran %1$d MB</string>
+    <string name="map_downloaded">Tersedia offline</string>
+    <string name="map_3d_stopped">Peta 3D berhenti. Kembali lalu buka lagi.</string>
+    <string name="map_not_configured">Peta belum dikonfigurasi. Isi MAPBOX_ACCESS_TOKEN di keys.properties.</string>
+    <string name="map_gpx_failed">Jalur belum bisa dimuat: %1$s</string>
+    <string name="map_style_outdoors">Standar</string>
+    <string name="map_style_satellite">Satelit</string>
+    <string name="map_heading">Arah hadap %1$d°</string>
+    <string name="map_calibrate">Kalibrasi kompas: gerakkan HP membentuk angka 8</string>
+    <string name="map_guide_status">Status jalur: %1$s</string>
 </resources>

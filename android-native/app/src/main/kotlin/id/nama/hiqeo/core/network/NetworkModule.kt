@@ -1,11 +1,15 @@
 package id.nama.hiqeo.core.network
 
+import android.content.Context
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import id.nama.hiqeo.BuildConfig
 import id.nama.hiqeo.core.auth.TokenStore
+import id.nama.hiqeo.feature.trails.data.GpxRepository
+import java.io.File
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 import kotlinx.serialization.json.Json
@@ -75,4 +79,19 @@ object NetworkModule {
     @Provides
     @Singleton
     fun profileApi(retrofit: Retrofit): ProfileApi = retrofit.create(ProfileApi::class.java)
+
+    @Provides
+    @Singleton
+    fun catalogApi(retrofit: Retrofit): CatalogApi = retrofit.create(CatalogApi::class.java)
+
+    // noBackupFilesDir: cache boleh hilang dan tidak ikut backup.
+    @Provides
+    @Singleton
+    fun offlineGetCache(@ApplicationContext context: Context, json: Json): OfflineGetCache =
+        OfflineGetCache(File(context.noBackupFilesDir, "api_cache"), json)
+
+    @Provides
+    @Singleton
+    fun gpxRepository(@ApplicationContext context: Context, api: CatalogApi): GpxRepository =
+        GpxRepository(api, File(context.noBackupFilesDir, "gpx_cache"))
 }

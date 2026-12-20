@@ -1,0 +1,965 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <title>Hiqeo History Map</title>
+  <link rel="stylesheet" href="./maplibre-gl.css" />
+  <style>
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #0e1624;
+      -webkit-user-select: none;
+      user-select: none;
+      touch-action: none;
+    }
+
+    body.light-theme {
+      background-color: #e8eef5;
+    }
+
+    #map {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    .maplibregl-ctrl-logo,
+    .maplibregl-ctrl-attrib {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <script src="./maplibre-gl.js"></script>
+  <script>
+    (function () {
+      'use strict';
+
+      var map = null;
+      var currentConfig = null;
+      var routeCoords = [];
+      var cumDist = [0];
+      var totalMeters = 0;
+      var routeBounds = null;
+      var isSatellite = false;
+      var isDark = true;
+      var isJogging = false;
+      var isInteractive = true;
+      var rafId = 0;
+      var cameraLocked = false;
+      var isPlaying = false;
+      var lastProgressSentAt = 0;
+      var tileLoadedCount = 0;
+      var tileErrorCount = 0;
+      var reportedOffline = false;
+      var destroyed = false;
+
+      function postToFlutter(payload) {
+        try {
+          if (
+            window.HiqeoMapBridge &&
+            typeof window.HiqeoMapBridge.postMessage === 'function'
+          ) {
+            window.HiqeoMapBridge.postMessage(JSON.stringify(payload));
+          }
+        } catch (_) {}
+      }
+
+      function setOfflineFlag(offline) {
+        if (reportedOffline === !!offline) return;
+        reportedOffline = !!offline;
+        postToFlutter({ type: 'offline', value: reportedOffline });
+      }
+
+      function onOnlineChange() {
+        if (!navigator.onLine) {
+          setOfflineFlag(true);
+        } else {
+          tileErrorCount = 0;
+          setOfflineFlag(false);
+        }
+      }
+
+      function haversineMeters(a, b) {
+        var toRad = Math.PI / 180;
+        var lat1 = a[1] * toRad;
+        var lat2 = b[1] * toRad;
+        var dLat = (b[1] - a[1]) * toRad;
+        var dLon = (b[0] - a[0]) * toRad;
+        var sinDLat = Math.sin(dLat / 2);
+        var sinDLon = Math.sin(dLon / 2);
+        var h =
+          sinDLat * sinDLat +
+          Math.cos(lat1) * Math.cos(lat2) * sinDLon * sinDLon;
+        return 6371000 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+      }
+
+      function prepareRouteMetrics(rawCoords) {
+        routeCoords = [];
+        if (Array.isArray(rawCoords)) {
+          for (var i = 0; i < rawCoords.length; i++) {
+            var item = rawCoords[i];
+            if (!Array.isArray(item) || item.length < 2) continue;
+            var lng = Number(item[0]);
+            var lat = Number(item[1]);
+            if (
+              !Number.isFinite(lng) ||
+              !Number.isFinite(lat) ||
+              Math.abs(lat) > 90 ||
+              Math.abs(lng) > 180
+            ) {
+              continue;
+            }
+            if (
+              routeCoords.length > 0 &&
+              routeCoords[routeCoords.length - 1][0] === lng &&
+              routeCoords[routeCoords.length - 1][1] === lat
+            ) {
+              continue;
+            }
+            routeCoords.push([lng, lat]);
+          }
+        }
+
+        cumDist = [0];
+        totalMeters = 0;
+        for (var j = 1; j < routeCoords.length; j++) {
+          totalMeters += Math.max(
+            0.5,
+            haversineMeters(routeCoords[j - 1], routeCoords[j])
+          );
+          cumDist.push(totalMeters);
+        }
+
+        if (routeCoords.length >= 1) {
+          var minLng = routeCoords[0][0];
+          var maxLng = routeCoords[0][0];
+          var minLat = routeCoords[0][1];
+          var maxLat = routeCoords[0][1];
+          for (var k = 1; k < routeCoords.length; k++) {
+            var pt = routeCoords[k];
+            if (pt[0] < minLng) minLng = pt[0];
+            if (pt[0] > maxLng) maxLng = pt[0];
+            if (pt[1] < minLat) minLat = pt[1];
+            if (pt[1] > maxLat) maxLat = pt[1];
+          }
+          if (Math.abs(maxLng - minLng) < 0.00035) {
+            minLng -= 0.00035;
+            maxLng += 0.00035;
+          }
+          if (Math.abs(maxLat - minLat) < 0.00035) {
+            minLat -= 0.00035;
+            maxLat += 0.00035;
+          }
+          routeBounds = [
+            [minLng, minLat],
+            [maxLng, maxLat]
+          ];
+        } else {
+          routeBounds = [
+            [110.42, -7.56],
+            [110.47, -7.52]
+          ];
+        }
+      }
+
+      function emptyLineFc() {
+        return {
+          type: 'FeatureCollection',
+          features: []
+        };
+      }
+
+      function pointFc(coord) {
+        if (!coord) return emptyLineFc();
+        return {
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              geometry: {
+                type: 'Point',
+                coordinates: coord
+              },
+              properties: {}
+            }
+          ]
+        };
+      }
+
+      function lineFc(coords) {
+        if (!coords || coords.length < 2) return emptyLineFc();
+        return {
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              geometry: {
+                type: 'LineString',
+                coordinates: coords
+              },
+              properties: {}
+            }
+          ]
+        };
+      }
+
+      function sampleRouteAtProgress(t) {
+        var clamped = Math.max(0, Math.min(1, t));
+        if (routeCoords.length === 0) {
+          return { coords: [], head: null };
+        }
+        if (routeCoords.length === 1 || totalMeters <= 0.001) {
+          return {
+            coords: routeCoords.slice(),
+            head: routeCoords[0]
+          };
+        }
+        if (clamped >= 1) {
+          return {
+            coords: routeCoords.slice(),
+            head: routeCoords[routeCoords.length - 1]
+          };
+        }
+        if (clamped <= 0) {
+          return {
+            coords: [routeCoords[0], routeCoords[0]],
+            head: routeCoords[0]
+          };
+        }
+
+        var target = totalMeters * clamped;
+        var low = 0;
+        var high = cumDist.length - 1;
+        while (low < high - 1) {
+          var mid = (low + high) >> 1;
+          if (cumDist[mid] <= target) {
+            low = mid;
+          } else {
+            high = mid;
+          }
+        }
+        var d0 = cumDist[low];
+        var d1 = cumDist[low + 1];
+        var segLen = Math.max(1e-6, d1 - d0);
+        var frac = Math.max(0, Math.min(1, (target - d0) / segLen));
+        var p0 = routeCoords[low];
+        var p1 = routeCoords[low + 1];
+        var head = [
+          p0[0] + (p1[0] - p0[0]) * frac,
+          p0[1] + (p1[1] - p0[1]) * frac
+        ];
+        var slice = routeCoords.slice(0, low + 1);
+        slice.push(head);
+        return { coords: slice, head: head };
+      }
+
+      function routeColorPalette() {
+        if (isJogging) {
+          return {
+            core: '#10B981',
+            glow: '#34D399',
+            ghost: '#34D399',
+            finish: '#38BDF8'
+          };
+        }
+        return {
+          core: '#F97316',
+          glow: '#FB923C',
+          ghost: '#FDBA74',
+          finish: '#F59E0B'
+        };
+      }
+
+      function applyThemePalette() {
+        document.body.classList.toggle('light-theme', !isDark);
+        if (!map || !map.getStyle()) return;
+        try {
+          if (map.getLayer('bg')) {
+            map.setPaintProperty(
+              'bg',
+              'background-color',
+              isDark ? '#0E1624' : '#E8EEF5'
+            );
+          }
+          if (map.getLayer('topo-layer')) {
+            map.setPaintProperty(
+              'topo-layer',
+              'raster-brightness-max',
+              isDark ? 0.84 : 1.0
+            );
+          }
+          if (map.getLayer('satellite-layer')) {
+            map.setPaintProperty(
+              'satellite-layer',
+              'raster-brightness-max',
+              isDark ? 0.92 : 1.0
+            );
+          }
+        } catch (_) {}
+      }
+
+      function applyBasemapLayers() {
+        if (!map || !map.getStyle()) return;
+        try {
+          if (map.getLayer('topo-layer')) {
+            map.setLayoutProperty(
+              'topo-layer',
+              'visibility',
+              isSatellite ? 'none' : 'visible'
+            );
+          }
+          if (map.getLayer('satellite-layer')) {
+            map.setLayoutProperty(
+              'satellite-layer',
+              'visibility',
+              isSatellite ? 'visible' : 'none'
+            );
+          }
+        } catch (_) {}
+      }
+
+      function getFitPadding() {
+        return isInteractive
+          ? { top: 96, bottom: 168, left: 48, right: 48 }
+          : { top: 28, bottom: 28, left: 28, right: 28 };
+      }
+
+      function computeCenter() {
+        if (routeCoords.length === 0) return [110.445, -7.54];
+        return [
+          (routeBounds[0][0] + routeBounds[1][0]) * 0.5,
+          (routeBounds[0][1] + routeBounds[1][1]) * 0.5
+        ];
+      }
+
+      function fitRoute(animate) {
+        if (!map || !routeBounds) return;
+        var opts = {
+          padding: getFitPadding(),
+          pitch: 0,
+          bearing: 0,
+          maxZoom: 17.5,
+          duration: animate ? 650 : 0,
+          essential: true
+        };
+        try {
+          map.fitBounds(routeBounds, opts);
+        } catch (_) {}
+      }
+
+      function setFinishVisibility(visible) {
+        if (!map || !map.getLayer('finish-point')) return;
+        try {
+          map.setLayoutProperty(
+            'finish-point',
+            'visibility',
+            visible ? 'visible' : 'none'
+          );
+        } catch (_) {}
+      }
+
+      function setRouteSourcesStatic() {
+        if (!map) return;
+        var ghostSrc = map.getSource('routeGhost');
+        var activeSrc = map.getSource('routeProgress');
+        var startSrc = map.getSource('startPoint');
+        var finishSrc = map.getSource('finishPoint');
+        var beaconSrc = map.getSource('pulseBeacon');
+
+        if (ghostSrc) ghostSrc.setData(lineFc(routeCoords));
+        if (activeSrc) activeSrc.setData(lineFc(routeCoords));
+        if (startSrc) {
+          startSrc.setData(pointFc(routeCoords.length ? routeCoords[0] : null));
+        }
+        if (finishSrc) {
+          finishSrc.setData(
+            pointFc(
+              routeCoords.length > 1
+                ? routeCoords[routeCoords.length - 1]
+                : null
+            )
+          );
+        }
+        if (beaconSrc) beaconSrc.setData(emptyLineFc());
+        setFinishVisibility(true);
+      }
+
+      function cancelAnimationLoop() {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        isPlaying = false;
+      }
+
+      function unlockCameraByUser() {
+        cameraLocked = false;
+      }
+
+      function attachGestureUnlockListeners() {
+        if (!map) return;
+        var canvas = map.getCanvas ? map.getCanvas() : null;
+        if (canvas) {
+          canvas.addEventListener('touchstart', unlockCameraByUser, {
+            passive: true
+          });
+          canvas.addEventListener('mousedown', unlockCameraByUser, {
+            passive: true
+          });
+          canvas.addEventListener('wheel', unlockCameraByUser, {
+            passive: true
+          });
+        }
+        var evs = ['dragstart', 'zoomstart', 'boxzoomstart'];
+        for (var i = 0; i < evs.length; i++) {
+          map.on(evs[i], function (e) {
+            if (e && e.originalEvent) {
+              unlockCameraByUser();
+            }
+          });
+        }
+      }
+
+      function runReplayAnimation() {
+        if (destroyed || !map) return;
+        cancelAnimationLoop();
+
+        if (routeCoords.length < 2) {
+          setRouteSourcesStatic();
+          postToFlutter({ type: 'progress', value: 1, playing: false });
+          return;
+        }
+
+        var ghostSrc = map.getSource('routeGhost');
+        var activeSrc = map.getSource('routeProgress');
+        var startSrc = map.getSource('startPoint');
+        var finishSrc = map.getSource('finishPoint');
+        var beaconSrc = map.getSource('pulseBeacon');
+
+        if (ghostSrc) ghostSrc.setData(lineFc(routeCoords));
+        if (startSrc) startSrc.setData(pointFc(routeCoords[0]));
+        if (finishSrc) {
+          finishSrc.setData(pointFc(routeCoords[routeCoords.length - 1]));
+        }
+        setFinishVisibility(false);
+
+        var km = totalMeters / 1000;
+        var durationMs = Math.max(
+          4000,
+          Math.min(6000, Math.round(4150 + km * 220))
+        );
+
+        var overviewCam = null;
+        try {
+          overviewCam = map.cameraForBounds(routeBounds, {
+            padding: getFitPadding(),
+            maxZoom: 17.5
+          });
+        } catch (_) {}
+        var followZoom = overviewCam
+          ? Math.min(17.5, Math.max(12.2, overviewCam.zoom + 0.35))
+          : 14.5;
+        cameraLocked = true;
+        isPlaying = true;
+        lastProgressSentAt = 0;
+
+        try {
+          map.jumpTo({
+            center: routeCoords[0],
+            zoom: followZoom,
+            pitch: 0,
+            bearing: 0
+          });
+        } catch (_) {}
+
+        postToFlutter({ type: 'progress', value: 0, playing: true });
+
+        var startTs = performance.now();
+
+        function step(now) {
+          if (destroyed || !map) return;
+          var rawT = Math.min(1, (now - startTs) / durationMs);
+          var eased =
+            rawT < 0.5
+              ? 2 * rawT * rawT
+              : 1 - Math.pow(-2 * rawT + 2, 2) / 2;
+
+          var sampled = sampleRouteAtProgress(eased);
+          if (activeSrc) activeSrc.setData(lineFc(sampled.coords));
+          if (beaconSrc) beaconSrc.setData(pointFc(sampled.head));
+
+          var pulseWave = 0.5 + 0.5 * Math.sin((now - startTs) * 0.011);
+          try {
+            if (map.getLayer('beacon-halo')) {
+              map.setPaintProperty('beacon-halo', 'circle-radius', 11 + pulseWave * 7);
+              map.setPaintProperty(
+                'beacon-halo',
+                'circle-opacity',
+                0.24 + 0.24 * (1 - pulseWave)
+              );
+            }
+          } catch (_) {}
+
+          if (cameraLocked && sampled.head) {
+            try {
+              map.jumpTo({
+                center: sampled.head,
+                zoom: followZoom,
+                pitch: 0,
+                bearing: 0
+              });
+            } catch (_) {}
+          }
+
+          if (now - lastProgressSentAt >= 45 || rawT >= 1) {
+            lastProgressSentAt = now;
+            postToFlutter({
+              type: 'progress',
+              value: rawT >= 1 ? 1 : eased,
+              playing: rawT < 1
+            });
+          }
+
+          if (rawT < 1) {
+            rafId = requestAnimationFrame(step);
+          } else {
+            rafId = 0;
+            isPlaying = false;
+            setFinishVisibility(true);
+            if (beaconSrc) beaconSrc.setData(emptyLineFc());
+            if (cameraLocked) {
+              cameraLocked = false;
+              fitRoute(true);
+            }
+            postToFlutter({ type: 'progress', value: 1, playing: false });
+          }
+        }
+
+        rafId = requestAnimationFrame(step);
+      }
+
+      window.setBasemap = function (kind) {
+        var nextSatellite = String(kind).toLowerCase() === 'satellite';
+        if (!map || destroyed) return;
+        isSatellite = nextSatellite;
+        applyBasemapLayers();
+        postToFlutter({
+          type: 'basemap',
+          value: isSatellite ? 'satellite' : 'default'
+        });
+      };
+
+      window.replayRoute = function () {
+        runReplayAnimation();
+      };
+
+      window.setTheme = function (themeName) {
+        isDark = String(themeName).toLowerCase() !== 'light';
+        applyThemePalette();
+      };
+
+      window.updateHistoryRoute = function (config) {
+        if (!config || destroyed) return;
+        prepareRouteMetrics(config.coordinates || []);
+        isJogging = !!config.isJogging;
+        if (typeof config.theme === 'string') {
+          isDark = config.theme !== 'light';
+        }
+        applyThemePalette();
+
+        var palette = routeColorPalette();
+        if (map && map.getStyle()) {
+          try {
+            if (map.getLayer('route-core')) {
+              map.setPaintProperty('route-core', 'line-color', palette.core);
+            }
+            if (map.getLayer('route-glow')) {
+              map.setPaintProperty('route-glow', 'line-color', palette.glow);
+            }
+            if (map.getLayer('route-ghost')) {
+              map.setPaintProperty('route-ghost', 'line-color', palette.ghost);
+            }
+            if (map.getLayer('finish-point')) {
+              map.setPaintProperty(
+                'finish-point',
+                'circle-color',
+                palette.finish
+              );
+            }
+            if (map.getLayer('beacon-core')) {
+              map.setPaintProperty(
+                'beacon-core',
+                'circle-color',
+                palette.core
+              );
+            }
+            if (map.getLayer('beacon-halo')) {
+              map.setPaintProperty(
+                'beacon-halo',
+                'circle-color',
+                palette.glow
+              );
+            }
+          } catch (_) {}
+          if (config.autoPlay) {
+            runReplayAnimation();
+          } else {
+            setRouteSourcesStatic();
+            fitRoute(false);
+          }
+        }
+      };
+
+      window.resizeHistoryMap = function () {
+        if (map && !destroyed) {
+          try {
+            map.resize();
+          } catch (_) {}
+        }
+      };
+
+      window.destroyHistoryMap = function () {
+        if (destroyed) return;
+        destroyed = true;
+        cancelAnimationLoop();
+        window.removeEventListener('offline', onOnlineChange);
+        window.removeEventListener('online', onOnlineChange);
+        if (map) {
+          try {
+            map.remove();
+          } catch (_) {}
+          map = null;
+        }
+      };
+
+      window.initHistoryMap = function (config) {
+        currentConfig = config || {};
+        isSatellite = String(currentConfig.basemap || '').toLowerCase() === 'satellite';
+        isDark = currentConfig.theme !== 'light';
+        isJogging = !!currentConfig.isJogging;
+        isInteractive = currentConfig.interactive !== false;
+        var autoPlay = !!currentConfig.autoPlay;
+
+        prepareRouteMetrics(currentConfig.coordinates || []);
+        document.body.classList.toggle('light-theme', !isDark);
+
+        if (map) {
+          window.destroyHistoryMap();
+          destroyed = false;
+        }
+
+        tileLoadedCount = 0;
+        tileErrorCount = 0;
+        reportedOffline = false;
+        if (!navigator.onLine) {
+          setOfflineFlag(true);
+        }
+        window.addEventListener('offline', onOnlineChange);
+        window.addEventListener('online', onOnlineChange);
+
+        var palette = routeColorPalette();
+        var center = computeCenter();
+
+        var style = {
+          version: 8,
+          sources: {
+            esriTopo: {
+              type: 'raster',
+              tiles: [
+                'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}'
+              ],
+              tileSize: 256,
+              maxzoom: 19
+            },
+            esriSatellite: {
+              type: 'raster',
+              tiles: [
+                'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+              ],
+              tileSize: 256,
+              maxzoom: 19
+            }
+          },
+          layers: [
+            {
+              id: 'bg',
+              type: 'background',
+              paint: {
+                'background-color': isDark ? '#0E1624' : '#E8EEF5'
+              }
+            },
+            {
+              id: 'topo-layer',
+              type: 'raster',
+              source: 'esriTopo',
+              layout: {
+                visibility: isSatellite ? 'none' : 'visible'
+              },
+              paint: {
+                'raster-brightness-max': isDark ? 0.84 : 1.0,
+                'raster-fade-duration': 150
+              }
+            },
+            {
+              id: 'satellite-layer',
+              type: 'raster',
+              source: 'esriSatellite',
+              layout: {
+                visibility: isSatellite ? 'visible' : 'none'
+              },
+              paint: {
+                'raster-brightness-max': isDark ? 0.92 : 1.0,
+                'raster-fade-duration': 150
+              }
+            }
+          ]
+        };
+
+        map = new maplibregl.Map({
+          container: 'map',
+          style: style,
+          center: center,
+          zoom: 14.0,
+          pitch: 0,
+          bearing: 0,
+          maxPitch: 0,
+          pitchWithRotate: false,
+          dragRotate: false,
+          touchPitch: false,
+          pixelRatio: Math.min(window.devicePixelRatio || 1, 1.5),
+          interactive: isInteractive,
+          attributionControl: false,
+          antialias: false,
+          preserveDrawingBuffer: true,
+          fadeDuration: 150,
+          maxTileCacheSize: 40
+        });
+
+        var canvas = map.getCanvas ? map.getCanvas() : null;
+        if (canvas) {
+          canvas.addEventListener(
+            'webglcontextlost',
+            function (e) {
+              if (e && e.preventDefault) e.preventDefault();
+            },
+            false
+          );
+          canvas.addEventListener(
+            'webglcontextrestored',
+            function () {
+              if (map && !destroyed) {
+                try {
+                  map.resize();
+                } catch (_) {}
+              }
+            },
+            false
+          );
+        }
+
+        attachGestureUnlockListeners();
+
+        map.on('error', function (err) {
+          var srcId = err && err.sourceId ? String(err.sourceId) : '';
+          if (
+            srcId === 'esriTopo' ||
+            srcId === 'esriSatellite' ||
+            !navigator.onLine
+          ) {
+            tileErrorCount += 1;
+            if (tileLoadedCount === 0 || !navigator.onLine) {
+              setOfflineFlag(true);
+            }
+          }
+        });
+
+        map.on('sourcedata', function (e) {
+          if (
+            e &&
+            (e.sourceId === 'esriTopo' || e.sourceId === 'esriSatellite') &&
+            e.tile &&
+            e.tile.state === 'loaded'
+          ) {
+            tileLoadedCount += 1;
+            if (navigator.onLine) {
+              setOfflineFlag(false);
+            }
+          }
+        });
+
+        map.on('load', function () {
+          if (destroyed || !map) return;
+
+          map.addSource('routeGhost', {
+            type: 'geojson',
+            data: lineFc(routeCoords)
+          });
+          map.addSource('routeProgress', {
+            type: 'geojson',
+            data: autoPlay ? emptyLineFc() : lineFc(routeCoords)
+          });
+          map.addSource('startPoint', {
+            type: 'geojson',
+            data: pointFc(routeCoords.length ? routeCoords[0] : null)
+          });
+          map.addSource('finishPoint', {
+            type: 'geojson',
+            data: pointFc(
+              routeCoords.length > 1
+                ? routeCoords[routeCoords.length - 1]
+                : null
+            )
+          });
+          map.addSource('pulseBeacon', {
+            type: 'geojson',
+            data: emptyLineFc()
+          });
+
+          map.addLayer({
+            id: 'route-ghost',
+            type: 'line',
+            source: 'routeGhost',
+            layout: {
+              'line-cap': 'round',
+              'line-join': 'round'
+            },
+            paint: {
+              'line-color': palette.ghost,
+              'line-width': 2.5,
+              'line-opacity': autoPlay ? 0.25 : 0.0
+            }
+          });
+
+          map.addLayer({
+            id: 'route-casing',
+            type: 'line',
+            source: 'routeProgress',
+            layout: {
+              'line-cap': 'round',
+              'line-join': 'round'
+            },
+            paint: {
+              'line-color': '#090E1A',
+              'line-width': 7.5,
+              'line-opacity': 0.55
+            }
+          });
+
+          map.addLayer({
+            id: 'route-glow',
+            type: 'line',
+            source: 'routeProgress',
+            layout: {
+              'line-cap': 'round',
+              'line-join': 'round'
+            },
+            paint: {
+              'line-color': palette.glow,
+              'line-width': 9.5,
+              'line-opacity': 0.22
+            }
+          });
+
+          map.addLayer({
+            id: 'route-core',
+            type: 'line',
+            source: 'routeProgress',
+            layout: {
+              'line-cap': 'round',
+              'line-join': 'round'
+            },
+            paint: {
+              'line-color': palette.core,
+              'line-width': 4.4,
+              'line-opacity': 0.98
+            }
+          });
+
+          map.addLayer({
+            id: 'start-point',
+            type: 'circle',
+            source: 'startPoint',
+            paint: {
+              'circle-radius': isInteractive ? 6.5 : 5.0,
+              'circle-color': '#22C55E',
+              'circle-stroke-color': '#FFFFFF',
+              'circle-stroke-width': 2.2
+            }
+          });
+
+          map.addLayer({
+            id: 'finish-point',
+            type: 'circle',
+            source: 'finishPoint',
+            layout: {
+              visibility: autoPlay ? 'none' : 'visible'
+            },
+            paint: {
+              'circle-radius': isInteractive ? 7.0 : 5.5,
+              'circle-color': palette.finish,
+              'circle-stroke-color': '#FFFFFF',
+              'circle-stroke-width': 2.4
+            }
+          });
+
+          map.addLayer({
+            id: 'beacon-halo',
+            type: 'circle',
+            source: 'pulseBeacon',
+            paint: {
+              'circle-radius': 13,
+              'circle-color': palette.glow,
+              'circle-opacity': 0.36
+            }
+          });
+
+          map.addLayer({
+            id: 'beacon-core',
+            type: 'circle',
+            source: 'pulseBeacon',
+            paint: {
+              'circle-radius': 6.0,
+              'circle-color': '#FFFFFF',
+              'circle-stroke-color': palette.core,
+              'circle-stroke-width': 3.0
+            }
+          });
+
+          try {
+            map.resize();
+          } catch (_) {}
+          requestAnimationFrame(function () {
+            if (!destroyed && map) {
+              try {
+                map.resize();
+              } catch (_) {}
+            }
+          });
+          fitRoute(false);
+          postToFlutter({ type: 'ready' });
+
+          if (autoPlay && routeCoords.length >= 2) {
+            runReplayAnimation();
+          } else {
+            postToFlutter({ type: 'progress', value: 1, playing: false });
+          }
+        });
+      };
+
+      postToFlutter({ type: 'htmlLoaded' });
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,1199 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <title>Hiqeo Mountain 3D Trail Map</title>
+  <link rel="stylesheet" href="./maplibre-gl.css" />
+  <style>
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #0e1624;
+      -webkit-user-select: none;
+      user-select: none;
+      touch-action: none;
+    }
+
+    body.light-theme {
+      background-color: #e8eef5;
+    }
+
+    #map {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    .maplibregl-ctrl-logo {
+      display: none !important;
+    }
+
+    .maplibregl-ctrl-attrib {
+      font-size: 9px;
+      line-height: 1.2;
+      background: rgba(8, 11, 18, 0.55) !important;
+      color: rgba(248, 250, 252, 0.72) !important;
+      border-radius: 999px;
+    }
+
+    .maplibregl-ctrl-attrib a {
+      color: rgba(248, 250, 252, 0.85) !important;
+    }
+
+    .hiqeo-pin-label {
+      padding: 3px 7px;
+      border-radius: 999px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.1px;
+      color: #ffffff;
+      background: rgba(15, 23, 42, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      white-space: nowrap;
+      pointer-events: none;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+      transform: translateY(-6px);
+    }
+
+    .hiqeo-pin-label.basecamp {
+      background: rgba(21, 128, 61, 0.90);
+      border-color: rgba(187, 247, 208, 0.55);
+    }
+
+    .hiqeo-pin-label.summit {
+      background: rgba(185, 28, 28, 0.92);
+      border-color: rgba(254, 202, 202, 0.55);
+    }
+
+    .hiqeo-pin-label.post {
+      background: rgba(15, 23, 42, 0.78);
+      border-color: rgba(253, 230, 138, 0.45);
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <script src="./maplibre-gl.js"></script>
+  <script>
+    (function () {
+      'use strict';
+
+      var map = null;
+      var destroyed = false;
+      var styleReady = false;
+      var readySent = false;
+      var tileLoadedCount = 0;
+      var reportedOffline = false;
+      var lastBearingSentAt = 0;
+      var resizeObserver = null;
+      var resizeTimerIds = [];
+      var resizeRafId = 0;
+
+      function emptyFc() {
+        return { type: 'FeatureCollection', features: [] };
+      }
+
+      var hiqeoState = window.__hiqeoState = {
+        routeGeoJson: emptyFc(),
+        waypointsGeoJson: emptyFc(),
+        basecampGeoJson: emptyFc(),
+        summitGeoJson: emptyFc(),
+        recordedTrackGeoJson: emptyFc(),
+        guidanceTrailGeoJson: emptyFc(),
+        guidanceStraightGeoJson: emptyFc(),
+        guidanceTargetGeoJson: emptyFc(),
+        userLocation: null,
+        basecampCoord: null,
+        summitCoord: null,
+        basecampName: 'Basecamp',
+        summitName: 'Puncak',
+        waypointsList: [],
+        trailCoords: [],
+        trailBounds: null,
+        styleMode: 'default',
+        theme: 'dark',
+        initialCamera: null,
+        hasExplicitCenter: false,
+        initialCameraApplied: false,
+        pendingFitBounds: false
+      };
+
+      function isSatelliteMode() {
+        return hiqeoState.styleMode === 'satellite';
+      }
+
+      function isDarkTheme() {
+        return hiqeoState.theme !== 'light';
+      }
+
+      function postToFlutter(payload) {
+        try {
+          if (
+            window.HiqeoTrail3DBridge &&
+            typeof window.HiqeoTrail3DBridge.postMessage === 'function'
+          ) {
+            window.HiqeoTrail3DBridge.postMessage(JSON.stringify(payload));
+          }
+        } catch (_) {}
+      }
+
+      function emitReadyOnce() {
+        if (readySent || destroyed) return;
+        readySent = true;
+        postToFlutter({ type: 'ready' });
+      }
+
+      function setOfflineFlag(offline) {
+        if (reportedOffline === !!offline) return;
+        reportedOffline = !!offline;
+        postToFlutter({ type: 'offline', value: reportedOffline });
+      }
+
+      function onOnlineChange() {
+        if (!navigator.onLine) {
+          setOfflineFlag(true);
+        } else {
+          setOfflineFlag(false);
+        }
+      }
+
+      function isMultiSegmentCoords(raw) {
+        return (
+          Array.isArray(raw) &&
+          raw.length > 0 &&
+          Array.isArray(raw[0]) &&
+          raw[0].length > 0 &&
+          Array.isArray(raw[0][0])
+        );
+      }
+
+      function cleanFlatCoords(raw) {
+        var out = [];
+        if (!Array.isArray(raw)) return out;
+        for (var i = 0; i < raw.length; i++) {
+          var pt = raw[i];
+          if (!Array.isArray(pt) || pt.length < 2) continue;
+          var lng = Number(pt[0]);
+          var lat = Number(pt[1]);
+          if (
+            !Number.isFinite(lng) ||
+            !Number.isFinite(lat) ||
+            Math.abs(lat) > 90 ||
+            Math.abs(lng) > 180
+          ) {
+            continue;
+          }
+          out.push([lng, lat]);
+        }
+        return out;
+      }
+
+      function cleanCoords(raw) {
+        if (isMultiSegmentCoords(raw)) {
+          var segs = [];
+          for (var s = 0; s < raw.length; s++) {
+            var seg = cleanFlatCoords(raw[s]);
+            if (seg.length >= 2) segs.push(seg);
+          }
+          return segs;
+        }
+        return cleanFlatCoords(raw);
+      }
+
+      function cleanSingleCoord(raw) {
+        if (!Array.isArray(raw) || raw.length < 2) return null;
+        var lng = Number(raw[0]);
+        var lat = Number(raw[1]);
+        if (
+          !Number.isFinite(lng) ||
+          !Number.isFinite(lat) ||
+          Math.abs(lat) > 90 ||
+          Math.abs(lng) > 180
+        ) {
+          return null;
+        }
+        return [lng, lat];
+      }
+
+      function cleanWaypointsList(raw) {
+        var out = [];
+        if (!Array.isArray(raw)) return out;
+        for (var i = 0; i < raw.length; i++) {
+          var w = raw[i];
+          if (!w) continue;
+          var lon = Number(w.lon);
+          var lat = Number(w.lat);
+          var name = w.name != null ? String(w.name).trim() : '';
+          if (
+            !Number.isFinite(lon) ||
+            !Number.isFinite(lat) ||
+            Math.abs(lat) > 90 ||
+            Math.abs(lon) > 180 ||
+            !name
+          ) {
+            continue;
+          }
+          out.push({ name: name, lon: lon, lat: lat });
+        }
+        return out;
+      }
+
+      function computeBounds(coords) {
+        if (!coords || coords.length === 0) return null;
+        var flat = [];
+        if (isMultiSegmentCoords(coords)) {
+          for (var s = 0; s < coords.length; s++) {
+            for (var j = 0; j < coords[s].length; j++) {
+              flat.push(coords[s][j]);
+            }
+          }
+        } else {
+          flat = coords;
+        }
+        if (flat.length === 0) return null;
+        var minLng = flat[0][0];
+        var maxLng = flat[0][0];
+        var minLat = flat[0][1];
+        var maxLat = flat[0][1];
+        for (var i = 1; i < flat.length; i++) {
+          var c = flat[i];
+          if (c[0] < minLng) minLng = c[0];
+          if (c[0] > maxLng) maxLng = c[0];
+          if (c[1] < minLat) minLat = c[1];
+          if (c[1] > maxLat) maxLat = c[1];
+        }
+        if (Math.abs(maxLng - minLng) < 0.002) {
+          minLng -= 0.002;
+          maxLng += 0.002;
+        }
+        if (Math.abs(maxLat - minLat) < 0.002) {
+          minLat -= 0.002;
+          maxLat += 0.002;
+        }
+        return [
+          [minLng, minLat],
+          [maxLng, maxLat]
+        ];
+      }
+
+      function lineFc(coords) {
+        if (!coords || coords.length === 0) return emptyFc();
+        if (isMultiSegmentCoords(coords)) {
+          var validSegs = [];
+          for (var i = 0; i < coords.length; i++) {
+            if (Array.isArray(coords[i]) && coords[i].length >= 2) {
+              validSegs.push(coords[i]);
+            }
+          }
+          if (validSegs.length === 0) return emptyFc();
+          return {
+            type: 'FeatureCollection',
+            features: [
+              {
+                type: 'Feature',
+                geometry: { type: 'MultiLineString', coordinates: validSegs },
+                properties: {}
+              }
+            ]
+          };
+        }
+        if (coords.length < 2) return emptyFc();
+        return {
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              geometry: { type: 'LineString', coordinates: coords },
+              properties: {}
+            }
+          ]
+        };
+      }
+
+      function pointFc(coord) {
+        var clean = cleanSingleCoord(coord);
+        if (!clean) return emptyFc();
+        return {
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              geometry: { type: 'Point', coordinates: clean },
+              properties: {}
+            }
+          ]
+        };
+      }
+
+      function waypointsFc(list) {
+        if (!Array.isArray(list) || list.length === 0) return emptyFc();
+        var features = [];
+        for (var i = 0; i < list.length; i++) {
+          var w = list[i];
+          if (!w || !Number.isFinite(w.lon) || !Number.isFinite(w.lat)) continue;
+          features.push({
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: [w.lon, w.lat] },
+            properties: { name: String(w.name || '') }
+          });
+        }
+        return { type: 'FeatureCollection', features: features };
+      }
+
+      var labelMarkers = [];
+
+      function clearLabelMarkers() {
+        for (var i = 0; i < labelMarkers.length; i++) {
+          try {
+            labelMarkers[i].remove();
+          } catch (_) {}
+        }
+        labelMarkers = [];
+      }
+
+      function addPinLabel(lng, lat, text, kind) {
+        if (!map || !Number.isFinite(lng) || !Number.isFinite(lat) || !text) return;
+        var el = document.createElement('div');
+        el.className = 'hiqeo-pin-label ' + (kind || 'post');
+        el.textContent = text;
+        try {
+          var marker = new maplibregl.Marker({
+            element: el,
+            anchor: 'bottom',
+            offset: [0, -8]
+          })
+            .setLngLat([lng, lat])
+            .addTo(map);
+          labelMarkers.push(marker);
+        } catch (_) {}
+      }
+
+      function syncPinLabels(basecamp, summit, waypoints, basecampLabel, summitLabel) {
+        clearLabelMarkers();
+        var bc = cleanSingleCoord(basecamp);
+        var sm = cleanSingleCoord(summit);
+        if (bc) {
+          addPinLabel(bc[0], bc[1], basecampLabel || 'Basecamp', 'basecamp');
+        }
+        if (sm) {
+          addPinLabel(sm[0], sm[1], summitLabel || 'Puncak', 'summit');
+        }
+        if (Array.isArray(waypoints)) {
+          var maxCount = Math.min(waypoints.length, 24);
+          for (var i = 0; i < maxCount; i++) {
+            var w = waypoints[i];
+            if (!w || !Number.isFinite(w.lon) || !Number.isFinite(w.lat) || !w.name) {
+              continue;
+            }
+            addPinLabel(w.lon, w.lat, String(w.name), 'post');
+          }
+        }
+      }
+
+      function canMutateStyle() {
+        if (!map || destroyed) return false;
+        if (styleReady) return true;
+        try {
+          return typeof map.isStyleLoaded === 'function' && map.isStyleLoaded();
+        } catch (_) {
+          return false;
+        }
+      }
+
+      function applySkyAtmosphere() {
+        if (!map || typeof map.setSky !== 'function') return;
+        var dark = isDarkTheme();
+        try {
+          map.setSky({
+            'sky-color': dark ? '#0B1324' : '#7FAEE0',
+            'sky-horizon-blend': 0.54,
+            'horizon-color': dark ? '#1A263D' : '#DDE8F4',
+            'horizon-fog-blend': 0.48,
+            'fog-color': dark ? '#141D2F' : '#E2EBF4',
+            'fog-ground-blend': 0.25
+          });
+        } catch (_) {}
+      }
+
+      function applyBasemapVisibility() {
+        if (!map || !map.getStyle()) return;
+        var satellite = isSatelliteMode();
+        try {
+          if (map.getLayer('topo-layer')) {
+            map.setLayoutProperty(
+              'topo-layer',
+              'visibility',
+              satellite ? 'none' : 'visible'
+            );
+          }
+          if (map.getLayer('satellite-layer')) {
+            map.setLayoutProperty(
+              'satellite-layer',
+              'visibility',
+              satellite ? 'visible' : 'none'
+            );
+          }
+        } catch (_) {}
+      }
+
+      function applyThemePalette() {
+        var dark = isDarkTheme();
+        document.body.classList.toggle('light-theme', !dark);
+        if (!map || !map.getStyle()) return;
+        try {
+          if (map.getLayer('bg')) {
+            map.setPaintProperty(
+              'bg',
+              'background-color',
+              dark ? '#0E1624' : '#E8EEF5'
+            );
+          }
+          if (map.getLayer('topo-layer')) {
+            map.setPaintProperty(
+              'topo-layer',
+              'raster-brightness-max',
+              dark ? 0.78 : 1.0
+            );
+          }
+          if (map.getLayer('satellite-layer')) {
+            map.setPaintProperty(
+              'satellite-layer',
+              'raster-brightness-max',
+              dark ? 0.90 : 1.0
+            );
+          }
+        } catch (_) {}
+        applySkyAtmosphere();
+      }
+
+      function buildBaseStyle(styleMode, dark) {
+        var satellite = styleMode === 'satellite';
+        return {
+          version: 8,
+          sources: {
+            esriTopo: {
+              type: 'raster',
+              tiles: [
+                'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}'
+              ],
+              tileSize: 256,
+              maxzoom: 18,
+              attribution: '&copy; Esri'
+            },
+            esriSatellite: {
+              type: 'raster',
+              tiles: [
+                'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+              ],
+              tileSize: 256,
+              maxzoom: 18,
+              attribution: '&copy; Esri'
+            },
+            terrainSource: {
+              type: 'raster-dem',
+              tiles: [
+                'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'
+              ],
+              encoding: 'terrarium',
+              tileSize: 256,
+              maxzoom: 15,
+              attribution: '&copy; Mapzen'
+            }
+          },
+          terrain: {
+            source: 'terrainSource',
+            exaggeration: 1.6
+          },
+          layers: [
+            {
+              id: 'bg',
+              type: 'background',
+              paint: {
+                'background-color': dark ? '#0E1624' : '#E8EEF5'
+              }
+            },
+            {
+              id: 'topo-layer',
+              type: 'raster',
+              source: 'esriTopo',
+              layout: {
+                visibility: satellite ? 'none' : 'visible'
+              },
+              paint: {
+                'raster-brightness-max': dark ? 0.78 : 1.0,
+                'raster-fade-duration': 150
+              }
+            },
+            {
+              id: 'satellite-layer',
+              type: 'raster',
+              source: 'esriSatellite',
+              layout: {
+                visibility: satellite ? 'visible' : 'none'
+              },
+              paint: {
+                'raster-brightness-max': dark ? 0.90 : 1.0,
+                'raster-fade-duration': 150
+              }
+            },
+            {
+              id: 'hillshade-layer',
+              type: 'hillshade',
+              source: 'terrainSource',
+              paint: {
+                'hillshade-exaggeration': 0.38,
+                'hillshade-shadow-color': '#09111E',
+                'hillshade-highlight-color': '#FFFBEB',
+                'hillshade-accent-color': '#1E3A5F',
+                'hillshade-illumination-anchor': 'viewport'
+              }
+            }
+          ]
+        };
+      }
+
+      function upsertGeoJsonSource(id, data) {
+        if (!map) return;
+        var existing = map.getSource(id);
+        if (existing) {
+          existing.setData(data || emptyFc());
+        } else {
+          map.addSource(id, {
+            type: 'geojson',
+            data: data || emptyFc()
+          });
+        }
+      }
+
+      function ensureLayer(layerSpec) {
+        if (!map) return;
+        if (!map.getLayer(layerSpec.id)) {
+          map.addLayer(layerSpec);
+        }
+      }
+
+      function syncTrailAndWaypoints() {
+        if (!canMutateStyle()) return false;
+
+        try {
+          if (!map.getTerrain || !map.getTerrain()) {
+            map.setTerrain({ source: 'terrainSource', exaggeration: 1.6 });
+          }
+        } catch (_) {}
+
+        applyThemePalette();
+        applyBasemapVisibility();
+
+        try {
+          upsertGeoJsonSource('trailRoute', hiqeoState.routeGeoJson);
+          upsertGeoJsonSource('recordedTrack', hiqeoState.recordedTrackGeoJson);
+          upsertGeoJsonSource('guidanceTrail', hiqeoState.guidanceTrailGeoJson);
+          upsertGeoJsonSource('guidanceStraight', hiqeoState.guidanceStraightGeoJson);
+          upsertGeoJsonSource('guidanceTarget', hiqeoState.guidanceTargetGeoJson);
+          upsertGeoJsonSource('waypoints', hiqeoState.waypointsGeoJson);
+          upsertGeoJsonSource('basecampPoint', hiqeoState.basecampGeoJson);
+          upsertGeoJsonSource('summitPoint', hiqeoState.summitGeoJson);
+          upsertGeoJsonSource('userLocation', pointFc(hiqeoState.userLocation));
+
+          ensureLayer({
+            id: 'trail-casing',
+            type: 'line',
+            source: 'trailRoute',
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: {
+              'line-color': '#09111E',
+              'line-width': 8.2,
+              'line-opacity': 0.65
+            }
+          });
+          ensureLayer({
+            id: 'trail-line',
+            type: 'line',
+            source: 'trailRoute',
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: {
+              'line-color': '#14B8A6',
+              'line-width': 4.4,
+              'line-opacity': 0.96
+            }
+          });
+          ensureLayer({
+            id: 'recorded-track-line',
+            type: 'line',
+            source: 'recordedTrack',
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: {
+              'line-color': '#F59E0B',
+              'line-width': 3.2,
+              'line-dasharray': [2, 2]
+            }
+          });
+          ensureLayer({
+            id: 'guidance-trail-line',
+            type: 'line',
+            source: 'guidanceTrail',
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: {
+              'line-color': '#38BDF8',
+              'line-width': 5.0
+            }
+          });
+          ensureLayer({
+            id: 'guidance-straight-line',
+            type: 'line',
+            source: 'guidanceStraight',
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: {
+              'line-color': '#F97316',
+              'line-width': 3.4,
+              'line-dasharray': [3, 2]
+            }
+          });
+          ensureLayer({
+            id: 'guidance-target-ring',
+            type: 'circle',
+            source: 'guidanceTarget',
+            paint: {
+              'circle-radius': 7.5,
+              'circle-color': 'rgba(56, 189, 248, 0.16)',
+              'circle-stroke-color': '#38BDF8',
+              'circle-stroke-width': 2.5
+            }
+          });
+          ensureLayer({
+            id: 'waypoint-points',
+            type: 'circle',
+            source: 'waypoints',
+            paint: {
+              'circle-radius': 5.5,
+              'circle-color': '#F59E0B',
+              'circle-stroke-color': '#FFFFFF',
+              'circle-stroke-width': 2.0
+            }
+          });
+          ensureLayer({
+            id: 'basecamp-point',
+            type: 'circle',
+            source: 'basecampPoint',
+            paint: {
+              'circle-radius': 7.5,
+              'circle-color': '#22C55E',
+              'circle-stroke-color': '#FFFFFF',
+              'circle-stroke-width': 2.4
+            }
+          });
+          ensureLayer({
+            id: 'summit-point',
+            type: 'circle',
+            source: 'summitPoint',
+            paint: {
+              'circle-radius': 8.0,
+              'circle-color': '#EF4444',
+              'circle-stroke-color': '#FFFFFF',
+              'circle-stroke-width': 2.4
+            }
+          });
+          ensureLayer({
+            id: 'user-dot-halo',
+            type: 'circle',
+            source: 'userLocation',
+            paint: {
+              'circle-radius': 15.0,
+              'circle-color': '#3B82F6',
+              'circle-opacity': 0.28
+            }
+          });
+          ensureLayer({
+            id: 'user-dot-core',
+            type: 'circle',
+            source: 'userLocation',
+            paint: {
+              'circle-radius': 6.8,
+              'circle-color': '#2563EB',
+              'circle-stroke-color': '#FFFFFF',
+              'circle-stroke-width': 2.6
+            }
+          });
+        } catch (_) {}
+
+        syncPinLabels(
+          hiqeoState.basecampCoord,
+          hiqeoState.summitCoord,
+          hiqeoState.waypointsList,
+          hiqeoState.basecampName,
+          hiqeoState.summitName
+        );
+
+        if (hiqeoState.pendingFitBounds && hiqeoState.trailBounds) {
+          hiqeoState.pendingFitBounds = false;
+          window.fitTrail();
+        }
+
+        try {
+          if (typeof map.triggerRepaint === 'function') {
+            map.triggerRepaint();
+          }
+        } catch (_) {}
+
+        return true;
+      }
+
+      window.syncTrailAndWaypoints = syncTrailAndWaypoints;
+
+      function applyInitialCameraIfNeeded() {
+        if (!map || destroyed || hiqeoState.initialCameraApplied) return;
+        var container = document.getElementById('map');
+        if (!container || container.clientWidth <= 0 || container.clientHeight <= 0) {
+          return;
+        }
+        hiqeoState.initialCameraApplied = true;
+        try {
+          map.resize();
+        } catch (_) {}
+        if (!hiqeoState.hasExplicitCenter && hiqeoState.trailBounds) {
+          window.fitTrail();
+        } else if (hiqeoState.initialCamera) {
+          try {
+            map.jumpTo({
+              center: hiqeoState.initialCamera.center,
+              zoom: hiqeoState.initialCamera.zoom,
+              pitch: hiqeoState.initialCamera.pitch,
+              bearing: hiqeoState.initialCamera.bearing
+            });
+          } catch (_) {}
+        }
+        try {
+          if (typeof map.triggerRepaint === 'function') {
+            map.triggerRepaint();
+          }
+        } catch (_) {}
+      }
+
+      function onViewportResize() {
+        if (!map || destroyed) return;
+        try {
+          map.resize();
+          applyInitialCameraIfNeeded();
+          if (typeof map.triggerRepaint === 'function') {
+            map.triggerRepaint();
+          }
+        } catch (_) {}
+      }
+
+      function clearResizeTimers() {
+        if (resizeRafId) {
+          cancelAnimationFrame(resizeRafId);
+          resizeRafId = 0;
+        }
+        for (var i = 0; i < resizeTimerIds.length; i++) {
+          clearTimeout(resizeTimerIds[i]);
+        }
+        resizeTimerIds = [];
+      }
+
+      function schedulePostLoadResizePass() {
+        clearResizeTimers();
+        resizeRafId = requestAnimationFrame(function () {
+          resizeRafId = 0;
+          onViewportResize();
+        });
+        resizeTimerIds.push(setTimeout(onViewportResize, 120));
+        resizeTimerIds.push(setTimeout(onViewportResize, 350));
+      }
+
+      function storeTrailPayload(payload) {
+        hiqeoState.trailCoords = cleanCoords(payload.trailCoords || []);
+        hiqeoState.trailBounds = computeBounds(hiqeoState.trailCoords);
+        hiqeoState.routeGeoJson = lineFc(hiqeoState.trailCoords);
+
+        hiqeoState.basecampCoord = cleanSingleCoord(payload.basecamp);
+        hiqeoState.summitCoord = cleanSingleCoord(payload.summit);
+        hiqeoState.basecampName = payload.basecampName
+          ? String(payload.basecampName).trim() || 'Basecamp'
+          : 'Basecamp';
+        hiqeoState.summitName = payload.summitName
+          ? String(payload.summitName).trim() || 'Puncak'
+          : 'Puncak';
+        hiqeoState.basecampGeoJson = pointFc(hiqeoState.basecampCoord);
+        hiqeoState.summitGeoJson = pointFc(hiqeoState.summitCoord);
+
+        hiqeoState.waypointsList = cleanWaypointsList(payload.waypoints || []);
+        hiqeoState.waypointsGeoJson = waypointsFc(hiqeoState.waypointsList);
+        if (payload.fitBounds) {
+          hiqeoState.pendingFitBounds = true;
+        }
+      }
+
+      window.setTrailStyle = function (styleName) {
+        hiqeoState.styleMode =
+          String(styleName).toLowerCase() === 'satellite' ? 'satellite' : 'default';
+        if (!map || destroyed) return;
+        if (
+          canMutateStyle() &&
+          map.getLayer('topo-layer') &&
+          map.getLayer('satellite-layer')
+        ) {
+          applyBasemapVisibility();
+          applyThemePalette();
+          syncTrailAndWaypoints();
+          onViewportResize();
+          return;
+        }
+        styleReady = false;
+        try {
+          map.setStyle(buildBaseStyle(hiqeoState.styleMode, isDarkTheme()));
+        } catch (_) {}
+      };
+
+      window.setTheme = function (themeName) {
+        hiqeoState.theme = String(themeName).toLowerCase() === 'light' ? 'light' : 'dark';
+        applyThemePalette();
+        if (map && !destroyed && typeof map.triggerRepaint === 'function') {
+          try {
+            map.triggerRepaint();
+          } catch (_) {}
+        }
+      };
+
+      window.updateTrailData = function (payload) {
+        if (!payload || destroyed) return;
+        storeTrailPayload(payload);
+        if (canMutateStyle()) {
+          syncTrailAndWaypoints();
+        }
+      };
+
+      window.updateUserLocation = function (lat, lon) {
+        if (destroyed) return;
+        if (
+          Number.isFinite(lat) &&
+          Number.isFinite(lon) &&
+          Math.abs(lat) <= 90 &&
+          Math.abs(lon) <= 180
+        ) {
+          hiqeoState.userLocation = [lon, lat];
+        } else {
+          hiqeoState.userLocation = null;
+        }
+        if (!canMutateStyle()) return;
+        var src = map.getSource('userLocation');
+        if (src) {
+          src.setData(pointFc(hiqeoState.userLocation));
+        } else {
+          syncTrailAndWaypoints();
+        }
+      };
+
+      window.updateRecordedTrack = function (rawCoords) {
+        if (destroyed) return;
+        hiqeoState.recordedTrackGeoJson = lineFc(cleanCoords(rawCoords));
+        if (!canMutateStyle()) return;
+        var src = map.getSource('recordedTrack');
+        if (src) {
+          src.setData(hiqeoState.recordedTrackGeoJson);
+        } else {
+          syncTrailAndWaypoints();
+        }
+      };
+
+      window.updateGuidanceOverlay = function (payload) {
+        if (!payload || destroyed) return;
+        hiqeoState.guidanceTrailGeoJson = lineFc(cleanCoords(payload.guidePath || []));
+        hiqeoState.guidanceStraightGeoJson = lineFc(
+          cleanCoords(payload.straightPath || [])
+        );
+        hiqeoState.guidanceTargetGeoJson = pointFc(payload.target);
+        if (!canMutateStyle()) return;
+        var guideSrc = map.getSource('guidanceTrail');
+        var straightSrc = map.getSource('guidanceStraight');
+        var targetSrc = map.getSource('guidanceTarget');
+        if (guideSrc && straightSrc && targetSrc) {
+          guideSrc.setData(hiqeoState.guidanceTrailGeoJson);
+          straightSrc.setData(hiqeoState.guidanceStraightGeoJson);
+          targetSrc.setData(hiqeoState.guidanceTargetGeoJson);
+        } else {
+          syncTrailAndWaypoints();
+        }
+      };
+
+      window.flyToUser = function (lat, lon) {
+        if (!map || destroyed) return;
+        if (Number.isFinite(lat) && Number.isFinite(lon)) {
+          try {
+            map.easeTo({
+              center: [lon, lat],
+              zoom: Math.max(map.getZoom(), 14.6),
+              pitch: 62,
+              duration: 600,
+              essential: true
+            });
+          } catch (_) {}
+        } else {
+          window.fitTrail();
+        }
+      };
+
+      window.fitTrail = function () {
+        if (!map || destroyed || !hiqeoState.trailBounds) return;
+        try {
+          map.fitBounds(hiqeoState.trailBounds, {
+            padding: { top: 130, bottom: 210, left: 42, right: 42 },
+            pitch: 62,
+            bearing: map.getBearing(),
+            maxZoom: 15.8,
+            duration: 0,
+            essential: true
+          });
+        } catch (_) {}
+      };
+
+      window.resetNorth = function () {
+        if (!map || destroyed) return;
+        try {
+          map.easeTo({
+            bearing: 0,
+            pitch: 62,
+            duration: 450,
+            essential: true
+          });
+        } catch (_) {}
+      };
+
+      window.getTrailCameraState = function () {
+        if (!map || destroyed) return null;
+        try {
+          var center = map.getCenter();
+          if (!center) return null;
+          var lat = Number(center.lat);
+          var lng = Number(center.lng);
+          var zoom = Number(map.getZoom());
+          var bearing = Number(map.getBearing());
+          if (
+            !Number.isFinite(lat) ||
+            !Number.isFinite(lng) ||
+            Math.abs(lat) > 90 ||
+            Math.abs(lng) > 180 ||
+            (lat === 0 && lng === 0)
+          ) {
+            return null;
+          }
+          return {
+            lat: lat,
+            lng: lng,
+            zoom: Number.isFinite(zoom) ? zoom : 13.4,
+            bearing: Number.isFinite(bearing) ? bearing : 0
+          };
+        } catch (_) {
+          return null;
+        }
+      };
+
+      window.resizeTrailMap = function () {
+        onViewportResize();
+      };
+
+      window.destroyTrailMap = function () {
+        if (destroyed) return;
+        destroyed = true;
+        styleReady = false;
+        readySent = false;
+        clearResizeTimers();
+        clearLabelMarkers();
+        if (resizeObserver) {
+          try {
+            resizeObserver.disconnect();
+          } catch (_) {}
+          resizeObserver = null;
+        }
+        window.removeEventListener('resize', onViewportResize);
+        window.removeEventListener('offline', onOnlineChange);
+        window.removeEventListener('online', onOnlineChange);
+        if (map) {
+          try {
+            map.remove();
+          } catch (_) {}
+          map = null;
+        }
+      };
+
+      window.initTrail3DMap = function (config) {
+        config = config || {};
+        hiqeoState.theme = config.theme === 'light' ? 'light' : 'dark';
+        hiqeoState.styleMode = config.isSatellite ? 'satellite' : 'default';
+        hiqeoState.initialCameraApplied = false;
+        hiqeoState.pendingFitBounds = false;
+
+        storeTrailPayload(config);
+        hiqeoState.recordedTrackGeoJson = lineFc(
+          cleanCoords(config.recordedTrack || [])
+        );
+        hiqeoState.userLocation = cleanSingleCoord(config.userLocation);
+        document.body.classList.toggle('light-theme', !isDarkTheme());
+
+        if (map) {
+          window.destroyTrailMap();
+          destroyed = false;
+        }
+
+        styleReady = false;
+        readySent = false;
+        tileLoadedCount = 0;
+        reportedOffline = false;
+        if (!navigator.onLine) {
+          setOfflineFlag(true);
+        }
+        window.addEventListener('offline', onOnlineChange);
+        window.addEventListener('online', onOnlineChange);
+        window.addEventListener('resize', onViewportResize);
+
+        var explicitCenter = cleanSingleCoord(config.initialCenter);
+        hiqeoState.hasExplicitCenter = explicitCenter != null;
+        var initCenter = explicitCenter
+          ? explicitCenter
+          : (hiqeoState.trailBounds
+              ? [
+                  (hiqeoState.trailBounds[0][0] + hiqeoState.trailBounds[1][0]) * 0.5,
+                  (hiqeoState.trailBounds[0][1] + hiqeoState.trailBounds[1][1]) * 0.5
+                ]
+              : [110.445, -7.54]);
+        var initZoom = Number.isFinite(config.initialZoom)
+          ? Number(config.initialZoom)
+          : 13.4;
+        var initBearing = Number.isFinite(config.initialBearing)
+          ? Number(config.initialBearing)
+          : -18;
+
+        hiqeoState.initialCamera = {
+          center: initCenter,
+          zoom: initZoom,
+          pitch: 62,
+          bearing: initBearing
+        };
+
+        var style = buildBaseStyle(hiqeoState.styleMode, isDarkTheme());
+
+        map = new maplibregl.Map({
+          container: 'map',
+          style: style,
+          center: initCenter,
+          zoom: initZoom,
+          pitch: 62,
+          bearing: initBearing,
+          maxPitch: 78,
+          pixelRatio: Math.min(window.devicePixelRatio || 1, 1.5),
+          attributionControl: { compact: true },
+          antialias: false,
+          preserveDrawingBuffer: true,
+          fadeDuration: 150,
+          maxTileCacheSize: 40
+        });
+
+        var mapContainer = document.getElementById('map');
+        if (mapContainer && typeof ResizeObserver === 'function') {
+          resizeObserver = new ResizeObserver(function () {
+            onViewportResize();
+          });
+          resizeObserver.observe(mapContainer);
+        }
+
+        var canvas = map.getCanvas ? map.getCanvas() : null;
+        if (canvas) {
+          canvas.addEventListener(
+            'webglcontextlost',
+            function (e) {
+              if (e && e.preventDefault) e.preventDefault();
+            },
+            false
+          );
+          canvas.addEventListener(
+            'webglcontextrestored',
+            function () {
+              onViewportResize();
+            },
+            false
+          );
+        }
+
+        map.on('dragstart', function (e) {
+          if (e && e.originalEvent) {
+            postToFlutter({ type: 'userPan' });
+          }
+        });
+
+        map.on('rotate', function () {
+          var now = performance.now();
+          if (now - lastBearingSentAt < 65) return;
+          lastBearingSentAt = now;
+          postToFlutter({ type: 'bearing', value: map.getBearing() });
+        });
+
+        map.on('moveend', function () {
+          postToFlutter({ type: 'bearing', value: map.getBearing() });
+          var cam = window.getTrailCameraState ? window.getTrailCameraState() : null;
+          if (cam) {
+            postToFlutter({
+              type: 'camera',
+              lat: cam.lat,
+              lng: cam.lng,
+              zoom: cam.zoom,
+              bearing: cam.bearing
+            });
+          }
+        });
+
+        map.on('error', function (err) {
+          var srcId = err && err.sourceId ? String(err.sourceId) : '';
+          if (
+            srcId === 'esriTopo' ||
+            srcId === 'esriSatellite' ||
+            srcId === 'terrainSource' ||
+            !navigator.onLine
+          ) {
+            if (tileLoadedCount === 0 || !navigator.onLine) {
+              setOfflineFlag(true);
+            }
+          }
+        });
+
+        map.on('sourcedata', function (e) {
+          if (
+            e &&
+            (e.sourceId === 'esriTopo' || e.sourceId === 'esriSatellite') &&
+            e.tile &&
+            e.tile.state === 'loaded'
+          ) {
+            tileLoadedCount += 1;
+            if (navigator.onLine) {
+              setOfflineFlag(false);
+            }
+          }
+        });
+
+        function handleStyleReady() {
+          if (destroyed || !map) return;
+          styleReady = true;
+          syncTrailAndWaypoints();
+          onViewportResize();
+          schedulePostLoadResizePass();
+          emitReadyOnce();
+        }
+
+        map.on('style.load', handleStyleReady);
+        map.on('load', handleStyleReady);
+      };
+
+      postToFlutter({ type: 'htmlLoaded' });
+    })();
+  </script>
+</body>
+</html>

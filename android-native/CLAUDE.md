@@ -22,12 +22,26 @@ Port aplikasi Flutter Hiqeo (`../app`) ke Kotlin + Jetpack Compose. Proyek Flutt
 - Karena SDK 36, beberapa library ditahan di versi yang `minCompileSdk`-nya ≤ 36: Compose BOM 2026.06.01, lifecycle 2.10.0, navigation 2.9.6, OkHttp 5.4.0. Rilis yang lebih baru menuntut SDK 37. Peringatan lint `GradleDependency`/`NewerVersionAvailable` untuk versi ini disengaja. Sebelum menaikkan versi, cek `./gradlew :app:checkDevDebugAarMetadata`.
 - Room tidak mendukung `CHECK`. Aturan CHECK dari drift ditegakkan lewat `init { require(...) }` di entity.
 - Konfigurasi dibaca dari `keys.properties` (di-gitignore, contoh di `keys.properties.example`). Kunci `<flavor>.NAMA` menimpa `NAMA`.
+- Mapbox `com.mapbox.maps:android-ndk27:11.35.1`, sama dengan `mapbox_maps_flutter` 3.35.1 supaya cache TileStore setara. Maven rilis Mapbox publik: `MAPBOX_DOWNLOADS_TOKEN` opsional dan hanya dibaca `settings.gradle.kts`. `MAPBOX_ACCESS_TOKEN` masuk BuildConfig dan wajib token publik `pk.`; build gagal bila diisi `sk.`. Bila kosong, layar peta 2D dan unduhan offline menampilkan status "belum dikonfigurasi".
+- Haze ditahan di 1.7.2 karena Haze 2.x menuntut compileSdk 37. Blur kaca hanya aktif di API 31+ dan bila `VisualEffectPolicy.glassBlur`; selain itu fill pekat (`glassFillSafe`). Kaca di atas peta tidak pernah di-blur.
+- `androidx.webkit` 1.18.0 dan `androidx.hilt:hilt-lifecycle-viewmodel-compose` 1.3.0 (untuk `hiltViewModel()`).
+- Peta 3D memakai WebView + `WebViewAssetLoader` di `https://appassets.androidplatform.net/assets/maplibre/trail_3d_map.html`. Navigasi dibatasi ke domain itu dan `about:blank`. `allowFileAccess`/`allowContentAccess` mati, dan `allowUniversalAccessFromFileURLs` tidak pernah diaktifkan. Saat dibuang, panggil `destroyTrailMap()` lalu `WebView.destroy()`.
+- Kompas (`CompassSensor.compassEvents`) berupa `callbackFlow` yang melepas listener di `awaitClose`. Koleksi hanya lewat `collectAsStateWithLifecycle`.
+- Robolectric memakai `application=android.app.Application` (lihat `src/test/resources/robolectric.properties`), karena `HiqeoApp` memanggil native Mapbox.
 
 ## Stack
 
-Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation Compose (rute type-safe), Hilt + KSP, Retrofit 3 + OkHttp 5 + kotlinx.serialization, Room 2.8, DataStore Preferences, Tink, Credential Manager + `googleid`, AndroidX Browser (Custom Tabs). Tes: JUnit4, Robolectric (hanya untuk Room), OkHttp MockWebServer. Versi ada di `gradle/libs.versions.toml`.
+Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation Compose (rute type-safe), Hilt + KSP, Retrofit 3 + OkHttp 5 + kotlinx.serialization, Room 2.8, DataStore Preferences, Tink, Credential Manager + `googleid`, AndroidX Browser (Custom Tabs), Mapbox Maps 11 (OfflineManager + TileStore), Haze, AndroidX WebKit. Tes: JUnit4, Robolectric (Room dan `android.net.Uri`), OkHttp MockWebServer. Versi ada di `gradle/libs.versions.toml`.
 
-Fase berikutnya: Mapbox Maps SDK + TileStore, MapLibre (WebView dulu, memakai `../app/assets/maplibre/*.html`), FusedLocationProviderClient, SensorManager, foreground service `location`, WorkManager, Firebase Messaging, CameraX, Media3.
+Fase berikutnya: FusedLocationProviderClient, foreground service `location`, WorkManager, Firebase Messaging, CameraX, Media3.
+
+## Aset peta (Fase 2)
+
+- `app/src/main/assets/geojson/*.geojson` (37 berkas) dan `assets/maplibre/` disalin dari `../app/assets/`. Font Plus Jakarta Sans ada di `res/font/`. Ikon Lucide (ISC) ada di `res/drawable/ic_lucide_*.xml`.
+- `assets/catalog/gpx_catalog.json` dibuat oleh `node tools/sync-gpx-catalog.mjs` dari `generated_gpx_catalog.g.dart` dan `trail_geojson_registry.dart` di proyek Flutter. Isinya 37 jalur dari 31 gunung, beserta pemetaan jalur ke GeoJSON. Jalankan ulang skrip ini bila katalog Flutter berubah.
+- Berkas GPX tidak dibundel. GPX diunduh dari backend lalu di-cache. Tes parser memakai `../data_pipeline/gpx/*.gpx` bila folder itu ada.
+- Region offline `pack_<downloadKey>`. `downloadKey` adalah trailId, atau mountainId bila trailId kosong. Isinya dua style pack (Outdoors, Satellite Streets; `acceptExpired=false`), lalu satu tile region (`acceptExpired=true`, `NetworkRestriction.NONE`) berisi tiga descriptor: vektor z10–15, satelit sampai z14, dan terrain DEM `mapbox://mapbox.mapbox-terrain-dem-v1` sampai z14. Geometri region memakai poligon GeoJSON, atau koridor 750 m bila GeoJSON tidak ada. Metadata region `offline_modes_version` bernilai 3.
+- `OfflineMapAccessGuard` saat ini selalu mengizinkan. Di Fase 6 guard ini dihubungkan ke entitlement Plus (gratis: 1 peta).
 
 ## Kontrak jaringan (wajib sama dengan `../backend`)
 
@@ -60,9 +74,20 @@ Fase berikutnya: Mapbox Maps SDK + TileStore, MapLibre (WebView dulu, memakai `.
 - `POST /v1/profiles/username {username}` mengembalikan `{profile}`. 429 `USERNAME_COOLDOWN` (sekali per 7 hari), 409 `USERNAME_UNAVAILABLE`.
 - Onboarding Flutter: `register` lalu PATCH `full_name` + `birth_date`. Username dicek lokal dengan `UsernamePolicy` (port 1:1), lalu ke server.
 
+### Katalog (Fase 2)
+
+- `GET /v1/catalog/mountains` mengembalikan `{trails: [baris mountain_trail_guides, snake_case], cached}` (`TrailGuideDto`). Hasilnya di-cache lewat `OfflineGetCache` dengan kunci `trail_guides_all`.
+- `GET /v1/catalog/gpx/{trailId}` mengembalikan teks GPX dengan ETag `"<checksum>"` dan `X-Gpx-Version`. Server menjawab 304 bila `If-None-Match` cocok, 404 `GPX_NOT_FOUND` bila jalur tidak ada, dan 400 `INVALID_TRAIL_ID` bila trailId tidak cocok regex `^[a-z0-9_]+$`.
+- `GpxRepository` menyimpan cache di `noBackupFilesDir/gpx_cache/<trailId>.gpx` dan `<trailId>.etag`:
+  - Batas ukuran 5 MiB setelah dekompresi gzip.
+  - GPX baru di-parse lebih dulu, lalu ditulis atomik (tmp lalu rename). GPX rusak tidak pernah menimpa cache.
+  - Saat galat apa pun, cache dipakai. Bila cache juga tidak ada, muncul pesan "Data GPX … belum tersedia di cache maupun server."
+- Parser GPX memakai SAX JDK. Input yang memuat `<!DOCTYPE` atau `<!ENTITY` ditolak, dan entitas eksternal tidak pernah di-resolve.
+- `OfflineGetCache` menyimpan cache di `noBackupFilesDir/api_cache/<key>.json` dengan format `{ts, payload}`. Cache hanya dipakai untuk status 0, 504, dan ≥ 500. Cache ini belum dipisah per akun, jadi pakai hanya untuk data publik.
+
 ### Endpoint fase berikutnya (inventaris dari `../app/lib`)
 
-- Fase 2: `/v1/catalog/mountains`, `/v1/catalog/mountains/{id}`, `/v1/catalog/gpx/{trailId}`.
+- Fase 2 (sudah): `/v1/catalog/mountains` dan `/v1/catalog/gpx/{trailId}`, keduanya publik (`NO_AUTH`). `/v1/catalog/mountains/{id}` belum dipakai.
 - Fase 3: `/v1/hikes`, `/v1/hikes/sync`, `/v1/backups/sessions`.
 - Fase 4: `/v1/sos/activate`, `/v1/sos/{id}/cancel`, `/v1/safety/contacts`, `/v1/safety/contacts/{id}`, `/v1/safety/contacts/{id}/respond`.
 - Fase 5: `/v1/communities/*`, WebSocket (`subscribe_community`, `unsubscribe_community`), `/v1/jejak/*`, `/v1/friends/*`, `/v1/mutes`, `/v1/reports`, `/v1/notifications/*`, `/v1/presence/heartbeat`, `/v1/media/presign`, `/v1/profiles/{id}`, `/v1/profiles/batch`, `/v1/profiles/lookup`, `/v1/profiles/search`, `/api/achievements/*`, `/api/users/{id}/achievements`.
@@ -79,7 +104,7 @@ Room `hiqeo.db`. Nama tabel, kolom, dan indeks sama dengan drift (`../app/lib/in
 ## Roadmap
 
 1. Fondasi: Gradle, flavor, klien API + refresh JWT, Room 4 tabel, auth Google/Apple + deep link, onboarding username.
-2. Shell 5 tab (`beranda`, `peta`, `lacak`, `grup`, `profil`) + rute penuh layar sebagai stub, design token (warna, Plus Jakarta Sans, glass dengan fallback tanpa blur, motion), port `geo_utils`, katalog gunung + 37 GeoJSON bundel, parser GPX, Mapbox `OfflineManager`/`TileStore` (region `pack_<key>`), tampilan 3D via WebView, cache GET offline.
+2. (Kode selesai, menunggu uji manual di emulator) Shell 5 tab (`beranda`, `peta`, `lacak`, `grup`, `profil`) + rute penuh layar sebagai stub, design token (warna, Plus Jakarta Sans, glass dengan fallback tanpa blur, motion), port `geo_utils`, katalog gunung + 37 GeoJSON bundel, parser GPX, Mapbox `OfflineManager`/`TileStore` (region `pack_<key>`), tampilan 3D via WebView, cache GET offline.
 3. Tracking: foreground service `location`, FusedLocation, barometer/pedometer, port `TrackingEngine` + domain, checkpoint recovery, tabel `session_metadata` (migrasi Room v2), `HikeSyncOutboxWorker` sebagai WorkManager.
 4. Safety: SOS tahan 3 detik + hitung mundur + kategori + tangga status, antrean SOS di Room + WorkManager, kontak darurat, P3K, slide-to-call 115/112 (`ACTION_DIAL`), FCM + overlay SOS terdekat.
 5. Sosial dan akun: komunitas + WebSocket, jejak, teman, mute, report, notifikasi, presence, CameraX + upload R2, profil, riwayat, pencapaian.

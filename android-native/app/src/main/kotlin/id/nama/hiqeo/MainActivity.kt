@@ -6,12 +6,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import dagger.hilt.android.AndroidEntryPoint
 import id.nama.hiqeo.feature.auth.AuthViewModel
 import id.nama.hiqeo.feature.auth.oauthCodeFrom
 import id.nama.hiqeo.ui.HiqeoNavHost
+import id.nama.hiqeo.ui.theme.HiqeoTheme
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -23,9 +22,7 @@ class MainActivity : ComponentActivity() {
         // Saat activity dibuat ulang, intent lama masih membawa kode OAuth yang sudah terpakai.
         if (savedInstanceState == null) handleDeepLink(intent)
         setContent {
-            MaterialTheme {
-                Surface { HiqeoNavHost(authViewModel) }
-            }
+            HiqeoTheme { HiqeoNavHost(authViewModel) }
         }
     }
 
