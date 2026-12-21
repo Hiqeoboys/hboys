@@ -5,15 +5,19 @@ import id.nama.hiqeo.core.network.BareHttpClient
 import id.nama.hiqeo.core.network.MediaApi
 import id.nama.hiqeo.core.network.apiCall
 import id.nama.hiqeo.core.network.dto.PresignRequest
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
@@ -29,15 +33,22 @@ class R2Uploader @Inject constructor(
     private val json: Json,
 ) {
     /** Mengembalikan URL publik https berkas. */
-    suspend fun upload(kind: String, bytes: ByteArray, contentType: String, communityId: String? = null): String {
-        val grant = apiCall(json) { api.presign(PresignRequest(kind, contentType, bytes.size.toLong(), communityId)) }
+    suspend fun upload(kind: String, bytes: ByteArray, contentType: String, communityId: String? = null): String =
+        put(kind, contentType, bytes.size.toLong(), communityId) { bytes.toRequestBody(it) }
+
+    /** Video chat (sampai 25 MiB) dialirkan dari berkas, tidak dimuat ke memori. */
+    suspend fun upload(kind: String, file: File, contentType: String, communityId: String? = null): String =
+        put(kind, contentType, file.length(), communityId) { file.asRequestBody(it) }
+
+    private suspend fun put(kind: String, contentType: String, size: Long, communityId: String?, body: (MediaType) -> RequestBody): String {
+        val grant = apiCall(json) { api.presign(PresignRequest(kind, contentType, size, communityId)) }
         val publicUrl = grant.publicUrl?.takeIf { it.startsWith("https://") && !it.contains("X-Amz-", ignoreCase = true) }
             ?: throw ApiException(0, "INVALID_PUBLIC_URL", "URL publik media tidak valid.")
         val url = grant.uploadUrl.toHttpUrlOrNull()?.takeIf { it.isHttps }
             ?: throw ApiException(0, "INVALID_UPLOAD_URL", "Izin unggah media tidak valid.")
         // Content-Type body menimpa header; string presign dipakai apa adanya (byte array tidak diberi charset).
         val type = grant.headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value ?: contentType
-        val request = Request.Builder().url(url).put(bytes.toRequestBody(type.toMediaType())).apply {
+        val request = Request.Builder().url(url).put(body(type.toMediaType())).apply {
             grant.headers.forEach { (name, value) -> if (!name.equals("Content-Type", true)) header(name, value) }
         }.build()
         apiCall(json) {

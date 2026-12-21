@@ -106,4 +106,24 @@ class R2UploaderTest {
         }
         assertEquals(0, r2.requestCount)
     }
+
+    @Test
+    fun videoDariBerkasMembawaCommunityIdDanUkuranPersis() = runBlocking {
+        val video = tmp.newFile("chat.mp4").apply { writeBytes(ByteArray(4321) { (it % 7).toByte() }) }
+        api.enqueue(
+            MockResponse().setBody(
+                """{"uploadUrl":"https://acc.r2.cloudflarestorage.com/pub/community-media/c-1/v.mp4?X-Amz-Signature=abc",
+                   "publicUrl":"https://media.hiqeo.id/community-media/c-1/v.mp4","objectKey":"community-media/c-1/v.mp4",
+                   "bucketTier":"public","headers":{"Content-Type":"video/mp4","Cache-Control":"public, max-age=31536000"}}""",
+            ),
+        )
+        r2.enqueue(MockResponse().setResponseCode(200))
+
+        assertEquals("https://media.hiqeo.id/community-media/c-1/v.mp4", uploader.upload("community-media", video, "video/mp4", communityId = "c-1"))
+        assertEquals("""{"kind":"community-media","contentType":"video/mp4","bytes":4321,"communityId":"c-1"}""", api.takeRequest().body.readUtf8())
+        val put = r2.takeRequest()
+        assertEquals("video/mp4", put.getHeader("Content-Type"))
+        assertEquals("4321", put.getHeader("Content-Length"))
+        assertEquals(video.readBytes().toList(), put.body.readByteArray().toList())
+    }
 }

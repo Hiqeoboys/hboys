@@ -1,5 +1,10 @@
 package id.nama.hiqeo.feature.social.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.nama.hiqeo.core.media.CHAT_VIDEO_MAX_SECONDS
 import id.nama.hiqeo.core.network.dto.CommunityMessageDto
 import id.nama.hiqeo.feature.social.domain.MuteChoice
 import id.nama.hiqeo.feature.social.domain.activeMentionQuery
@@ -60,6 +66,12 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val TIME = DateTimeFormatter.ofPattern("HH:mm")
+
+/** Kamera sistem (tanpa izin CAMERA) dengan batas 60 detik; aplikasi kamera yang mengabaikan batas dicek lagi saat kompres. */
+private object CaptureVideoUpTo60s : ActivityResultContracts.CaptureVideo() {
+    override fun createIntent(context: Context, input: Uri): Intent =
+        super.createIntent(context, input).putExtra(MediaStore.EXTRA_DURATION_LIMIT, CHAT_VIDEO_MAX_SECONDS)
+}
 
 @Composable
 fun CommunityChatScreen(onBack: () -> Unit, onOpenInfo: (String) -> Unit, viewModel: ChatViewModel = hiltViewModel()) {
@@ -167,7 +179,8 @@ fun CommunityChatScreen(onBack: () -> Unit, onOpenInfo: (String) -> Unit, viewMo
 private fun Composer(viewModel: ChatViewModel, state: ChatUiState) {
     val colors = LocalHiqeoColors.current
     var field by remember { mutableStateOf(TextFieldValue("")) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(viewModel::sendImage) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(viewModel::sendMedia) }
+    val recorder = rememberLauncherForActivityResult(CaptureVideoUpTo60s, viewModel::onVideoCaptured)
     val mention = activeMentionQuery(field.text, field.selection.end)
     val suggestions = mention?.let { mentionCandidates(state.members, it.query, viewModel.myUserId) }.orEmpty()
     Column(Modifier.fillMaxWidth().padding(horizontal = HiqeoSpacing.md, vertical = HiqeoSpacing.sm)) {
@@ -198,10 +211,18 @@ private fun Composer(viewModel: ChatViewModel, state: ChatUiState) {
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-            TextButton(
-                onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                enabled = !state.uploading,
-            ) { Text(if (state.uploading) "Mengunggah…" else "Foto") }
+            if (state.mediaStatus != null) {
+                Text(state.mediaStatus, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+            } else {
+                TextButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }) { Text("Media") }
+                TextButton(onClick = {
+                    try {
+                        recorder.launch(viewModel.newCaptureUri())
+                    } catch (_: ActivityNotFoundException) {
+                        viewModel.cameraUnavailable()
+                    }
+                }) { Text("Rekam") }
+            }
             OutlinedTextField(field, { field = it }, Modifier.weight(1f), placeholder = { Text("Tulis pesan…") }, maxLines = 5)
             TextButton(
                 onClick = {
@@ -243,8 +264,14 @@ private fun MessageBubble(message: ChatMessage, mine: Boolean, onLongPress: () -
             when {
                 dto.isDeleted -> Text("Pesan telah dihapus", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
                 dto.messageType == "image" && media != null -> ChatImageThumb(media, Modifier.heightIn(max = 260.dp).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "Buka foto", onClick = onOpenMedia))
-                dto.messageType == "video" && media != null -> TextButton(onClick = onOpenMedia) {
-                    Text("Putar video" + (dto.mediaDurationSec?.let { " (${it / 60}:${"%02d".format(it % 60)})" } ?: ""))
+                dto.messageType == "video" && media != null -> Column(Modifier.clickable(onClickLabel = "Putar video", onClick = onOpenMedia)) {
+                    safeMediaUrl(dto.mediaThumbnailUrl)?.let { ChatImageThumb(it, Modifier.heightIn(max = 220.dp).clip(RoundedCornerShape(10.dp))) }
+                    Text(
+                        "▶ Putar video" + (dto.mediaDurationSec?.let { " (${it / 60}:${"%02d".format(it % 60)})" } ?: ""),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.primary,
+                        modifier = Modifier.padding(vertical = HiqeoSpacing.xs),
+                    )
                 }
             }
             if (!dto.isDeleted && !dto.content.isNullOrBlank()) Text(dto.content, style = MaterialTheme.typography.bodyMedium)

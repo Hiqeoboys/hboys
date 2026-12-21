@@ -20,6 +20,7 @@ import id.nama.hiqeo.feature.social.domain.UnreadRow
 import id.nama.hiqeo.feature.social.domain.UnreadTracker
 import id.nama.hiqeo.feature.social.domain.communitySnippet
 import id.nama.hiqeo.feature.social.domain.parseServerInstant
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -146,6 +147,8 @@ class CommunityRepository @Inject constructor(
 
     /** Foto chat: unggah `community-media` (anggota + Plus) lalu kirim pesan bertipe image. */
     suspend fun uploadChatImage(communityId: String, webp: ByteArray): String = uploader.upload("community-media", webp, "image/webp", communityId)
+
+    suspend fun uploadChatVideo(communityId: String, mp4: File): String = uploader.upload("community-media", mp4, "video/mp4", communityId)
 
     suspend fun deleteMessage(messageId: String) {
         apiCall(json) { api.deleteMessage(messageId) }

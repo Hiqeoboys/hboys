@@ -84,6 +84,24 @@ class CommunityRepositoryTest {
     }
 
     @Test
+    fun pesanVideoMembawaThumbnailDurasiDanMime() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(201).setBody(sent("m-v")))
+        repository.send(
+            "c-1",
+            SendMessageRequest(
+                "video",
+                mediaUrl = "https://media.hiqeo.id/community-media/c-1/v.mp4",
+                mediaThumbnailUrl = "https://media.hiqeo.id/community-media/c-1/t.webp",
+                mediaMime = "video/mp4",
+                mediaDurationSec = 42,
+            ),
+        )
+        val body = hiqeoJson.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        assertEquals(setOf("message_type", "media_url", "media_thumbnail_url", "media_mime", "media_duration_sec"), body.keys)
+        assertEquals(42, body.getValue("media_duration_sec").jsonPrimitive.content.toInt())
+    }
+
+    @Test
     fun gerbangPlusDanPostTidakDiulangSaat503() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(403).setBody("""{"code":"HIQEO_PLUS_SOCIAL_REQUIRED","message":"Butuh Plus"}"""))
         try {

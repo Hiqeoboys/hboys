@@ -38,7 +38,7 @@ Port aplikasi Flutter Hiqeo (`../app`) ke Kotlin + Jetpack Compose. Proyek Flutt
 
 Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation Compose (rute type-safe), Hilt + KSP, Retrofit 3 + OkHttp 5 + kotlinx.serialization, Room 2.8, DataStore Preferences, Tink, Credential Manager + `googleid`, AndroidX Browser (Custom Tabs), Mapbox Maps 11 (OfflineManager + TileStore), Haze, AndroidX WebKit, Play Services Location 21.3, WorkManager 2.11 + `androidx.hilt:hilt-work`, Firebase Messaging (BOM 35.3.0, tanpa plugin google-services), Coil 3.5.0, ExifInterface 1.4.2, lifecycle-process 2.10.0, Media3 1.9.2 (ExoPlayer + UI). Tes: JUnit4, Robolectric (Room dan `android.net.Uri`), OkHttp MockWebServer. Versi ada di `gradle/libs.versions.toml`.
 
-Fase berikutnya: CameraX hanya bila 5C butuh rekam video kustom.
+CameraX tidak dipakai: rekam video chat (5C) lewat kamera sistem.
 
 ## Aset peta (Fase 2)
 
@@ -170,6 +170,11 @@ Fase berikutnya: CameraX hanya bila 5C butuh rekam video kustom.
   - Diabaikan bila pengirim = diri sendiri, ruang dimute lokal (chat dan sebutan), atau ruang sedang terbuka (`SafetyAlerts.activeCommunityId`, diisi saat layar chat resumed). Dedup `msg:<message_id>` lewat `SafetyAlerts.firstTime`. SOS tidak pernah terkena mute.
   - Satu notifikasi per ruang (id = hash `community:<id>`). Ketukan membawa extra `EXTRA_ROUTE` (`community:<id>|friends|contacts|notifications`, `AppRoute.parse`) dengan `FLAG_IMMUTABLE or FLAG_UPDATE_CURRENT`. `MainActivity` memprosesnya di `onCreate` (hanya bila `savedInstanceState == null`) dan `onNewIntent`, lalu `removeExtra`, jadi rotasi tidak membuka rute dua kali.
 - Navigasi: tab Grup = `SocialScreen` (Komunitas + stub Leaderboard Fase 6, tautan Teman dan Notifikasi). Rute penuh layar `KomunitasChat(id)`, `KomunitasInfo(id)`, `NotifikasiRoute`. `StubRoute.Notifikasi` dihapus.
+- Kirim video (5C):
+  - Sumber: Photo Picker `ImageAndVideo` (dibedakan MIME) atau kamera sistem `CaptureVideo` dengan `EXTRA_DURATION_LIMIT` 60, tanpa izin `CAMERA` (manifest gabungan tidak boleh mendeklarasikannya, karena `ACTION_VIDEO_CAPTURE` lalu menuntut izin itu). Rekaman di `cacheDir/camera/chat_capture.mp4` (FileProvider) dan dihapus setelah diproses.
+  - `prepareChatVideo` (port `uploadCommunityVideo`): salin ke `cacheDir/chat_video/`, durasi `MediaMetadataRetriever` > 60 detik ditolak, thumbnail frame pertama lebar ≤ 960 WebP q85, lalu `HiqeoVideoCompressor` (disalin 1:1 dari `../app/android/.../media/`, kecuali konversi `SAMPLE_FLAG_SYNC` ke `BUFFER_FLAG_KEY_FRAME`) dengan `computeVideoCompressionProfile` (port 1:1: 1080p hanya bila sumber HD dan anggaran 23 MB cukup, bitrate 2,5–4 Mbps). Hasil MP4 maks 25 MiB.
+  - Fail-closed seperti Flutter: bila kompresi gagal, berkas mentah (bisa membawa atom GPS) tidak pernah diunggah.
+  - Unggah video `community-media` `video/mp4` lewat `R2Uploader.upload(kind, file, …)` (dialirkan dari berkas, Content-Length = ukuran berkas), thumbnail `image/webp` best effort, lalu pesan `video` dengan `media_url`, `media_thumbnail_url?`, `media_mime`, `media_duration_sec` 1–60. Tanpa keterangan teks, sama seperti foto.
 - Tidak di-port di 5B: `/v1/profiles/batch` dan `/v1/profiles/lookup` (nama anggota sudah ada di `/members`), pemisah "pesan belum dibaca" di dalam ruang, sorot teks sebutan, badge unread di navbar, dan tanda baca yang bertahan saat proses mati.
 
 ### Endpoint fase berikutnya (inventaris dari `../app/lib`)
@@ -201,7 +206,7 @@ Room `hiqeo.db`. Nama tabel, kolom, dan indeks sama dengan drift (`../app/lib/in
 5. Sosial dan akun, dipecah tiga (rencana di `docs/fase-5-rencana.md`):
    - 5A (kode selesai, menunggu uji manual di emulator): riwayat + hidrasi + peta riwayat, pencapaian + sinyal tracking, profil + avatar R2, profil publik, pengaturan, teman + cari + lapor akun, kontak darurat akun Hiqeo.
    - 5B (kode selesai, menunggu uji manual di emulator dan perangkat nyata): WebSocket + presence, komunitas + chat, mute, unread, inbox notifikasi, push FCM non-SOS, putar video.
-   - 5C (opsional): kirim video chat.
+   - 5C (kode selesai, menunggu uji manual di perangkat nyata): kirim video chat (galeri atau kamera sistem, kompres H.264, thumbnail, unggah R2).
 6. Kartu Pendakian (20 preset, PNG 1080×1350, video), Strava, Plus (billing tetap mock, Open-Meteo, Ed25519, recap, leaderboard, verifikasi pelajar, backup cloud, ekspor GPX).
 
 WorkManager punya backoff minimal 10 detik dan tidak bisa dibatasi 300 detik. Rumus Flutter `5·2^n + jitter, maks 300 s` dihitung sendiri lewat `setInitialDelay`. SOS selalu dicoba langsung sebelum masuk antrean.

@@ -2,6 +2,7 @@ package id.nama.hiqeo.feature.social.ui
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.content.FileProvider
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -10,6 +11,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import id.nama.hiqeo.core.auth.TokenStore
 import id.nama.hiqeo.core.media.compressChatPhotoWebp
+import id.nama.hiqeo.core.media.prepareChatVideo
 import id.nama.hiqeo.core.network.ApiException
 import id.nama.hiqeo.core.network.dto.CommunityDto
 import id.nama.hiqeo.core.network.dto.CommunityMemberDto
@@ -33,6 +35,7 @@ import id.nama.hiqeo.feature.social.domain.muteUntil
 import id.nama.hiqeo.feature.social.domain.parseServerInstant
 import id.nama.hiqeo.feature.social.domain.resolveCommunitySenderName
 import id.nama.hiqeo.feature.social.domain.resolveMentionedUserIds
+import java.io.File
 import java.io.IOException
 import java.time.Instant
 import java.util.UUID
@@ -63,7 +66,8 @@ data class ChatUiState(
     val reachedStart: Boolean = false,
     val fromCache: Boolean = false,
     val replyTo: CommunityMessageDto? = null,
-    val uploading: Boolean = false,
+    /** Teks progres media ("Memproses video…", "Mengunggah…"); null bila tidak ada unggahan berjalan. */
+    val mediaStatus: String? = null,
     val plusRequired: Boolean = false,
     val notice: String? = null,
 )
@@ -208,19 +212,63 @@ class ChatViewModel @Inject constructor(
         )
     }
 
-    fun sendImage(uri: Uri) {
-        if (mutable.value.uploading) return
-        mutable.update { it.copy(uploading = true) }
+    /** Photo Picker gambar atau video: dibedakan dari MIME content resolver. */
+    fun sendMedia(uri: Uri) {
+        if (context.contentResolver.getType(uri)?.startsWith("video/") == true) sendVideo(uri) else sendImage(uri)
+    }
+
+    fun sendImage(uri: Uri) = uploadMedia {
+        val url = repository.uploadChatImage(communityId, compressChatPhotoWebp(context, uri))
+        SendMessageRequest("image", mediaUrl = url, mediaMime = "image/webp")
+    }
+
+    /** Berkas tetap di `cacheDir/camera/` (dibagikan FileProvider) supaya hasil rekaman ditemukan walau proses dibuat ulang. */
+    private val captureFile get() = File(context.cacheDir, "camera/chat_capture.mp4")
+
+    fun newCaptureUri(): Uri {
+        captureFile.parentFile?.mkdirs()
+        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", captureFile)
+    }
+
+    fun onVideoCaptured(success: Boolean) {
+        if (success) sendVideo(newCaptureUri(), deleteAfter = true) else captureFile.delete()
+    }
+
+    fun cameraUnavailable() = mutable.update { it.copy(notice = "Aplikasi kamera tidak ditemukan. Pilih video dari galeri.") }
+
+    /** Port `sendVideoMessage`: kompres (fail-closed), unggah video, thumbnail best effort, lalu pesan `video`. */
+    private fun sendVideo(uri: Uri, deleteAfter: Boolean = false) = uploadMedia(processing = "Memproses video…", onDone = { if (deleteAfter) captureFile.delete() }) {
+        val video = prepareChatVideo(context, uri)
+        try {
+            mutable.update { it.copy(mediaStatus = "Mengunggah video…") }
+            val url = repository.uploadChatVideo(communityId, video.file)
+            val thumbnail = video.thumbnailWebp?.let {
+                try {
+                    repository.uploadChatImage(communityId, it)
+                } catch (_: ApiException) {
+                    null // Video tetap terkirim tanpa thumbnail, seperti Flutter.
+                }
+            }
+            SendMessageRequest("video", mediaUrl = url, mediaThumbnailUrl = thumbnail, mediaMime = video.mime, mediaDurationSec = video.durationSec)
+        } finally {
+            video.file.delete()
+        }
+    }
+
+    private fun uploadMedia(processing: String = "Mengunggah…", onDone: () -> Unit = {}, build: suspend () -> SendMessageRequest) {
+        if (mutable.value.mediaStatus != null) return
+        mutable.update { it.copy(mediaStatus = processing) }
         viewModelScope.launch {
             try {
-                val url = repository.uploadChatImage(communityId, compressChatPhotoWebp(context, uri))
-                enqueue(SendMessageRequest("image", mediaUrl = url, mediaMime = "image/webp", replyToMessageId = mutable.value.replyTo?.id), mutable.value.replyTo)
+                val reply = mutable.value.replyTo
+                enqueue(build().copy(replyToMessageId = reply?.id), reply)
             } catch (e: ApiException) {
                 fail(e)
             } catch (e: IOException) {
-                mutable.update { it.copy(notice = e.message ?: "Foto tidak bisa diproses.") }
+                mutable.update { it.copy(notice = e.message ?: "Media tidak bisa diproses.") }
             } finally {
-                mutable.update { it.copy(uploading = false) }
+                onDone()
+                mutable.update { it.copy(mediaStatus = null) }
             }
         }
     }
@@ -236,7 +284,9 @@ class ChatViewModel @Inject constructor(
             messageType = request.messageType,
             content = request.content,
             mediaUrl = request.mediaUrl,
+            mediaThumbnailUrl = request.mediaThumbnailUrl,
             mediaMime = request.mediaMime,
+            mediaDurationSec = request.mediaDurationSec,
             replyToMessageId = reply?.id,
             replySenderName = reply?.senderName,
             replyContent = reply?.content,

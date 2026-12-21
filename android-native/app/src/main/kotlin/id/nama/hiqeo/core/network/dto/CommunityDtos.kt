@@ -108,7 +108,10 @@ data class SendMessageRequest(
     @SerialName("message_type") val messageType: String,
     val content: String? = null,
     @SerialName("media_url") val mediaUrl: String? = null,
+    @SerialName("media_thumbnail_url") val mediaThumbnailUrl: String? = null,
     @SerialName("media_mime") val mediaMime: String? = null,
+    /** Video saja, 1–60. */
+    @SerialName("media_duration_sec") val mediaDurationSec: Int? = null,
     @SerialName("reply_to_message_id") val replyToMessageId: String? = null,
     @SerialName("mentioned_user_ids") val mentionedUserIds: List<String>? = null,
 )
