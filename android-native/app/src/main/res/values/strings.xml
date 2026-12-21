@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_guest">Mode tamu. Semua fitur offline tetap jalan.</string>
-    <string name="home_signed_in">Masuk sebagai @%1$s</string>
     <string name="home_open_account">Akun</string>
 
     <string name="account_title">Akun</string>

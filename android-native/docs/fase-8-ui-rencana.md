@@ -1,6 +1,6 @@
 # Rencana Fase 8: UI & Kosmetik Visual
 
-Status: K1–K18 dikonfirmasi (2026-12-21). Kode 8A dan 8B selesai, gerbang Gradle hijau (2026-12-22), menunggu uji di HP; lihat bagian 9. Rencana sudah diperiksa dengan skill UI/UX Pro Max (bagian 1.4); K17–K18 berasal dari pemeriksaan itu.
+Status: K1–K18 dikonfirmasi (2026-12-21). Kode 8A, 8B, dan 8C selesai, gerbang Gradle hijau (2026-12-22), menunggu uji di HP; lihat bagian 9. Rencana sudah diperiksa dengan skill UI/UX Pro Max (bagian 1.4); K17–K18 berasal dari pemeriksaan itu.
 
 Pemicu: uji di HP fisik setelah Fase 7. Fungsi dan tombol berjalan, tetapi tampilan terasa polos, tidak rapi, dan kosong.
 
@@ -485,4 +485,16 @@ Diisi saat tahap berjalan: penyimpangan dari rencana, hasil uji di HP fisik, dan
   - `GlassSurface` tetap memakai `Modifier.shadow` (token `HiqeoGlass`); belum dipindah ke `dropShadow`.
 - Tes: `DotMatrixGlyphTest`, `MeshPaletteContrastTest` (22 palet, tinta ≥ 4,5:1 di 4 stop setelah kalibrasi, `ensureBrightStop`, `orderFourHues`), `HiqeoButtonTest`.
 - Belum ada layar yang memakai komponen baru selain `BackTopBar`; pemakaiannya mulai 8C.
+
+### 8C
+
+- Kerangka tab bersama `HiqeoTabColumn` (di `HiqeoHeaders.kt`): `HiqeoTabHeader`, inset sistem, tepi 20 dp, ruang navbar, lebar isi K18, dan `PullToRefreshBox` opsional (indikator di bawah bilah status). `HiqeoTabHeader` mendapat `horizontalPadding`.
+- Beranda: `feature/home/ui/BerandaScreen.kt` + `BerandaViewModel` (hanya membaca `TokenStore`, `TrackingRepository`, `NotificationsRepository`). `greetingForHour` di `feature/home/domain/Greeting.kt` dengan `GreetingTest` (port `beranda_data_test.dart`). Rute dipetakan lewat `BerandaLink`. `TabHome` dan string `home_guest`/`home_signed_in` dihapus.
+- Profil: `ProfileScreen(onOpen: (ProfileLink) -> Unit, onOpenKartu)`, tiga `GradientCard` statistik (ditumpuk saat `fontScale` > 1,3), lencana sebagai pil, menu `MenuRow` dalam grup berbingkai, dan sheet "Foto profil" (`HiqeoSheet`) yang dibuka dari `HiqeoIconButton`.
+- Peta, Lacak, Sosial memakai `HiqeoTabColumn`. Pesan inline Profil, Lacak, dan Sosial pindah ke snackbar lewat `SnackbarEffect` (baru, di `HiqeoOverlays.kt`).
+- Sosial: tab Peringkat kini bagian dari daftar yang sama (`LazyListScope.leaderboardItems`), jadi header dan `SegmentedSelector` ikut tergulir. Gaya Leaderboard (8E) sekalian dikerjakan di sini: chip kategori, `HiqeoStateView`, peringkat #1 `leaderboardCrown`, dan baris Open Canvas. Pull-to-refresh memuat ulang komunitas atau peringkat sesuai tab.
+- Penyimpangan:
+  - Beranda tidak punya kartu masa tenggang Plus: Flutter juga tidak menampilkannya di Beranda.
+  - Peta tanpa pull-to-refresh dan tanpa ikon `lock`: katalog dibaca dari aset lokal, dan status slot offline hanya ada di `PlusOfflineMapGuard` (ViewModel daftar tidak diubah, K16). Kunci tetap muncul saat membuka/mengunduh di Detail Gunung.
+  - `HiqeoSheet` tidak lagi menerima `SheetState` (tipe eksperimental M3); sheet selalu terbuka penuh (`skipPartiallyExpanded`).
 

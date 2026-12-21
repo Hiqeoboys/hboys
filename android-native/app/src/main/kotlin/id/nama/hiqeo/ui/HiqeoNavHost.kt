@@ -1,39 +1,23 @@
 package id.nama.hiqeo.ui
 
-import androidx.compose.material3.SnackbarHostState
-import id.nama.hiqeo.ui.components.HiqeoSnackbarHost
-import id.nama.hiqeo.ui.components.LocalHiqeoSnackbar
-import androidx.compose.runtime.remember
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -52,54 +36,56 @@ import androidx.navigation.toRoute
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import id.nama.hiqeo.R
+import id.nama.hiqeo.core.push.AppRoute
+import id.nama.hiqeo.core.push.SafetyAlerts
 import id.nama.hiqeo.feature.achievements.ui.AchievementsScreen
 import id.nama.hiqeo.feature.auth.AccountScreen
+import id.nama.hiqeo.feature.auth.AuthUiState
+import id.nama.hiqeo.feature.auth.AuthViewModel
+import id.nama.hiqeo.feature.auth.ProfileOnboardingScreen
 import id.nama.hiqeo.feature.guides.ui.BeginnerGuideScreen
 import id.nama.hiqeo.feature.history.ui.HistoryDetailScreen
 import id.nama.hiqeo.feature.history.ui.HistoryListScreen
 import id.nama.hiqeo.feature.history.ui.RiwayatDetail
+import id.nama.hiqeo.feature.home.ui.BerandaLink
+import id.nama.hiqeo.feature.home.ui.BerandaScreen
 import id.nama.hiqeo.feature.kartu.ui.Kartu
 import id.nama.hiqeo.feature.kartu.ui.KartuScreen
-import id.nama.hiqeo.feature.profile.ui.ProfilPublik
-import id.nama.hiqeo.feature.profile.ui.ProfileScreen
-import id.nama.hiqeo.feature.profile.ui.PublicProfileScreen
-import id.nama.hiqeo.feature.plus.ui.PaywallScreen
-import id.nama.hiqeo.feature.profile.ui.SettingsScreen
+import id.nama.hiqeo.feature.map.ui.MountainDetailScreen
+import id.nama.hiqeo.feature.map.ui.MountainListScreen
+import id.nama.hiqeo.feature.map.ui.Trail3DScreen
+import id.nama.hiqeo.feature.map.ui.TrailMapScreen
 import id.nama.hiqeo.feature.notifications.ui.NotificationsScreen
 import id.nama.hiqeo.feature.notifications.ui.NotifikasiRoute
+import id.nama.hiqeo.feature.plus.ui.PaywallScreen
+import id.nama.hiqeo.feature.profile.ui.ProfilPublik
+import id.nama.hiqeo.feature.profile.ui.ProfileLink
+import id.nama.hiqeo.feature.profile.ui.ProfileScreen
+import id.nama.hiqeo.feature.profile.ui.PublicProfileScreen
+import id.nama.hiqeo.feature.profile.ui.SettingsScreen
+import id.nama.hiqeo.feature.safety.ui.EmergencyContactsScreen
+import id.nama.hiqeo.feature.safety.ui.FirstAidDetailScreen
+import id.nama.hiqeo.feature.safety.ui.FirstAidListScreen
+import id.nama.hiqeo.feature.safety.ui.NearbySosOverlay
+import id.nama.hiqeo.feature.safety.ui.SosScreen
 import id.nama.hiqeo.feature.social.ui.CommunityChatScreen
 import id.nama.hiqeo.feature.social.ui.CommunityInfoScreen
 import id.nama.hiqeo.feature.social.ui.FriendsScreen
 import id.nama.hiqeo.feature.social.ui.KomunitasChat
 import id.nama.hiqeo.feature.social.ui.KomunitasInfo
 import id.nama.hiqeo.feature.social.ui.SocialScreen
-import id.nama.hiqeo.feature.auth.AuthUiState
-import id.nama.hiqeo.feature.auth.AuthViewModel
-import id.nama.hiqeo.feature.auth.ProfileOnboardingScreen
-import id.nama.hiqeo.core.push.AppRoute
-import id.nama.hiqeo.core.push.SafetyAlerts
-import id.nama.hiqeo.feature.safety.ui.EmergencyContactsScreen
-import id.nama.hiqeo.feature.safety.ui.FirstAidDetailScreen
-import id.nama.hiqeo.feature.safety.ui.FirstAidListScreen
-import id.nama.hiqeo.feature.safety.ui.NearbySosOverlay
-import id.nama.hiqeo.feature.safety.ui.SosScreen
-import id.nama.hiqeo.feature.map.ui.MountainDetailScreen
-import id.nama.hiqeo.feature.map.ui.MountainListScreen
-import id.nama.hiqeo.feature.map.ui.Trail3DScreen
-import id.nama.hiqeo.feature.map.ui.TrailMapScreen
 import id.nama.hiqeo.feature.tracking.ui.LacakHomeScreen
 import id.nama.hiqeo.feature.tracking.ui.LiveTrackingScreen
 import id.nama.hiqeo.feature.tracking.ui.SiapNaikScreen
 import id.nama.hiqeo.ui.background.AppBackground
 import id.nama.hiqeo.ui.background.BackgroundPage
-import id.nama.hiqeo.ui.glass.GlassSurface
+import id.nama.hiqeo.ui.components.HiqeoSnackbarHost
+import id.nama.hiqeo.ui.components.LocalHiqeoSnackbar
 import id.nama.hiqeo.ui.glass.LocalHazeState
 import id.nama.hiqeo.ui.nav.HiqeoNavBar
 import id.nama.hiqeo.ui.nav.NavBarItem
 import id.nama.hiqeo.ui.nav.NavBarReservedHeight
 import id.nama.hiqeo.ui.theme.HiqeoMotion
-import id.nama.hiqeo.ui.theme.HiqeoSpacing
-import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import kotlin.reflect.KClass
 import kotlinx.serialization.Serializable
 
@@ -343,17 +329,22 @@ private fun NavHostController.switchTab(graph: Any) {
 private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController, state: AuthUiState) {
     navigation<BerandaGraph>(startDestination = BerandaHome) {
         composable<BerandaHome> {
-            val username = state.user?.username
-            TabHome(
-                title = stringResource(R.string.app_name),
-                subtitle = if (state.signedIn && username != null) stringResource(R.string.home_signed_in, username) else stringResource(R.string.home_guest),
-                links = listOf(
-                    "Siap Naik" to { nav.navigate(SiapNaikRoute) },
-                    "Panduan Pemula" to { nav.navigate(PanduanPemulaRoute()) },
-                    "P3K" to { nav.navigate(P3kRoute) },
-                    "SOS" to { nav.navigate(SosRoute) },
-                    stringResource(R.string.home_open_account) to { nav.navigate(Akun) },
-                ),
+            BerandaScreen(
+                onOpen = { link ->
+                    when (link) {
+                        BerandaLink.Profil -> if (state.signedIn) nav.switchTab(ProfilGraph) else nav.navigate(Akun)
+                        BerandaLink.Notifikasi -> nav.navigate(NotifikasiRoute)
+                        BerandaLink.SiapNaik -> nav.navigate(SiapNaikRoute)
+                        BerandaLink.Sos -> nav.navigate(SosRoute)
+                        BerandaLink.P3k -> nav.navigate(P3kRoute)
+                        BerandaLink.Kontak -> nav.navigate(KontakDarurat)
+                        BerandaLink.Pencapaian -> nav.navigate(PencapaianRoute)
+                        BerandaLink.Riwayat -> nav.navigate(RiwayatRoute)
+                        BerandaLink.Plus -> nav.navigate(PaywallRoute)
+                        BerandaLink.Panduan -> nav.navigate(PanduanPemulaRoute())
+                    }
+                },
+                onOpenKartu = { nav.navigate(Kartu(it)) },
             )
         }
     }
@@ -384,44 +375,19 @@ private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController
     navigation<ProfilGraph>(startDestination = ProfilHome) {
         composable<ProfilHome> {
             ProfileScreen(
-                onAccount = { nav.navigate(Akun) },
+                onOpen = { link ->
+                    when (link) {
+                        ProfileLink.Akun -> nav.navigate(Akun)
+                        ProfileLink.Riwayat -> nav.navigate(RiwayatRoute)
+                        ProfileLink.Teman -> nav.navigate(TemanRoute)
+                        ProfileLink.Pencapaian -> nav.navigate(PencapaianRoute)
+                        ProfileLink.Kontak -> nav.navigate(KontakDarurat)
+                        ProfileLink.Plus -> nav.navigate(PaywallRoute)
+                        ProfileLink.Pengaturan -> nav.navigate(PengaturanRoute)
+                    }
+                },
                 onOpenKartu = { nav.navigate(Kartu(it)) },
-                onOpenHistory = { nav.navigate(RiwayatRoute) },
-                links = listOf(
-                    stringResource(R.string.home_open_account) to { nav.navigate(Akun) },
-                    "Riwayat" to { nav.navigate(RiwayatRoute) },
-                    "Teman" to { nav.navigate(TemanRoute) },
-                    "Pencapaian" to { nav.navigate(PencapaianRoute) },
-                    "Kontak Darurat" to { nav.navigate(KontakDarurat) },
-                    "Hiqeo Plus" to { nav.navigate(PaywallRoute) },
-                    "Pengaturan" to { nav.navigate(PengaturanRoute) },
-                ),
             )
-        }
-    }
-}
-
-/** Isi sementara tab Fase 2: judul + tautan ke rute penuh layar. */
-@Composable
-private fun TabHome(title: String, subtitle: String?, links: List<Pair<String, () -> Unit>>) {
-    val insets = WindowInsets.safeDrawing.asPaddingValues()
-    val dir = LocalLayoutDirection.current
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = insets.calculateStartPadding(dir) + HiqeoSpacing.lg,
-            end = insets.calculateEndPadding(dir) + HiqeoSpacing.lg,
-            top = insets.calculateTopPadding() + HiqeoSpacing.lg,
-            bottom = insets.calculateBottomPadding() + NavBarReservedHeight,
-        ),
-        verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.md),
-    ) {
-        item { Text(title, style = MaterialTheme.typography.displaySmall) }
-        subtitle?.let { item { Text(it, style = MaterialTheme.typography.bodyMedium, color = LocalHiqeoColors.current.textSecondary) } }
-        items(links, key = { it.first }) { (label, onClick) ->
-            GlassSurface(Modifier.fillMaxWidth(), onClick = onClick) {
-                Text(label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = HiqeoSpacing.xl, vertical = 18.dp))
-            }
         }
     }
 }

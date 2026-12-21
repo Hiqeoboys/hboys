@@ -6,20 +6,32 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,8 +41,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -40,16 +60,17 @@ import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import id.nama.hiqeo.R
 import id.nama.hiqeo.core.auth.TokenStore
 import id.nama.hiqeo.core.media.R2Uploader
 import id.nama.hiqeo.core.media.compressAvatarWebp
 import id.nama.hiqeo.core.network.AchievementApi
 import id.nama.hiqeo.core.network.ApiException
 import id.nama.hiqeo.core.network.apiCall
+import id.nama.hiqeo.core.network.dto.FriendshipDto
 import id.nama.hiqeo.core.network.dto.ProfileDto
 import id.nama.hiqeo.core.network.dto.ProfilePatch
 import id.nama.hiqeo.core.network.dto.PublicProfileDto
-import id.nama.hiqeo.core.network.dto.FriendshipDto
 import id.nama.hiqeo.core.plus.hasFullPlusSocial
 import id.nama.hiqeo.feature.achievements.data.AchievementSyncer
 import id.nama.hiqeo.feature.achievements.domain.HIQEO_BADGE_BY_ID
@@ -64,8 +85,18 @@ import id.nama.hiqeo.feature.social.ui.ReportDialog
 import id.nama.hiqeo.feature.tracking.domain.TrackingRepository
 import id.nama.hiqeo.ui.BackTopBar
 import id.nama.hiqeo.ui.components.Avatar
+import id.nama.hiqeo.ui.components.DotMatrixText
+import id.nama.hiqeo.ui.components.GradientCard
+import id.nama.hiqeo.ui.components.HiqeoIconButton
+import id.nama.hiqeo.ui.components.HiqeoSheet
+import id.nama.hiqeo.ui.components.HiqeoStateView
+import id.nama.hiqeo.ui.components.HiqeoTabColumn
+import id.nama.hiqeo.ui.components.MenuRow
+import id.nama.hiqeo.ui.components.MeshInk
+import id.nama.hiqeo.ui.components.MeshPalette
+import id.nama.hiqeo.ui.components.SnackbarEffect
+import id.nama.hiqeo.ui.components.TelemetrySurface
 import id.nama.hiqeo.ui.glass.GlassSurface
-import id.nama.hiqeo.ui.nav.NavBarReservedHeight
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import java.io.File
@@ -157,12 +188,25 @@ class ProfileViewModel @Inject constructor(
     }
 }
 
+/** Tujuan menu Profil; dipetakan ke rute oleh `HiqeoNavHost`. */
+enum class ProfileLink { Akun, Riwayat, Teman, Pencapaian, Kontak, Plus, Pengaturan }
+
+private data class ProfileMenuItem(val link: ProfileLink?, val title: String, @param:DrawableRes val icon: Int, val subtitle: String? = null)
+
+private val PROFILE_MENU = listOf(
+    ProfileMenuItem(null, "Kartu Pendakian", R.drawable.ic_lucide_image, "Bagikan ringkasan pendakian terakhir"),
+    ProfileMenuItem(ProfileLink.Riwayat, "Riwayat", R.drawable.ic_lucide_history),
+    ProfileMenuItem(ProfileLink.Teman, "Teman", R.drawable.ic_lucide_users),
+    ProfileMenuItem(ProfileLink.Pencapaian, "Pencapaian", R.drawable.ic_lucide_award),
+    ProfileMenuItem(ProfileLink.Kontak, "Kontak Darurat", R.drawable.ic_lucide_phone),
+    ProfileMenuItem(ProfileLink.Plus, "Hiqeo Plus", R.drawable.ic_lucide_crown),
+    ProfileMenuItem(ProfileLink.Akun, "Akun", R.drawable.ic_lucide_user),
+)
+
 @Composable
 fun ProfileScreen(
-    onAccount: () -> Unit,
+    onOpen: (ProfileLink) -> Unit,
     onOpenKartu: (String) -> Unit,
-    onOpenHistory: () -> Unit,
-    links: List<Pair<String, () -> Unit>>,
     viewModel: ProfileViewModel = hiltViewModel(),
 ) {
     val user by viewModel.user.collectAsStateWithLifecycle()
@@ -171,68 +215,127 @@ fun ProfileScreen(
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val colors = LocalHiqeoColors.current
+    var photoSheet by rememberSaveable { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { viewModel.changeAvatar(it) } }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture(), viewModel::onCaptured)
-    Column(
-        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())
-            .padding(start = HiqeoSpacing.lg, end = HiqeoSpacing.lg, top = HiqeoSpacing.lg, bottom = NavBarReservedHeight),
-        verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.md),
+    SnackbarEffect(message)
+    HiqeoTabColumn(
+        "Profil",
+        trailing = { HiqeoIconButton(R.drawable.ic_lucide_settings, "Pengaturan", onClick = { onOpen(ProfileLink.Pengaturan) }) },
     ) {
-        Text("Profil", style = MaterialTheme.typography.headlineSmall)
-        val label = user?.fullName?.takeIf { it.isNotBlank() } ?: user?.username?.let { "@$it" } ?: "Tamu"
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.md)) {
-            Avatar(user?.avatarUrl, label, 72.dp, plusRim = user?.let { hasFullPlusSocial(it.isPlus, it.plusPlanId, it.plusExpiresAt) } == true)
-            Column(Modifier.weight(1f)) {
-                Text(label, style = MaterialTheme.typography.titleLarge)
-                user?.username?.let { Text("@$it", color = colors.textSecondary) }
+        item(key = "identity") {
+            val label = user?.fullName?.takeIf { it.isNotBlank() } ?: user?.username?.let { "@$it" } ?: "Tamu"
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.md)) {
+                Avatar(user?.avatarUrl, label, 72.dp, plusRim = user?.let { hasFullPlusSocial(it.isPlus, it.plusPlanId, it.plusExpiresAt) } == true)
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (user?.isOfficial == true) {
+                            Spacer(Modifier.width(4.dp))
+                            Icon(painterResource(R.drawable.ic_lucide_badge_check), "Akun resmi", Modifier.size(18.dp), tint = colors.primary)
+                        }
+                    }
+                    user?.username?.let { Text("@$it", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary) }
+                }
+                if (busy) {
+                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                } else if (user != null) {
+                    HiqeoIconButton(R.drawable.ic_lucide_image_plus, "Ganti foto profil", onClick = { photoSheet = true })
+                }
             }
-            if (busy) CircularProgressIndicator(Modifier.padding(HiqeoSpacing.sm))
         }
         if (user == null) {
-            Text("Masuk untuk menyimpan riwayat ke akun, memasang foto profil, dan berteman.", color = colors.textSecondary)
-            Button(onClick = onAccount, modifier = Modifier.fillMaxWidth()) { Text("Masuk") }
-        } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-                OutlinedButton(
-                    onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    enabled = !busy,
-                ) { Text("Pilih foto") }
-                OutlinedButton(
-                    onClick = {
-                        try {
-                            camera.launch(viewModel.newCaptureUri())
-                        } catch (_: ActivityNotFoundException) {
-                            viewModel.cameraUnavailable()
-                        }
-                    },
-                    enabled = !busy,
-                ) { Text("Ambil foto") }
+            item(key = "guest") {
+                HiqeoStateView(
+                    R.drawable.ic_lucide_user,
+                    "Masuk ke Hiqeo",
+                    "Masuk untuk menyimpan riwayat ke akun, memasang foto profil, dan berteman.",
+                    actionLabel = "Masuk",
+                    onAction = { onOpen(ProfileLink.Akun) },
+                )
             }
         }
-        message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary) }
-        GlassSurface(Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(HiqeoSpacing.lg), horizontalArrangement = Arrangement.SpaceBetween) {
-                Stat("Pendakian", summary.hikeCountLabel, Modifier.weight(1f))
-                Stat("Jarak", summary.distanceLabel, Modifier.weight(1f))
-                Stat("Tanjakan", summary.elevationGainLabel, Modifier.weight(1f))
-            }
-        }
+        item(key = "stats") { ProfileStats(summary) }
         if (pinned.isNotEmpty()) {
-            Text("Lencana tersemat", style = MaterialTheme.typography.titleMedium)
-            pinned.forEach { Text("• $it") }
-        }
-        GlassSurface(
-            Modifier.fillMaxWidth().clickable(role = Role.Button) {
-                viewModel.openKartu(onSession = onOpenKartu, onEmpty = onOpenHistory)
-            },
-        ) {
-            Text("Kartu Pendakian", Modifier.padding(HiqeoSpacing.lg), style = MaterialTheme.typography.titleMedium)
-        }
-        links.forEach { (title, onClick) ->
-            GlassSurface(Modifier.fillMaxWidth(), onClick = onClick) {
-                Text(title, Modifier.padding(HiqeoSpacing.lg), style = MaterialTheme.typography.titleMedium)
+            item(key = "pinned") {
+                Column(verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
+                    Text("Lencana tersemat", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
+                        pinned.forEach { BadgePill(it) }
+                    }
+                }
             }
         }
+        item(key = "menu") {
+            TelemetrySurface(Modifier.fillMaxWidth(), framed = true, padding = PaddingValues(6.dp), radius = 22.dp) {
+                PROFILE_MENU.forEachIndexed { i, item ->
+                    if (i > 0) HorizontalDivider(Modifier.padding(start = 64.dp, end = 12.dp), thickness = 0.75.dp, color = colors.hairline)
+                    MenuRow(item.icon, item.title, subtitle = item.subtitle, onClick = {
+                        if (item.link != null) onOpen(item.link) else viewModel.openKartu(onSession = onOpenKartu, onEmpty = { onOpen(ProfileLink.Riwayat) })
+                    })
+                }
+            }
+        }
+    }
+    if (photoSheet) {
+        HiqeoSheet("Foto profil", onDismiss = { photoSheet = false }) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp).navigationBarsPadding()) {
+                MenuRow(R.drawable.ic_lucide_image, "Pilih dari galeri", onClick = {
+                    photoSheet = false
+                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                })
+                MenuRow(R.drawable.ic_lucide_image_plus, "Ambil foto", onClick = {
+                    photoSheet = false
+                    try {
+                        camera.launch(viewModel.newCaptureUri())
+                    } catch (_: ActivityNotFoundException) {
+                        viewModel.cameraUnavailable()
+                    }
+                })
+            }
+        }
+    }
+}
+
+/** Tiga kartu mesh statistik (irisSilk, peachSunrise, auroraOrchid). Teks besar: ditumpuk agar angka tidak terpotong. */
+@Composable
+private fun ProfileStats(summary: ProfileSummary) {
+    val stats = listOf(
+        Triple(MeshPalette.IrisSilk, "Pendakian", summary.hikeCountLabel to "SESI"),
+        Triple(MeshPalette.PeachSunrise, "Jarak", summary.distanceKmDigits to "KM"),
+        Triple(MeshPalette.AuroraOrchid, "Tanjakan", summary.elevationGainLabel.removeSuffix(" m") to "METER"),
+    )
+    val stacked = LocalDensity.current.fontScale > 1.3f
+    val card = @Composable { palette: MeshPalette, label: String, value: Pair<String, String>, modifier: Modifier ->
+        GradientCard(palette, modifier.clearAndSetSemantics { contentDescription = "$label ${value.first} ${value.second.lowercase()}" }, radius = 20.dp, padding = PaddingValues(horizontal = 10.dp, vertical = 14.dp)) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(label, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = MeshInk.primary, maxLines = 1)
+                Spacer(Modifier.height(8.dp))
+                DotMatrixText(value.first, dot = 2.dp, gap = 0.7.dp, letterSpacing = 1.8.dp, color = MeshInk.primary)
+                Spacer(Modifier.height(8.dp))
+                Text(value.second, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp), color = MeshInk.secondary)
+            }
+        }
+    }
+    if (stacked) {
+        Column(verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) { stats.forEach { (p, l, v) -> card(p, l, v, Modifier.fillMaxWidth()) } }
+    } else {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
+            stats.forEach { (p, l, v) -> card(p, l, v, Modifier.weight(1f).fillMaxHeight()) }
+        }
+    }
+}
+
+@Composable
+internal fun BadgePill(name: String) {
+    val colors = LocalHiqeoColors.current
+    Row(
+        Modifier.background(colors.secondary, CircleShape).padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(R.drawable.ic_lucide_award), null, Modifier.size(15.dp), tint = colors.primary)
+        Spacer(Modifier.width(6.dp))
+        Text(name, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
     }
 }
 

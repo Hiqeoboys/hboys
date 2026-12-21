@@ -5,30 +5,34 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import id.nama.hiqeo.R
 import id.nama.hiqeo.core.auth.TokenStore
 import id.nama.hiqeo.core.network.ApiException
 import id.nama.hiqeo.core.network.dto.LeaderboardEntryDto
@@ -40,10 +44,19 @@ import id.nama.hiqeo.feature.tracking.data.RoomTrackingRepository
 import id.nama.hiqeo.feature.tracking.sync.FlushResult
 import id.nama.hiqeo.feature.tracking.sync.HikeSyncer
 import id.nama.hiqeo.ui.components.Avatar
-import id.nama.hiqeo.ui.glass.GlassSurface
-import id.nama.hiqeo.ui.nav.NavBarReservedHeight
+import id.nama.hiqeo.ui.components.GradientCard
+import id.nama.hiqeo.ui.components.HiqeoButton
+import id.nama.hiqeo.ui.components.HiqeoButtonVariant
+import id.nama.hiqeo.ui.components.HiqeoChip
+import id.nama.hiqeo.ui.components.HiqeoSkeleton
+import id.nama.hiqeo.ui.components.HiqeoStateView
+import id.nama.hiqeo.ui.components.MeshInk
+import id.nama.hiqeo.ui.components.MeshPalette
+import id.nama.hiqeo.ui.components.OpenCanvasDivider
+import id.nama.hiqeo.ui.components.TelemetrySurface
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
+import id.nama.hiqeo.ui.theme.tabular
 import javax.inject.Inject
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -152,83 +165,102 @@ internal fun leaderboardMetric(entry: LeaderboardEntryDto, category: Leaderboard
     LeaderboardCategory.Elevation -> "${entry.maxElevationM.roundToInt()} mdpl"
 }
 
-@Composable
-fun LeaderboardTab(
+/**
+ * Isi tab Peringkat di dalam daftar Sosial (satu gulir dengan header + pemilih). Pemanggil memasang
+ * `LifecycleResumeEffect` yang memanggil `viewModel.load(force = false)`.
+ */
+internal fun LazyListScope.leaderboardItems(
+    state: LeaderboardUiState,
+    viewModel: LeaderboardViewModel,
     onSignIn: () -> Unit,
     onOpenPaywall: () -> Unit,
     onOpenProfile: (String) -> Unit,
-    viewModel: LeaderboardViewModel = hiltViewModel(),
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    val colors = LocalHiqeoColors.current
-    LifecycleResumeEffect(Unit) {
-        viewModel.load(force = false)
-        onPauseOrDispose {}
-    }
-    LazyColumn(
-        contentPadding = PaddingValues(start = HiqeoSpacing.lg, end = HiqeoSpacing.lg, top = HiqeoSpacing.md, bottom = NavBarReservedHeight),
-        verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm),
-    ) {
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-                LeaderboardCategory.entries.forEach { c ->
-                    FilterChip(selected = state.category == c, onClick = { viewModel.select(c) }, label = { Text(c.label) })
-                }
-            }
+    item(key = "lb_categories") {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
+            items(LeaderboardCategory.entries) { c -> HiqeoChip(c.label, state.category == c, { viewModel.select(c) }) }
         }
-        item { Text("Peringkat tahun ini", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary) }
-        when (val s = state.status) {
-            LeaderboardStatus.Loading -> item { CircularProgressIndicator(Modifier.padding(HiqeoSpacing.lg)) }
-            LeaderboardStatus.SignedOut -> item {
-                Message("Masuk akun diperlukan", "Masuk dengan akunmu untuk melihat dan memperbarui papan peringkat.", "Masuk", primary = true, onAction = onSignIn)
-            }
-            LeaderboardStatus.Offline -> item {
-                Message("Papan peringkat belum bisa dimuat", "Papan peringkat hanya tersedia saat online.", "Coba lagi") { viewModel.load(force = true) }
-            }
-            is LeaderboardStatus.Failed -> item { Message("Gagal memuat papan peringkat", s.message, "Coba lagi") { viewModel.load(force = true) } }
-            is LeaderboardStatus.Loaded -> {
-                if (state.pendingSync > 0) {
-                    item {
-                        GlassSurface(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(HiqeoSpacing.md), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.xs)) {
-                                Text("${state.pendingSync} pendakian belum tersinkron, jadi belum dihitung di peringkat.", style = MaterialTheme.typography.bodySmall)
-                                TextButton(onClick = viewModel::syncNow, enabled = !state.syncing) { Text(if (state.syncing) "Menyinkronkan…" else "Sinkronkan sekarang") }
-                            }
-                        }
+    }
+    item(key = "lb_caption") { Text("Peringkat tahun ini", style = MaterialTheme.typography.bodySmall, color = LocalHiqeoColors.current.textSecondary) }
+    when (val s = state.status) {
+        LeaderboardStatus.Loading -> item(key = "lb_loading") { HiqeoSkeleton(rows = 5, rowHeight = 60.dp) }
+        LeaderboardStatus.SignedOut -> item(key = "lb_state") {
+            HiqeoStateView(R.drawable.ic_lucide_trophy, "Masuk akun diperlukan", "Masuk dengan akunmu untuk melihat dan memperbarui papan peringkat.", actionLabel = "Masuk", onAction = onSignIn)
+        }
+        LeaderboardStatus.Offline -> item(key = "lb_state") {
+            HiqeoStateView(R.drawable.ic_lucide_wifi_off, "Papan peringkat belum bisa dimuat", "Papan peringkat hanya tersedia saat online.", actionLabel = "Coba lagi", onAction = { viewModel.load(force = true) })
+        }
+        is LeaderboardStatus.Failed -> item(key = "lb_state") {
+            HiqeoStateView(R.drawable.ic_lucide_circle_alert, "Gagal memuat papan peringkat", s.message, actionLabel = "Coba lagi", onAction = { viewModel.load(force = true) }, isError = true)
+        }
+        is LeaderboardStatus.Loaded -> {
+            if (state.pendingSync > 0) {
+                item(key = "lb_pending") {
+                    TelemetrySurface(Modifier.fillMaxWidth(), framed = true, radius = 20.dp) {
+                        Text("${state.pendingSync} pendakian belum tersinkron, jadi belum dihitung di peringkat.", style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(HiqeoSpacing.md))
+                        HiqeoButton("Sinkronkan sekarang", viewModel::syncNow, variant = HiqeoButtonVariant.Secondary, loading = state.syncing)
                     }
                 }
-                if (!viewModel.canJoin) {
-                    item {
-                        GlassSurface(Modifier.fillMaxWidth(), onClick = onOpenPaywall) {
+            }
+            if (!viewModel.canJoin) {
+                item(key = "lb_join") {
+                    TelemetrySurface(Modifier.fillMaxWidth(), framed = true, onClick = onOpenPaywall, onClickLabel = "Buka Hiqeo Plus", radius = 20.dp) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.md)) {
+                            Icon(painterResource(R.drawable.ic_lucide_crown), contentDescription = null, Modifier.size(22.dp), tint = LocalHiqeoColors.current.primary)
                             Text(
                                 "Kamu dapat melihat papan peringkat. Tingkatkan langganan untuk ikut masuk peringkat pendaki.",
-                                Modifier.padding(HiqeoSpacing.md),
+                                Modifier.weight(1f),
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
                     }
-                } else if (viewModel.hiddenByPrivacy) {
-                    item {
-                        Text(
-                            "Kamu belum tampil di peringkat karena statistikmu tidak untuk semua orang. Ubah di Pengaturan.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary,
-                        )
-                    }
                 }
-                s.notice?.let { item { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary) } }
-                if (s.entries.isEmpty()) {
-                    item {
-                        Text(
-                            "Belum ada data peringkat. Selesaikan pendakian pertamamu untuk masuk papan peringkat!",
-                            color = colors.textSecondary,
-                        )
-                    }
-                }
-                items(s.entries, key = { it.userId }) { entry ->
-                    EntryRow(entry, leaderboardMetric(entry, state.category), isMe = entry.userId == viewModel.myId) { onOpenProfile(entry.userId) }
+            } else if (viewModel.hiddenByPrivacy) {
+                item(key = "lb_hidden") {
+                    Text(
+                        "Kamu belum tampil di peringkat karena statistikmu tidak untuk semua orang. Ubah di Pengaturan.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = LocalHiqeoColors.current.textSecondary,
+                    )
                 }
             }
+            s.notice?.let { item(key = "lb_notice") { Text(it, style = MaterialTheme.typography.bodySmall, color = LocalHiqeoColors.current.textSecondary) } }
+            if (s.entries.isEmpty()) {
+                item(key = "lb_empty") {
+                    HiqeoStateView(R.drawable.ic_lucide_trophy, "Belum ada data peringkat", "Selesaikan pendakian pertamamu untuk masuk papan peringkat!")
+                }
+            }
+            itemsIndexed(s.entries, key = { _, it -> it.userId }) { i, entry ->
+                val metric = leaderboardMetric(entry, state.category)
+                val isMe = entry.userId == viewModel.myId
+                if (i == 0 && entry.rank == 1) {
+                    TopEntryCard(entry, metric, isMe) { onOpenProfile(entry.userId) }
+                } else {
+                    if (i > 0) OpenCanvasDivider(verticalSpacing = 0.dp)
+                    EntryRow(entry, metric, isMe) { onOpenProfile(entry.userId) }
+                }
+            }
+        }
+    }
+}
+
+/** Peringkat #1 di kartu mesh `leaderboardCrown`. */
+@Composable
+private fun TopEntryCard(entry: LeaderboardEntryDto, metric: String, isMe: Boolean, onOpen: () -> Unit) {
+    GradientCard(MeshPalette.LeaderboardCrown, Modifier.fillMaxWidth(), onClick = onOpen, onClickLabel = "Buka profil", radius = 24.dp, padding = PaddingValues(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.md)) {
+            Avatar(entry.avatarUrl, entry.displayName, 52.dp, plusRim = entry.hasPlusRim)
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.ic_lucide_crown), contentDescription = "Peringkat 1", Modifier.size(16.dp), tint = MeshInk.primary)
+                    Spacer(Modifier.width(6.dp))
+                    Text("PERINGKAT 1", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp), color = MeshInk.secondary)
+                }
+                Text(if (isMe) "${entry.displayName} (Kamu)" else entry.displayName, style = MaterialTheme.typography.titleMedium, color = MeshInk.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (entry.username.isNotBlank()) Text("@${entry.username}", style = MaterialTheme.typography.bodySmall, color = MeshInk.secondary)
+            }
+            Text(metric, style = MaterialTheme.typography.titleMedium.tabular(), color = MeshInk.primary)
         }
     }
 }
@@ -236,28 +268,15 @@ fun LeaderboardTab(
 @Composable
 private fun EntryRow(entry: LeaderboardEntryDto, metric: String, isMe: Boolean, onOpen: () -> Unit) {
     val colors = LocalHiqeoColors.current
-    GlassSurface(Modifier.fillMaxWidth(), onClick = onOpen, onClickLabel = "Buka profil") {
-        Row(
-            Modifier.padding(HiqeoSpacing.md),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm),
-        ) {
-            Text("${entry.rank}", Modifier.widthIn(min = 28.dp), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+    TelemetrySurface(Modifier.fillMaxWidth(), onClick = onOpen, onClickLabel = "Buka profil", padding = PaddingValues(horizontal = 4.dp, vertical = 10.dp), radius = 18.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
+            Text("${entry.rank}", Modifier.widthIn(min = 28.dp), style = MaterialTheme.typography.titleMedium.tabular(), textAlign = TextAlign.Center, color = colors.textSecondary)
             Avatar(entry.avatarUrl, entry.displayName, 40.dp, plusRim = entry.hasPlusRim)
             Column(Modifier.weight(1f)) {
-                Text(if (isMe) "${entry.displayName} (Kamu)" else entry.displayName, style = MaterialTheme.typography.bodyLarge)
+                Text(if (isMe) "${entry.displayName} (Kamu)" else entry.displayName, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (entry.username.isNotBlank()) Text("@${entry.username}", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
             }
-            Text(metric, style = MaterialTheme.typography.titleSmall)
+            Text(metric, style = MaterialTheme.typography.titleSmall.tabular())
         }
-    }
-}
-
-@Composable
-private fun Message(title: String, body: String, action: String, primary: Boolean = false, onAction: () -> Unit) {
-    Column(Modifier.padding(vertical = HiqeoSpacing.lg), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        Text(body, color = LocalHiqeoColors.current.textSecondary)
-        if (primary) Button(onClick = onAction) { Text(action) } else OutlinedButton(onClick = onAction) { Text(action) }
     }
 }

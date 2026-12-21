@@ -26,13 +26,15 @@ import androidx.compose.animation.core.tween
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetState
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -58,13 +60,12 @@ fun HiqeoSheet(
     title: String,
     onDismiss: () -> Unit,
     subtitle: String? = null,
-    sheetState: SheetState = rememberModalBottomSheetState(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = LocalHiqeoColors.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         shape = RoundedCornerShape(topStart = HiqeoRadius.hero, topEnd = HiqeoRadius.hero),
         containerColor = c.glassFillSafe,
         contentColor = c.textPrimary,
@@ -90,6 +91,22 @@ fun HiqeoSnackbarHost(state: SnackbarHostState, modifier: Modifier = Modifier) {
     val c = LocalHiqeoColors.current
     SnackbarHost(state, modifier.windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))) { data ->
         Snackbar(data, Modifier.padding(horizontal = 16.dp), shape = RoundedCornerShape(16.dp), containerColor = c.textPrimary, contentColor = c.surface, actionColor = c.surface)
+    }
+}
+
+/**
+ * K8: tampilkan [message] lewat snackbar global setiap kali nilainya berubah (pengganti pesan `Text` inline yang
+ * membuat isi layar melompat). [onShown] dipanggil setelah snackbar hilang, untuk mengosongkan pesan di ViewModel.
+ */
+@Composable
+fun SnackbarEffect(message: String?, onShown: () -> Unit = {}) {
+    val host = LocalHiqeoSnackbar.current
+    val shown by rememberUpdatedState(onShown)
+    LaunchedEffect(message) {
+        if (message != null) {
+            host.showSnackbar(message, withDismissAction = message.length > 60)
+            shown()
+        }
     }
 }
 

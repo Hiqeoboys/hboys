@@ -2,23 +2,33 @@ package id.nama.hiqeo.feature.tracking.ui
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -38,9 +48,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.nama.hiqeo.R
 import id.nama.hiqeo.core.geo.LatLng
 import id.nama.hiqeo.feature.map.domain.MapTrail
 import id.nama.hiqeo.feature.map.domain.MountainPack
@@ -58,8 +71,14 @@ import id.nama.hiqeo.feature.tracking.domain.isValidSessionDistance
 import id.nama.hiqeo.feature.tracking.domain.shortSessionConfirmMessage
 import id.nama.hiqeo.feature.weather.ui.WeatherGlanceCard
 import id.nama.hiqeo.ui.BackTopBar
+import id.nama.hiqeo.ui.components.GradientCard
+import id.nama.hiqeo.ui.components.HiqeoTabColumn
+import id.nama.hiqeo.ui.components.MenuRow
+import id.nama.hiqeo.ui.components.MeshInk
+import id.nama.hiqeo.ui.components.MeshPalette
+import id.nama.hiqeo.ui.components.SnackbarEffect
+import id.nama.hiqeo.ui.components.TelemetrySurface
 import id.nama.hiqeo.ui.glass.GlassSurface
-import id.nama.hiqeo.ui.nav.NavBarReservedHeight
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.tabular
@@ -97,24 +116,57 @@ fun LacakHomeScreen(onHiking: () -> Unit, onOpenLive: (jogging: Boolean) -> Unit
             onOpenLive(true)
         }
     }
-    Column(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = HiqeoSpacing.lg).padding(bottom = NavBarReservedHeight),
-        verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.md),
-    ) {
-        Spacer(Modifier.height(HiqeoSpacing.lg))
-        Text("Track", style = MaterialTheme.typography.displaySmall)
-        (message ?: state.error ?: state.notice)?.let { Banner(it) { message = null; viewModel.clearMessages() } }
+    SnackbarEffect(message ?: state.error ?: state.notice) {
+        message = null
+        viewModel.clearMessages()
+    }
+    HiqeoTabColumn("Track") {
         if (state.isActive) {
-            Card("Sesi sedang berjalan", "Ketuk untuk kembali ke rekaman") { onOpenLive(state.isJogging) }
+            item(key = "active") { ActiveSessionBanner(state.isJogging) { onOpenLive(state.isJogging) } }
         } else {
-            Card("Hiking", "Pilih gunung dan jalur di Siap Naik", onHiking)
-            Card("Jogging", "Mulai rekam jogging sekarang", requestJogging)
+            item(key = "modes") {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.md)) {
+                    ModeCard(MeshPalette.ApricotRidge, R.drawable.ic_lucide_mountain, "Hiking", "Pilih gunung dan jalur di Siap Naik", Modifier.weight(1f).fillMaxHeight(), onHiking)
+                    ModeCard(MeshPalette.AquaSprint, R.drawable.ic_lucide_footprints, "Jogging", "Mulai rekam jogging sekarang", Modifier.weight(1f).fillMaxHeight(), requestJogging)
+                }
+            }
         }
-        Card("Riwayat", null, onRiwayat)
+        item(key = "history") { MenuRow(R.drawable.ic_lucide_history, "Riwayat", onRiwayat, subtitle = "Semua sesi hiking dan jogging") }
     }
 }
 
-/** Siap Naik: pilih gunung dan jalur, cek cuaca (Plus), peta offline, izin, baterai, lalu mulai. */
+@Composable
+private fun ModeCard(palette: MeshPalette, @DrawableRes icon: Int, title: String, subtitle: String, modifier: Modifier, onClick: () -> Unit) {
+    GradientCard(palette, modifier, onClick = onClick, onClickLabel = "Mulai $title", radius = 24.dp, padding = PaddingValues(18.dp)) {
+        Row(Modifier.fillMaxWidth()) {
+            Icon(painterResource(icon), contentDescription = null, Modifier.size(28.dp), tint = MeshInk.primary)
+            Spacer(Modifier.weight(1f))
+            Icon(painterResource(R.drawable.ic_lucide_arrow_up_right), contentDescription = null, Modifier.size(20.dp), tint = MeshInk.secondary)
+        }
+        Spacer(Modifier.weight(1f).heightIn(min = 36.dp))
+        Text(title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), color = MeshInk.primary)
+        Spacer(Modifier.height(4.dp))
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MeshInk.secondary, minLines = 2)
+    }
+}
+
+@Composable
+private fun ActiveSessionBanner(jogging: Boolean, onClick: () -> Unit) {
+    val colors = LocalHiqeoColors.current
+    TelemetrySurface(Modifier.fillMaxWidth(), framed = true, onClick = onClick, onClickLabel = "Kembali ke rekaman", radius = 22.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.md)) {
+            Box(Modifier.size(44.dp).background(colors.primary, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(painterResource(R.drawable.ic_lucide_activity), contentDescription = null, Modifier.size(22.dp), tint = colors.onPrimary)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(if (jogging) "Jogging sedang berjalan" else "Pendakian sedang berjalan", style = MaterialTheme.typography.titleMedium)
+                Text("Ketuk untuk kembali ke rekaman", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+            }
+            Icon(painterResource(R.drawable.ic_lucide_chevron_right), contentDescription = null, Modifier.size(18.dp), tint = colors.textSecondary)
+        }
+    }
+}
+
 @Composable
 fun SiapNaikScreen(onBack: () -> Unit, onStarted: () -> Unit, onOpenPaywall: () -> Unit, viewModel: TrackingViewModel = hiltViewModel()) {
     val packs by viewModel.packs.collectAsStateWithLifecycle()
