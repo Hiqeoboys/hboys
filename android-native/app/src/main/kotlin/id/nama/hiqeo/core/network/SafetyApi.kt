@@ -56,6 +56,15 @@ data class CreatePhoneContactRequest(
     val channel: String,
 )
 
+/** Undangan akun Hiqeo; persetujuan dimulai `pending` dan menunggu pemilik akun menerima. */
+@Serializable
+data class CreateHiqeoContactRequest(
+    val name: String,
+    @SerialName("contact_kind") val contactKind: String,
+    @SerialName("contact_user_id") val contactUserId: String,
+    @SerialName("contact_username") val contactUsername: String,
+)
+
 @Serializable
 data class RespondContactRequest(val accept: Boolean)
 
@@ -73,6 +82,10 @@ interface SafetyApi {
 
     @POST("v1/safety/contacts")
     suspend fun createContact(@Body body: CreatePhoneContactRequest): ContactEnvelope
+
+    /** 409 `CONTACT_ALREADY_EXISTS`, 400 `INVALID_HIQEO_CONTACT` (diri sendiri atau akun tidak ada). */
+    @POST("v1/safety/contacts")
+    suspend fun createHiqeoContact(@Body body: CreateHiqeoContactRequest): ContactEnvelope
 
     @DELETE("v1/safety/contacts/{id}")
     suspend fun deleteContact(@Path("id") id: String): JsonObject

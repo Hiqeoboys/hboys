@@ -6,7 +6,7 @@ import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-/** DAO ditambahkan di fase yang memakai tabelnya (tracking Fase 3, SOS dan kontak Fase 4). */
+/** DAO ditambahkan di fase yang memakai tabelnya (tracking Fase 3, SOS dan kontak Fase 4, kontak akun Hiqeo Fase 5). */
 @Database(
     entities = [
         SessionEntity::class,
@@ -15,8 +15,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         EmergencyContactEntity::class,
         SessionMetadataEntity::class,
         SosSyncQueueEntity::class,
+        LocalHiqeoEmergencyContactEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -53,6 +54,18 @@ abstract class HiqeoDatabase : RoomDatabase() {
                     "CREATE TABLE IF NOT EXISTS `sos_sync_queue` (`sos_id` TEXT NOT NULL, `action` TEXT NOT NULL, " +
                         "`payload_json` TEXT NOT NULL, `queued_at_utc` TEXT NOT NULL, `attempts` INTEGER NOT NULL DEFAULT 0, " +
                         "PRIMARY KEY(`sos_id`), FOREIGN KEY(`sos_id`) REFERENCES `sos_events`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                )
+            }
+        }
+
+        /** v3 ke v4: tambah `local_hiqeo_emergency_contacts`. Tabel lain tidak disentuh. */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `local_hiqeo_emergency_contacts` (`id` TEXT NOT NULL, `user_id` TEXT NOT NULL, " +
+                        "`contact_user_id` TEXT NOT NULL, `contact_username` TEXT NOT NULL, `display_name` TEXT NOT NULL, " +
+                        "`consent_status` TEXT NOT NULL DEFAULT 'pending', `consent_at_utc` INTEGER, `created_at_utc` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`id`))",
                 )
             }
         }

@@ -15,14 +15,16 @@ import kotlinx.serialization.json.long
  * Cache GET terakhir yang berhasil, dipakai hanya saat server tak terjangkau (status 0, 504, ≥ 500).
  * Galat 4xx tetap diteruskan karena itu jawaban server yang sah.
  *
- * shortcut: cache tidak dipisah per akun; aman untuk katalog publik, pisahkan per user sebelum dipakai untuk data pribadi.
+ * Tanpa `userId` berkas disimpan di namespace publik (katalog di bawah `/v1/catalog`) yang bertahan saat logout.
+ * Dengan `userId` berkas masuk `users/<userId>/`, yang dihapus [clearPrivate] saat akun keluar atau berganti.
  */
 class OfflineGetCache(private val dir: File, private val json: Json, private val now: () -> Long = System::currentTimeMillis) {
     class Entry(val payload: JsonElement, val savedAtMillis: Long, val fromCache: Boolean)
 
-    suspend fun get(key: String, fetch: suspend () -> JsonElement): Entry {
+    suspend fun get(key: String, userId: String? = null, fetch: suspend () -> JsonElement): Entry {
         require(KEY.matches(key)) { "Kunci cache tidak valid: $key" }
-        val file = File(dir, "$key.json")
+        require(userId == null || USER.matches(userId)) { "userId cache tidak valid" }
+        val file = File(if (userId == null) dir else File(dir, "$PRIVATE_DIR/$userId"), "$key.json")
         return try {
             val payload = fetch()
             val savedAt = now()
@@ -38,6 +40,11 @@ class OfflineGetCache(private val dir: File, private val json: Json, private val
         }
     }
 
+    /** Hapus semua cache milik akun; namespace publik tetap. */
+    suspend fun clearPrivate() {
+        withContext(Dispatchers.IO) { File(dir, PRIVATE_DIR).deleteRecursively() }
+    }
+
     private fun read(file: File): Entry? = try {
         val root = json.parseToJsonElement(file.readText()).jsonObject
         Entry(root.getValue("payload"), (root.getValue("ts") as JsonPrimitive).long, fromCache = true)
@@ -50,8 +57,8 @@ class OfflineGetCache(private val dir: File, private val json: Json, private val
     }
 
     private fun write(file: File, value: JsonElement) {
-        dir.mkdirs()
-        val tmp = File(dir, "${file.name}.tmp")
+        file.parentFile?.mkdirs()
+        val tmp = File(file.parentFile, "${file.name}.tmp")
         tmp.writeText(json.encodeToString(JsonElement.serializer(), value))
         if (!tmp.renameTo(file)) {
             file.delete()
@@ -61,5 +68,7 @@ class OfflineGetCache(private val dir: File, private val json: Json, private val
 
     private companion object {
         val KEY = Regex("^[a-z0-9_]+$")
+        val USER = Regex("^[A-Za-z0-9-]{1,64}$")
+        const val PRIVATE_DIR = "users"
     }
 }

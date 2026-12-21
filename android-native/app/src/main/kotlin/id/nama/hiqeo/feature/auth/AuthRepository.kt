@@ -96,6 +96,8 @@ class AuthRepository @Inject constructor(
         update(apiCall(json) { profileApi.patchMe(patch.toJson()) }.profile)
     }
 
+    suspend fun patchProfile(patch: ProfilePatch) = update(apiCall(json) { profileApi.patchMe(patch.toJson()) }.profile)
+
     suspend fun identities(): List<IdentityDto> = apiCall(json) { authApi.identities() }.identities
 
     suspend fun linkGoogle(activity: Activity) {

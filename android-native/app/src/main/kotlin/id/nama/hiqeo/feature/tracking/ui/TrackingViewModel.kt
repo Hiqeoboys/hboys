@@ -72,7 +72,13 @@ class TrackingViewModel @Inject constructor(
         mutableStarting.value = true
         viewModelScope.launch {
             val route = runCatching { gpx.load(trail.id) }.getOrNull()
-            controller.start(TrackingSession.ACTIVITY_HIKING, HikeSelection(pack.id, pack.name, trail.id, trail.name), route)
+            val downloaded = offline.downloaded.value
+            controller.start(
+                TrackingSession.ACTIVITY_HIKING,
+                HikeSelection(pack.id, pack.name, trail.id, trail.name),
+                route,
+                offlineMapDownloaded = trail.id in downloaded || pack.id in downloaded,
+            )
             mutableStarting.value = false
         }
     }

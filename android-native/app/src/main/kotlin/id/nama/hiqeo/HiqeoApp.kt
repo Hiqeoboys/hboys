@@ -4,13 +4,23 @@ import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import androidx.work.ExistingWorkPolicy
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.mapbox.common.MapboxOptions
 import dagger.hilt.android.HiltAndroidApp
 import id.nama.hiqeo.core.auth.TokenStore
+import id.nama.hiqeo.core.network.ApiException
+import id.nama.hiqeo.core.network.BareHttpClient
+import id.nama.hiqeo.core.network.OfflineGetCache
 import id.nama.hiqeo.core.push.PushTokenRegistrar
 import id.nama.hiqeo.core.push.SafetyNotifications
+import id.nama.hiqeo.data.AccountPrefs
+import id.nama.hiqeo.feature.achievements.data.AchievementSyncer
+import id.nama.hiqeo.feature.history.data.HistoryHydrator
 import id.nama.hiqeo.feature.safety.data.SosSyncWorker
 import id.nama.hiqeo.feature.safety.domain.SosFix
 import id.nama.hiqeo.feature.tracking.application.TrackingController
@@ -23,9 +33,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 
 @HiltAndroidApp
-class HiqeoApp : Application(), Configuration.Provider {
+class HiqeoApp : Application(), Configuration.Provider, SingletonImageLoader.Factory {
     @Inject lateinit var workerFactory: HiltWorkerFactory
 
     @Inject lateinit var tokenStore: TokenStore
@@ -34,11 +45,26 @@ class HiqeoApp : Application(), Configuration.Provider {
 
     @Inject lateinit var trackingController: TrackingController
 
+    @Inject lateinit var historyHydrator: HistoryHydrator
+
+    @Inject lateinit var achievements: AchievementSyncer
+
+    @Inject lateinit var accountPrefs: AccountPrefs
+
+    @Inject lateinit var apiCache: OfflineGetCache
+
+    @Inject @BareHttpClient
+    lateinit var bareClient: OkHttpClient
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     // WorkManagerInitializer bawaan dimatikan di manifest; WorkManager dibuat saat pertama dipakai dengan factory Hilt.
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
+
+    // Gambar (avatar R2, URL publik) lewat klien tanpa AuthInterceptor/TokenAuthenticator: token Hiqeo tidak pernah ikut.
+    override fun newImageLoader(context: PlatformContext): ImageLoader =
+        ImageLoader.Builder(context).components { add(OkHttpNetworkFetcherFactory(callFactory = { bareClient })) }.build()
 
     override fun onCreate() {
         super.onCreate()
@@ -50,10 +76,20 @@ class HiqeoApp : Application(), Configuration.Provider {
         SosSyncWorker.enqueue(this, policy = ExistingWorkPolicy.KEEP)
         appScope.launch {
             tokenStore.load()
+            var previous: String? = null
             // Login, logout, atau tamu: daftarkan ulang token FCM ke akun atau sebagai perangkat anonim.
             tokenStore.session.map { it?.user?.id }.distinctUntilChanged().collect { userId ->
+                previous?.takeIf { it != userId }?.let { old ->
+                    // Akun keluar atau berganti: cache GET privat dihapus (katalog tetap), dan login ulang menunggu hidrasi lagi.
+                    apiCache.clearPrivate()
+                    accountPrefs.resetHistoryHydrated(old)
+                }
+                previous = userId
                 pushRegistrar.register()
-                if (userId != null) SosSyncWorker.enqueue(this@HiqeoApp) // Antrean yang tertahan sesi habis (401).
+                if (userId != null) {
+                    SosSyncWorker.enqueue(this@HiqeoApp) // Antrean yang tertahan sesi habis (401).
+                    launch { hydrateThenSyncAchievements(userId) }
+                }
             }
         }
         appScope.launch {
@@ -61,6 +97,19 @@ class HiqeoApp : Application(), Configuration.Provider {
                 pushRegistrar.syncDeviceLocation(SosFix(p.lat, p.lon, p.accuracyM, p.altitudeM))
             }
         }
+    }
+
+    /**
+     * Saat login dan aplikasi dibuka: tarik riwayat akun sekali per login (tarik ulang manual di layar Riwayat), lalu kirim
+     * pencapaian yang tertunda. Offline: dicoba lagi saat aplikasi dibuka berikutnya.
+     */
+    private suspend fun hydrateThenSyncAchievements(userId: String) {
+        try {
+            if (!accountPrefs.isHistoryHydrated(userId)) historyHydrator.hydrate()
+        } catch (_: ApiException) {
+            // Flag hidrasi tidak diset, jadi sync pencapaian di bawah tetap menunggu.
+        }
+        achievements.syncIfNeeded()
     }
 
     /**

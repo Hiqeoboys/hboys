@@ -31,6 +31,11 @@ import id.nama.hiqeo.feature.auth.AuthViewModel
 import id.nama.hiqeo.feature.auth.oauthCodeFrom
 import id.nama.hiqeo.ui.HiqeoNavHost
 import id.nama.hiqeo.ui.theme.HiqeoTheme
+import id.nama.hiqeo.data.AppPreferences
+import id.nama.hiqeo.data.ThemeMode
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -44,6 +49,8 @@ class MainActivity : ComponentActivity() {
 
     @Inject lateinit var pushRegistrar: PushTokenRegistrar
 
+    @Inject lateinit var appPreferences: AppPreferences
+
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,7 +62,13 @@ class MainActivity : ComponentActivity() {
             requestNotificationPermissionIfNeeded()
         }
         setContent {
-            HiqeoTheme { HiqeoNavHost(authViewModel, alerts) }
+            val theme by appPreferences.themeMode.collectAsStateWithLifecycle(ThemeMode.System)
+            val dark = when (theme) {
+                ThemeMode.System -> isSystemInDarkTheme()
+                ThemeMode.Light -> false
+                ThemeMode.Dark -> true
+            }
+            HiqeoTheme(dark = dark) { HiqeoNavHost(authViewModel, alerts) }
         }
         // Sesi aktif yang tertinggal (proses dibunuh OS) dilanjutkan saat aplikasi terlihat, tempat FGS lokasi boleh dimulai.
         lifecycleScope.launch {

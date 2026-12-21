@@ -35,6 +35,8 @@ class MountainCatalogRepository @Inject constructor(
         (catalog.entries.firstOrNull { trailId != null && it.trailId == trailId } ?: catalog.entries.firstOrNull { it.mountainId == mountainId })
             ?.mountainName
 
+    suspend fun catalogEntries(): List<GpxCatalogEntry> = withContext(Dispatchers.IO) { catalog.entries }
+
     suspend fun packs(): List<MountainPack> = withContext(Dispatchers.IO) { packs }
 
     suspend fun pack(id: String): MountainPack? = packs().firstOrNull { it.id == id }

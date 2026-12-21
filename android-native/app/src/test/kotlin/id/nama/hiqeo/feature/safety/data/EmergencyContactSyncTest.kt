@@ -3,6 +3,7 @@ package id.nama.hiqeo.feature.safety.data
 import id.nama.hiqeo.core.auth.TokenStore
 import id.nama.hiqeo.core.network.SafetyApi
 import id.nama.hiqeo.core.network.buildApiClient
+import id.nama.hiqeo.core.network.dto.UserSummaryDto
 import id.nama.hiqeo.core.network.buildRetrofit
 import id.nama.hiqeo.core.network.hiqeoJson
 import id.nama.hiqeo.data.db.EmergencyContactEntity
@@ -147,5 +148,51 @@ class EmergencyContactSyncTest {
         val request = server.takeRequest()
         assertEquals("/v1/safety/contacts/req-1/respond", request.path)
         assertEquals("""{"accept":true}""", request.body.readUtf8())
+    }
+
+    @Test
+    fun undanganAkunHiqeoMengirimBodyStrictDanTersimpanPending() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(201).setBody(
+                """{"contact":{"id":"c-9","user_id":"u-1","name":"Rani","contact_kind":"hiqeo_account","contact_user_id":"u-2",""" +
+                    """"contact_username":"rani","consent_status":"pending","consent_at":null,"created_at":"2026-12-20T05:00:00Z"}}""",
+            ),
+        )
+        assertNull(repo.addHiqeoAccount(UserSummaryDto(id = "u-2", username = "rani", fullName = "Rani")))
+
+        val body = hiqeoJson.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        assertEquals(setOf("name", "contact_kind", "contact_user_id", "contact_username"), body.keys)
+        assertEquals("hiqeo_account", body["contact_kind"]!!.jsonPrimitive.content)
+        val saved = db.safetyDao().hiqeoContacts("u-1").single()
+        assertEquals("pending", saved.consentStatus)
+        assertEquals(Instant.parse("2026-12-20T05:00:00Z").toEpochMilli(), saved.createdAtUtcMillis)
+
+        // Diri sendiri dan duplikat ditolak lokal tanpa request.
+        assertEquals("Tidak bisa menambahkan akunmu sendiri.", repo.addHiqeoAccount(UserSummaryDto(id = "u-1", username = "aku")))
+        assertEquals("Akun ini sudah ada di daftar.", repo.addHiqeoAccount(UserSummaryDto(id = "u-2", username = "rani")))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun syncMencerminkanKontakAkunHiqeoDariServer() = runBlocking {
+        db.safetyDao().upsertHiqeoContact(
+            id.nama.hiqeo.data.db.LocalHiqeoEmergencyContactEntity("c-basi", "u-1", "u-3", "lama", "Lama", createdAtUtcMillis = 1),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"contacts":[{"id":"c-9","user_id":"u-1","name":"Rani","contact_kind":"hiqeo_account","contact_user_id":"u-2",""" +
+                    """"contact_username":"rani","consent_status":"granted","consent_at":"2026-12-20T06:00:00Z","created_at":"2026-12-20T05:00:00Z"}]}""",
+            ),
+        )
+        repo.sync()
+        val rows = db.safetyDao().hiqeoContacts("u-1")
+        assertEquals(listOf("c-9"), rows.map { it.id })
+        assertEquals("granted", rows.single().consentStatus)
+    }
+
+    @Test
+    fun undanganOfflineTidakMenyimpanApaPun() = runBlocking {
+        assertEquals("Butuh koneksi internet untuk mengundang akun Hiqeo.", offline.addHiqeoAccount(UserSummaryDto(id = "u-2", username = "rani")))
+        assertTrue(db.safetyDao().hiqeoContacts("u-1").isEmpty())
     }
 }

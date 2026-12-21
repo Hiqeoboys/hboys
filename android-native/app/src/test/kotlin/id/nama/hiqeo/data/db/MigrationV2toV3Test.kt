@@ -63,7 +63,7 @@ class MigrationV2toV3Test {
         createV2(file)
 
         val db = Room.databaseBuilder(context, HiqeoDatabase::class.java, file.absolutePath)
-            .addMigrations(HiqeoDatabase.MIGRATION_1_2, HiqeoDatabase.MIGRATION_2_3)
+            .addMigrations(HiqeoDatabase.MIGRATION_1_2, HiqeoDatabase.MIGRATION_2_3, HiqeoDatabase.MIGRATION_3_4)
             .allowMainThreadQueries()
             .build()
         try {

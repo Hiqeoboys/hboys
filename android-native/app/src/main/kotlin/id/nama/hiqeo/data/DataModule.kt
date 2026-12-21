@@ -29,6 +29,16 @@ object DataModule {
     fun secureDataStore(@ApplicationContext context: Context): DataStore<Preferences> =
         PreferenceDataStoreFactory.create { context.preferencesDataStoreFile("hiqeo_secure") }
 
+    @Provides
+    @Singleton
+    fun accountPrefs(@ApplicationContext context: Context): AccountPrefs =
+        AccountPrefs(PreferenceDataStoreFactory.create { context.preferencesDataStoreFile("account_state") })
+
+    @Provides
+    @Singleton
+    fun appPreferences(@ApplicationContext context: Context): AppPreferences =
+        AppPreferences(PreferenceDataStoreFactory.create { context.preferencesDataStoreFile("app_settings") })
+
     /** Keyset AES-256-GCM yang dibungkus kunci master Android Keystore. */
     @Provides
     @Singleton
@@ -47,7 +57,7 @@ object DataModule {
     @Singleton
     fun database(@ApplicationContext context: Context): HiqeoDatabase =
         Room.databaseBuilder(context, HiqeoDatabase::class.java, "hiqeo.db")
-            .addMigrations(HiqeoDatabase.MIGRATION_1_2, HiqeoDatabase.MIGRATION_2_3)
+            .addMigrations(HiqeoDatabase.MIGRATION_1_2, HiqeoDatabase.MIGRATION_2_3, HiqeoDatabase.MIGRATION_3_4)
             .build()
 
     @Provides

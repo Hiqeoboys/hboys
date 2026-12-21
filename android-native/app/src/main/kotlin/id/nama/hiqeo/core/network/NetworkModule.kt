@@ -11,6 +11,7 @@ import id.nama.hiqeo.core.auth.TokenStore
 import id.nama.hiqeo.feature.trails.data.GpxRepository
 import java.io.File
 import java.util.concurrent.TimeUnit
+import javax.inject.Qualifier
 import javax.inject.Singleton
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -27,17 +28,27 @@ val hiqeoJson = Json {
     ignoreUnknownKeys = true
 }
 
+/**
+ * Klien tanpa interceptor auth, retry, atau authenticator. Dipakai untuk refresh token, PUT presigned R2, dan
+ * gambar Coil: token Hiqeo tidak boleh terkirim ke host lain, dan header tambahan merusak tanda tangan R2.
+ */
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class BareHttpClient
+
+fun buildBareClient(): OkHttpClient = OkHttpClient.Builder()
+    .connectTimeout(15, TimeUnit.SECONDS)
+    .readTimeout(25, TimeUnit.SECONDS)
+    .writeTimeout(25, TimeUnit.SECONDS)
+    .build()
+
 fun buildApiClient(
     baseUrl: String,
     tokenStore: TokenStore,
     json: Json,
     sleep: (Long) -> Unit = Thread::sleep,
+    refreshClient: OkHttpClient = buildBareClient(),
 ): OkHttpClient {
-    val refreshClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .writeTimeout(25, TimeUnit.SECONDS)
-        .build()
     // newBuilder() berbagi connection pool, tetapi refreshClient sendiri tetap tanpa interceptor auth.
     return refreshClient.newBuilder()
         .addInterceptor { chain ->
@@ -69,8 +80,13 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun retrofit(tokenStore: TokenStore, json: Json): Retrofit =
-        buildRetrofit(apiBaseUrl, buildApiClient(apiBaseUrl, tokenStore, json), json)
+    @BareHttpClient
+    fun bareClient(): OkHttpClient = buildBareClient()
+
+    @Provides
+    @Singleton
+    fun retrofit(tokenStore: TokenStore, json: Json, @BareHttpClient bare: OkHttpClient): Retrofit =
+        buildRetrofit(apiBaseUrl, buildApiClient(apiBaseUrl, tokenStore, json, refreshClient = bare), json)
 
     @Provides
     @Singleton
@@ -95,6 +111,22 @@ object NetworkModule {
     @Provides
     @Singleton
     fun presenceApi(retrofit: Retrofit): PresenceApi = retrofit.create(PresenceApi::class.java)
+
+    @Provides
+    @Singleton
+    fun achievementApi(retrofit: Retrofit): AchievementApi = retrofit.create(AchievementApi::class.java)
+
+    @Provides
+    @Singleton
+    fun friendApi(retrofit: Retrofit): FriendApi = retrofit.create(FriendApi::class.java)
+
+    @Provides
+    @Singleton
+    fun reportApi(retrofit: Retrofit): ReportApi = retrofit.create(ReportApi::class.java)
+
+    @Provides
+    @Singleton
+    fun mediaApi(retrofit: Retrofit): MediaApi = retrofit.create(MediaApi::class.java)
 
     // noBackupFilesDir: cache boleh hilang dan tidak ikut backup.
     @Provides

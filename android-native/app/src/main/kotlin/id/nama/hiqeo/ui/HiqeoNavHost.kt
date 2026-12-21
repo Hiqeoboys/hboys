@@ -46,7 +46,16 @@ import androidx.navigation.toRoute
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import id.nama.hiqeo.R
+import id.nama.hiqeo.feature.achievements.ui.AchievementsScreen
 import id.nama.hiqeo.feature.auth.AccountScreen
+import id.nama.hiqeo.feature.history.ui.HistoryDetailScreen
+import id.nama.hiqeo.feature.history.ui.HistoryListScreen
+import id.nama.hiqeo.feature.history.ui.RiwayatDetail
+import id.nama.hiqeo.feature.profile.ui.ProfilPublik
+import id.nama.hiqeo.feature.profile.ui.ProfileScreen
+import id.nama.hiqeo.feature.profile.ui.PublicProfileScreen
+import id.nama.hiqeo.feature.profile.ui.SettingsScreen
+import id.nama.hiqeo.feature.social.ui.FriendsScreen
 import id.nama.hiqeo.feature.auth.AuthUiState
 import id.nama.hiqeo.feature.auth.AuthViewModel
 import id.nama.hiqeo.feature.auth.ProfileOnboardingScreen
@@ -100,15 +109,15 @@ import kotlinx.serialization.Serializable
 @Serializable object P3kRoute
 @Serializable data class P3kDetail(val topicId: String)
 @Serializable object KontakDarurat
+@Serializable object RiwayatRoute
+@Serializable object PencapaianRoute
+@Serializable object TemanRoute
+@Serializable object PengaturanRoute
 
 /** Rute penuh layar Flutter yang belum di-port, beserta fase pengerjaannya. */
 enum class StubRoute(val path: String, val title: String, val phase: Int) {
     PanduanPemula("/panduan-pemula", "Panduan Pemula", 4),
-    Riwayat("/riwayat", "Riwayat", 5),
-    Pencapaian("/pencapaian", "Pencapaian", 5),
-    Teman("/teman", "Teman", 5),
     Notifikasi("/notifikasi", "Notifikasi", 5),
-    Pengaturan("/pengaturan", "Pengaturan", 5),
     Kartu("/kartu", "Kartu Pendakian", 6),
 }
 
@@ -185,6 +194,16 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts) {
                         FirstAidDetailScreen(backStack.toRoute<P3kDetail>().topicId, onBack = navController::popBackStack)
                     }
                     composable<KontakDarurat> { EmergencyContactsScreen(onBack = navController::popBackStack) }
+                    composable<RiwayatRoute> {
+                        HistoryListScreen(onBack = navController::popBackStack, onOpen = { navController.navigate(RiwayatDetail(it)) })
+                    }
+                    composable<RiwayatDetail> { HistoryDetailScreen(onBack = navController::popBackStack) }
+                    composable<PencapaianRoute> { AchievementsScreen(onBack = navController::popBackStack) }
+                    composable<TemanRoute> {
+                        FriendsScreen(onBack = navController::popBackStack, onOpenProfile = { navController.navigate(ProfilPublik(it)) })
+                    }
+                    composable<ProfilPublik> { PublicProfileScreen(onBack = navController::popBackStack) }
+                    composable<PengaturanRoute> { SettingsScreen(onBack = navController::popBackStack) }
                     composable<FullScreenStub> { backStack ->
                         val stub = backStack.toRoute<FullScreenStub>().stub
                         StubScreen(stub.title, stub.phase, onBack = navController::popBackStack)
@@ -245,21 +264,28 @@ private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController
             LacakHomeScreen(
                 onHiking = { nav.navigate(SiapNaikRoute) },
                 onOpenLive = { nav.navigate(LacakLive) },
-                onRiwayat = { open(StubRoute.Riwayat) },
+                onRiwayat = { nav.navigate(RiwayatRoute) },
             )
         }
     }
     navigation<GrupGraph>(startDestination = GrupHome) {
         composable<GrupHome> {
-            TabHome("Sosial", null, listOf(StubRoute.Teman, StubRoute.Notifikasi).map { it.title to { open(it) } })
+            TabHome("Sosial", null, listOf("Teman" to { nav.navigate(TemanRoute) }, StubRoute.Notifikasi.title to { open(StubRoute.Notifikasi) }))
         }
     }
     navigation<ProfilGraph>(startDestination = ProfilHome) {
         composable<ProfilHome> {
-            TabHome(
-                "Profil", null,
-                listOf(stringResource(R.string.home_open_account) to { nav.navigate(Akun) }, "Kontak Darurat" to { nav.navigate(KontakDarurat) }) +
-                    listOf(StubRoute.Pencapaian, StubRoute.Kartu, StubRoute.Pengaturan).map { it.title to { open(it) } },
+            ProfileScreen(
+                onAccount = { nav.navigate(Akun) },
+                links = listOf(
+                    stringResource(R.string.home_open_account) to { nav.navigate(Akun) },
+                    "Riwayat" to { nav.navigate(RiwayatRoute) },
+                    "Teman" to { nav.navigate(TemanRoute) },
+                    "Pencapaian" to { nav.navigate(PencapaianRoute) },
+                    "Kontak Darurat" to { nav.navigate(KontakDarurat) },
+                    StubRoute.Kartu.title to { open(StubRoute.Kartu) },
+                    "Pengaturan" to { nav.navigate(PengaturanRoute) },
+                ),
             )
         }
     }

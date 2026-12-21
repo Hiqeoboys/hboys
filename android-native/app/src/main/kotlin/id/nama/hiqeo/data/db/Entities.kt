@@ -108,6 +108,27 @@ data class EmergencyContactEntity(
 }
 
 /**
+ * Kontak darurat akun Hiqeo (Room v4), tabel mentah drift `local_hiqeo_emergency_contacts`. Tanggal epoch milidetik
+ * (INTEGER), beda dari tabel lain, karena begitu Flutter menulisnya. Isinya cermin baris server (server menang).
+ */
+@Entity(tableName = "local_hiqeo_emergency_contacts")
+data class LocalHiqeoEmergencyContactEntity(
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "user_id") val userId: String,
+    @ColumnInfo(name = "contact_user_id") val contactUserId: String,
+    @ColumnInfo(name = "contact_username") val contactUsername: String,
+    @ColumnInfo(name = "display_name") val displayName: String,
+    @ColumnInfo(name = "consent_status", defaultValue = "'pending'") val consentStatus: String = "pending",
+    @ColumnInfo(name = "consent_at_utc") val consentAtUtcMillis: Long? = null,
+    @ColumnInfo(name = "created_at_utc") val createdAtUtcMillis: Long,
+) {
+    init {
+        require(contactUserId.isNotEmpty()) { "Akun kontak wajib ada" }
+        require(consentStatus in setOf("pending", "granted", "revoked")) { "Status izin tidak dikenal: $consentStatus" }
+    }
+}
+
+/**
  * Antrean kirim SOS (Room v3, pengganti `hiqeo_pending_sos_queue_v1` SharedPreferences Flutter). Satu baris berarti
  * masih ada pekerjaan ke server: `activate` (body JSON `.strict()` siap kirim) atau `cancel`. Baris dihapus setelah
  * server menerima, saat ditolak permanen, atau setelah 12 jam.

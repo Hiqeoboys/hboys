@@ -2,7 +2,14 @@ package id.nama.hiqeo.core.network
 
 import id.nama.hiqeo.core.auth.StoredSession
 import id.nama.hiqeo.core.auth.TokenStore
+import id.nama.hiqeo.core.network.dto.AchievementSyncRequest
+import id.nama.hiqeo.core.network.dto.FriendRequestBody
 import id.nama.hiqeo.core.network.dto.GoogleLoginRequest
+import id.nama.hiqeo.core.network.dto.PresignRequest
+import id.nama.hiqeo.core.network.dto.PublicProfileEnvelope
+import id.nama.hiqeo.core.network.dto.ReportRequest
+import id.nama.hiqeo.core.network.dto.StreakDto
+import id.nama.hiqeo.core.network.dto.UnlockedBadgeDto
 import id.nama.hiqeo.core.network.dto.LogoutRequest
 import id.nama.hiqeo.core.network.dto.ProfilePatch
 import id.nama.hiqeo.core.network.dto.RegisterRequest
@@ -11,6 +18,7 @@ import id.nama.hiqeo.testAead
 import id.nama.hiqeo.testDataStore
 import java.time.LocalDate
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
@@ -77,6 +85,40 @@ class DtoContractTest {
             """{"username":"budi","publicKeyBase64":"$PUBLIC_KEY"}""",
             hiqeoJson.encodeToString(RegisterRequest("budi", PUBLIC_KEY)),
         )
+    }
+
+    @Test
+    fun fase5RequestBodiesMatchStrictZodSchemas() {
+        assertEquals("""{"targetUserId":"u2"}""", hiqeoJson.encodeToString(FriendRequestBody("u2")))
+        assertEquals(
+            """{"report_type":"user_account","target_id":"u2","reason":"Spam","metadata":{}}""",
+            hiqeoJson.encodeToString(ReportRequest("user_account", "u2", "Spam", metadata = JsonObject(emptyMap()))),
+        )
+        assertEquals("""{"kind":"avatar","contentType":"image/webp","bytes":10}""", hiqeoJson.encodeToString(PresignRequest("avatar", "image/webp", 10)))
+        val sync = AchievementSyncRequest(
+            StreakDto(1, 2, "ACTIVE", false, null, 0, 0, "INACTIVE", "2026-12-01T00:00:00Z"),
+            listOf(UnlockedBadgeDto("hobbit_adventure", "2026-11-01T00:00:00Z", isPinned = true)),
+            listOf("hobbit_adventure"),
+        )
+        assertEquals(
+            """{"streak":{"weekly_current":1,"weekly_longest":2,"weekly_status":"ACTIVE","has_recovery_shield":false,""" +
+                """"monthly_current":0,"monthly_longest":0,"monthly_status":"INACTIVE","computed_at":"2026-12-01T00:00:00Z"},""" +
+                """"unlocked_badges":[{"badge_id":"hobbit_adventure","unlocked_at":"2026-11-01T00:00:00Z","is_pinned":true}],""" +
+                """"pinned_badge_ids":["hobbit_adventure"]}""",
+            hiqeoJson.encodeToString(sync),
+        )
+        assertEquals("""{"avatar_url":"https://x/a.webp","stats_visibility":"friends"}""", ProfilePatch().avatarUrl("https://x/a.webp").statsVisibility("friends").toJson().toString())
+    }
+
+    @Test
+    fun decodesPublicProfileWithHiddenStats() {
+        val dto = hiqeoJson.decodeFromString<PublicProfileEnvelope>(
+            """{"profile":{"id":"u2","username":"rani","full_name":null,"role":"user","can_view_stats":false,"mountains_climbed":0,""" +
+                """"total_distance_m":0,"total_moving_seconds":0,"recent_hikes":[],"has_plus_rim":true,"last_seen_at":null}}""",
+        ).profile
+        assertFalse(dto.canViewStats)
+        assertTrue(dto.hasPlusRim)
+        assertEquals("@rani", dto.label)
     }
 
     @Test

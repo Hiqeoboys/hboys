@@ -3,15 +3,22 @@ package id.nama.hiqeo.feature.tracking.domain
 import id.nama.hiqeo.core.geo.distanceToSegmentMeters
 import id.nama.hiqeo.feature.trails.domain.TrackPoint
 import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.time.Instant
 import java.util.Base64
+import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonArray
 
-// Port dari app/lib/features/plus/domain/cloud_backup_bundle.dart (simplifyTrackPoints, encodeSimplifiedRoutePolyline),
+// Port dari app/lib/features/plus/domain/cloud_backup_bundle.dart (simplifyTrackPoints, encodeSimplifiedRoutePolyline,
+// decodeSimplifiedRoutePolyline),
 // _buildCompactRoutePoints (hike_sync_outbox_worker.dart), dan estimateStepsFromDistance (pedometer_step_counter.dart).
 
 /** Ramer–Douglas–Peucker berbasis meter; toleransi naik bertahap lalu sampling rata bila masih > [maxPoints]. */
@@ -78,12 +85,47 @@ fun encodeSimplifiedRoutePolyline(points: List<TrackPoint>, epsilonMeters: Doubl
     return Base64.getEncoder().encodeToString(bytes)
 }
 
+/**
+ * Kebalikan [encodeSimplifiedRoutePolyline]. Waktu titik ke-i = [startedAtUtc] + i·10 detik, akurasi 10 m (polyline tidak
+ * membawa waktu). Titik di luar rentang koordinat atau di ~0,0 dilewati; input rusak atau > 5 MiB terurai menjadi daftar kosong.
+ */
+fun decodeSimplifiedRoutePolyline(encoded: String?, startedAtUtc: Instant): List<TrackPoint> {
+    if (encoded.isNullOrBlank()) return emptyList()
+    return try {
+        val out = ByteArrayOutputStream()
+        GZIPInputStream(Base64.getDecoder().decode(encoded.trim()).inputStream()).use { input ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                out.write(buffer, 0, n)
+                if (out.size() > MAX_POLYLINE_BYTES) return emptyList()
+            }
+        }
+        Json.parseToJsonElement(out.toString(Charsets.UTF_8.name())).jsonArray.mapIndexedNotNull { i, item ->
+            val values = item as? JsonArray ?: return@mapIndexedNotNull null
+            if (values.size < 2) return@mapIndexedNotNull null
+            val lat = (values[0] as? JsonPrimitive)?.doubleOrNull ?: return@mapIndexedNotNull null
+            val lon = (values[1] as? JsonPrimitive)?.doubleOrNull ?: return@mapIndexedNotNull null
+            if (!isUsableCoordinate(lat, lon)) return@mapIndexedNotNull null
+            val alt = values.getOrNull(2)?.let { (it as? JsonPrimitive)?.doubleOrNull }?.takeIf { it.isFinite() }
+            TrackPoint(lat = lat, lon = lon, timestampUtc = startedAtUtc.plusSeconds(i * 10L), accuracyM = 10.0, altitudeM = alt)
+        }
+    } catch (_: IOException) {
+        emptyList()
+    } catch (_: IllegalArgumentException) {
+        emptyList() // base64 rusak, atau JSON bukan array (SerializationException turunan IllegalArgumentException).
+    }
+}
+
+private const val MAX_POLYLINE_BYTES = 5 * 1024 * 1024
+
+fun isUsableCoordinate(lat: Double, lon: Double): Boolean =
+    lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0 && !(abs(lat) < 1e-6 && abs(lon) < 1e-6)
+
 /** Maks 80 titik `[lat, lon]` 5 desimal; null bila < 2 titik valid. */
 fun buildCompactRoutePoints(points: List<TrackPoint>): List<List<Double>>? {
-    val valid = points.filter {
-        it.lat.isFinite() && it.lon.isFinite() && it.lat in -90.0..90.0 && it.lon in -180.0..180.0 &&
-            !(abs(it.lat) < 1e-6 && abs(it.lon) < 1e-6)
-    }
+    val valid = points.filter { isUsableCoordinate(it.lat, it.lon) }
     if (valid.size < 2) return null
     val simplified = simplifyTrackPoints(valid, epsilonMeters = 12.0, maxPoints = 80)
     if (simplified.size < 2) return null

@@ -94,6 +94,7 @@ class TrackingController(
     private val startService: () -> Unit,
     private val afterSessionSaved: suspend () -> Unit,
     private val clock: () -> Instant = Instant::now,
+    private val signals: SessionSignals = SessionSignals(elapsedMs = { System.nanoTime() / 1_000_000 }, isOnline = { true }),
     // Scope milik controller (umur aplikasi): finalisasi sesi tidak ikut batal saat layar ditutup atau service berhenti.
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) {
@@ -114,9 +115,10 @@ class TrackingController(
     fun pendingStartRequest(): Pair<String, HikeSelection?>? = pendingStart
 
     /** Mulai rekaman baru. Izin lokasi sudah dicek UI; service menolak bila izin hilang. */
-    fun start(activityType: String, selection: HikeSelection?, route: TrackRoute?) {
+    fun start(activityType: String, selection: HikeSelection?, route: TrackRoute?, offlineMapDownloaded: Boolean = false) {
         if (state.value.isActive) return
         val type = TrackingSession.normalizeActivityType(activityType)
+        signals.reset(offlineMapDownloaded = offlineMapDownloaded && type == TrackingSession.ACTIVITY_HIKING)
         pendingStart = type to selection.takeIf { type == TrackingSession.ACTIVITY_HIKING }
         summitGuard = FinishArrivalGuard()
         mutableState.value = TrackingUiState(
@@ -173,6 +175,7 @@ class TrackingController(
             notice = if (canTrack) "Melanjutkan sesi yang belum selesai..." else "Sesi aktif ditemukan. Aktifkan GPS dan izin lokasi agar rekaman dapat dilanjutkan.",
         )
         summitGuard = FinishArrivalGuard()
+        signals.reset(offlineMapDownloaded = active.offlineMapDownloaded, recovered = true)
         if (canTrack) launchService()
     }
 
@@ -210,6 +213,7 @@ class TrackingController(
     fun onRuntimeUpdate(update: TrackingRuntimeUpdate) {
         val status = TrackingStatus.fromRuntimeUpdate(update).copy(stepCount = host?.stepCount)
         val now = clock()
+        signals.onUpdate(paused = update.isPaused, descentActive = state.value.descentActive && !update.session.isJogging)
         mutableState.update { prev ->
             val point = status.lastPoint
             val grew = point != null && status.pointCount > (prev.status?.pointCount ?: 0) && prev.track.lastOrNull() != point.position
@@ -338,6 +342,11 @@ class TrackingController(
                     startToleranceM = if (jogging) null else eligibility?.startToleranceM ?: existing.startToleranceM,
                     summitToleranceM = if (jogging) null else eligibility?.summitToleranceM ?: existing.summitToleranceM,
                     leaderboardEligible = eligibility?.isEligible == true,
+                    // Digabung OR/max dengan metadata lama oleh mergeMetadata.
+                    offlineMapDownloaded = !jogging && (signals.offlineMapDownloaded || existing.offlineMapDownloaded),
+                    offlineDurationSeconds = max(signals.offlineSeconds, existing.offlineDurationSeconds),
+                    backtrackingSeconds = if (jogging) 0 else max(signals.backtrackingSeconds, existing.backtrackingSeconds),
+                    monotonicMovingSeconds = signals.activeSecondsOrNull ?: existing.monotonicMovingSeconds,
                 ),
             )
             checkpointStore.clear(id)

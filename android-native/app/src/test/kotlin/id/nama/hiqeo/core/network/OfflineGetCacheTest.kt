@@ -57,4 +57,24 @@ class OfflineGetCacheTest {
     fun kunciDibatasi() {
         assertThrows(IllegalArgumentException::class.java) { runBlocking { cache().get("../x") { JsonPrimitive(1) } } }
     }
+
+    @Test
+    fun cachePrivatDipisahPerAkunDanDihapusTanpaMenyentuhKatalog() = runBlocking {
+        val c = cache()
+        val offline: suspend () -> Nothing = { throw ApiException(0, "NETWORK_UNREACHABLE", "x") }
+        c.get("trail_guides_all") { JsonPrimitive("katalog") }
+        c.get("friends", userId = "user-a") { JsonPrimitive("teman-a") }
+        assertEquals(JsonPrimitive("teman-a"), c.get("friends", userId = "user-a", fetch = offline).payload)
+        assertThrows(ApiException::class.java) { runBlocking { c.get("friends", userId = "user-b", fetch = offline) } }
+        assertThrows(ApiException::class.java) { runBlocking { c.get("friends", fetch = offline) } }
+
+        c.clearPrivate()
+        assertThrows(ApiException::class.java) { runBlocking { c.get("friends", userId = "user-a", fetch = offline) } }
+        assertEquals(JsonPrimitive("katalog"), c.get("trail_guides_all", fetch = offline).payload)
+    }
+
+    @Test
+    fun userIdBerisiPathDitolak() {
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { cache().get("k", userId = "../x") { JsonPrimitive(1) } } }
+    }
 }

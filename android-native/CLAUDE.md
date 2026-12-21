@@ -25,15 +25,18 @@ Port aplikasi Flutter Hiqeo (`../app`) ke Kotlin + Jetpack Compose. Proyek Flutt
 - Mapbox `com.mapbox.maps:android-ndk27:11.35.1`, sama dengan `mapbox_maps_flutter` 3.35.1 supaya cache TileStore setara. Maven rilis Mapbox publik: `MAPBOX_DOWNLOADS_TOKEN` opsional dan hanya dibaca `settings.gradle.kts`. `MAPBOX_ACCESS_TOKEN` masuk BuildConfig dan wajib token publik `pk.`; build gagal bila diisi `sk.`. Bila kosong, layar peta 2D dan unduhan offline menampilkan status "belum dikonfigurasi".
 - Haze ditahan di 1.7.2 karena Haze 2.x menuntut compileSdk 37. Blur kaca hanya aktif di API 31+ dan bila `VisualEffectPolicy.glassBlur`; selain itu fill pekat (`glassFillSafe`). Kaca di atas peta tidak pernah di-blur.
 - `androidx.webkit` 1.18.0 dan `androidx.hilt:hilt-lifecycle-viewmodel-compose` 1.3.0 (untuk `hiltViewModel()`).
+- Coil ditahan di 3.5.0 (`coil-compose` + `coil-network-okhttp`), karena 3.6+ menarik Compose foundation 1.12 yang menuntut compileSdk 37. `HiqeoApp` adalah `SingletonImageLoader.Factory` dengan `OkHttpNetworkFetcherFactory` di atas klien `@BareHttpClient` (tanpa `AuthInterceptor`/`TokenAuthenticator`), jadi token Hiqeo tidak pernah ikut ke URL gambar publik. `Avatar` hanya memuat URL `https://`.
+- `androidx.exifinterface` 1.4.2 (sudah ditarik Coil) dideklarasikan langsung untuk `ImageCompressor`. `android.media.ExifInterface` tidak dipakai karena punya bug keamanan di API lama.
+- Avatar: Photo Picker (`PickVisualMedia`, tanpa izin media) dan kamera sistem (`TakePicture`, tanpa izin `CAMERA`, tanpa CameraX). `FileProvider` memakai authority `${applicationId}.fileprovider` dan hanya membagikan `cacheDir/camera/`. Foto kamera mentah dihapus setelah diproses.
 - Peta 3D memakai WebView + `WebViewAssetLoader` di `https://appassets.androidplatform.net/assets/maplibre/trail_3d_map.html`. Navigasi dibatasi ke domain itu dan `about:blank`. `allowFileAccess`/`allowContentAccess` mati, dan `allowUniversalAccessFromFileURLs` tidak pernah diaktifkan. Saat dibuang, panggil `destroyTrailMap()` lalu `WebView.destroy()`.
 - Kompas (`CompassSensor.compassEvents`) berupa `callbackFlow` yang melepas listener di `awaitClose`. Koleksi hanya lewat `collectAsStateWithLifecycle`.
 - Robolectric memakai `application=android.app.Application` (lihat `src/test/resources/robolectric.properties`), karena `HiqeoApp` memanggil native Mapbox.
 
 ## Stack
 
-Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation Compose (rute type-safe), Hilt + KSP, Retrofit 3 + OkHttp 5 + kotlinx.serialization, Room 2.8, DataStore Preferences, Tink, Credential Manager + `googleid`, AndroidX Browser (Custom Tabs), Mapbox Maps 11 (OfflineManager + TileStore), Haze, AndroidX WebKit, Play Services Location 21.3, WorkManager 2.11 + `androidx.hilt:hilt-work`, Firebase Messaging (BOM 35.3.0, tanpa plugin google-services). Tes: JUnit4, Robolectric (Room dan `android.net.Uri`), OkHttp MockWebServer. Versi ada di `gradle/libs.versions.toml`.
+Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation Compose (rute type-safe), Hilt + KSP, Retrofit 3 + OkHttp 5 + kotlinx.serialization, Room 2.8, DataStore Preferences, Tink, Credential Manager + `googleid`, AndroidX Browser (Custom Tabs), Mapbox Maps 11 (OfflineManager + TileStore), Haze, AndroidX WebKit, Play Services Location 21.3, WorkManager 2.11 + `androidx.hilt:hilt-work`, Firebase Messaging (BOM 35.3.0, tanpa plugin google-services), Coil 3.5.0, ExifInterface 1.4.2. Tes: JUnit4, Robolectric (Room dan `android.net.Uri`), OkHttp MockWebServer. Versi ada di `gradle/libs.versions.toml`.
 
-Fase berikutnya: CameraX, Media3.
+Fase berikutnya: Media3 (5B, putar video), CameraX hanya bila 5C butuh rekam video kustom.
 
 ## Aset peta (Fase 2)
 
@@ -95,7 +98,8 @@ Fase berikutnya: CameraX, Media3.
 - Izin: lokasi presisi wajib. `ACTIVITY_RECOGNITION` (API 29+) dan `POST_NOTIFICATIONS` (API 33+) diminta tetapi opsional. Tanpa barometer atau step sensor, rekaman tetap jalan (elevasi GPS, langkah diperkirakan dari jarak).
 - `TrackingController` (singleton) memegang state UI dan finalisasi. Service memegang `TrackingRuntime`. Sesi aktif yang tertinggal dipulihkan dari Room + checkpoint DataStore (`tracking_state`, kunci `hiqeo_tracking_session_checkpoint_v1`, JSON sama dengan Flutter) saat `MainActivity` resumed.
 - Start service dijaga watchdog: permintaan start disimpan sampai service attach (`pendingStartRequest`). Bila 10 detik tanpa host, start dikirim ulang sekali; 10 detik lagi tanpa host, fase menjadi Error. `stop()`/discard melepas host segera, supaya `onDestroy` instance lama yang telat tidak menimpa start baru.
-- Penyederhanaan yang disengaja: berat 65 kg dan tinggi 170 cm default (profil tubuh menyusul), sinyal pencapaian (offline/backtracking/stopwatch monotonik) belum dihitung, baseline step counter tidak bertahan saat proses mati, panel simulasi debug tidak di-port, mode turun tidak merekam sesi.
+- Penyederhanaan yang disengaja: berat 65 kg dan tinggi 170 cm default (profil tubuh menyusul), baseline step counter tidak bertahan saat proses mati, panel simulasi debug tidak di-port, mode turun tidak merekam sesi.
+- Sinyal pencapaian (Fase 5A) dihitung `SessionSignals` dari `SystemClock.elapsedRealtime` di setiap update runtime: waktu aktif di luar jeda (`monotonic_moving_seconds`), waktu offline (sampel `NET_CAPABILITY_VALIDATED` di update pertama lalu tiap 15 detik, `offline_duration_seconds`), dan waktu mode turun (`backtracking_seconds`). `offline_map_downloaded` diisi saat start bila pack/jalur sudah diunduh. Disimpan di `stop()` dengan OR/max terhadap metadata lama. Sesi yang dipulihkan setelah proses mati tidak menyimpan waktu aktif (null). Karena mode turun tidak merekam sesi, `backtracking_seconds` praktis selalu 0.
 
 ### Safety (Fase 4)
 
@@ -111,12 +115,37 @@ Fase berikutnya: CameraX, Media3.
 - Push backend data-only. `decidePush` hanya menangani `sos`, `sos_nearby` (ditolak bila jarak server atau GPS perangkat > 5 km, port `strict_5km`) dan `emergency_contact_request`; tipe lain diabaikan sampai Fase 5. SOS dari diri sendiri diabaikan, satu `sosId` hanya diperingatkan sekali. Aplikasi di depan: overlay Compose (tanpa `SYSTEM_ALERT_WINDOW`); di belakang: notifikasi kanal `hiqeo_sos_urgent` tanpa full-screen intent.
 - P3K: `assets/guides/first_aid.json` dibuat `node tools/sync-first-aid.mjs` dari `first_aid_data.dart` + `field_sketch_spec.dart` (16 topik). Hanya 37 sketsa `p3k_*` yang dibundel; 6 topik survival tampil tanpa gambar. Panduan Pemula masih stub.
 
+### Sosial, profil, riwayat, pencapaian (Fase 5A)
+
+- `OfflineGetCache` punya dua namespace: publik `api_cache/<key>.json` (katalog, tetap ada saat logout) dan privat `api_cache/users/<userId>/<key>.json` (`get(key, userId)`, userId dicek `^[A-Za-z0-9-]{1,64}$`). Saat akun keluar atau berganti, `HiqeoApp` memanggil `clearPrivate()`.
+- `AccountPrefs` (DataStore `account_state`, kunci berakhiran `_<userId>`): `history_hydrated_`, `achievements_pinned_`, `achievements_last_server_sync_`, `achievements_pending_sync_`. Saat akun keluar, `history_hydrated_<userId>` direset, jadi login ulang menunggu hidrasi lagi. `AppPreferences` (DataStore `app_settings`): `theme_mode` dan `hiqeo_wifi_only_download` (default true).
+- `GET /v1/hikes` (maks 200 sesi) dihidrasi `HistoryHydrator` (port `pullFromCloud`): cocok lewat id/`local_uuid` atau start ±5 s + moving ±5 s, aturan merge Flutter, `route_polyline` (base64 gzip JSON, maks 5 MiB) di-decode ke `track_points`. Hidrasi otomatis sekali per login (saat login atau saat aplikasi dibuka bila belum), tarik ulang manual di layar Riwayat. Galat jaringan tidak menyetel flag.
+- Peta riwayat: WebView `assets/maplibre/history_map.html` lewat `WebViewAssetLoader` (aturan sama dengan peta 3D), `initHistoryMap(config)` dengan maks 2200 titik, dibuang dengan `destroyHistoryMap()` lalu `WebView.destroy()`. Thumbnail daftar digambar Canvas.
+- Pencapaian: `AchievementEngine` port 1:1 (25 lencana, streak mingguan + bulanan, shield). `AchievementSyncer`:
+  - `POST /v1/achievements/sync {streak, unlocked_badges, pinned_badge_ids}` strict, full replace. Waktu ISO dipotong ke milidetik.
+  - Sync hanya setelah `history_hydrated_<userId>`; sebelum itu cuma ditandai pending.
+  - Sync pertama per akun di HP ini mengambil pin dari `GET /v1/users/{id}/achievements` dulu, supaya full replace tidak menghapus pin server.
+  - POST tidak diulang otomatis. Gagal (selain 400) berarti pending, dicoba lagi saat aplikasi dibuka, login, atau sesi baru disimpan.
+  - Pin: `PATCH /v1/achievements/pins {badge_ids}` (maks 3, hanya lencana terbuka). Bila gagal, snapshot lengkap dikirim.
+- Plus: `PlusEligibility` port `utils/plus.ts` server (`isActivePlus`, `hasFullPlusSocial`), bukan daftar paket Flutter yang berbeda. Kirim permintaan teman butuh Plus sosial penuh (403 `HIQEO_PLUS_SOCIAL_REQUIRED`); menerima, menolak, menghapus, dan melapor tetap gratis.
+- Teman: `GET /v1/friends` (cache privat `friends`), `POST /v1/friends/request {targetUserId}` (ganda dijawab 200 `{duplicate: true}`), `POST /v1/friends/{id}/respond {accept}`, `DELETE /v1/friends/{id}` (404 dianggap selesai). Cari: `GET /v1/profiles/search?q&limit=15`, debounce 500 ms.
+- Lapor: `POST /v1/reports {report_type, target_id, reason, content_snippet?, metadata}` strict. Alasan 1–500, `details`/cuplikan dipotong 500, `metadata` berisi `community_id`/`reported_user_id`/`details` seperti Flutter. 5A hanya melapor `user_account` dari profil publik.
+- Profil publik: `GET /v1/profiles/{id}`, statistik hanya bila `can_view_stats`. Privasi statistik: PATCH `stats_visibility` `everyone|friends|none`.
+- Avatar R2:
+  - `compressAvatarWebp`: potong 1:1 di tengah, maks 1080 px, WebP q89 (`WEBP_LOSSY` di API 30+), orientasi EXIF, maks 2 MiB.
+  - `R2Uploader`: `POST /v1/media/presign {kind, contentType, bytes}` lewat klien ber-token, lalu PUT ke `uploadUrl` lewat `@BareHttpClient`. Content-Type, Cache-Control, dan Content-Length ikut ditandatangani, jadi dikirim persis dari `headers` presign. PUT tidak diulang (URL hidup 180 detik). `publicUrl` wajib https dan bukan URL presigned.
+  - Lalu PATCH `avatar_url` = `publicUrl?v=<epoch ms>`.
+- Kontak darurat akun Hiqeo: cari username, `POST /v1/safety/contacts {name, contact_kind: hiqeo_account, contact_user_id, contact_username}` (butuh online; 409 `CONTACT_ALREADY_EXISTS`), status `pending|granted|revoked` dicerminkan saat sync. Batas 3 menghitung kontak telepon + akun yang belum `revoked`.
+- Unduh peta dengan setelan "hanya Wi-Fi" saat HP di data seluler menampilkan konfirmasi (port `mobileDataWarning` Flutter), bukan larangan.
+- "Bersihkan cache" hanya menghapus `cacheDir`, cache Coil, dan cache GET privat. Riwayat, peta offline, GPX, dan katalog tidak disentuh.
+
 ### Endpoint fase berikutnya (inventaris dari `../app/lib`)
 
 - Fase 2 (sudah): `/v1/catalog/mountains` dan `/v1/catalog/gpx/{trailId}`, keduanya publik (`NO_AUTH`). `/v1/catalog/mountains/{id}` belum dipakai.
 - Fase 3 (sudah): `/v1/hikes/sync`. Ditunda: `GET /v1/hikes` (hidrasi riwayat) ke Fase 5, `/v1/backups/sessions` ke Fase 6.
 - Fase 4 (sudah): `/v1/sos/activate`, `/v1/sos/{id}/cancel`, `/v1/safety/contacts`, `/v1/safety/contacts/{id}`, `/v1/safety/contacts/{id}/respond`, `/v1/notifications/fcm-token`, `/v1/presence/anonymous-device`, `/v1/presence/device-location`.
-- Fase 5: `/v1/communities/*`, WebSocket (`subscribe_community`, `unsubscribe_community`), `/v1/jejak/*`, `/v1/friends/*`, `/v1/mutes`, `/v1/reports`, `/v1/notifications/*` (selain fcm-token), `/v1/presence/heartbeat`, `/v1/media/presign`, `/v1/profiles/{id}`, `/v1/profiles/batch`, `/v1/profiles/lookup`, `/v1/profiles/search`, `/api/achievements/*`, `/api/users/{id}/achievements`.
+- Fase 5A (sudah): `GET /v1/hikes`, `/v1/friends`, `/v1/reports`, `/v1/media/presign`, `GET /v1/profiles/{id}`, `GET /v1/profiles/search`, `/v1/achievements/sync`, `/v1/achievements/pins`, `/v1/users/{id}/achievements`.
+- Fase 5B: `/v1/communities/*`, WebSocket (`subscribe_community`, `unsubscribe_community`), `/v1/mutes`, `/v1/notifications/*` (selain fcm-token), `/v1/presence/heartbeat`, `/v1/profiles/batch`, `/v1/profiles/lookup`. `/v1/jejak/*` dilewati (Flutter tidak punya UI).
 - Fase 6: `/v1/strava/*`, `/v1/leaderboard`, `/v1/forecast`, Open-Meteo, Mapbox Static.
 
 ## Database lokal
@@ -126,7 +155,8 @@ Room `hiqeo.db`. Nama tabel, kolom, dan indeks sama dengan drift (`../app/lib/in
 - `sessions`, `track_points` (FK `session_id` cascade), `sos_events`, `emergency_contacts`.
 - `session_metadata` (Room v2, `MIGRATION_1_2`): kolom sama dengan tabel mentah drift, kecuali `session_id` NOT NULL. Tanpa FK, seperti drift. Aturan `ON CONFLICT DO UPDATE` drift ada di `mergeMetadata`. Sesi disimpan dengan upsert, bukan REPLACE, supaya `track_points` tidak ikut terhapus cascade. Baris dibatasi pemilik: bila ada user aktif, owner harus sama; tanpa user, owner harus null atau `guest`.
 - `sos_sync_queue` (Room v3, `MIGRATION_2_3`): satu baris per SOS (`sos_id` PK, FK ke `sos_events` cascade), `action`, `payload_json`, `queued_at_utc`, `attempts`. Pengganti antrean SharedPreferences Flutter. Karena cascade, `sos_events` ditulis dengan `@Insert`, tidak pernah REPLACE.
-- Tabel mentah drift yang belum dipindah: `cached_user_profiles`, `cached_public_profiles`, dan `local_hiqeo_emergency_contacts` (Fase 5, bersama undangan kontak akun Hiqeo).
+- `local_hiqeo_emergency_contacts` (Room v4, `MIGRATION_3_4`): kolom persis drift, tanggal `consent_at_utc`/`created_at_utc` INTEGER epoch ms (berbeda dari tabel lain, sama seperti drift). `init` menolak `contact_user_id` kosong dan status selain `pending|granted|revoked`.
+- Tabel mentah drift yang belum dipindah: `cached_user_profiles`, `cached_public_profiles`.
 - DAO dibuat di fase yang memakainya. Skema diekspor ke `app/schemas/`.
 
 ## Roadmap
@@ -135,7 +165,10 @@ Room `hiqeo.db`. Nama tabel, kolom, dan indeks sama dengan drift (`../app/lib/in
 2. (Kode selesai, menunggu uji manual di emulator) Shell 5 tab (`beranda`, `peta`, `lacak`, `grup`, `profil`) + rute penuh layar sebagai stub, design token (warna, Plus Jakarta Sans, glass dengan fallback tanpa blur, motion), port `geo_utils`, katalog gunung + 37 GeoJSON bundel, parser GPX, Mapbox `OfflineManager`/`TileStore` (region `pack_<key>`), tampilan 3D via WebView, cache GET offline.
 3. (Kode selesai, menunggu uji manual di emulator) Tracking: foreground service `location`, FusedLocation, barometer/pedometer, port `TrackingEngine` + domain, checkpoint recovery, tabel `session_metadata` (migrasi Room v2), `HikeSyncWorker` (WorkManager). UI: tab Lacak, Siap Naik inti (tanpa cuaca), layar rekaman live, mode turun.
 4. (Kode selesai, menunggu uji manual di emulator dan perangkat nyata) Safety: SOS tahan 3 detik + hitung mundur + kategori + tangga status, antrean SOS di Room + WorkManager, kontak darurat, P3K, slide-to-call 115/112 (`ACTION_DIAL`), FCM + overlay SOS terdekat.
-5. Sosial dan akun: komunitas + WebSocket, jejak, teman, mute, report, notifikasi, presence, CameraX + upload R2, profil, riwayat, pencapaian.
+5. Sosial dan akun, dipecah tiga (rencana di `docs/fase-5-rencana.md`):
+   - 5A (kode selesai, menunggu uji manual di emulator): riwayat + hidrasi + peta riwayat, pencapaian + sinyal tracking, profil + avatar R2, profil publik, pengaturan, teman + cari + lapor akun, kontak darurat akun Hiqeo.
+   - 5B: WebSocket + presence, komunitas + chat, mute, unread, inbox notifikasi, push FCM non-SOS, putar video.
+   - 5C (opsional): kirim video chat.
 6. Kartu Pendakian (20 preset, PNG 1080×1350, video), Strava, Plus (billing tetap mock, Open-Meteo, Ed25519, recap, leaderboard, verifikasi pelajar, backup cloud, ekspor GPX).
 
 WorkManager punya backoff minimal 10 detik dan tidak bisa dibatasi 300 detik. Rumus Flutter `5·2^n + jitter, maks 300 s` dihitung sendiri lewat `setInitialDelay`. SOS selalu dicoba langsung sebelum masuk antrean.
@@ -143,6 +176,8 @@ WorkManager punya backoff minimal 10 detik dan tidak bisa dibatasi 300 detik. Ru
 ## Perintah
 
 Windows tanpa `java` di PATH: set `JAVA_HOME` ke JBR Android Studio dulu.
+
+Jangan menulis `/*` di dalam komentar Kotlin (misalnya path `` `/v1/friends/*` ``). Kotlin mendukung komentar blok bersarang, jadi sisa berkas ikut jadi komentar. Gejalanya KSP melapor kelas "could not be resolved".
 
 ```bash
 export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"

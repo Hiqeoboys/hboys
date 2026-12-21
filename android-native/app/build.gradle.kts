@@ -110,6 +110,9 @@ dependencies {
     implementation(libs.googleid)
     implementation(libs.browser)
     implementation(libs.webkit)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
+    implementation(libs.exifinterface)
 
     implementation(libs.mapbox.maps)
     implementation(libs.haze)

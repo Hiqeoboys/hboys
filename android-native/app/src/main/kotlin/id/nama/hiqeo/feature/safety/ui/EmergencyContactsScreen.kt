@@ -38,11 +38,14 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import id.nama.hiqeo.R
 import id.nama.hiqeo.core.auth.TokenStore
 import id.nama.hiqeo.core.network.ApiException
+import id.nama.hiqeo.core.network.dto.UserSummaryDto
 import id.nama.hiqeo.data.db.EmergencyContactEntity
+import id.nama.hiqeo.data.db.LocalHiqeoEmergencyContactEntity
 import id.nama.hiqeo.feature.safety.data.EmergencyContactRepository
 import id.nama.hiqeo.feature.safety.data.IncomingContactRequest
 import id.nama.hiqeo.feature.safety.domain.IndonesianPhoneValidator
 import id.nama.hiqeo.feature.safety.domain.LOCAL_EMERGENCY_CONTACT_OWNER
+import id.nama.hiqeo.feature.profile.data.UserDirectory
 import id.nama.hiqeo.feature.safety.domain.MAX_EMERGENCY_CONTACTS
 import id.nama.hiqeo.ui.BackTopBar
 import id.nama.hiqeo.ui.glass.GlassSurface
@@ -50,13 +53,16 @@ import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -66,11 +72,12 @@ data class ContactsUiState(
     val message: String? = null,
 )
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 @HiltViewModel
 class EmergencyContactsViewModel @Inject constructor(
     private val repository: EmergencyContactRepository,
     private val tokenStore: TokenStore,
+    private val directory: UserDirectory,
 ) : ViewModel() {
     val signedIn: StateFlow<Boolean> = tokenStore.session.map { it != null }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
@@ -79,6 +86,21 @@ class EmergencyContactsViewModel @Inject constructor(
         .distinctUntilChanged()
         .flatMapLatest { repository.watch(it) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val hiqeoContacts: StateFlow<List<LocalHiqeoEmergencyContactEntity>> = tokenStore.session
+        .map { it?.user?.id ?: LOCAL_EMERGENCY_CONTACT_OWNER }
+        .distinctUntilChanged()
+        .flatMapLatest { repository.watchHiqeo(it) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val accountQuery = MutableStateFlow("")
+
+    /** Debounce 500 ms seperti Flutter; galat jaringan berarti daftar kosong, bukan crash. */
+    val accountResults: StateFlow<List<UserSummaryDto>> = accountQuery
+        .debounce(500)
+        .distinctUntilChanged()
+        .mapLatest { q -> runCatching { directory.search(q) }.getOrDefault(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val mutable = MutableStateFlow(ContactsUiState())
     val state: StateFlow<ContactsUiState> = mutable.asStateFlow()
@@ -111,6 +133,12 @@ class EmergencyContactsViewModel @Inject constructor(
 
     fun delete(contact: EmergencyContactEntity) = perform { repository.delete(contact) }
 
+    fun invite(user: UserSummaryDto) = perform {
+        repository.addHiqeoAccount(user).also { if (it == null) accountQuery.value = "" }
+    }
+
+    fun deleteHiqeo(contact: LocalHiqeoEmergencyContactEntity) = perform { repository.deleteHiqeo(contact) }
+
     fun respond(request: IncomingContactRequest, accept: Boolean) = perform {
         repository.respond(request.id, accept)
         mutable.value = mutable.value.copy(incoming = repository.sync())
@@ -123,7 +151,9 @@ fun EmergencyContactsScreen(onBack: () -> Unit, viewModel: EmergencyContactsView
     val contacts by viewModel.contacts.collectAsStateWithLifecycle()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val signedIn by viewModel.signedIn.collectAsStateWithLifecycle()
+    val hiqeoContacts by viewModel.hiqeoContacts.collectAsStateWithLifecycle()
     var confirmDelete by rememberSaveable { mutableStateOf<String?>(null) }
+    val activeCount = contacts.size + hiqeoContacts.count { it.consentStatus != "revoked" }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         BackTopBar("Kontak Darurat", onBack)
@@ -154,8 +184,30 @@ fun EmergencyContactsScreen(onBack: () -> Unit, viewModel: EmergencyContactsView
                     }
                 }
             }
-            if (contacts.size < MAX_EMERGENCY_CONTACTS) {
+            hiqeoContacts.forEach { c ->
+                GlassSurface(Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(HiqeoSpacing.lg), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(c.displayName, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "@${c.contactUsername} · " + when (c.consentStatus) {
+                                    "granted" -> "Akun Hiqeo, menerima push SOS"
+                                    "revoked" -> "Undangan ditolak"
+                                    else -> "Menunggu persetujuan"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = LocalHiqeoColors.current.textSecondary,
+                            )
+                        }
+                        IconButton(onClick = { confirmDelete = c.id }, enabled = !state.busy) {
+                            Icon(painterResource(R.drawable.ic_lucide_trash_2), contentDescription = "Hapus ${c.displayName}")
+                        }
+                    }
+                }
+            }
+            if (activeCount < MAX_EMERGENCY_CONTACTS) {
                 AddContactForm(busy = state.busy, onAdd = viewModel::add)
+                if (signedIn) InviteAccountForm(viewModel, busy = state.busy)
             } else {
                 InfoCard("Maksimal $MAX_EMERGENCY_CONTACTS kontak darurat.")
             }
@@ -191,6 +243,55 @@ fun EmergencyContactsScreen(onBack: () -> Unit, viewModel: EmergencyContactsView
             },
             dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text(stringResource(R.string.cancel)) } },
         )
+    }
+    hiqeoContacts.firstOrNull { it.id == confirmDelete }?.let { contact ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text("Hapus ${contact.displayName}?") },
+            text = { Text("Akun ini tidak lagi menerima push SOS darimu.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = null
+                    viewModel.deleteHiqeo(contact)
+                }) { Text("Hapus") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+}
+
+@Composable
+private fun InviteAccountForm(viewModel: EmergencyContactsViewModel, busy: Boolean) {
+    val query by viewModel.accountQuery.collectAsStateWithLifecycle()
+    val results by viewModel.accountResults.collectAsStateWithLifecycle()
+    GlassSurface(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(HiqeoSpacing.lg), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
+            Text("Undang akun Hiqeo", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Akun yang menerima undangan mendapat push saat kamu mengirim SOS.",
+                style = MaterialTheme.typography.bodySmall,
+                color = LocalHiqeoColors.current.textSecondary,
+            )
+            OutlinedTextField(
+                query,
+                { viewModel.accountQuery.value = it.take(33) },
+                label = { Text("Cari username") },
+                placeholder = { Text("@username") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (query.isNotBlank()) {
+                results.forEach { user ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(user.label, style = MaterialTheme.typography.bodyMedium)
+                            Text("@${user.username.orEmpty()}", style = MaterialTheme.typography.bodySmall, color = LocalHiqeoColors.current.textSecondary)
+                        }
+                        TextButton(onClick = { viewModel.invite(user) }, enabled = !busy) { Text("Undang") }
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -48,4 +48,16 @@ interface SafetyDao {
 
     @Query("DELETE FROM emergency_contacts WHERE id = :id")
     suspend fun deleteContact(id: String)
+
+    @Query("SELECT * FROM local_hiqeo_emergency_contacts WHERE user_id = :ownerId ORDER BY created_at_utc, id")
+    fun watchHiqeoContacts(ownerId: String): Flow<List<LocalHiqeoEmergencyContactEntity>>
+
+    @Query("SELECT * FROM local_hiqeo_emergency_contacts WHERE user_id = :ownerId ORDER BY created_at_utc, id")
+    suspend fun hiqeoContacts(ownerId: String): List<LocalHiqeoEmergencyContactEntity>
+
+    @Upsert
+    suspend fun upsertHiqeoContact(contact: LocalHiqeoEmergencyContactEntity)
+
+    @Query("DELETE FROM local_hiqeo_emergency_contacts WHERE id = :id")
+    suspend fun deleteHiqeoContact(id: String)
 }

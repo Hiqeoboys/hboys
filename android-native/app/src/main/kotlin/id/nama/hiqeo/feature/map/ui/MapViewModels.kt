@@ -1,9 +1,13 @@
 package id.nama.hiqeo.feature.map.ui
 
+import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import id.nama.hiqeo.core.network.isOnCellularOnly
+import id.nama.hiqeo.data.AppPreferences
 import id.nama.hiqeo.core.network.dto.TrailGuideDto
 import id.nama.hiqeo.feature.map.data.MountainCatalogRepository
 import id.nama.hiqeo.feature.map.domain.MapTrail
@@ -95,6 +99,8 @@ class MountainDetailViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val catalog: MountainCatalogRepository,
     private val offline: OfflinePackRepository,
+    private val preferences: AppPreferences,
+    @param:ApplicationContext private val context: Context,
 ) : ViewModel() {
     private val mountainId: String = checkNotNull(savedStateHandle["mountainId"])
     private val pack = MutableStateFlow<MountainPack?>(null)
@@ -128,9 +134,17 @@ class MountainDetailViewModel @Inject constructor(
         viewModelScope.launch { guides.value = catalog.guides() }
     }
 
-    fun download(trailId: String) {
+    /** trailId yang menunggu konfirmasi unduh lewat data seluler (setelan "Unduh hanya lewat Wi-Fi"). */
+    val mobileDataPrompt = MutableStateFlow<String?>(null)
+
+    fun download(trailId: String, allowMobileData: Boolean = false) {
         val p = pack.value ?: return
+        mobileDataPrompt.value = null
         viewModelScope.launch {
+            if (!allowMobileData && preferences.isWifiOnlyDownload() && context.isOnCellularOnly()) {
+                mobileDataPrompt.value = trailId
+                return@launch
+            }
             offline.download(p, trailId, catalog.geometryFor(p, trailId), estimates.value[trailId] ?: 0L)
         }
     }

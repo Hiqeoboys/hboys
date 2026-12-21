@@ -57,5 +57,63 @@ class ProfilePatch {
         fields["birth_date"] = value?.let { JsonPrimitive(it.toString()) } ?: JsonNull
     }
 
+    /** https, maks 512 karakter (dicek server). */
+    fun avatarUrl(value: String) = apply { fields["avatar_url"] = JsonPrimitive(value) }
+
+    /** `everyone|friends|none`. */
+    fun statsVisibility(value: String) = apply { fields["stats_visibility"] = JsonPrimitive(value) }
+
     fun toJson(): JsonObject = JsonObject(fields)
 }
+
+/** Hasil `GET /v1/profiles/search` dan baris profil ringkas lain. `has_plus_rim` dihitung server. */
+@Serializable
+data class UserSummaryDto(
+    val id: String,
+    val username: String? = null,
+    @SerialName("full_name") val fullName: String? = null,
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    @SerialName("is_official") val isOfficial: Boolean = false,
+    @SerialName("has_plus_rim") val hasPlusRim: Boolean = false,
+) {
+    val label: String get() = fullName?.trim()?.takeIf { it.isNotEmpty() } ?: "@${username.orEmpty()}"
+}
+
+@Serializable
+data class UsersEnvelope(val users: List<UserSummaryDto> = emptyList())
+
+@Serializable
+data class RecentHikeDto(
+    val id: String,
+    @SerialName("mountain_name") val mountainName: String? = null,
+    @SerialName("trail_name") val trailName: String? = null,
+    @SerialName("activity_type") val activityType: String? = null,
+    @SerialName("distance_m") val distanceM: Double = 0.0,
+    @SerialName("moving_seconds") val movingSeconds: Int = 0,
+    @SerialName("elevation_gain_m") val elevationGainM: Double = 0.0,
+    @SerialName("max_elevation_m") val maxElevationM: Double? = null,
+    @SerialName("reached_summit") val reachedSummit: Boolean = false,
+    @SerialName("started_at") val startedAt: String? = null,
+)
+
+/** `GET /v1/profiles/{id}`. Statistik dan `recent_hikes` nol/kosong bila `can_view_stats` false. */
+@Serializable
+data class PublicProfileDto(
+    val id: String,
+    val username: String? = null,
+    @SerialName("full_name") val fullName: String? = null,
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    @SerialName("is_official") val isOfficial: Boolean = false,
+    @SerialName("has_plus_rim") val hasPlusRim: Boolean = false,
+    @SerialName("stats_visibility") val statsVisibility: String? = null,
+    @SerialName("can_view_stats") val canViewStats: Boolean = false,
+    @SerialName("mountains_climbed") val mountainsClimbed: Int = 0,
+    @SerialName("total_distance_m") val totalDistanceM: Double = 0.0,
+    @SerialName("total_moving_seconds") val totalMovingSeconds: Long = 0,
+    @SerialName("recent_hikes") val recentHikes: List<RecentHikeDto> = emptyList(),
+) {
+    val label: String get() = fullName?.trim()?.takeIf { it.isNotEmpty() } ?: "@${username.orEmpty()}"
+}
+
+@Serializable
+data class PublicProfileEnvelope(val profile: PublicProfileDto)

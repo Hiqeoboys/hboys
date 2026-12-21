@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -42,8 +43,18 @@ fun MountainDetailScreen(
     viewModel: MountainDetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val mobilePrompt by viewModel.mobileDataPrompt.collectAsStateWithLifecycle()
     val pack = state.pack
     val colors = LocalHiqeoColors.current
+    mobilePrompt?.let { trailId ->
+        AlertDialog(
+            onDismissRequest = { viewModel.mobileDataPrompt.value = null },
+            title = { Text("Unduh pakai data seluler?") },
+            text = { Text("Setelan \"Unduh hanya lewat Wi-Fi\" aktif, dan HP sedang memakai data seluler. Peta offline bisa berukuran ratusan MB.") },
+            confirmButton = { TextButton(onClick = { viewModel.download(trailId, allowMobileData = true) }) { Text("Tetap unduh") } },
+            dismissButton = { TextButton(onClick = { viewModel.mobileDataPrompt.value = null }) { Text("Batal") } },
+        )
+    }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         BackTopBar(pack?.name.orEmpty(), onBack)
         if (pack == null) {
