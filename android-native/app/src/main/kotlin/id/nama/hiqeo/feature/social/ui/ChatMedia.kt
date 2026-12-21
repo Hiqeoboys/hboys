@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -27,6 +25,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
+import id.nama.hiqeo.R
+import id.nama.hiqeo.ui.components.HiqeoIconButton
+import id.nama.hiqeo.ui.glass.GlassTier
 
 /** Media chat hanya dari URL publik https (R2); selain itu tidak dimuat sama sekali. */
 fun safeMediaUrl(url: String?): String? = url?.trim()?.takeIf { it.startsWith("https://") }
@@ -71,7 +72,7 @@ fun ChatMediaViewer(url: String, isVideo: Boolean, onDismiss: () -> Unit) {
             } else {
                 AsyncImage(model = url, contentDescription = "Foto di chat", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
             }
-            TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd).padding(HiqeoSpacing.sm)) { Text("Tutup", color = Color.White) }
+            HiqeoIconButton(R.drawable.ic_lucide_x, "Tutup", onDismiss, Modifier.align(Alignment.TopEnd).padding(HiqeoSpacing.sm), tier = GlassTier.OverMap)
         }
     }
 }

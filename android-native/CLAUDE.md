@@ -2,7 +2,7 @@
 
 Port aplikasi Flutter Hiqeo (`../app`) ke Kotlin + Jetpack Compose. Proyek Flutter tetap utuh sebagai referensi dan tetap menjadi aplikasi iOS.
 
-Detail implementasi historis Fase 1–5 diarsipkan di `docs/arsip-fase-1-5.md`. Rencana & keputusan Fase 6 (K1–K16) ada di `docs/fase-6-rencana.md`; Fase 7 (K1–K16) di `docs/fase-7-polish-rencana.md`.
+Detail implementasi historis Fase 1–5 diarsipkan di `docs/arsip-fase-1-5.md`. Rencana & keputusan Fase 6 (K1–K16) ada di `docs/fase-6-rencana.md`; Fase 7 (K1–K16) di `docs/fase-7-polish-rencana.md`; Fase 8 UI (K1–K18) di `docs/fase-8-ui-rencana.md`.
 
 ## Prinsip migrasi
 
@@ -84,6 +84,15 @@ Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation
 - Badge navbar (7C): `NavBarItem.badge` menggambar titik `notificationBadge` di tab Sosial dari `CommunityList.hasAnyUnread` (`ui/ShellViewModel`), disegarkan lewat `LifecycleStartEffect(userId)`. Fitur native; Flutter tidak punya badge navbar.
 - Ruang chat (7C): pil "N pesan belum dibaca" dari `computeUnreadMarker` (port Dart) dengan kursor yang diambil sebelum `markRead`; `markRead` ditunda sampai posisi awal selesai; pil hilang saat mengirim pesan. Token `@username` disorot (`mentionRanges`) dengan aksen `#A7F3D0` gelap / `#115E59` terang (≥ 4,5:1 di kedua bubble).
 
+### Fase 8: Polish UI (Prism)
+
+- Tema (8A): `hiqeoColorScheme(colors)` mengisi seluruh peran M3 dari token Hiqeo; ripple alfa 0,08; splash `Theme.Hiqeo.Launch`; latar per rute `backgroundPageFor`. Ikon Lucide (`ic_lucide_*.xml`, 129 ikon) dihasilkan `tools/sync-lucide-icons.mjs` dari nama `LucideIcons.<nama>` di `../app/lib` (paket `lucide-static` diunduh manual ke folder sementara; tidak ada dependensi build). Ikon baru hanya lewat skrip itu.
+- Komponen bersama (8B, `ui/components/`): `HiqeoButton`/`HiqeoButtonPair`/`HiqeoIconButton`, `HiqeoTabHeader`/`HiqeoTabColumn`/`hiqeoContentWidth`, `TelemetrySurface` (berbingkai atau Open Canvas) + `OpenCanvasDivider`, `GradientCard` + `MeshPalette` (22 palet) + `MeshInk`, `DotMatrixText`, `HiqeoStateView`, `SegmentedSelector`, `HiqeoChip`, `HiqeoSearchField`, `HiqeoSwitch`, `MenuRow`, `HiqeoSheet`, `HiqeoDialog`, `SnackbarEffect` (satu `HiqeoSnackbarHost` di `HiqeoNavHost`), `HiqeoLogo`, `HiqeoSkeleton`. Layar baru memakai komponen ini, bukan `AlertDialog`/`TextButton`/`OutlinedButton`/`FilterChip` M3.
+- Tab utama (8C): Beranda baru (`BerandaScreen` + `BerandaViewModel` hanya-baca, `greetingForHour`), Profil, Peta, Lacak, dan Sosial memakai `HiqeoTabColumn`; Peringkat jadi bagian daftar Sosial (`leaderboardItems`).
+- Alur inti (8D): Siap Naik, Lacak Live, Detail Gunung, Peta Jalur/3D (`MapTopBar`, `GlassTier.OverMap`), SOS, P3K, Kontak Darurat, overlay SOS sekitar. `SlideToConfirm` memakai `systemGestureExclusion`, ketuk = dialog konfirmasi yang sama dengan TalkBack, dan haptik sekali di ambang 0,85.
+- Layar sekunder (8E): Riwayat, detail riwayat + segmen, Pencapaian, Kartu, Paywall, Akun + onboarding, Pengaturan, Notifikasi, Teman, Profil publik, ruang chat + Info komunitas, Panduan Pemula, Strava, Cuaca. Pesan ViewModel tampil lewat snackbar. Form memakai label terlihat, `KeyboardOptions`, dan inset IME lewat `safeDrawingPadding`/sheet.
+- ViewModel tidak diubah selama Fase 8 (K16), kecuali `BerandaViewModel` baru. Tanpa dependensi baru dan tanpa `ui-test` Compose: tes UI berupa fungsi murni (`HiqeoButtonTest`, `MeshPaletteContrastTest`, `DotMatrixGlyphTest`, `LucideIconsTest`, `HiqeoColorSchemeTest`, `GreetingTest`).
+
 ### Inventaris endpoint
 
 - Fase 1–5 (sudah; detail di `docs/arsip-fase-1-5.md`): `/v1/auth/*`, `/v1/profiles/*` (kecuali `batch`/`lookup`), `/v1/catalog/mountains`, `/v1/catalog/gpx/{trailId}`, `/v1/hikes/sync`, `GET /v1/hikes`, `/v1/sos/*`, `/v1/safety/contacts/*`, `/v1/notifications/*`, `/v1/presence/*`, `/v1/friends/*`, `/v1/reports`, `/v1/media/presign`, `/v1/achievements/*`, `/v1/users/{id}/achievements`, `/v1/communities/*`, `GET /v1/ws`, `/v1/mutes`.
@@ -91,6 +100,7 @@ Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation
 - Fase 6B (sudah): `/v1/strava/*`, `/v1/backups/sessions`, Open-Meteo `https://api.open-meteo.com/v1/forecast` (K7).
 - Fase 6C (sudah): tanpa endpoint baru.
 - Fase 7 (sudah): tanpa endpoint baru.
+- Fase 8 (sudah): tanpa endpoint baru.
 
 ## Database lokal
 
@@ -117,6 +127,7 @@ Room `hiqeo.db` versi **4** (skema diekspor ke `app/schemas/`). Nama tabel/kolom
    - 6B (kode selesai, menunggu uji manual di emulator): cuaca Siap Naik (Open-Meteo), segmen riwayat, backup cloud, Strava.
    - 6C (kode selesai, menunggu uji manual di emulator): Kartu Pendakian (4 preset Canvas 1080×1350, foto latar EXIF-safe, berbagi PNG via FileProvider).
 7. Polish & Panduan Pemula (`docs/fase-7-polish-rencana.md`; kode selesai, menunggu uji manual di emulator): 7A gerbang Plus release + fallback WebGL, 7B Panduan Pemula + kompresi aset panduan, 7C unread persisten + badge navbar + pemisah unread + sorotan sebutan.
+8. Polish UI (`docs/fase-8-ui-rencana.md`; kode selesai, menunggu uji di HP fisik): 8A tema + splash + ikon Lucide, 8B komponen Prism bersama, 8C tab utama + Beranda, 8D alur inti, 8E layar sekunder.
 
 ## Perintah
 

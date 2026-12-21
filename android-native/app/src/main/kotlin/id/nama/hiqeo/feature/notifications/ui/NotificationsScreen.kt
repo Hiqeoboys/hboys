@@ -1,6 +1,7 @@
 package id.nama.hiqeo.feature.notifications.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,23 +14,30 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import id.nama.hiqeo.R
 import id.nama.hiqeo.core.auth.TokenStore
 import id.nama.hiqeo.core.network.ApiException
 import id.nama.hiqeo.core.network.dto.NotificationDto
@@ -41,7 +49,11 @@ import id.nama.hiqeo.feature.notifications.data.NotificationsRepository
 import id.nama.hiqeo.feature.safety.application.SosLocationProvider
 import id.nama.hiqeo.feature.social.domain.parseServerInstant
 import id.nama.hiqeo.ui.BackTopBar
-import id.nama.hiqeo.ui.glass.GlassSurface
+import id.nama.hiqeo.ui.components.HiqeoIconButton
+import id.nama.hiqeo.ui.components.HiqeoStateView
+import id.nama.hiqeo.ui.components.OpenCanvasDivider
+import id.nama.hiqeo.ui.components.SnackbarEffect
+import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import java.time.ZoneId
@@ -131,26 +143,44 @@ fun NotificationsScreen(onBack: () -> Unit, onRoute: (AppRoute) -> Unit, viewMod
     val items by viewModel.items.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val colors = LocalHiqeoColors.current
+    SnackbarEffect(message)
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        BackTopBar("Notifikasi", onBack)
-        Row(Modifier.fillMaxWidth().padding(horizontal = HiqeoSpacing.lg), verticalAlignment = Alignment.CenterVertically) {
-            Text(message.orEmpty(), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
-            TextButton(onClick = viewModel::markAllRead, enabled = items.any { !it.isRead }) { Text("Tandai semua dibaca") }
-        }
-        LazyColumn(contentPadding = PaddingValues(HiqeoSpacing.lg), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-            if (items.isEmpty()) item { Text("Belum ada notifikasi.", color = colors.textSecondary) }
-            items(items, key = { it.id }) { item ->
-                GlassSurface(Modifier.fillMaxWidth(), onClick = { viewModel.open(item, onRoute) }, onClickLabel = "Buka notifikasi") {
-                    Row(Modifier.padding(HiqeoSpacing.md), horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.md), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(item.title ?: "Notifikasi", style = MaterialTheme.typography.titleSmall)
-                            item.body?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary, maxLines = 3) }
-                            parseServerInstant(item.createdAt)?.let {
-                                Text(it.atZone(ZoneId.systemDefault()).format(STAMP), style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
-                            }
-                        }
-                        if (!item.isRead) Box(Modifier.size(10.dp).clip(CircleShape).background(colors.notificationBadge).semantics { contentDescription = "Belum dibaca" })
+        BackTopBar(
+            "Notifikasi",
+            onBack,
+            trailing = if (items.any { !it.isRead }) ({ HiqeoIconButton(R.drawable.ic_lucide_list_checks, "Tandai semua dibaca", viewModel::markAllRead) }) else null,
+        )
+        LazyColumn(
+            Modifier.hiqeoContentWidth(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = HiqeoSpacing.xl),
+        ) {
+            if (items.isEmpty()) item(key = "empty") { HiqeoStateView(R.drawable.ic_lucide_bell, "Belum ada notifikasi", "Kabar dari teman, komunitas, dan keselamatan muncul di sini.") }
+            itemsIndexed(items, key = { _, it -> it.id }) { i, item ->
+                if (i > 0) OpenCanvasDivider()
+                // Open Canvas: baris langsung di latar; titik kanan = belum dibaca.
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(onClickLabel = "Buka notifikasi", role = Role.Button) { viewModel.open(item, onRoute) }
+                        .padding(vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(40.dp).background(colors.secondary, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                        Icon(painterResource(R.drawable.ic_lucide_bell), contentDescription = null, Modifier.size(20.dp), tint = colors.textPrimary)
                     }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            item.title ?: "Notifikasi",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = if (item.isRead) FontWeight.SemiBold else FontWeight.ExtraBold),
+                        )
+                        item.body?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                        parseServerInstant(item.createdAt)?.let {
+                            Text(it.atZone(ZoneId.systemDefault()).format(STAMP), style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                        }
+                    }
+                    if (!item.isRead) Box(Modifier.size(10.dp).clip(CircleShape).background(colors.notificationBadge).semantics { contentDescription = "Belum dibaca" })
                 }
             }
         }

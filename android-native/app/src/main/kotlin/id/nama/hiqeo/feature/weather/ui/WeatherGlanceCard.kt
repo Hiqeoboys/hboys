@@ -1,25 +1,42 @@
 package id.nama.hiqeo.feature.weather.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import id.nama.hiqeo.R
 import id.nama.hiqeo.feature.weather.data.RouteWeatherResult
 import id.nama.hiqeo.feature.weather.domain.WeatherAlertSeverity
 import id.nama.hiqeo.feature.weather.domain.formatRelativeUpdatedAgo
-import id.nama.hiqeo.ui.glass.GlassSurface
+import id.nama.hiqeo.ui.components.HiqeoButton
+import id.nama.hiqeo.ui.components.HiqeoButtonVariant
+import id.nama.hiqeo.ui.components.HiqeoIconButton
+import id.nama.hiqeo.ui.components.HiqeoSkeleton
+import id.nama.hiqeo.ui.components.OpenCanvasDivider
+import id.nama.hiqeo.ui.components.TelemetrySurface
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
+import id.nama.hiqeo.ui.theme.tabular
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -45,12 +62,16 @@ fun WeatherGlanceCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalHiqeoColors.current
-    GlassSurface(modifier.fillMaxWidth()) {
-        Column(Modifier.padding(HiqeoSpacing.xl), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Cuaca Jalur", style = MaterialTheme.typography.titleMedium)
+    TelemetrySurface(modifier.fillMaxWidth(), framed = true, radius = 22.dp, padding = PaddingValues(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 16.dp)) {
+        Column(Modifier.padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_lucide_cloud_sun), contentDescription = null, Modifier.size(20.dp), tint = colors.textSecondary)
+                Spacer(Modifier.width(10.dp))
+                Text("Cuaca Jalur", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                 if (state is WeatherCardState.Loaded) {
-                    TextButton(onClick = onRefresh) { Text("Segarkan") }
+                    HiqeoIconButton(R.drawable.ic_lucide_refresh_cw, "Segarkan cuaca", onRefresh)
+                } else if (state == WeatherCardState.Locked) {
+                    Icon(painterResource(R.drawable.ic_lucide_lock), contentDescription = "Khusus Plus", Modifier.padding(end = 4.dp).size(18.dp), tint = colors.textSecondary)
                 }
             }
             when (state) {
@@ -60,14 +81,19 @@ fun WeatherGlanceCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary,
                     )
-                    Button(onClick = onOpenPaywall, modifier = Modifier.fillMaxWidth()) { Text("Buka Hiqeo Plus") }
+                    HiqeoButton(
+                        "Buka Hiqeo Plus",
+                        onOpenPaywall,
+                        leading = { Icon(painterResource(R.drawable.ic_lucide_crown), contentDescription = null, Modifier.size(18.dp)) },
+                    )
                 }
                 WeatherCardState.Loading -> {
                     Text("Memuat prakiraan cuaca Open-Meteo…", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                    HiqeoSkeleton(rows = 2, rowHeight = 20.dp)
                 }
                 is WeatherCardState.Error -> {
                     Text(state.message, style = MaterialTheme.typography.bodySmall, color = colors.warningText)
-                    OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text("Coba lagi") }
+                    HiqeoButton("Coba lagi", onRetry, variant = HiqeoButtonVariant.Secondary)
                 }
                 is WeatherCardState.Loaded -> {
                     val forecast = state.result.forecast
@@ -77,10 +103,18 @@ fun WeatherGlanceCard(
                     val warnings = remember(forecast, nowLocal) { forecast.warningsAt(nowLocal) }
 
                     val summitLabel = forecast.summitElevationM?.let { "Puncak ${it.roundToInt()} mdpl" } ?: "Puncak"
-                    Text(
-                        "${current.summitTemperatureC.roundToInt()}°C · ${current.condition.label} · Hujan ${current.rainPercent}%",
-                        style = MaterialTheme.typography.titleLarge,
-                    )
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text("${current.summitTemperatureC.roundToInt()}°C", style = MaterialTheme.typography.displaySmall.tabular())
+                        Spacer(Modifier.width(HiqeoSpacing.md))
+                        Column(Modifier.padding(bottom = 6.dp)) {
+                            Text(current.condition.label, style = MaterialTheme.typography.titleSmall)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(painterResource(R.drawable.ic_lucide_droplets), contentDescription = null, Modifier.size(14.dp), tint = colors.textSecondary)
+                                Spacer(Modifier.width(4.dp))
+                                Text("Hujan ${current.rainPercent}%", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+                            }
+                        }
+                    }
                     val details = buildList {
                         add(summitLabel)
                         current.basecampTemperatureC?.let { add("Basecamp ${it.roundToInt()}°C") }
@@ -94,19 +128,26 @@ fun WeatherGlanceCard(
                         for (i in 1 until upcomingCount) {
                             val daySummary = forecast.daySummaryAt(i, nowLocal)
                             val dateLabel = forecast.days[i].dateLocal.format(DAY_FORMAT)
-                            Text(
-                                "$dateLabel: ${daySummary.summitTemperatureC.roundToInt()}°C · ${daySummary.condition.label} · Hujan ${daySummary.rainPercent}%",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                            OpenCanvasDivider()
+                            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(dateLabel, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                                Text(daySummary.condition.label, style = MaterialTheme.typography.bodySmall)
+                                Spacer(Modifier.width(HiqeoSpacing.md))
+                                Text("${daySummary.summitTemperatureC.roundToInt()}°C · ${daySummary.rainPercent}%", style = MaterialTheme.typography.labelLarge.tabular())
+                            }
                         }
                     }
 
                     warnings.forEach { alert ->
-                        Text(
-                            "! ${alert.title}: ${alert.message}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (alert.severity == WeatherAlertSeverity.High) MaterialTheme.colorScheme.error else colors.warningText,
-                        )
+                        val tone = if (alert.severity == WeatherAlertSeverity.High) MaterialTheme.colorScheme.error else colors.warningText
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tone.copy(alpha = 0.10f)).padding(10.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Icon(painterResource(R.drawable.ic_lucide_triangle_alert), contentDescription = null, Modifier.size(16.dp), tint = tone)
+                            Spacer(Modifier.width(8.dp))
+                            Text("${alert.title}: ${alert.message}", style = MaterialTheme.typography.bodySmall, color = tone)
+                        }
                     }
 
                     val ageLabel = formatRelativeUpdatedAgo(state.result.savedAtUtc, nowUtc)

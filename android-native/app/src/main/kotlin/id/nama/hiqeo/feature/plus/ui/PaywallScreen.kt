@@ -2,26 +2,35 @@ package id.nama.hiqeo.feature.plus.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import id.nama.hiqeo.R
 import id.nama.hiqeo.core.plus.PlusAccess
 import id.nama.hiqeo.core.plus.PlusAccessState
 import id.nama.hiqeo.core.plus.PlusDevTools
@@ -31,9 +40,20 @@ import id.nama.hiqeo.core.plus.PlusRepository
 import id.nama.hiqeo.core.plus.SubscriptionRepository
 import id.nama.hiqeo.core.plus.SubscriptionResult
 import id.nama.hiqeo.ui.BackTopBar
-import id.nama.hiqeo.ui.glass.GlassSurface
+import id.nama.hiqeo.ui.components.GradientCard
+import id.nama.hiqeo.ui.components.HiqeoButton
+import id.nama.hiqeo.ui.components.HiqeoButtonPair
+import id.nama.hiqeo.ui.components.HiqeoButtonVariant
+import id.nama.hiqeo.ui.components.HiqeoSkeleton
+import id.nama.hiqeo.ui.components.HiqeoStateView
+import id.nama.hiqeo.ui.components.MeshInk
+import id.nama.hiqeo.ui.components.MeshPalette
+import id.nama.hiqeo.ui.components.SnackbarEffect
+import id.nama.hiqeo.ui.components.TelemetrySurface
+import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
+import id.nama.hiqeo.ui.theme.tabular
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
@@ -123,6 +143,22 @@ internal fun plusStatusText(access: PlusAccess): String = when (access.state) {
     PlusAccessState.Expired -> "Hiqeo Plus sudah berakhir."
 }
 
+private val PLUS_FEATURES = listOf(
+    "Peta offline tanpa batas gunung",
+    "Cuaca Siap Naik per jam di jalur",
+    "Cadangan cloud riwayat pendakian",
+    "Peringkat dan fitur sosial penuh",
+    "Cincin Plus di avatar",
+)
+
+/** Palet kartu paket seperti Flutter (`plusStarterAmber`, `plusStudentTeal`, `plusAnnualViolet`, `plusUltimaChampagne`). */
+private fun paletteFor(planId: String): MeshPalette = when (planId) {
+    "starter" -> MeshPalette.PlusStarterAmber
+    "student_alam" -> MeshPalette.PlusStudentTeal
+    "annual" -> MeshPalette.PlusAnnualViolet
+    else -> MeshPalette.PlusUltimaChampagne
+}
+
 @Composable
 fun PaywallScreen(onBack: () -> Unit, viewModel: PaywallViewModel = hiltViewModel()) {
     val colors = LocalHiqeoColors.current
@@ -130,50 +166,60 @@ fun PaywallScreen(onBack: () -> Unit, viewModel: PaywallViewModel = hiltViewMode
     val plans by viewModel.plans.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
+    SnackbarEffect(message)
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         BackTopBar("Hiqeo Plus", onBack)
         Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(HiqeoSpacing.lg),
+            Modifier.verticalScroll(rememberScrollState()).hiqeoContentWidth().padding(start = 20.dp, end = 20.dp, bottom = HiqeoSpacing.xl),
             verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.md),
         ) {
-            GlassSurface(Modifier.fillMaxWidth()) {
-                Text(plusStatusText(access), Modifier.padding(HiqeoSpacing.lg))
+            TelemetrySurface(Modifier.fillMaxWidth(), framed = true, radius = 22.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.ic_lucide_crown), contentDescription = null, Modifier.size(22.dp), tint = colors.primary)
+                    Spacer(Modifier.width(HiqeoSpacing.md))
+                    Text(plusStatusText(access), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                }
+                Spacer(Modifier.height(HiqeoSpacing.md))
+                PLUS_FEATURES.forEach { f ->
+                    Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(painterResource(R.drawable.ic_lucide_check), contentDescription = null, Modifier.size(16.dp), tint = colors.successText)
+                        Spacer(Modifier.width(10.dp))
+                        Text(f, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
             }
-            message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary) }
             val result = plans
             when {
-                result == null -> CircularProgressIndicator()
-                result.unavailable -> {
-                    Text(
-                        "Daftar harga belum bisa dimuat. Periksa koneksi lalu coba lagi.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.warningText,
-                    )
-                    OutlinedButton(onClick = viewModel::loadPlans, modifier = Modifier.fillMaxWidth()) { Text("Coba lagi") }
-                }
+                result == null -> HiqeoSkeleton(rows = 2, rowHeight = 140.dp)
+                result.unavailable -> HiqeoStateView(
+                    R.drawable.ic_lucide_wifi_off,
+                    "Harga belum termuat",
+                    "Daftar harga belum bisa dimuat. Periksa koneksi lalu coba lagi.",
+                    actionLabel = "Coba lagi",
+                    onAction = viewModel::loadPlans,
+                    isError = true,
+                )
                 result.fromCache -> Text("Harga dari data tersimpan; bisa berbeda saat online.", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
             }
             result?.plans?.forEach { plan ->
-                GlassSurface(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(HiqeoSpacing.lg), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-                        Text(plan.title, style = MaterialTheme.typography.titleMedium)
-                        Text("${plan.priceLabel} ${if (plan.priceIdr != null) plan.periodLabel else ""}".trim(), color = colors.textSecondary)
-                        Button(
-                            onClick = { viewModel.purchase(plan) },
-                            enabled = !busy && plan.priceIdr != null,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Pilih paket") }
-                    }
+                GradientCard(paletteFor(plan.id), Modifier.fillMaxWidth(), radius = 26.dp) {
+                    Text(plan.title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), color = MeshInk.primary)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "${plan.priceLabel} ${if (plan.priceIdr != null) plan.periodLabel else ""}".trim(),
+                        style = MaterialTheme.typography.titleSmall.tabular(),
+                        color = MeshInk.secondary,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    HiqeoButton("Pilih paket", { viewModel.purchase(plan) }, variant = HiqeoButtonVariant.Inverse, enabled = plan.priceIdr != null, loading = busy)
                 }
             }
-            TextButton(onClick = viewModel::restore, enabled = !busy) { Text("Pulihkan pembelian") }
+            HiqeoButton("Pulihkan pembelian", viewModel::restore, variant = HiqeoButtonVariant.Secondary, enabled = !busy)
             if (viewModel.canIssueTestToken) {
-                GlassSurface(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(HiqeoSpacing.lg), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-                        Text("Debug", style = MaterialTheme.typography.titleMedium)
-                        OutlinedButton(onClick = viewModel::activateTestPlus, modifier = Modifier.fillMaxWidth()) { Text("Aktifkan Plus uji") }
-                        TextButton(onClick = viewModel::clearTestPlus) { Text("Hapus token uji") }
-                    }
+                TelemetrySurface(Modifier.fillMaxWidth(), framed = true, radius = 22.dp) {
+                    Text("Debug", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(HiqeoSpacing.sm))
+                    HiqeoButtonPair("Hapus token uji", viewModel::clearTestPlus, "Aktifkan Plus uji", viewModel::activateTestPlus)
                 }
             }
         }

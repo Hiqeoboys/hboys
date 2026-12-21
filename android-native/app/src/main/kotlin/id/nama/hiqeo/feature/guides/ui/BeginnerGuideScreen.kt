@@ -1,5 +1,6 @@
 package id.nama.hiqeo.feature.guides.ui
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,21 +10,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -48,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import id.nama.hiqeo.R
 import id.nama.hiqeo.feature.guides.domain.BEGINNER_CHAPTERS
 import id.nama.hiqeo.feature.guides.domain.BEGINNER_GUIDE_TOPICS
 import id.nama.hiqeo.feature.guides.domain.BeginnerGuideChapter
@@ -60,7 +66,11 @@ import id.nama.hiqeo.feature.guides.domain.buildTentPitchingSteps
 import id.nama.hiqeo.feature.guides.domain.tentSetupSummary
 import id.nama.hiqeo.ui.BackTopBar
 import id.nama.hiqeo.ui.components.AssetImage
-import id.nama.hiqeo.ui.glass.GlassSurface
+import id.nama.hiqeo.ui.components.HiqeoChip
+import id.nama.hiqeo.ui.components.HiqeoIconButton
+import id.nama.hiqeo.ui.components.MenuRow
+import id.nama.hiqeo.ui.components.TelemetrySurface
+import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.glass.LocalVisualEffectPolicy
 import id.nama.hiqeo.ui.theme.HiqeoRadius
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
@@ -93,16 +103,15 @@ fun BeginnerGuideScreen(initialTopicId: String?, onBack: () -> Unit, onOpenSiapN
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         BackTopBar("Panduan Pemula", onBack)
         LazyColumn(
+            Modifier.hiqeoContentWidth(),
             state = listState,
-            contentPadding = PaddingValues(HiqeoSpacing.lg),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = HiqeoSpacing.xl),
             verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.md),
         ) {
             item(key = "chips") {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-                    FilterChip(selected = chapterId == null, onClick = { chapterId = null }, label = { Text("Semua") })
-                    BEGINNER_CHAPTERS.forEach { ch ->
-                        FilterChip(selected = chapterId == ch.id, onClick = { chapterId = ch.id }, label = { Text(ch.filterLabel) })
-                    }
+                FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
+                    HiqeoChip("Semua", chapterId == null, { chapterId = null })
+                    BEGINNER_CHAPTERS.forEach { ch -> HiqeoChip(ch.filterLabel, chapterId == ch.id, { chapterId = ch.id }) }
                 }
             }
             BEGINNER_CHAPTERS.filter { chapterId == null || it.id == chapterId }.forEach { chapter ->
@@ -120,11 +129,9 @@ fun BeginnerGuideScreen(initialTopicId: String?, onBack: () -> Unit, onOpenSiapN
                 }
             }
             item(key = "shortcuts") {
-                GlassSurface(Modifier.fillMaxWidth()) {
-                    Column {
-                        ShortcutRow("Siapkan Pendakian", "Cek daftar perlengkapan, gunung tujuan, dan kesiapan rombongan.", onOpenSiapNaik)
-                        ShortcutRow("Panduan Keselamatan & Survival", "Pelajari P3K gunung, hipotermia, petir, dan protokol tersesat.", onOpenFirstAid)
-                    }
+                TelemetrySurface(Modifier.fillMaxWidth().padding(top = HiqeoSpacing.sm), framed = true, padding = PaddingValues(6.dp), radius = 22.dp) {
+                    MenuRow(R.drawable.ic_lucide_backpack, "Siapkan Pendakian", onOpenSiapNaik, subtitle = "Cek daftar perlengkapan, gunung tujuan, dan kesiapan rombongan.")
+                    MenuRow(R.drawable.ic_lucide_life_buoy, "Panduan Keselamatan & Survival", onOpenFirstAid, subtitle = "Pelajari P3K gunung, hipotermia, petir, dan protokol tersesat.")
                 }
             }
         }
@@ -156,11 +163,12 @@ private fun TopicCard(
     onTentSize: (TentSizeCategory) -> Unit,
 ) {
     val colors = LocalHiqeoColors.current
-    GlassSurface(Modifier.fillMaxWidth()) {
+    TelemetrySurface(Modifier.fillMaxWidth(), framed = true, radius = 22.dp, padding = PaddingValues(0.dp)) {
         Column {
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
                     .clickable(role = Role.Button, onClickLabel = if (expanded) "Tutup topik" else "Buka topik", onClick = onToggle)
                     .semantics { stateDescription = if (expanded) "Terbuka" else "Tertutup" }
                     .padding(HiqeoSpacing.lg),
@@ -170,7 +178,12 @@ private fun TopicCard(
                     Text(topic.title, style = MaterialTheme.typography.titleSmall)
                     Text(topic.summary, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
                 }
-                Text(if (expanded) "Tutup" else "Buka", style = MaterialTheme.typography.labelLarge, color = colors.primary, modifier = Modifier.padding(start = HiqeoSpacing.sm))
+                Icon(
+                    painterResource(if (expanded) R.drawable.ic_lucide_chevron_up else R.drawable.ic_lucide_chevron_down),
+                    contentDescription = null,
+                    Modifier.padding(start = HiqeoSpacing.sm).size(20.dp),
+                    tint = colors.textSecondary,
+                )
             }
             if (expanded) {
                 Column(
@@ -197,12 +210,12 @@ private fun TentSelector(type: TentType, size: TentSizeCategory, onType: (TentTy
     val summary = remember(type, size) { tentSetupSummary(type, size) }
     Column(verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
         Text("Pilih Jenis Tenda", style = MaterialTheme.typography.labelLarge)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-            TentType.entries.forEach { FilterChip(selected = it == type, onClick = { onType(it) }, label = { Text(it.label) }) }
+        FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
+            TentType.entries.forEach { HiqeoChip(it.label, it == type, { onType(it) }) }
         }
         Text("Ukuran Tenda", style = MaterialTheme.typography.labelLarge)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-            TentSizeCategory.entries.forEach { FilterChip(selected = it == size, onClick = { onSize(it) }, label = { Text(it.label) }) }
+        FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
+            TentSizeCategory.entries.forEach { HiqeoChip(it.label, it == size, { onSize(it) }) }
         }
         listOfNotNull("Kru: ${summary.crewLabel}", "Pasak: minimal ${summary.stakesLabel}", summary.guylineLabel, summary.ridgePoleNote).forEach {
             Text(it, style = MaterialTheme.typography.bodySmall)
@@ -221,14 +234,15 @@ private fun StepDeck(steps: List<GuideStep>) {
     Column(verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
         HorizontalPager(pager, pageSpacing = HiqeoSpacing.md, verticalAlignment = Alignment.Top) { page -> StepPage(steps[page]) }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { go(pager.currentPage - 1) }, enabled = pager.currentPage > 0) { Text("Sebelumnya") }
+            // Tombol disembunyikan di ujung deck (HiqeoIconButton tanpa status nonaktif); ruangnya tetap dipertahankan.
+            Box(Modifier.size(48.dp)) { if (pager.currentPage > 0) HiqeoIconButton(R.drawable.ic_lucide_chevron_left, "Langkah sebelumnya", { go(pager.currentPage - 1) }) }
             Text(
                 "Langkah ${pager.currentPage + 1} dari ${steps.size}",
                 Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.labelMedium,
                 textAlign = TextAlign.Center,
             )
-            TextButton(onClick = { go(pager.currentPage + 1) }, enabled = pager.currentPage < steps.lastIndex) { Text("Berikutnya") }
+            Box(Modifier.size(48.dp)) { if (pager.currentPage < steps.lastIndex) HiqeoIconButton(R.drawable.ic_lucide_chevron_right, "Langkah berikutnya", { go(pager.currentPage + 1) }) }
         }
     }
 }
@@ -243,8 +257,8 @@ private fun StepPage(step: GuideStep) {
         }
         Text(step.title, style = MaterialTheme.typography.titleSmall)
         Text(step.instruction, style = MaterialTheme.typography.bodyMedium)
-        step.tip?.let { Text("Tip: $it", style = MaterialTheme.typography.bodySmall, color = colors.successText) }
-        step.warning?.let { Text("Peringatan: $it", style = MaterialTheme.typography.bodySmall, color = colors.warningText) }
+        step.tip?.let { Callout(R.drawable.ic_lucide_sparkles, "Tip: $it", colors.successText) }
+        step.warning?.let { Callout(R.drawable.ic_lucide_triangle_alert, "Peringatan: $it", colors.warningText) }
     }
 }
 
@@ -276,9 +290,10 @@ private fun Pill(text: String, accent: Boolean = false) {
 }
 
 @Composable
-private fun ShortcutRow(title: String, subtitle: String, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(HiqeoSpacing.lg)) {
-        Text(title, style = MaterialTheme.typography.titleSmall)
-        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = LocalHiqeoColors.current.textSecondary)
+private fun Callout(@DrawableRes icon: Int, text: String, tint: Color) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tint.copy(alpha = 0.10f)).padding(10.dp), verticalAlignment = Alignment.Top) {
+        Icon(painterResource(icon), contentDescription = null, Modifier.size(16.dp), tint = tint)
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = tint)
     }
 }

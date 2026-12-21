@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -26,14 +27,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -83,22 +83,27 @@ import id.nama.hiqeo.feature.social.data.ReportTarget
 import id.nama.hiqeo.feature.social.data.SocialRepository
 import id.nama.hiqeo.feature.social.ui.ReportDialog
 import id.nama.hiqeo.feature.tracking.domain.TrackingRepository
+import id.nama.hiqeo.feature.tracking.domain.formatDistanceValue
 import id.nama.hiqeo.ui.BackTopBar
 import id.nama.hiqeo.ui.components.Avatar
 import id.nama.hiqeo.ui.components.DotMatrixText
 import id.nama.hiqeo.ui.components.GradientCard
+import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoIconButton
 import id.nama.hiqeo.ui.components.HiqeoSheet
+import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.HiqeoTabColumn
 import id.nama.hiqeo.ui.components.MenuRow
 import id.nama.hiqeo.ui.components.MeshInk
 import id.nama.hiqeo.ui.components.MeshPalette
+import id.nama.hiqeo.ui.components.OpenCanvasDivider
 import id.nama.hiqeo.ui.components.SnackbarEffect
 import id.nama.hiqeo.ui.components.TelemetrySurface
-import id.nama.hiqeo.ui.glass.GlassSurface
+import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
+import id.nama.hiqeo.ui.theme.tabular
 import java.io.File
 import java.io.IOException
 import javax.inject.Inject
@@ -300,11 +305,18 @@ fun ProfileScreen(
 /** Tiga kartu mesh statistik (irisSilk, peachSunrise, auroraOrchid). Teks besar: ditumpuk agar angka tidak terpotong. */
 @Composable
 private fun ProfileStats(summary: ProfileSummary) {
-    val stats = listOf(
-        Triple(MeshPalette.IrisSilk, "Pendakian", summary.hikeCountLabel to "SESI"),
-        Triple(MeshPalette.PeachSunrise, "Jarak", summary.distanceKmDigits to "KM"),
-        Triple(MeshPalette.AuroraOrchid, "Tanjakan", summary.elevationGainLabel.removeSuffix(" m") to "METER"),
+    StatCards(
+        listOf(
+            Triple(MeshPalette.IrisSilk, "Pendakian", summary.hikeCountLabel to "SESI"),
+            Triple(MeshPalette.PeachSunrise, "Jarak", summary.distanceKmDigits to "KM"),
+            Triple(MeshPalette.AuroraOrchid, "Tanjakan", summary.elevationGainLabel.removeSuffix(" m") to "METER"),
+        ),
     )
+}
+
+/** Tiga kartu mesh statistik (label, angka DotMatrix, satuan); ditumpuk saat `fontScale` > 1,3. */
+@Composable
+private fun StatCards(stats: List<Triple<MeshPalette, String, Pair<String, String>>>) {
     val stacked = LocalDensity.current.fontScale > 1.3f
     val card = @Composable { palette: MeshPalette, label: String, value: Pair<String, String>, modifier: Modifier ->
         GradientCard(palette, modifier.clearAndSetSemantics { contentDescription = "$label ${value.first} ${value.second.lowercase()}" }, radius = 20.dp, padding = PaddingValues(horizontal = 10.dp, vertical = 14.dp)) {
@@ -339,13 +351,6 @@ internal fun BadgePill(name: String) {
     }
 }
 
-@Composable
-private fun Stat(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier) {
-        Text(value, style = MaterialTheme.typography.titleMedium)
-        Text(label, style = MaterialTheme.typography.bodySmall, color = LocalHiqeoColors.current.textSecondary)
-    }
-}
 
 data class PublicProfileState(
     val profile: PublicProfileDto? = null,
@@ -439,53 +444,85 @@ fun PublicProfileScreen(onBack: () -> Unit, viewModel: PublicProfileViewModel = 
     val state by viewModel.state.collectAsStateWithLifecycle()
     val colors = LocalHiqeoColors.current
     var reporting by rememberSaveable { mutableStateOf(false) }
+    SnackbarEffect(state.notice)
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        BackTopBar("Profil pendaki", onBack)
+        BackTopBar(
+            "Profil pendaki",
+            onBack,
+            trailing = if (viewModel.signedIn && !viewModel.isSelf) ({ HiqeoIconButton(R.drawable.ic_lucide_shield_alert, "Laporkan akun", { reporting = true }) }) else null,
+        )
         Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(HiqeoSpacing.lg),
+            Modifier.verticalScroll(rememberScrollState()).hiqeoContentWidth().padding(start = 20.dp, end = 20.dp, bottom = HiqeoSpacing.xl),
             verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.md),
         ) {
-            state.error?.let { Text(it) }
             val p = state.profile ?: run {
-                if (state.error == null) CircularProgressIndicator()
+                val error = state.error
+                if (error == null) HiqeoSkeleton(rows = 3) else HiqeoStateView(R.drawable.ic_lucide_circle_alert, "Profil belum bisa dimuat", error, isError = true)
                 return@Column
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.md)) {
+            Row(Modifier.padding(vertical = HiqeoSpacing.sm), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.md)) {
                 Avatar(p.avatarUrl, p.label, 72.dp, plusRim = p.hasPlusRim)
-                Column {
-                    Text(p.label + if (p.isOfficial) " · Resmi" else "", style = MaterialTheme.typography.titleLarge)
-                    p.username?.let { Text("@$it", color = colors.textSecondary) }
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(p.label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (p.isOfficial) {
+                            Spacer(Modifier.width(6.dp))
+                            Icon(painterResource(R.drawable.ic_lucide_badge_check), contentDescription = "Akun resmi", Modifier.size(18.dp), tint = colors.primary)
+                        }
+                    }
+                    p.username?.let { Text("@$it", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary) }
+                    state.friendStatus?.takeIf { viewModel.signedIn && !viewModel.isSelf }?.let {
+                        Text(it, style = MaterialTheme.typography.labelLarge, color = colors.successText)
+                    }
                 }
             }
             if (p.canViewStats) {
-                GlassSurface(Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(HiqeoSpacing.lg)) {
-                        Stat("Gunung", "${p.mountainsClimbed}", Modifier.weight(1f))
-                        Stat("Jarak", formatProfileDistance(p.totalDistanceM), Modifier.weight(1f))
-                        Stat("Waktu gerak", "${p.totalMovingSeconds / 3600} jam", Modifier.weight(1f))
+                // glacierSapphire belum di-port; diganti mintGlacier (biru es terdekat).
+                StatCards(
+                    listOf(
+                        Triple(MeshPalette.MintGlacier, "Gunung", "${p.mountainsClimbed}" to "PUNCAK"),
+                        Triple(MeshPalette.CoralBlossom, "Jarak", formatDistanceValue(p.totalDistanceM) to "KM"),
+                        Triple(MeshPalette.EmeraldBreeze, "Waktu gerak", "${p.totalMovingSeconds / 3600}" to "JAM"),
+                    ),
+                )
+                if (p.recentHikes.isNotEmpty()) {
+                    Text("Pendakian terbaru", Modifier.padding(top = HiqeoSpacing.sm).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                    p.recentHikes.forEachIndexed { i, hike ->
+                        if (i > 0) OpenCanvasDivider()
+                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(40.dp).background(colors.secondary, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                                Icon(painterResource(R.drawable.ic_lucide_mountain), contentDescription = null, Modifier.size(20.dp), tint = colors.textPrimary)
+                            }
+                            Spacer(Modifier.width(HiqeoSpacing.md))
+                            Text(hike.mountainName ?: hike.trailName ?: "Sesi", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                            Text(formatProfileDistance(hike.distanceM), style = MaterialTheme.typography.labelLarge.tabular(), color = colors.textSecondary)
+                        }
                     }
                 }
-                p.recentHikes.forEach { hike ->
-                    Text("${hike.mountainName ?: hike.trailName ?: "Sesi"} · ${formatProfileDistance(hike.distanceM)}", style = MaterialTheme.typography.bodyMedium)
-                }
             } else {
-                Text("Statistik disembunyikan pemiliknya.", color = colors.textSecondary)
+                HiqeoStateView(R.drawable.ic_lucide_lock, "Statistik privat", "Statistik disembunyikan pemiliknya.")
             }
             if (state.pinnedBadges.isNotEmpty()) {
-                Text("Lencana tersemat", style = MaterialTheme.typography.titleMedium)
-                state.pinnedBadges.forEach { Text("• $it") }
-            }
-            state.notice?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary) }
-            if (viewModel.signedIn && !viewModel.isSelf) {
-                val friendStatus = state.friendStatus
-                if (friendStatus != null) {
-                    Text(friendStatus, style = MaterialTheme.typography.labelLarge, color = colors.successText)
-                } else if (viewModel.canAddFriend) {
-                    Button(onClick = viewModel::addFriend, modifier = Modifier.fillMaxWidth()) { Text("Tambah teman") }
-                } else {
-                    Text("Menambah teman butuh Hiqeo Plus.", color = colors.textSecondary)
+                Text("Lencana tersemat", Modifier.padding(top = HiqeoSpacing.sm).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
+                    state.pinnedBadges.forEach { BadgePill(it) }
                 }
-                TextButton(onClick = { reporting = true }) { Text("Laporkan akun") }
+            }
+            if (viewModel.signedIn && !viewModel.isSelf && state.friendStatus == null) {
+                if (viewModel.canAddFriend) {
+                    HiqeoButton(
+                        "Tambah teman",
+                        viewModel::addFriend,
+                        Modifier.padding(top = HiqeoSpacing.sm),
+                        leading = { Icon(painterResource(R.drawable.ic_lucide_user_plus), contentDescription = null, Modifier.size(18.dp)) },
+                    )
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(painterResource(R.drawable.ic_lucide_lock), contentDescription = null, Modifier.size(15.dp), tint = colors.textSecondary)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Menambah teman butuh Hiqeo Plus.", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                    }
+                }
             }
         }
     }

@@ -15,28 +15,37 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -49,16 +58,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.nama.hiqeo.R
 import id.nama.hiqeo.core.media.CHAT_VIDEO_MAX_SECONDS
 import id.nama.hiqeo.core.network.dto.CommunityMessageDto
 import id.nama.hiqeo.feature.social.domain.MuteChoice
@@ -68,11 +84,24 @@ import id.nama.hiqeo.feature.social.domain.mentionCandidates
 import id.nama.hiqeo.feature.social.domain.mentionRanges
 import id.nama.hiqeo.feature.social.domain.parseServerInstant
 import id.nama.hiqeo.ui.BackTopBar
+import id.nama.hiqeo.ui.components.Avatar
+import id.nama.hiqeo.ui.components.HiqeoButton
+import id.nama.hiqeo.ui.components.HiqeoButtonPair
+import id.nama.hiqeo.ui.components.HiqeoChip
+import id.nama.hiqeo.ui.components.HiqeoDialog
+import id.nama.hiqeo.ui.components.HiqeoIconButton
+import id.nama.hiqeo.ui.components.HiqeoSheet
+import id.nama.hiqeo.ui.components.HiqeoSkeleton
+import id.nama.hiqeo.ui.components.HiqeoStateView
+import id.nama.hiqeo.ui.components.MenuRow
+import id.nama.hiqeo.ui.components.TelemetrySurface
+import id.nama.hiqeo.ui.glass.GlassSurface
 import id.nama.hiqeo.ui.theme.HiqeoColors
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.launch
 
 private val TIME = DateTimeFormatter.ofPattern("HH:mm")
 
@@ -123,21 +152,31 @@ fun CommunityChatScreen(onBack: () -> Unit, onOpenInfo: (String) -> Unit, viewMo
     LaunchedEffect(nearTop) { if (nearTop) viewModel.loadOlder() }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-        BackTopBar(state.community?.name ?: "Komunitas", onBack)
-        Row(Modifier.fillMaxWidth().padding(horizontal = HiqeoSpacing.lg), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                listOfNotNull(state.community?.let { "${it.memberCount} anggota" }, muteLabel.ifEmpty { null }, "Pesan tersimpan".takeIf { state.fromCache }).joinToString(" · "),
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary,
-            )
-            TextButton(onClick = { muting = true }) { Text("Bisukan") }
-            TextButton(onClick = { onOpenInfo(viewModel.communityId) }) { Text("Info") }
-        }
+        BackTopBar(state.community?.name ?: "Komunitas", onBack, trailing = {
+            Row(horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.xs)) {
+                HiqeoIconButton(R.drawable.ic_lucide_bell, "Bisukan notifikasi", { muting = true })
+                HiqeoIconButton(R.drawable.ic_lucide_info, "Info komunitas", { onOpenInfo(viewModel.communityId) })
+            }
+        })
+        Text(
+            listOfNotNull(state.community?.let { "${it.memberCount} anggota" }, muteLabel.ifEmpty { null }, "Pesan tersimpan".takeIf { state.fromCache }).joinToString(" · "),
+            Modifier.fillMaxWidth().padding(start = 76.dp, end = HiqeoSpacing.lg, bottom = HiqeoSpacing.xs),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.textSecondary,
+        )
         state.notice?.let { notice ->
-            Row(Modifier.fillMaxWidth().background(colors.surface).padding(horizontal = HiqeoSpacing.lg), verticalAlignment = Alignment.CenterVertically) {
-                Text(notice, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = viewModel::dismissNotice) { Text("Tutup") }
+            TelemetrySurface(
+                Modifier.fillMaxWidth().padding(horizontal = HiqeoSpacing.md, vertical = HiqeoSpacing.xs),
+                framed = true,
+                radius = 18.dp,
+                padding = PaddingValues(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.ic_lucide_info), contentDescription = null, Modifier.size(18.dp), tint = colors.textSecondary)
+                    Spacer(Modifier.width(10.dp))
+                    Text(notice, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
+                    HiqeoIconButton(R.drawable.ic_lucide_x, "Tutup pemberitahuan", viewModel::dismissNotice)
+                }
             }
         }
         LazyColumn(
@@ -160,13 +199,16 @@ fun CommunityChatScreen(onBack: () -> Unit, onOpenInfo: (String) -> Unit, viewMo
                     )
                 }
             }
-            if (state.loadingOlder || state.loading) item { Text("Memuat…", color = colors.textSecondary, modifier = Modifier.padding(HiqeoSpacing.md)) }
-            if (!state.loading && state.messages.isEmpty()) item { Text("Belum ada pesan. Sapa anggota lain!", color = colors.textSecondary) }
+            if (state.loadingOlder || state.loading) item { HiqeoSkeleton(Modifier.padding(HiqeoSpacing.sm), rows = 2, rowHeight = 44.dp) }
+            if (!state.loading && state.messages.isEmpty()) {
+                item { HiqeoStateView(R.drawable.ic_lucide_message_square, "Belum ada pesan", "Sapa anggota lain!") }
+            }
         }
         when {
             state.community?.isMember == false -> Row(Modifier.fillMaxWidth().padding(HiqeoSpacing.lg), verticalAlignment = Alignment.CenterVertically) {
-                Text("Gabung untuk ikut mengobrol.", Modifier.weight(1f))
-                Button(onClick = viewModel::join) { Text("Gabung") }
+                Text("Gabung untuk ikut mengobrol.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.width(HiqeoSpacing.md))
+                HiqeoButton("Gabung", viewModel::join, Modifier.width(140.dp))
             }
             !viewModel.canSend || state.plusRequired -> Text(
                 "Mengirim pesan komunitas butuh Hiqeo Plus (paket Pelajar, Tahunan, atau Lifetime). Kamu tetap bisa membaca.",
@@ -209,55 +251,90 @@ private fun Composer(viewModel: ChatViewModel, state: ChatUiState) {
     val recorder = rememberLauncherForActivityResult(CaptureVideoUpTo60s, viewModel::onVideoCaptured)
     val mention = activeMentionQuery(field.text, field.selection.end)
     val suggestions = mention?.let { mentionCandidates(state.members, it.query, viewModel.myUserId) }.orEmpty()
-    Column(Modifier.fillMaxWidth().padding(horizontal = HiqeoSpacing.md, vertical = HiqeoSpacing.sm)) {
+    // Composer kaca: balasan, saran sebutan, lalu baris media + kolom + kirim.
+    GlassSurface(Modifier.fillMaxWidth().padding(horizontal = HiqeoSpacing.sm, vertical = HiqeoSpacing.sm), shape = RoundedCornerShape(26.dp)) {
+    Column(Modifier.fillMaxWidth().padding(6.dp)) {
         state.replyTo?.let { reply ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_lucide_undo_2), contentDescription = null, Modifier.size(16.dp), tint = colors.textSecondary)
+                Spacer(Modifier.width(8.dp))
                 Text(
                     "Membalas ${reply.senderName ?: "Pendaki"}: ${communitySnippet(null, reply.messageType, reply.content, reply.isDeleted)}",
                     Modifier.weight(1f),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textSecondary,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                TextButton(onClick = { viewModel.setReply(null) }) { Text("Batal") }
+                HiqeoIconButton(R.drawable.ic_lucide_x, "Batal membalas", { viewModel.setReply(null) })
             }
         }
         if (mention != null && suggestions.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().heightIn(max = 220.dp)) {
                 suggestions.forEach { member ->
                     val username = member.username!!.trim().trimStart('@')
-                    Text(
-                        "@$username · ${member.label}",
-                        Modifier.fillMaxWidth().clickable(role = Role.Button) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button) {
                             val text = field.text.replaceRange(mention.start, mention.end, "@$username ")
                             field = TextFieldValue(text, TextRange(mention.start + username.length + 2))
-                        }.padding(vertical = HiqeoSpacing.sm),
-                    )
+                        }.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Avatar(member.avatarUrl, member.label, 28.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text("@$username", style = MaterialTheme.typography.labelLarge, color = chatAccent(colors))
+                        Spacer(Modifier.width(6.dp))
+                        Text(member.label, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-            if (state.mediaStatus != null) {
-                Text(state.mediaStatus, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
-            } else {
-                TextButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }) { Text("Media") }
-                TextButton(onClick = {
+        state.mediaStatus?.let {
+            Text(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+        }
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (state.mediaStatus == null) {
+                HiqeoIconButton(R.drawable.ic_lucide_image_plus, "Kirim foto atau video", { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) })
+                HiqeoIconButton(R.drawable.ic_lucide_video, "Rekam video", {
                     try {
                         recorder.launch(viewModel.newCaptureUri())
                     } catch (_: ActivityNotFoundException) {
                         viewModel.cameraUnavailable()
                     }
-                }) { Text("Rekam") }
+                })
             }
-            OutlinedTextField(field, { field = it }, Modifier.weight(1f), placeholder = { Text("Tulis pesan…") }, maxLines = 5)
-            TextButton(
-                onClick = {
-                    viewModel.sendText(field.text)
-                    field = TextFieldValue("")
-                },
-                enabled = field.text.isNotBlank(),
-            ) { Text("Kirim") }
+            TextField(
+                field,
+                { field = it },
+                Modifier.weight(1f),
+                placeholder = { Text("Tulis pesan…") },
+                maxLines = 5,
+                shape = RoundedCornerShape(20.dp),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = colors.secondary,
+                    unfocusedContainerColor = colors.secondary,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                ),
+            )
+            val canSend = field.text.isNotBlank()
+            Box(
+                Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(if (canSend) colors.primary else colors.hairline)
+                    .clickable(enabled = canSend, onClickLabel = "Kirim pesan", role = Role.Button) {
+                        viewModel.sendText(field.text)
+                        field = TextFieldValue("")
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(painterResource(R.drawable.ic_lucide_send), contentDescription = "Kirim", Modifier.size(20.dp), tint = if (canSend) colors.onPrimary else colors.textSecondary)
+            }
         }
+    }
     }
 }
 
@@ -308,7 +385,7 @@ private fun MessageBubble(message: ChatMessage, mine: Boolean, onLongPress: () -
         Column(
             Modifier
                 .widthIn(max = 300.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = if (mine) 18.dp else 6.dp, bottomEnd = if (mine) 6.dp else 18.dp))
                 .background(if (mine) colors.primary.copy(alpha = 0.18f) else colors.surface)
                 .combinedClickable(onLongClickLabel = "Aksi pesan", onLongClick = onLongPress, onClick = {})
                 .padding(HiqeoSpacing.md),
@@ -329,12 +406,15 @@ private fun MessageBubble(message: ChatMessage, mine: Boolean, onLongPress: () -
                 dto.messageType == "image" && media != null -> ChatImageThumb(media, Modifier.heightIn(max = 260.dp).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "Buka foto", onClick = onOpenMedia))
                 dto.messageType == "video" && media != null -> Column(Modifier.clickable(onClickLabel = "Putar video", onClick = onOpenMedia)) {
                     safeMediaUrl(dto.mediaThumbnailUrl)?.let { ChatImageThumb(it, Modifier.heightIn(max = 220.dp).clip(RoundedCornerShape(10.dp))) }
-                    Text(
-                        "▶ Putar video" + (dto.mediaDurationSec?.let { " (${it / 60}:${"%02d".format(it % 60)})" } ?: ""),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.primary,
-                        modifier = Modifier.padding(vertical = HiqeoSpacing.xs),
-                    )
+                    Row(Modifier.padding(vertical = HiqeoSpacing.xs), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(painterResource(R.drawable.ic_lucide_play), contentDescription = null, Modifier.size(16.dp), tint = colors.primary)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "Putar video" + (dto.mediaDurationSec?.let { " (${it / 60}:${"%02d".format(it % 60)})" } ?: ""),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.primary,
+                        )
+                    }
                 }
             }
             if (!dto.isDeleted && !dto.content.isNullOrBlank()) MessageText(dto.content)
@@ -349,8 +429,8 @@ private fun MessageBubble(message: ChatMessage, mine: Boolean, onLongPress: () -
                     color = colors.textSecondary,
                 )
                 if (message.status == SendStatus.Failed) {
-                    TextButton(onClick = onRetry) { Text("Ulangi") }
-                    TextButton(onClick = onDiscard) { Text("Buang") }
+                    HiqeoChip("Ulangi", selected = true, onClick = onRetry)
+                    HiqeoChip("Buang", selected = false, onClick = onDiscard)
                 }
             }
         }
@@ -369,48 +449,45 @@ private fun MessageActionsDialog(
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
     if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = onDismiss,
-            title = { Text("Hapus pesan?") },
-            text = { Text("Pesan ini akan diganti tulisan \"Pesan telah dihapus\" untuk semua anggota.") },
-            confirmButton = { TextButton(onClick = { onDelete(); onDismiss() }) { Text("Hapus") } },
-            dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } },
+        HiqeoDialog(
+            title = "Hapus pesan?",
+            message = "Pesan ini akan diganti tulisan \"Pesan telah dihapus\" untuk semua anggota.",
+            confirmLabel = "Hapus",
+            onConfirm = { onDelete(); onDismiss() },
+            onDismiss = onDismiss,
+            icon = R.drawable.ic_lucide_trash_2,
         )
         return
     }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Pesan") },
-        text = {
-            Column {
-                if (!message.isDeleted && !message.id.startsWith("local-")) {
-                    TextButton(onClick = { onReply(); onDismiss() }) { Text("Balas") }
-                }
-                if (canDelete) TextButton(onClick = { confirmDelete = true }) { Text("Hapus") }
-                if (canReport) TextButton(onClick = { onReport(); onDismiss() }) { Text("Laporkan") }
+    HiqeoSheet("Pesan", onDismiss, subtitle = communitySnippet(null, message.messageType, message.content, message.isDeleted)) {
+        Column(Modifier.padding(start = 14.dp, end = 14.dp, top = HiqeoSpacing.sm, bottom = HiqeoSpacing.lg)) {
+            if (!message.isDeleted && !message.id.startsWith("local-")) {
+                MenuRow(R.drawable.ic_lucide_undo_2, "Balas", { onReply(); onDismiss() })
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Tutup") } },
-    )
+            if (canDelete) MenuRow(R.drawable.ic_lucide_trash_2, "Hapus", { confirmDelete = true })
+            if (canReport) MenuRow(R.drawable.ic_lucide_shield_alert, "Laporkan", { onReport(); onDismiss() })
+        }
+    }
 }
 
 @Composable
 private fun MuteDialog(current: MuteChoice, onDismiss: () -> Unit, onPick: (MuteChoice) -> Unit) {
     var choice by remember { mutableStateOf(current) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Bisukan notifikasi") },
-        text = {
-            Column {
+    HiqeoSheet("Bisukan notifikasi", onDismiss) {
+        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = HiqeoSpacing.sm, bottom = HiqeoSpacing.lg)) {
+            Column(Modifier.selectableGroup()) {
                 MuteChoice.entries.forEach { option ->
-                    Row(Modifier.fillMaxWidth().clickable(role = Role.RadioButton) { choice = option }, verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = choice == option, role = Role.RadioButton) { choice = option },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         RadioButton(selected = choice == option, onClick = null)
-                        Text(option.label, Modifier.padding(start = HiqeoSpacing.sm))
+                        Text(option.label, Modifier.padding(start = HiqeoSpacing.sm), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = { onPick(choice) }) { Text("Simpan") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } },
-    )
+            Spacer(Modifier.height(HiqeoSpacing.md))
+            HiqeoButtonPair("Batal", onDismiss, "Simpan", { onPick(choice) })
+        }
+    }
 }

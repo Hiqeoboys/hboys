@@ -11,19 +11,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -38,6 +41,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -65,9 +70,11 @@ import id.nama.hiqeo.ui.components.Avatar
 import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoButtonVariant
 import id.nama.hiqeo.ui.components.HiqeoIconButton
+import id.nama.hiqeo.ui.components.HiqeoSheet
 import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.HiqeoTabColumn
+import id.nama.hiqeo.ui.components.MenuRow
 import id.nama.hiqeo.ui.components.SegmentedSelector
 import id.nama.hiqeo.ui.components.SnackbarEffect
 import id.nama.hiqeo.ui.components.TelemetrySurface
@@ -275,22 +282,38 @@ private fun CreateCommunityDialog(canCreate: Boolean, busy: Boolean, onDismiss: 
     var description by rememberSaveable { mutableStateOf("") }
     var avatar by rememberSaveable { mutableStateOf<Uri?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { avatar = it } }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Buat komunitas") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-                if (!canCreate) Text("Membuat komunitas butuh Hiqeo Plus (paket Pelajar, Tahunan, atau Lifetime).", style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(name, { name = it.take(80) }, label = { Text("Nama") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(description, { description = it.take(400) }, label = { Text("Deskripsi (opsional)") }, modifier = Modifier.fillMaxWidth())
-                OutlinedButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
-                    Text(if (avatar == null) "Pilih foto komunitas" else "Foto dipilih")
-                }
+    HiqeoSheet("Buat komunitas", onDismiss, subtitle = if (!canCreate) "Membuat komunitas butuh Hiqeo Plus (paket Pelajar, Tahunan, atau Lifetime)." else null) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = HiqeoSpacing.md, bottom = HiqeoSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm),
+        ) {
+            OutlinedTextField(
+                name,
+                { name = it.take(80) },
+                label = { Text("Nama") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                description,
+                { description = it.take(400) },
+                label = { Text("Deskripsi (opsional)") },
+                supportingText = { Text("${description.length}/400") },
+                shape = RoundedCornerShape(16.dp),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            TelemetrySurface(Modifier.fillMaxWidth(), framed = true, padding = PaddingValues(6.dp), radius = 22.dp) {
+                MenuRow(
+                    R.drawable.ic_lucide_image_plus,
+                    if (avatar == null) "Pilih foto komunitas" else "Foto dipilih",
+                    { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                )
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onCreate(name, description, avatar) }, enabled = canCreate && !busy && name.isNotBlank()) { Text(if (busy) "Membuat…" else "Buat") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } },
-    )
+            Spacer(Modifier.height(HiqeoSpacing.sm))
+            HiqeoButton(if (busy) "Membuat…" else "Buat", { onCreate(name, description, avatar) }, enabled = canCreate && name.isNotBlank(), loading = busy)
+        }
+    }
 }

@@ -10,25 +10,34 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,12 +47,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -54,6 +71,7 @@ import androidx.navigation.toRoute
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewClientCompat
 import dagger.hilt.android.lifecycle.HiltViewModel
+import id.nama.hiqeo.R
 import id.nama.hiqeo.core.auth.TokenStore
 import id.nama.hiqeo.core.network.ApiException
 import id.nama.hiqeo.feature.history.data.HistoryHydrator
@@ -71,9 +89,22 @@ import id.nama.hiqeo.feature.tracking.domain.isUsableCoordinate
 import id.nama.hiqeo.feature.trails.data.GpxRepository
 import id.nama.hiqeo.feature.trails.domain.TrackPoint
 import id.nama.hiqeo.ui.BackTopBar
-import id.nama.hiqeo.ui.glass.GlassSurface
+import id.nama.hiqeo.ui.components.DotMatrixText
+import id.nama.hiqeo.ui.components.GradientCard
+import id.nama.hiqeo.ui.components.HiqeoButton
+import id.nama.hiqeo.ui.components.HiqeoIconButton
+import id.nama.hiqeo.ui.components.HiqeoSkeleton
+import id.nama.hiqeo.ui.components.HiqeoStateView
+import id.nama.hiqeo.ui.components.MenuRow
+import id.nama.hiqeo.ui.components.MeshInk
+import id.nama.hiqeo.ui.components.MeshPalette
+import id.nama.hiqeo.ui.components.OpenCanvasDivider
+import id.nama.hiqeo.ui.components.SnackbarEffect
+import id.nama.hiqeo.ui.components.TelemetrySurface
+import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
+import id.nama.hiqeo.ui.theme.tabular
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -149,46 +180,33 @@ fun HistoryListScreen(
     val signedIn by viewModel.signedIn.collectAsStateWithLifecycle()
     var showStravaSheet by remember { mutableStateOf(false) }
     val colors = LocalHiqeoColors.current
+    SnackbarEffect(state.message)
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        BackTopBar("Riwayat", onBack)
+        BackTopBar("Riwayat", onBack, trailing = if (signedIn) ({ HiqeoIconButton(R.drawable.ic_lucide_refresh_cw, "Muat ulang riwayat", viewModel::refresh) }) else null)
         LazyColumn(
-            Modifier.weight(1f),
-            contentPadding = PaddingValues(HiqeoSpacing.lg),
+            Modifier.weight(1f).hiqeoContentWidth(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = HiqeoSpacing.xl),
             verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.md),
         ) {
-            state.message?.let { item { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary) } }
+            if (state.refreshing) item(key = "loading") { HiqeoSkeleton(rows = 1, rowHeight = 8.dp) }
+            if (sessions.isNotEmpty()) {
+                item(key = "hero") { HistoryHero(sessions) }
+            }
             if (signedIn) {
-                item {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-                        OutlinedButton(onClick = viewModel::refresh, enabled = !state.refreshing, modifier = Modifier.weight(1f)) {
-                            Text(if (state.refreshing) "Memuat…" else "Muat ulang")
-                        }
-                        OutlinedButton(onClick = { showStravaSheet = true }, modifier = Modifier.weight(1f)) {
-                            Text("Impor Strava")
-                        }
+                item(key = "strava") {
+                    TelemetrySurface(Modifier.fillMaxWidth(), framed = true, padding = PaddingValues(6.dp), radius = 22.dp) {
+                        MenuRow(R.drawable.ic_lucide_upload, "Impor dari Strava", { showStravaSheet = true }, subtitle = "Ambil aktivitas lama sebagai riwayat")
                     }
                 }
             }
-            if (sessions.isEmpty()) item { Text("Belum ada aktivitas tersimpan.", style = MaterialTheme.typography.bodyMedium) }
-            items(sessions, key = { it.id }) { s ->
-                GlassSurface(Modifier.fillMaxWidth(), onClick = { onOpen(s.id) }) {
-                    Row(Modifier.padding(HiqeoSpacing.lg), verticalAlignment = Alignment.CenterVertically) {
-                        val points by produceState(emptyList<TrackPoint>(), s.id) { value = viewModel.points(s.id) }
-                        RouteThumbnail(points, Modifier.size(56.dp))
-                        Column(Modifier.weight(1f).padding(start = HiqeoSpacing.md)) {
-                            Text(s.title(), style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "${s.startedAtUtc.atZone(ZoneId.systemDefault()).format(DATE)}" + if (s.isStravaImport) " · Strava" else "",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textSecondary,
-                            )
-                            Text(
-                                "${formatDistanceValue(s.distanceM)} km · ${formatTimer(s.movingSeconds)} · ↑${formatElevationValue(s.elevationGainM)} m",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
+            if (sessions.isEmpty() && !state.refreshing) {
+                item(key = "empty") {
+                    HiqeoStateView(R.drawable.ic_lucide_history, "Belum ada aktivitas", "Rekam pendakian atau jogging dari tab Lacak; hasilnya tersimpan di sini.")
                 }
+            }
+            itemsIndexed(sessions, key = { _, it -> it.id }) { i, s ->
+                if (i > 0) OpenCanvasDivider()
+                SessionRow(s, onClick = { onOpen(s.id) }, points = { viewModel.points(s.id) })
             }
         }
     }
@@ -198,6 +216,69 @@ fun HistoryListScreen(
             onOpenSession = onOpen,
             onOpenPaywall = onOpenPaywall,
         )
+    }
+}
+
+/** Hero ringkasan `amberMeadow` (ada pendakian) atau `limeFjord` (hanya jogging): jumlah sesi dan total jarak. */
+@Composable
+private fun HistoryHero(sessions: List<TrackingSession>) {
+    val km = formatDistanceValue(sessions.sumOf { it.distanceM })
+    val palette = if (sessions.all { it.isJogging }) MeshPalette.LimeFjord else MeshPalette.AmberMeadow
+    GradientCard(palette, Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "${sessions.size} aktivitas, total $km kilometer" }, radius = 26.dp) {
+        Text("TOTAL JARAK", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp), color = MeshInk.secondary)
+        Spacer(Modifier.height(12.dp))
+        DotMatrixText(km, dot = 4.dp, gap = 1.2.dp, letterSpacing = 3.dp, color = MeshInk.primary)
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("KM", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp), color = MeshInk.secondary)
+            Spacer(Modifier.weight(1f))
+            Icon(painterResource(R.drawable.ic_lucide_history), contentDescription = null, Modifier.size(16.dp), tint = MeshInk.primary)
+            Spacer(Modifier.width(6.dp))
+            Text("${sessions.size} aktivitas", style = MaterialTheme.typography.labelLarge, color = MeshInk.primary)
+        }
+    }
+}
+
+/** Baris sesi Open Canvas: bentuk rute, judul, tanggal, dan metrik berikon. */
+@Composable
+private fun SessionRow(s: TrackingSession, onClick: () -> Unit, points: suspend () -> List<TrackPoint>) {
+    val colors = LocalHiqeoColors.current
+    val loaded by produceState(emptyList<TrackPoint>(), s.id) { value = points() }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClickLabel = "Buka ${s.title()}", role = Role.Button, onClick = onClick).padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(60.dp).background(colors.secondary, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
+            if (loaded.size >= 2) {
+                RouteThumbnail(loaded, Modifier.size(52.dp))
+            } else {
+                Icon(painterResource(if (s.isJogging) R.drawable.ic_lucide_footprints else R.drawable.ic_lucide_mountain), contentDescription = null, Modifier.size(22.dp), tint = colors.textSecondary)
+            }
+        }
+        Column(Modifier.weight(1f).padding(start = HiqeoSpacing.md)) {
+            Text(s.title(), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                "${s.startedAtUtc.atZone(ZoneId.systemDefault()).format(DATE)}" + if (s.isStravaImport) " · Strava" else "",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.md)) {
+                MiniMetric(R.drawable.ic_lucide_ruler, "${formatDistanceValue(s.distanceM)} km")
+                MiniMetric(R.drawable.ic_lucide_timer, formatTimer(s.movingSeconds))
+                MiniMetric(R.drawable.ic_lucide_trending_up, "${formatElevationValue(s.elevationGainM)} m")
+            }
+        }
+        Icon(painterResource(R.drawable.ic_lucide_chevron_right), contentDescription = null, Modifier.size(18.dp), tint = colors.textSecondary)
+    }
+}
+
+@Composable
+private fun MiniMetric(@DrawableRes icon: Int, value: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(icon), contentDescription = null, Modifier.size(13.dp), tint = LocalHiqeoColors.current.textSecondary)
+        Spacer(Modifier.width(4.dp))
+        Text(value, style = MaterialTheme.typography.labelMedium.tabular())
     }
 }
 
@@ -264,7 +345,7 @@ fun HistoryDetailScreen(
         BackTopBar(s?.title().orEmpty(), onBack)
         val d = detail ?: return@Column
         if (s == null) {
-            Text("Sesi tidak ditemukan.", Modifier.padding(HiqeoSpacing.lg))
+            HiqeoStateView(R.drawable.ic_lucide_history, "Sesi tidak ditemukan", "Sesi ini mungkin sudah dihapus dari HP.", Modifier.padding(20.dp))
             return@Column
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -273,9 +354,9 @@ fun HistoryDetailScreen(
                     var rendererGone by remember { mutableStateOf(false) }
                     var webGlUnavailable by remember { mutableStateOf(false) }
                     if (webGlUnavailable) {
-                        Text("Perangkat ini belum mendukung peta rute (WebGL).", Modifier.align(Alignment.Center).padding(HiqeoSpacing.lg))
+                        HistoryMapNotice(R.drawable.ic_lucide_map, "Perangkat ini belum mendukung peta rute (WebGL).")
                     } else if (rendererGone) {
-                        Text("Peta berhenti. Buka ulang layar ini.", Modifier.align(Alignment.Center))
+                        HistoryMapNotice(R.drawable.ic_lucide_circle_alert, "Peta berhenti. Buka ulang layar ini.")
                     } else {
                         AndroidView(
                             factory = {
@@ -291,28 +372,70 @@ fun HistoryDetailScreen(
                         )
                     }
                 } else {
-                    Text("Rute tidak tersedia untuk sesi ini.", Modifier.align(Alignment.Center))
+                    HistoryMapNotice(R.drawable.ic_lucide_map_pin_off, "Rute tidak tersedia untuk sesi ini.")
                 }
             }
-            Column(Modifier.padding(HiqeoSpacing.lg), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-                Text(s.startedAtUtc.atZone(ZoneId.systemDefault()).format(DATE), style = MaterialTheme.typography.bodyMedium)
-                s.trailName?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                Text("Jarak ${formatDistanceValue(s.distanceM)} km · Waktu bergerak ${formatTimer(s.movingSeconds)}", style = MaterialTheme.typography.bodyMedium)
-                Text("Naik ${formatElevationValue(s.elevationGainM)} m · Turun ${formatElevationValue(s.elevationLossM)} m", style = MaterialTheme.typography.bodyMedium)
-                s.maxElevationM?.let { Text("Titik tertinggi ${formatElevationValue(it)} mdpl", style = MaterialTheme.typography.bodyMedium) }
-                if (s.reachedSummit) Text("Mencapai puncak", style = MaterialTheme.typography.titleSmall)
+            val colors = LocalHiqeoColors.current
+            Column(Modifier.hiqeoContentWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.md)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(s.startedAtUtc.atZone(ZoneId.systemDefault()).format(DATE), style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+                        s.trailName?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
+                    }
+                    if (s.reachedSummit) {
+                        Row(
+                            Modifier.clip(CircleShape).background(colors.success.copy(alpha = 0.14f)).padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(painterResource(R.drawable.ic_lucide_mountain_snow), contentDescription = null, Modifier.size(15.dp), tint = colors.successText)
+                            Spacer(Modifier.width(5.dp))
+                            Text("Mencapai puncak", style = MaterialTheme.typography.labelMedium, color = colors.successText)
+                        }
+                    }
+                }
+                val stats = listOfNotNull(
+                    Triple(R.drawable.ic_lucide_ruler, "Jarak", "${formatDistanceValue(s.distanceM)} km"),
+                    Triple(R.drawable.ic_lucide_timer, "Waktu bergerak", formatTimer(s.movingSeconds)),
+                    Triple(R.drawable.ic_lucide_arrow_up, "Naik", "${formatElevationValue(s.elevationGainM)} m"),
+                    Triple(R.drawable.ic_lucide_arrow_down, "Turun", "${formatElevationValue(s.elevationLossM)} m"),
+                    s.maxElevationM?.let { Triple(R.drawable.ic_lucide_mountain, "Titik tertinggi", "${formatElevationValue(it)} mdpl") },
+                )
+                stats.chunked(2).forEach { row ->
+                    Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.md)) {
+                        row.forEach { (icon, label, value) ->
+                            TelemetrySurface(Modifier.weight(1f).fillMaxHeight().semantics(mergeDescendants = true) {}, framed = true, radius = 18.dp, padding = PaddingValues(14.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(painterResource(icon), contentDescription = null, Modifier.size(15.dp), tint = colors.textSecondary)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(label, style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(value, style = MaterialTheme.typography.titleLarge.tabular())
+                            }
+                        }
+                        if (row.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
                 if (s.isStravaImport) {
-                    Text("Diimpor dari Strava, hanya bisa dilihat.", style = MaterialTheme.typography.bodySmall, color = LocalHiqeoColors.current.textSecondary)
+                    Text("Diimpor dari Strava, hanya bisa dilihat.", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
                 }
-                Button(
-                    onClick = { onCreateCard(s.id) },
-                    modifier = Modifier.fillMaxWidth().padding(top = HiqeoSpacing.sm),
-                ) {
-                    Text("Buat Kartu Bagikan")
-                }
-                d.segments?.let { SegmentSection(it, Modifier.padding(top = HiqeoSpacing.md)) }
+                HiqeoButton(
+                    "Buat Kartu Bagikan",
+                    { onCreateCard(s.id) },
+                    leading = { Icon(painterResource(R.drawable.ic_lucide_share_2), contentDescription = null, Modifier.size(18.dp)) },
+                )
+                d.segments?.let { SegmentSection(it, Modifier.padding(top = HiqeoSpacing.sm)) }
             }
         }
+    }
+}
+
+@Composable
+private fun BoxScope.HistoryMapNotice(@DrawableRes icon: Int, text: String) {
+    Column(Modifier.align(Alignment.Center).padding(HiqeoSpacing.lg), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(painterResource(icon), contentDescription = null, Modifier.size(28.dp), tint = LocalHiqeoColors.current.textSecondary)
+        Spacer(Modifier.height(HiqeoSpacing.sm))
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = LocalHiqeoColors.current.textSecondary, textAlign = TextAlign.Center)
     }
 }
 

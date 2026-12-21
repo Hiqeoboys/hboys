@@ -258,10 +258,10 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
                         )
                     }
                     composable<Akun> {
-                        AccountScreen(state, authViewModel, onEditProfile = { navController.navigate(LengkapiProfil) })
+                        AccountScreen(state, authViewModel, onEditProfile = { navController.navigate(LengkapiProfil) }, onBack = { navController.popBackStack() })
                     }
                     composable<LengkapiProfil> {
-                        ProfileOnboardingScreen(state, authViewModel, onDone = { navController.popBackStack() })
+                        ProfileOnboardingScreen(state, authViewModel, onDone = { navController.popBackStack() }, onBack = { navController.popBackStack() })
                     }
                 }
             }

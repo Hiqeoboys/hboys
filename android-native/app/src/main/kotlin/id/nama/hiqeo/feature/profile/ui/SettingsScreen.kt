@@ -9,36 +9,42 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.annotation.DrawableRes
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -50,6 +56,8 @@ import androidx.lifecycle.viewModelScope
 import coil3.SingletonImageLoader
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import id.nama.hiqeo.BuildConfig
+import id.nama.hiqeo.R
 import id.nama.hiqeo.core.auth.TokenStore
 import id.nama.hiqeo.core.network.ApiException
 import id.nama.hiqeo.core.network.OfflineGetCache
@@ -63,7 +71,8 @@ import id.nama.hiqeo.feature.history.data.BackupNowResult
 import id.nama.hiqeo.feature.history.data.CloudBackupSyncer
 import id.nama.hiqeo.feature.tracking.service.hasFineLocation
 import id.nama.hiqeo.ui.BackTopBar
-import id.nama.hiqeo.ui.glass.GlassSurface
+import id.nama.hiqeo.ui.components.HiqeoSwitch
+import id.nama.hiqeo.ui.components.TelemetrySurface
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import java.time.Instant
@@ -80,6 +89,18 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.height
+import id.nama.hiqeo.ui.components.SnackbarEffect
+import id.nama.hiqeo.ui.components.hiqeoContentWidth
+import id.nama.hiqeo.ui.components.SegmentedSelector
+import id.nama.hiqeo.ui.components.HiqeoButtonPair
+import id.nama.hiqeo.ui.components.HiqeoButtonVariant
+import id.nama.hiqeo.ui.components.HiqeoButton
+import id.nama.hiqeo.ui.components.HiqeoDialog
+import id.nama.hiqeo.ui.components.MenuRow
+import id.nama.hiqeo.ui.components.HiqeoLogo
 
 /** Sama dengan default `HIQEO_PRIVACY_POLICY_URL` Flutter. */
 private const val PRIVACY_POLICY_URL = "https://hiqeo.app/privasi"
@@ -252,28 +273,36 @@ fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewMo
     }
     fun yesNo(value: Boolean) = if (value) "Diizinkan" else "Belum diizinkan"
 
+    SnackbarEffect(message)
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         BackTopBar("Pengaturan", onBack)
         Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(HiqeoSpacing.lg),
+            Modifier.verticalScroll(rememberScrollState()).hiqeoContentWidth().padding(start = 20.dp, end = 20.dp, bottom = HiqeoSpacing.xl),
             verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.md),
         ) {
-            message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary) }
+            Section("Tampilan") {
+                Text("Tema", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+                Spacer(Modifier.height(HiqeoSpacing.sm))
+                SegmentedSelector(listOf(ThemeMode.Light, ThemeMode.Dark, ThemeMode.System), theme, viewModel::setTheme, label = { it.label })
+            }
             Section("Izin & baterai") {
-                Text("Lokasi presisi: ${yesNo(status.location)}")
-                Text("Notifikasi: ${yesNo(status.notifications)}")
-                status.activity?.let { Text("Aktivitas fisik: ${yesNo(it)}") }
-                Text(
-                    "Optimasi baterai: " + if (status.batteryUnrestricted) "Tidak dibatasi" else "Dibatasi (rekaman bisa terhenti saat layar mati)",
+                StatusRow(R.drawable.ic_lucide_map_pin, "Lokasi presisi", yesNo(status.location), status.location)
+                StatusRow(R.drawable.ic_lucide_bell, "Notifikasi", yesNo(status.notifications), status.notifications)
+                status.activity?.let { StatusRow(R.drawable.ic_lucide_footprints, "Aktivitas fisik", yesNo(it), it) }
+                StatusRow(
+                    R.drawable.ic_lucide_battery,
+                    "Optimasi baterai",
+                    if (status.batteryUnrestricted) "Tidak dibatasi" else "Dibatasi (rekaman bisa terhenti saat layar mati)",
+                    status.batteryUnrestricted,
                 )
-                OutlinedButton(
-                    onClick = { context.openSafely(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Buka setelan aplikasi") }
-                OutlinedButton(
-                    onClick = { context.openSafely(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Setelan optimasi baterai") }
+                Spacer(Modifier.height(HiqeoSpacing.sm))
+                HiqeoButtonPair(
+                    "Setelan aplikasi",
+                    { context.openSafely(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))) },
+                    "Optimasi baterai",
+                    { context.openSafely(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) },
+                    rightVariant = HiqeoButtonVariant.Secondary,
+                )
             }
             visibility?.let { current ->
                 Section("Siapa yang bisa melihat statistik saya") {
@@ -284,20 +313,15 @@ fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewMo
                     }
                 }
             }
-            Section("Tema") {
-                Column(Modifier.selectableGroup()) {
-                    ThemeMode.entries.forEach { mode -> RadioRow(mode.label, selected = theme == mode) { viewModel.setTheme(mode) } }
-                }
-            }
             Section("Penyimpanan") {
-                Row(
-                    Modifier.fillMaxWidth().toggleable(value = wifiOnly, role = Role.Switch, onValueChange = viewModel::setWifiOnly),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Unduh peta offline hanya lewat Wi-Fi", Modifier.weight(1f))
-                    Switch(checked = wifiOnly, onCheckedChange = null)
-                }
-                OutlinedButton(onClick = { confirmClear = true }, modifier = Modifier.fillMaxWidth()) { Text("Bersihkan cache") }
+                SwitchRow("Unduh peta offline hanya lewat Wi-Fi", wifiOnly, viewModel::setWifiOnly)
+                Spacer(Modifier.height(HiqeoSpacing.sm))
+                HiqeoButton(
+                    "Bersihkan cache",
+                    { confirmClear = true },
+                    variant = HiqeoButtonVariant.Secondary,
+                    leading = { Icon(painterResource(R.drawable.ic_lucide_trash_2), contentDescription = null, Modifier.size(18.dp)) },
+                )
             }
             if (backup.signedIn) {
                 Section("Cadangan cloud") {
@@ -308,20 +332,8 @@ fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewMo
                             color = colors.textSecondary,
                         )
                     }
-                    Row(
-                        Modifier.fillMaxWidth().toggleable(value = backup.autoBackup, role = Role.Switch, onValueChange = viewModel::setBackupAuto),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Cadangkan otomatis setelah sinkronisasi", Modifier.weight(1f))
-                        Switch(checked = backup.autoBackup, onCheckedChange = null)
-                    }
-                    Row(
-                        Modifier.fillMaxWidth().toggleable(value = backup.wifiOnly, role = Role.Switch, onValueChange = viewModel::setBackupWifiOnly),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Cadangkan hanya lewat Wi-Fi", Modifier.weight(1f))
-                        Switch(checked = backup.wifiOnly, onCheckedChange = null)
-                    }
+                    SwitchRow("Cadangkan otomatis setelah sinkronisasi", backup.autoBackup, viewModel::setBackupAuto)
+                    SwitchRow("Cadangkan hanya lewat Wi-Fi", backup.wifiOnly, viewModel::setBackupWifiOnly)
                     backup.lastBackupAt?.let { at ->
                         Text(
                             "Terakhir dicadangkan: ${at.atZone(ZoneId.systemDefault()).format(BACKUP_TIME_FORMAT)}",
@@ -329,51 +341,83 @@ fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewMo
                             color = colors.textSecondary,
                         )
                     }
-                    OutlinedButton(
-                        onClick = viewModel::backupNow,
-                        enabled = !backup.busy && backup.activePlus,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(if (backup.busy) "Mencadangkan…" else "Cadangkan sekarang") }
+                    Spacer(Modifier.height(HiqeoSpacing.sm))
+                    HiqeoButton(
+                        if (backup.busy) "Mencadangkan…" else "Cadangkan sekarang",
+                        viewModel::backupNow,
+                        variant = HiqeoButtonVariant.Secondary,
+                        enabled = backup.activePlus,
+                        loading = backup.busy,
+                        leading = { Icon(painterResource(R.drawable.ic_lucide_cloud), contentDescription = null, Modifier.size(18.dp)) },
+                    )
                 }
             }
-            TextButton(onClick = { CustomTabsIntent.Builder().build().launchUrl(context, PRIVACY_POLICY_URL.toUri()) }) {
-                Text("Kebijakan privasi")
+            TelemetrySurface(Modifier.fillMaxWidth(), framed = true, padding = PaddingValues(6.dp), radius = 22.dp) {
+                MenuRow(R.drawable.ic_lucide_shield_check, "Kebijakan privasi", { CustomTabsIntent.Builder().build().launchUrl(context, PRIVACY_POLICY_URL.toUri()) })
+            }
+            Column(Modifier.fillMaxWidth().padding(top = HiqeoSpacing.lg), horizontalAlignment = Alignment.CenterHorizontally) {
+                HiqeoLogo(size = 32.dp)
+                Spacer(Modifier.height(HiqeoSpacing.sm))
+                Text("Hiqeo ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
             }
         }
     }
     if (confirmClear) {
-        AlertDialog(
-            onDismissRequest = { confirmClear = false },
-            title = { Text("Bersihkan cache?") },
-            text = { Text("Hanya berkas sementara dan cache gambar yang dihapus. Riwayat pendakian dan peta offline di HP ini tetap ada.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmClear = false
-                    viewModel.clearCache()
-                }) { Text("Bersihkan") }
+        HiqeoDialog(
+            title = "Bersihkan cache?",
+            message = "Hanya berkas sementara dan cache gambar yang dihapus. Riwayat pendakian dan peta offline di HP ini tetap ada.",
+            confirmLabel = "Bersihkan",
+            onConfirm = {
+                confirmClear = false
+                viewModel.clearCache()
             },
-            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Batal") } },
+            onDismiss = { confirmClear = false },
+            icon = R.drawable.ic_lucide_trash_2,
         )
     }
 }
 
 @Composable
-private fun Section(title: String, content: @Composable () -> Unit) {
-    GlassSurface(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(HiqeoSpacing.lg), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            content()
+private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+    TelemetrySurface(Modifier.fillMaxWidth(), framed = true, radius = 22.dp, padding = PaddingValues(16.dp)) {
+        Text(title, Modifier.padding(bottom = HiqeoSpacing.sm).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+        content()
+    }
+}
+
+@Composable
+private fun StatusRow(@DrawableRes icon: Int, label: String, value: String, ok: Boolean) {
+    val colors = LocalHiqeoColors.current
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(icon), contentDescription = null, Modifier.size(18.dp), tint = colors.textSecondary)
+        Spacer(Modifier.width(HiqeoSpacing.md))
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyMedium)
+            Text(value, style = MaterialTheme.typography.bodySmall, color = if (ok) colors.successText else colors.warningText)
         }
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.width(HiqeoSpacing.md))
+        HiqeoSwitch(checked = checked, onCheckedChange = null)
     }
 }
 
 @Composable
 private fun RadioRow(label: String, selected: Boolean, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().selectable(selected = selected, onClick = onClick, role = Role.RadioButton),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = selected, onClick = onClick, role = Role.RadioButton),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(selected = selected, onClick = null)
-        Text(label)
+        Spacer(Modifier.width(HiqeoSpacing.sm))
+        Text(label, style = MaterialTheme.typography.bodyMedium)
     }
 }

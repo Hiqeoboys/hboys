@@ -1,6 +1,6 @@
 # Rencana Fase 8: UI & Kosmetik Visual
 
-Status: K1–K18 dikonfirmasi (2026-12-21). Kode 8A, 8B, 8C, dan 8D selesai, gerbang Gradle hijau (2026-12-22), menunggu uji di HP; lihat bagian 9. Rencana sudah diperiksa dengan skill UI/UX Pro Max (bagian 1.4); K17–K18 berasal dari pemeriksaan itu.
+Status: K1–K18 dikonfirmasi (2026-12-21). Kode 8A–8E selesai, gerbang Gradle hijau (2026-12-22), menunggu uji di HP; lihat bagian 9. Rencana sudah diperiksa dengan skill UI/UX Pro Max (bagian 1.4); K17–K18 berasal dari pemeriksaan itu.
 
 Pemicu: uji di HP fisik setelah Fase 7. Fungsi dan tombol berjalan, tetapi tampilan terasa polos, tidak rapi, dan kosong.
 
@@ -515,3 +515,27 @@ Diisi saat tahap berjalan: penyimpangan dari rencana, hasil uji di HP fisik, dan
   - Peta Jalur tidak mendapat tombol lokasi baru: layar native tidak punya aksi lokasi (ViewModel tidak diubah, K16).
   - Selama `busy`, tombol hapus kontak disembunyikan (bukan dinonaktifkan): `HiqeoIconButton` tidak punya status nonaktif.
 - Gerbang: hijau, lint 0 error / 105 peringatan (72 `UnusedResources`).
+
+### 8E
+
+- Riwayat: hero `amberMeadow` (atau `limeFjord` bila semua sesi jogging) dengan total jarak DotMatrix dan jumlah aktivitas, baris sesi Open Canvas (bentuk rute atau ikon, metrik jarak/waktu/naik berikon), Strava sebagai `MenuRow`, muat ulang lewat ikon di header, `HiqeoStateView` saat kosong.
+- Detail riwayat: grid metrik berbingkai berikon, pil "Mencapai puncak", status peta (WebGL/berhenti/tanpa rute) berikon, tombol Kartu `HiqeoButton` + `share_2`. `SegmentSection` jadi Open Canvas dengan divider dan pil "Terberat"/"Paling stabil".
+- Pencapaian: hero `streakPrismAurora` (streak DotMatrix + 8 titik minggu, menggantikan glyph teks), grid lencana 2 kolom berbingkai (`trophy` terbuka / `lock` terkunci, `pin` bila tersemat); ketuk lencana terbuka = sematkan/lepas.
+- Kartu: pratinjau bersudut 22 dp dengan bayangan telemetri, preset sebagai `HiqeoChip`, foto latar lewat `MenuRow` (`image_plus`, hapus dengan `trash_2`), tombol bagikan tetap di bawah. Render Kartu tidak berubah.
+- Paywall: kartu status + 5 manfaat berikon `check`, kartu paket mesh (`plusStarterAmber`, `plusStudentTeal`, `plusAnnualViolet`, selain itu `plusUltimaChampagne`), `HiqeoStateView` saat harga gagal dimuat.
+- Akun: `BackTopBar` (sebelumnya tanpa tombol kembali), tamu melihat `HiqeoLogo` + tombol Google (logo berwarna, Primary) dan Apple (Inverse); akun masuk melihat kartu identitas, menu tautkan Google/ubah profil, tombol "Keluar" Secondary, dan "Hapus akun" sebagai tautan teks warning seperti `account_page.dart`.
+- Lengkapi profil: tanpa tombol kembali selama `needsOnboarding` (wajib), label terlihat, `KeyboardOptions` (`Ascii` tanpa koreksi untuk username, `Words` untuk nama), tanggal lahir sebagai `MenuRow`, tombol simpan di luar area gulir.
+- Pengaturan: grup berbingkai, tema lewat `SegmentedSelector` (Terang/Gelap/Ikuti sistem), status izin berikon dengan warna sukses/peringatan, `HiqeoSwitch`, kebijakan privasi sebagai `MenuRow`, `HiqeoLogo` + versi di kaki.
+- Notifikasi, Teman, Info komunitas: baris Open Canvas dengan avatar/ikon, `HiqeoSearchField`, aksi sebagai `HiqeoChip`, `HiqeoStateView`, `HiqeoDialog`. Form buat/ubah komunitas dan Laporkan pindah ke `HiqeoSheet`.
+- Profil publik: identitas + `badge_check` resmi, tiga `GradientCard` statistik (`StatCards`, dipakai bersama Profil), pendakian terbaru Open Canvas, lencana sebagai pil, lapor lewat ikon `shield_alert` di header.
+- Ruang chat: ikon bisukan/info di header, pemberitahuan berbingkai, composer kaca (media/rekam sebagai `HiqeoIconButton`, kolom isi, tombol kirim bulat), saran sebutan dengan avatar, aksi pesan dan bisukan lewat `HiqeoSheet`, ulangi/buang sebagai chip. Warna bubble tidak diubah agar kontras sorotan sebutan (7C) tetap ≥ 4,5:1.
+- Panduan Pemula, Strava, Cuaca: chip `HiqeoChip`, kartu topik berbingkai dengan chevron, navigasi langkah ikon, tip/peringatan sebagai callout berikon; Strava di `HiqeoSheet` dengan baris Open Canvas; Cuaca berbingkai dengan suhu besar, hari berikutnya per baris, peringatan berikon.
+- Keyboard: ketujuh layar ber-form dari 1.4 kini menerima inset IME. Layar penuh memakai `safeDrawingPadding()` (inset `safeDrawing` sudah memuat `ime`), tab memakai `HiqeoTabColumn` (padding dari `safeDrawing`), dan form di sheet mengandalkan inset bawaan `ModalBottomSheet`. Belum diuji di HP fisik.
+- Penyimpangan:
+  - Kartu tidak memakai chrome editor gelap: layar mengikuti tema agar konsisten dengan latar halaman; pratinjau tetap menampilkan render asli.
+  - `SegmentedSelector` belum mendukung ikon, jadi pemilih tema hanya berlabel (tanpa `sun`/`moon`/`smartphone`).
+  - Profil publik memakai `mintGlacier` sebagai pengganti `glacierSapphire` (belum di-port dari Flutter).
+  - Tidak ada ikon `log-out`/`pencil` di set Lucide yang dihasilkan; "Keluar" mengikuti Flutter (tombol tanpa ikon) dan "Ubah profil" memakai `user`.
+  - Tombol aksi yang di Flutter dinonaktifkan selama `busy` kadang disembunyikan (chip/`HiqeoIconButton` tidak punya status nonaktif).
+  - `DatePickerDialog` tetap memakai `TextButton` M3 (warna sudah dari skema Hiqeo, 8A).
+- Gerbang: hijau, lint 0 error / 80 peringatan (47 `UnusedResources`).
