@@ -27,8 +27,6 @@
     <string name="ok">OK</string>
     <string name="back">Kembali</string>
 
-    <string name="stub_title">Segera hadir</string>
-    <string name="stub_body">Layar ini dipindahkan ke Android native di Fase %1$d.</string>
 
     <string name="map_title">Peta</string>
     <string name="map_search">Cari gunung atau provinsi</string>

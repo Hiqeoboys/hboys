@@ -48,6 +48,7 @@ import dev.chrisbanes.haze.rememberHazeState
 import id.nama.hiqeo.R
 import id.nama.hiqeo.feature.achievements.ui.AchievementsScreen
 import id.nama.hiqeo.feature.auth.AccountScreen
+import id.nama.hiqeo.feature.guides.ui.BeginnerGuideScreen
 import id.nama.hiqeo.feature.history.ui.HistoryDetailScreen
 import id.nama.hiqeo.feature.history.ui.HistoryListScreen
 import id.nama.hiqeo.feature.history.ui.RiwayatDetail
@@ -111,7 +112,6 @@ import kotlinx.serialization.Serializable
 @Serializable data class PetaDetail(val mountainId: String)
 @Serializable data class PetaJalur(val mountainId: String, val trailId: String)
 @Serializable data class PetaJalur3D(val mountainId: String, val trailId: String)
-@Serializable data class FullScreenStub(val stub: StubRoute)
 @Serializable object SiapNaikRoute
 @Serializable object LacakLive
 @Serializable object Akun
@@ -127,10 +127,8 @@ import kotlinx.serialization.Serializable
 
 @Serializable object PaywallRoute
 
-/** Rute penuh layar Flutter yang belum di-port, beserta fase pengerjaannya. */
-enum class StubRoute(val path: String, val title: String, val phase: Int) {
-    PanduanPemula("/panduan-pemula", "Panduan Pemula", 4),
-}
+/** `/panduan-pemula?topik=` Flutter: [topicId] membuka dan menggulir ke satu topik. */
+@Serializable data class PanduanPemulaRoute(val topicId: String? = null)
 
 private class Tab(val graph: Any, val home: KClass<*>, val item: NavBarItem)
 
@@ -250,9 +248,13 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts) {
                     }
                     composable<PengaturanRoute> { SettingsScreen(onBack = navController::popBackStack) }
                     composable<PaywallRoute> { PaywallScreen(onBack = navController::popBackStack) }
-                    composable<FullScreenStub> { backStack ->
-                        val stub = backStack.toRoute<FullScreenStub>().stub
-                        StubScreen(stub.title, stub.phase, onBack = navController::popBackStack)
+                    composable<PanduanPemulaRoute> { backStack ->
+                        BeginnerGuideScreen(
+                            initialTopicId = backStack.toRoute<PanduanPemulaRoute>().topicId,
+                            onBack = navController::popBackStack,
+                            onOpenSiapNaik = { navController.navigate(SiapNaikRoute) },
+                            onOpenFirstAid = { navController.navigate(P3kRoute) },
+                        )
                     }
                     composable<Akun> {
                         AccountScreen(state, authViewModel, onEditProfile = { navController.navigate(LengkapiProfil) })
@@ -294,7 +296,6 @@ private fun NavHostController.switchTab(graph: Any) {
 }
 
 private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController, state: AuthUiState) {
-    fun open(stub: StubRoute) = nav.navigate(FullScreenStub(stub))
     navigation<BerandaGraph>(startDestination = BerandaHome) {
         composable<BerandaHome> {
             val username = state.user?.username
@@ -303,7 +304,7 @@ private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController
                 subtitle = if (state.signedIn && username != null) stringResource(R.string.home_signed_in, username) else stringResource(R.string.home_guest),
                 links = listOf(
                     "Siap Naik" to { nav.navigate(SiapNaikRoute) },
-                    StubRoute.PanduanPemula.title to { open(StubRoute.PanduanPemula) },
+                    "Panduan Pemula" to { nav.navigate(PanduanPemulaRoute()) },
                     "P3K" to { nav.navigate(P3kRoute) },
                     "SOS" to { nav.navigate(SosRoute) },
                     stringResource(R.string.home_open_account) to { nav.navigate(Akun) },

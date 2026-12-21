@@ -1,8 +1,6 @@
 package id.nama.hiqeo.feature.safety.ui
 
 import android.content.Context
-import android.graphics.BitmapFactory
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,18 +24,15 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import id.nama.hiqeo.feature.safety.domain.FirstAidGuide
 import id.nama.hiqeo.ui.BackTopBar
+import id.nama.hiqeo.ui.components.AssetImage
 import id.nama.hiqeo.ui.glass.GlassSurface
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
-import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -104,7 +99,7 @@ fun FirstAidDetailScreen(topicId: String, onBack: () -> Unit) {
             topic.firstAidSteps.forEachIndexed { i, step ->
                 GlassSurface(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(HiqeoSpacing.lg), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-                        topic.stepImages.getOrNull(i)?.let { StepImage(it) }
+                        topic.stepImages.getOrNull(i)?.let { AssetImage("guides/$it.webp", Modifier.fillMaxWidth()) }
                         Text("${i + 1}. $step", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
@@ -118,27 +113,4 @@ fun FirstAidDetailScreen(topicId: String, onBack: () -> Unit) {
 private fun Section(title: String, lines: List<String>, warning: Boolean) {
     Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
     lines.forEach { InfoCard(it, warning = warning) }
-}
-
-/** Gambar langkah (WebP ±330 KB) di-decode dengan downsample ke ±1080 px agar hemat memori. */
-@Composable
-private fun StepImage(slug: String) {
-    val context = LocalContext.current
-    val bitmap by produceState<ImageBitmap?>(null, slug) {
-        value = withContext(Dispatchers.IO) { decodeAsset(context, "guides/$slug.webp", 1080) }
-    }
-    bitmap?.let {
-        // Teks langkah di bawahnya sudah menjelaskan isi gambar.
-        Image(it, contentDescription = null, contentScale = ContentScale.FillWidth, modifier = Modifier.fillMaxWidth())
-    }
-}
-
-private fun decodeAsset(context: Context, path: String, maxWidth: Int): ImageBitmap? = try {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    context.assets.open(path).use { BitmapFactory.decodeStream(it, null, bounds) }
-    var sample = 1
-    while (bounds.outWidth / (sample * 2) >= maxWidth) sample *= 2
-    context.assets.open(path).use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }?.asImageBitmap()
-} catch (_: IOException) {
-    null
 }
