@@ -1,6 +1,7 @@
 package id.nama.hiqeo.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -34,6 +35,9 @@ fun HiqeoTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () ->
         onError = colors.onPrimary,
     )
     CompositionLocalProvider(LocalHiqeoColors provides colors, LocalVisualEffectPolicy provides policy) {
-        MaterialTheme(colorScheme = scheme, typography = HiqeoTypography, content = content)
+        MaterialTheme(colorScheme = scheme, typography = HiqeoTypography) {
+            // Layar tidak dibungkus Surface, jadi tanpa ini Text jatuh ke Color.Black di tema gelap.
+            CompositionLocalProvider(LocalContentColor provides scheme.onBackground, content = content)
+        }
     }
 }
