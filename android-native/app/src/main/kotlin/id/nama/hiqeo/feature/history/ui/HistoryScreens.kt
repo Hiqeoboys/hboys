@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -249,7 +250,11 @@ class HistoryDetailViewModel @Inject constructor(
 }
 
 @Composable
-fun HistoryDetailScreen(onBack: () -> Unit, viewModel: HistoryDetailViewModel = hiltViewModel()) {
+fun HistoryDetailScreen(
+    onBack: () -> Unit,
+    onCreateCard: (String) -> Unit,
+    viewModel: HistoryDetailViewModel = hiltViewModel(),
+) {
     val detail by viewModel.detail.collectAsStateWithLifecycle()
     val dark = LocalHiqeoColors.current.isDark
     val s = detail?.session
@@ -286,6 +291,12 @@ fun HistoryDetailScreen(onBack: () -> Unit, viewModel: HistoryDetailViewModel = 
                 if (s.reachedSummit) Text("Mencapai puncak", style = MaterialTheme.typography.titleSmall)
                 if (s.isStravaImport) {
                     Text("Diimpor dari Strava, hanya bisa dilihat.", style = MaterialTheme.typography.bodySmall, color = LocalHiqeoColors.current.textSecondary)
+                }
+                Button(
+                    onClick = { onCreateCard(s.id) },
+                    modifier = Modifier.fillMaxWidth().padding(top = HiqeoSpacing.sm),
+                ) {
+                    Text("Buat Kartu Bagikan")
                 }
                 d.segments?.let { SegmentSection(it, Modifier.padding(top = HiqeoSpacing.md)) }
             }

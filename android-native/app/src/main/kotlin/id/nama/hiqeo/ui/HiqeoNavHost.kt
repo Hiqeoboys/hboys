@@ -51,6 +51,8 @@ import id.nama.hiqeo.feature.auth.AccountScreen
 import id.nama.hiqeo.feature.history.ui.HistoryDetailScreen
 import id.nama.hiqeo.feature.history.ui.HistoryListScreen
 import id.nama.hiqeo.feature.history.ui.RiwayatDetail
+import id.nama.hiqeo.feature.kartu.ui.Kartu
+import id.nama.hiqeo.feature.kartu.ui.KartuScreen
 import id.nama.hiqeo.feature.profile.ui.ProfilPublik
 import id.nama.hiqeo.feature.profile.ui.ProfileScreen
 import id.nama.hiqeo.feature.profile.ui.PublicProfileScreen
@@ -128,7 +130,6 @@ import kotlinx.serialization.Serializable
 /** Rute penuh layar Flutter yang belum di-port, beserta fase pengerjaannya. */
 enum class StubRoute(val path: String, val title: String, val phase: Int) {
     PanduanPemula("/panduan-pemula", "Panduan Pemula", 4),
-    Kartu("/kartu", "Kartu Pendakian", 6),
 }
 
 private class Tab(val graph: Any, val home: KClass<*>, val item: NavBarItem)
@@ -214,7 +215,13 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts) {
                             onOpenPaywall = { navController.navigate(PaywallRoute) },
                         )
                     }
-                    composable<RiwayatDetail> { HistoryDetailScreen(onBack = navController::popBackStack) }
+                    composable<RiwayatDetail> {
+                        HistoryDetailScreen(
+                            onBack = navController::popBackStack,
+                            onCreateCard = { navController.navigate(Kartu(it)) },
+                        )
+                    }
+                    composable<Kartu> { KartuScreen(onBack = navController::popBackStack) }
                     composable<PencapaianRoute> { AchievementsScreen(onBack = navController::popBackStack) }
                     composable<TemanRoute> {
                         FriendsScreen(onBack = navController::popBackStack, onOpenProfile = { navController.navigate(ProfilPublik(it)) })
@@ -325,13 +332,14 @@ private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController
         composable<ProfilHome> {
             ProfileScreen(
                 onAccount = { nav.navigate(Akun) },
+                onOpenKartu = { nav.navigate(Kartu(it)) },
+                onOpenHistory = { nav.navigate(RiwayatRoute) },
                 links = listOf(
                     stringResource(R.string.home_open_account) to { nav.navigate(Akun) },
                     "Riwayat" to { nav.navigate(RiwayatRoute) },
                     "Teman" to { nav.navigate(TemanRoute) },
                     "Pencapaian" to { nav.navigate(PencapaianRoute) },
                     "Kontak Darurat" to { nav.navigate(KontakDarurat) },
-                    StubRoute.Kartu.title to { open(StubRoute.Kartu) },
                     "Hiqeo Plus" to { nav.navigate(PaywallRoute) },
                     "Pengaturan" to { nav.navigate(PengaturanRoute) },
                 ),

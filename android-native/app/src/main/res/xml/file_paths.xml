@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Hanya folder sementara kamera yang dibagikan ke aplikasi kamera. -->
+<!-- Hanya folder sementara kamera dan ekspor Kartu yang dibagikan lewat FileProvider. -->
 <paths>
     <cache-path name="camera" path="camera/" />
+    <cache-path name="share" path="share/" />
 </paths>

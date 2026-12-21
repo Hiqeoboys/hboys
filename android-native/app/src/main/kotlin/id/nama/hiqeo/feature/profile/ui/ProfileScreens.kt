@@ -57,6 +57,7 @@ import id.nama.hiqeo.feature.auth.AuthRepository
 import id.nama.hiqeo.feature.profile.data.UserDirectory
 import id.nama.hiqeo.feature.profile.domain.ProfileSummary
 import id.nama.hiqeo.feature.profile.domain.formatProfileDistance
+import id.nama.hiqeo.feature.profile.domain.isMeaningfulCompletedSession
 import id.nama.hiqeo.feature.social.data.ReportTarget
 import id.nama.hiqeo.feature.social.data.SocialRepository
 import id.nama.hiqeo.feature.social.ui.ReportDialog
@@ -74,6 +75,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -88,7 +90,7 @@ class ProfileViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val auth: AuthRepository,
     tokenStore: TokenStore,
-    repository: TrackingRepository,
+    private val repository: TrackingRepository,
     private val achievements: AchievementSyncer,
     private val uploader: R2Uploader,
 ) : ViewModel() {
@@ -112,6 +114,16 @@ class ProfileViewModel @Inject constructor(
 
     fun cameraUnavailable() {
         mutableMessage.value = "Aplikasi kamera tidak ditemukan. Pilih foto dari galeri."
+    }
+
+    /** Buka Kartu sesi selesai terbaru bila ada, atau arahkan ke Riwayat bila belum ada sesi. */
+    fun openKartu(onSession: (String) -> Unit, onEmpty: () -> Unit) {
+        viewModelScope.launch {
+            val latest = repository.watchSessions().first()
+                .filter(::isMeaningfulCompletedSession)
+                .maxByOrNull { it.startedAtUtc }
+            if (latest != null) onSession(latest.id) else onEmpty()
+        }
     }
 
     private val mutableBusy = MutableStateFlow(false)
@@ -148,6 +160,8 @@ class ProfileViewModel @Inject constructor(
 @Composable
 fun ProfileScreen(
     onAccount: () -> Unit,
+    onOpenKartu: (String) -> Unit,
+    onOpenHistory: () -> Unit,
     links: List<Pair<String, () -> Unit>>,
     viewModel: ProfileViewModel = hiltViewModel(),
 ) {
@@ -206,6 +220,13 @@ fun ProfileScreen(
         if (pinned.isNotEmpty()) {
             Text("Lencana tersemat", style = MaterialTheme.typography.titleMedium)
             pinned.forEach { Text("• $it") }
+        }
+        GlassSurface(
+            Modifier.fillMaxWidth().clickable(role = Role.Button) {
+                viewModel.openKartu(onSession = onOpenKartu, onEmpty = onOpenHistory)
+            },
+        ) {
+            Text("Kartu Pendakian", Modifier.padding(HiqeoSpacing.lg), style = MaterialTheme.typography.titleMedium)
         }
         links.forEach { (title, onClick) ->
             GlassSurface(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)) {
