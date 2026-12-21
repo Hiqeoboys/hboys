@@ -189,6 +189,7 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts) {
                         SiapNaikScreen(
                             onBack = navController::popBackStack,
                             onStarted = { navController.navigate(LacakLive) { popUpTo<SiapNaikRoute> { inclusive = true } } },
+                            onOpenPaywall = { navController.navigate(PaywallRoute) },
                         )
                     }
                     composable<LacakLive> {
@@ -207,7 +208,11 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts) {
                     }
                     composable<KontakDarurat> { EmergencyContactsScreen(onBack = navController::popBackStack) }
                     composable<RiwayatRoute> {
-                        HistoryListScreen(onBack = navController::popBackStack, onOpen = { navController.navigate(RiwayatDetail(it)) })
+                        HistoryListScreen(
+                            onBack = navController::popBackStack,
+                            onOpen = { navController.navigate(RiwayatDetail(it)) },
+                            onOpenPaywall = { navController.navigate(PaywallRoute) },
+                        )
                     }
                     composable<RiwayatDetail> { HistoryDetailScreen(onBack = navController::popBackStack) }
                     composable<PencapaianRoute> { AchievementsScreen(onBack = navController::popBackStack) }

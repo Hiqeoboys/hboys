@@ -22,6 +22,7 @@ import id.nama.hiqeo.core.push.SafetyNotifications
 import id.nama.hiqeo.core.realtime.RealtimeLifecycle
 import id.nama.hiqeo.data.AccountPrefs
 import id.nama.hiqeo.feature.achievements.data.AchievementSyncer
+import id.nama.hiqeo.feature.history.data.CloudBackupSyncer
 import id.nama.hiqeo.feature.history.data.HistoryHydrator
 import id.nama.hiqeo.feature.safety.data.SosSyncWorker
 import id.nama.hiqeo.feature.safety.domain.SosFix
@@ -48,6 +49,8 @@ class HiqeoApp : Application(), Configuration.Provider, SingletonImageLoader.Fac
     @Inject lateinit var trackingController: TrackingController
 
     @Inject lateinit var historyHydrator: HistoryHydrator
+
+    @Inject lateinit var cloudBackup: CloudBackupSyncer
 
     @Inject lateinit var achievements: AchievementSyncer
 
@@ -118,11 +121,14 @@ class HiqeoApp : Application(), Configuration.Provider, SingletonImageLoader.Fac
      * pencapaian yang tertunda. Offline: dicoba lagi saat aplikasi dibuka berikutnya.
      */
     private suspend fun hydrateThenSyncAchievements(userId: String) {
-        try {
+        val hydrated = try {
             if (!accountPrefs.isHistoryHydrated(userId)) historyHydrator.hydrate()
+            true
         } catch (_: ApiException) {
-            // Flag hidrasi tidak diset, jadi sync pencapaian di bawah tetap menunggu.
+            // Flag hidrasi tidak diset, jadi sync pencapaian dan pemulihan backup tetap menunggu.
+            false
         }
+        if (hydrated) cloudBackup.restoreOnLogin()
         achievements.syncIfNeeded()
     }
 

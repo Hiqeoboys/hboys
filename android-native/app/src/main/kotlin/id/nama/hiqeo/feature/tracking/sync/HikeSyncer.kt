@@ -31,6 +31,7 @@ class HikeSyncer(
     private val json: Json,
     private val isSignedIn: () -> Boolean,
     private val catalogName: (mountainId: String?, trailId: String?) -> String?,
+    private val onSessionSynced: suspend (id.nama.hiqeo.feature.tracking.domain.TrackingSession) -> Unit = {},
 ) {
     constructor(
         repository: RoomTrackingRepository,
@@ -38,7 +39,8 @@ class HikeSyncer(
         json: Json,
         tokenStore: TokenStore,
         catalogName: (String?, String?) -> String?,
-    ) : this(repository, api, json, { tokenStore.current() != null }, catalogName)
+        onSessionSynced: suspend (id.nama.hiqeo.feature.tracking.domain.TrackingSession) -> Unit = {},
+    ) : this(repository, api, json, { tokenStore.current() != null }, catalogName, onSessionSynced)
 
     private val mutex = Mutex()
 
@@ -49,6 +51,7 @@ class HikeSyncer(
             try {
                 apiCall(json) { api.sync(payload) }
                 repository.markSessionSynced(session.id, session.effectiveLocalUuid)
+                onSessionSynced(session)
             } catch (e: ApiException) {
                 when (classify(e)) {
                     FlushResult.Done -> repository.markSessionFailed(session.id, session.effectiveLocalUuid)

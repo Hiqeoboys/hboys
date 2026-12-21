@@ -18,6 +18,9 @@ class AccountPrefs(private val store: DataStore<Preferences>) {
     private fun lastSync(userId: String) = stringPreferencesKey("achievements_last_server_sync_$userId")
     private fun pending(userId: String) = booleanPreferencesKey("achievements_pending_sync_$userId")
     private fun mutes(userId: String) = stringPreferencesKey("chat_mutes_$userId")
+    private fun backupAutoKey(userId: String) = booleanPreferencesKey("backup_auto_$userId")
+    private fun backupWifiOnlyKey(userId: String) = booleanPreferencesKey("backup_wifi_only_$userId")
+    private fun backupLastSyncKey(userId: String) = stringPreferencesKey("backup_last_sync_$userId")
 
     suspend fun isHistoryHydrated(userId: String): Boolean = store.data.first()[hydrated(userId)] == true
 
@@ -77,6 +80,27 @@ class AccountPrefs(private val store: DataStore<Preferences>) {
 
     suspend fun setChatMutes(userId: String, raw: String) {
         store.edit { it[mutes(userId)] = raw }
+    }
+
+    /** Backup cloud otomatis per akun (default aktif bagi pengguna Plus, sama seperti SharedPreferences Flutter). */
+    suspend fun isBackupAuto(userId: String): Boolean = store.data.first()[backupAutoKey(userId)] != false
+
+    suspend fun setBackupAuto(userId: String, enabled: Boolean) {
+        store.edit { it[backupAutoKey(userId)] = enabled }
+    }
+
+    /** Backup cloud hanya lewat Wi-Fi per akun (default `true`). */
+    suspend fun isBackupWifiOnly(userId: String): Boolean = store.data.first()[backupWifiOnlyKey(userId)] != false
+
+    suspend fun setBackupWifiOnly(userId: String, wifiOnly: Boolean) {
+        store.edit { it[backupWifiOnlyKey(userId)] = wifiOnly }
+    }
+
+    suspend fun lastBackupAt(userId: String): Instant? =
+        store.data.first()[backupLastSyncKey(userId)]?.let { runCatching { Instant.parse(it) }.getOrNull() }
+
+    suspend fun setLastBackupAt(userId: String, instant: Instant) {
+        store.edit { it[backupLastSyncKey(userId)] = instant.toString() }
     }
 
     private companion object {

@@ -21,10 +21,22 @@ import kotlinx.serialization.json.long
 class OfflineGetCache(private val dir: File, private val json: Json, private val now: () -> Long = System::currentTimeMillis) {
     class Entry(val payload: JsonElement, val savedAtMillis: Long, val fromCache: Boolean)
 
-    suspend fun get(key: String, userId: String? = null, fetch: suspend () -> JsonElement): Entry {
+    suspend fun get(
+        key: String,
+        userId: String? = null,
+        ttlMillis: Long = 0L,
+        fetch: suspend () -> JsonElement,
+    ): Entry {
         require(KEY.matches(key)) { "Kunci cache tidak valid: $key" }
         require(userId == null || USER.matches(userId)) { "userId cache tidak valid" }
         val file = File(if (userId == null) dir else File(dir, "$PRIVATE_DIR/$userId"), "$key.json")
+        if (ttlMillis > 0L) {
+            val cached = withContext(Dispatchers.IO) { read(file) }
+            if (cached != null) {
+                val age = now() - cached.savedAtMillis
+                if (age in 0 until ttlMillis) return cached
+            }
+        }
         return try {
             val payload = fetch()
             val savedAt = now()

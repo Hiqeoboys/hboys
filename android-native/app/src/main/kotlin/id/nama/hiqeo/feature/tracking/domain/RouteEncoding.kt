@@ -13,6 +13,7 @@ import kotlin.math.roundToInt
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
@@ -92,23 +93,42 @@ fun encodeSimplifiedRoutePolyline(points: List<TrackPoint>, epsilonMeters: Doubl
 fun decodeSimplifiedRoutePolyline(encoded: String?, startedAtUtc: Instant): List<TrackPoint> {
     if (encoded.isNullOrBlank()) return emptyList()
     return try {
-        val out = ByteArrayOutputStream()
-        GZIPInputStream(Base64.getDecoder().decode(encoded.trim()).inputStream()).use { input ->
-            val buffer = ByteArray(8192)
-            while (true) {
-                val n = input.read(buffer)
-                if (n < 0) break
-                out.write(buffer, 0, n)
-                if (out.size() > MAX_POLYLINE_BYTES) return emptyList()
+        val decodedBytes = Base64.getDecoder().decode(encoded.trim())
+        val rawJson = if (decodedBytes.size >= 2 && decodedBytes[0] == 0x1f.toByte() && decodedBytes[1] == 0x8b.toByte()) {
+            val out = ByteArrayOutputStream()
+            GZIPInputStream(decodedBytes.inputStream()).use { input ->
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    out.write(buffer, 0, n)
+                    if (out.size() > MAX_POLYLINE_BYTES) return emptyList()
+                }
             }
+            out.toString(Charsets.UTF_8.name())
+        } else {
+            if (decodedBytes.size > MAX_POLYLINE_BYTES) return emptyList()
+            decodedBytes.toString(Charsets.UTF_8)
         }
-        Json.parseToJsonElement(out.toString(Charsets.UTF_8.name())).jsonArray.mapIndexedNotNull { i, item ->
-            val values = item as? JsonArray ?: return@mapIndexedNotNull null
-            if (values.size < 2) return@mapIndexedNotNull null
-            val lat = (values[0] as? JsonPrimitive)?.doubleOrNull ?: return@mapIndexedNotNull null
-            val lon = (values[1] as? JsonPrimitive)?.doubleOrNull ?: return@mapIndexedNotNull null
+        Json.parseToJsonElement(rawJson).jsonArray.mapIndexedNotNull { i, item ->
+            val lat: Double
+            val lon: Double
+            val alt: Double?
+            when (item) {
+                is JsonArray -> {
+                    if (item.size < 2) return@mapIndexedNotNull null
+                    lat = (item[0] as? JsonPrimitive)?.doubleOrNull ?: return@mapIndexedNotNull null
+                    lon = (item[1] as? JsonPrimitive)?.doubleOrNull ?: return@mapIndexedNotNull null
+                    alt = item.getOrNull(2)?.let { (it as? JsonPrimitive)?.doubleOrNull }?.takeIf { it.isFinite() }
+                }
+                is JsonObject -> {
+                    lat = (item["lat"] as? JsonPrimitive)?.doubleOrNull ?: return@mapIndexedNotNull null
+                    lon = (item["lon"] as? JsonPrimitive)?.doubleOrNull ?: return@mapIndexedNotNull null
+                    alt = (item["alt"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() }
+                }
+                else -> return@mapIndexedNotNull null
+            }
             if (!isUsableCoordinate(lat, lon)) return@mapIndexedNotNull null
-            val alt = values.getOrNull(2)?.let { (it as? JsonPrimitive)?.doubleOrNull }?.takeIf { it.isFinite() }
             TrackPoint(lat = lat, lon = lon, timestampUtc = startedAtUtc.plusSeconds(i * 10L), accuracyM = 10.0, altitudeM = alt)
         }
     } catch (_: IOException) {

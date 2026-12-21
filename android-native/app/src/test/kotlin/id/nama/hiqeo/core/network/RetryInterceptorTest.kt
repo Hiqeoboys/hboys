@@ -58,6 +58,21 @@ class RetryInterceptorTest {
     }
 
     @Test
+    fun putWithNoRetryHeaderIsNeverRetriedAndHeaderIsStripped() {
+        enqueue(503, 200)
+        client.newCall(
+            Request.Builder()
+                .url(server.url("/v1/backups/sessions/s1"))
+                .header(NO_RETRY_HEADER, "1")
+                .put("{}".toRequestBody())
+                .build(),
+        ).execute().use { assertEquals(503, it.code) }
+        assertEquals(1, server.requestCount)
+        assertEquals(null, server.takeRequest().getHeader(NO_RETRY_HEADER))
+        assertEquals(emptyList<Long>(), sleeps)
+    }
+
+    @Test
     fun postPatchDeleteAreNeverRetried() {
         for (method in listOf("POST", "PATCH", "DELETE")) {
             enqueue(503)

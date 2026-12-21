@@ -45,12 +45,11 @@ class HistoryHydrator(
         // Akun bisa keluar selama request berjalan; jangan tulis baris akun lama ke pemilik baru.
         if (currentUserId() != userId) return 0
         val local = repository.watchSessions().first()
-        val byId = buildMap { local.forEach { put(it.id, it); put(it.effectiveLocalUuid, it) } }
         var changed = 0
         for (raw in items) {
             val remote = sessionFromRemoteRow(raw, userId) ?: continue
             if (!isSessionValidForPersistence(remote)) continue
-            val existing = byId[remote.id] ?: byId[remote.effectiveLocalUuid] ?: findMatchingSession(local, remote)
+            val existing = findMatching(local, remote, matchMovingSeconds = true)
             if (existing == null) {
                 repository.saveSession(remote)
                 // shortcut: fallback `route_points` Flutter dilewati karena GET /v1/hikes tidak memilih kolom itu; tambah bila backend mengirimnya.
@@ -126,10 +125,6 @@ class HistoryHydrator(
         )
     }
 
-    private fun findMatchingSession(local: List<TrackingSession>, remote: TrackingSession): TrackingSession? = local.firstOrNull {
-        abs(it.startedAtUtc.epochSecond - remote.startedAtUtc.epochSecond) <= 5 && abs(it.movingSeconds - remote.movingSeconds) <= 5
-    }
-
     private fun maxPositive(a: Double?, b: Double?): Double? {
         val x = a?.takeIf { it.isFinite() && it > 0 }
         val y = b?.takeIf { it.isFinite() && it > 0 }
@@ -147,4 +142,26 @@ class HistoryHydrator(
     /** Postgres mengirim `2026-11-01T07:00:00.000Z` atau dengan offset `+07:00`. */
     private fun JsonObject.instant(key: String): Instant? =
         string(key)?.let { runCatching { OffsetDateTime.parse(it).toInstant() }.getOrNull() }
+
+    companion object {
+        /**
+         * Pencocok sesi lokal vs remote (dipakai bersama oleh [HistoryHydrator] dan [CloudBackupSyncer]):
+         * cocok bila `id`/`local_uuid` sama, atau waktu mulai berselisih ≤ 5 detik (dan durasi bergerak ±5 detik bila diminta).
+         */
+        fun findMatching(
+            local: List<TrackingSession>,
+            candidate: TrackingSession,
+            matchMovingSeconds: Boolean = true,
+        ): TrackingSession? {
+            val idMatch = local.firstOrNull {
+                it.id == candidate.id || it.effectiveLocalUuid == candidate.id ||
+                    it.id == candidate.effectiveLocalUuid || it.effectiveLocalUuid == candidate.effectiveLocalUuid
+            }
+            if (idMatch != null) return idMatch
+            return local.firstOrNull {
+                abs(it.startedAtUtc.epochSecond - candidate.startedAtUtc.epochSecond) <= 5 &&
+                    (!matchMovingSeconds || abs(it.movingSeconds - candidate.movingSeconds) <= 5)
+            }
+        }
+    }
 }

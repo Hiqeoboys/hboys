@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -55,13 +57,18 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import id.nama.hiqeo.core.auth.TokenStore
 import id.nama.hiqeo.core.network.ApiException
 import id.nama.hiqeo.feature.history.data.HistoryHydrator
+import id.nama.hiqeo.feature.history.domain.HikeSample
+import id.nama.hiqeo.feature.history.domain.TrailComparisonGroup
+import id.nama.hiqeo.feature.history.domain.TrailSegmentComparisonBuilder
 import id.nama.hiqeo.feature.profile.domain.isMeaningfulCompletedSession
+import id.nama.hiqeo.feature.strava.ui.StravaImportSheet
 import id.nama.hiqeo.feature.tracking.domain.TrackingRepository
 import id.nama.hiqeo.feature.tracking.domain.TrackingSession
 import id.nama.hiqeo.feature.tracking.domain.formatDistanceValue
 import id.nama.hiqeo.feature.tracking.domain.formatElevationValue
 import id.nama.hiqeo.feature.tracking.domain.formatTimer
 import id.nama.hiqeo.feature.tracking.domain.isUsableCoordinate
+import id.nama.hiqeo.feature.trails.data.GpxRepository
 import id.nama.hiqeo.feature.trails.domain.TrackPoint
 import id.nama.hiqeo.ui.BackTopBar
 import id.nama.hiqeo.ui.glass.GlassSurface
@@ -128,10 +135,16 @@ class HistoryViewModel @Inject constructor(
 }
 
 @Composable
-fun HistoryListScreen(onBack: () -> Unit, onOpen: (String) -> Unit, viewModel: HistoryViewModel = hiltViewModel()) {
+fun HistoryListScreen(
+    onBack: () -> Unit,
+    onOpen: (String) -> Unit,
+    onOpenPaywall: () -> Unit,
+    viewModel: HistoryViewModel = hiltViewModel(),
+) {
     val sessions by viewModel.sessions.collectAsStateWithLifecycle()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val signedIn by viewModel.signedIn.collectAsStateWithLifecycle()
+    var showStravaSheet by remember { mutableStateOf(false) }
     val colors = LocalHiqeoColors.current
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         BackTopBar("Riwayat", onBack)
@@ -143,8 +156,13 @@ fun HistoryListScreen(onBack: () -> Unit, onOpen: (String) -> Unit, viewModel: H
             state.message?.let { item { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary) } }
             if (signedIn) {
                 item {
-                    OutlinedButton(onClick = viewModel::refresh, enabled = !state.refreshing, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (state.refreshing) "Memuat…" else "Muat ulang dari akun")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
+                        OutlinedButton(onClick = viewModel::refresh, enabled = !state.refreshing, modifier = Modifier.weight(1f)) {
+                            Text(if (state.refreshing) "Memuat…" else "Muat ulang")
+                        }
+                        OutlinedButton(onClick = { showStravaSheet = true }, modifier = Modifier.weight(1f)) {
+                            Text("Impor Strava")
+                        }
                     }
                 }
             }
@@ -170,6 +188,13 @@ fun HistoryListScreen(onBack: () -> Unit, onOpen: (String) -> Unit, viewModel: H
                 }
             }
         }
+    }
+    if (showStravaSheet) {
+        StravaImportSheet(
+            onDismiss = { showStravaSheet = false },
+            onOpenSession = onOpen,
+            onOpenPaywall = onOpenPaywall,
+        )
     }
 }
 
@@ -200,13 +225,26 @@ private fun RouteThumbnail(points: List<TrackPoint>, modifier: Modifier) {
 class HistoryDetailViewModel @Inject constructor(
     savedState: SavedStateHandle,
     private val repository: TrackingRepository,
+    private val gpx: GpxRepository,
 ) : ViewModel() {
     private val sessionId = savedState.toRoute<RiwayatDetail>().sessionId
 
-    data class Detail(val session: TrackingSession?, val points: List<TrackPoint>)
+    data class Detail(val session: TrackingSession?, val points: List<TrackPoint>, val segments: TrailComparisonGroup?)
 
     val detail: StateFlow<Detail?> = MutableStateFlow<Detail?>(null).also { flow ->
-        viewModelScope.launch { flow.value = Detail(repository.findSession(sessionId), repository.points(sessionId)) }
+        viewModelScope.launch {
+            val session = repository.findSession(sessionId)
+            val points = repository.points(sessionId)
+            val group = session?.let { s ->
+                val waypoints = s.trailId?.trim()?.takeIf { it.isNotEmpty() }?.let { gpx.loadCached(it)?.waypoints }.orEmpty()
+                val key = TrailSegmentComparisonBuilder.routeKeyForSession(s)
+                TrailSegmentComparisonBuilder.buildGroups(
+                    listOf(HikeSample(s, points)),
+                    waypointsByRouteKey = if (waypoints.isEmpty()) emptyMap() else mapOf(key to waypoints),
+                ).firstOrNull()
+            }
+            flow.value = Detail(session, points, group)
+        }
     }
 }
 
@@ -222,31 +260,34 @@ fun HistoryDetailScreen(onBack: () -> Unit, viewModel: HistoryDetailViewModel = 
             Text("Sesi tidak ditemukan.", Modifier.padding(HiqeoSpacing.lg))
             return@Column
         }
-        Box(Modifier.fillMaxWidth().height(320.dp)) {
-            if (d.points.count { isUsableCoordinate(it.lat, it.lon) } >= 2) {
-                var rendererGone by remember { mutableStateOf(false) }
-                if (rendererGone) {
-                    Text("Peta berhenti. Buka ulang layar ini.", Modifier.align(Alignment.Center))
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Box(Modifier.fillMaxWidth().height(320.dp)) {
+                if (d.points.count { isUsableCoordinate(it.lat, it.lon) } >= 2) {
+                    var rendererGone by remember { mutableStateOf(false) }
+                    if (rendererGone) {
+                        Text("Peta berhenti. Buka ulang layar ini.", Modifier.align(Alignment.Center))
+                    } else {
+                        AndroidView(
+                            factory = { HistoryMapWebView(it, historyMapPayload(d.points, dark, s.isJogging)) { rendererGone = true } },
+                            modifier = Modifier.fillMaxSize(),
+                            onRelease = { it.release() },
+                        )
+                    }
                 } else {
-                    AndroidView(
-                        factory = { HistoryMapWebView(it, historyMapPayload(d.points, dark, s.isJogging)) { rendererGone = true } },
-                        modifier = Modifier.fillMaxSize(),
-                        onRelease = { it.release() },
-                    )
+                    Text("Rute tidak tersedia untuk sesi ini.", Modifier.align(Alignment.Center))
                 }
-            } else {
-                Text("Rute tidak tersedia untuk sesi ini.", Modifier.align(Alignment.Center))
             }
-        }
-        Column(Modifier.padding(HiqeoSpacing.lg), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-            Text(s.startedAtUtc.atZone(ZoneId.systemDefault()).format(DATE), style = MaterialTheme.typography.bodyMedium)
-            s.trailName?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-            Text("Jarak ${formatDistanceValue(s.distanceM)} km · Waktu bergerak ${formatTimer(s.movingSeconds)}", style = MaterialTheme.typography.bodyMedium)
-            Text("Naik ${formatElevationValue(s.elevationGainM)} m · Turun ${formatElevationValue(s.elevationLossM)} m", style = MaterialTheme.typography.bodyMedium)
-            s.maxElevationM?.let { Text("Titik tertinggi ${formatElevationValue(it)} mdpl", style = MaterialTheme.typography.bodyMedium) }
-            if (s.reachedSummit) Text("Mencapai puncak", style = MaterialTheme.typography.titleSmall)
-            if (s.isStravaImport) {
-                Text("Diimpor dari Strava, hanya bisa dilihat.", style = MaterialTheme.typography.bodySmall, color = LocalHiqeoColors.current.textSecondary)
+            Column(Modifier.padding(HiqeoSpacing.lg), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
+                Text(s.startedAtUtc.atZone(ZoneId.systemDefault()).format(DATE), style = MaterialTheme.typography.bodyMedium)
+                s.trailName?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                Text("Jarak ${formatDistanceValue(s.distanceM)} km · Waktu bergerak ${formatTimer(s.movingSeconds)}", style = MaterialTheme.typography.bodyMedium)
+                Text("Naik ${formatElevationValue(s.elevationGainM)} m · Turun ${formatElevationValue(s.elevationLossM)} m", style = MaterialTheme.typography.bodyMedium)
+                s.maxElevationM?.let { Text("Titik tertinggi ${formatElevationValue(it)} mdpl", style = MaterialTheme.typography.bodyMedium) }
+                if (s.reachedSummit) Text("Mencapai puncak", style = MaterialTheme.typography.titleSmall)
+                if (s.isStravaImport) {
+                    Text("Diimpor dari Strava, hanya bisa dilihat.", style = MaterialTheme.typography.bodySmall, color = LocalHiqeoColors.current.textSecondary)
+                }
+                d.segments?.let { SegmentSection(it, Modifier.padding(top = HiqeoSpacing.md)) }
             }
         }
     }

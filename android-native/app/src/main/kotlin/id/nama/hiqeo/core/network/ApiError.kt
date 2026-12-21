@@ -28,15 +28,15 @@ suspend fun <T> apiCall(json: Json, block: suspend () -> T): T = try {
 internal fun HttpException.toApiException(json: Json): ApiException {
     val status = code()
     val response = response()
-    // 401 pada request bertoken berarti TokenAuthenticator sudah gagal memulihkan sesi.
-    if (status == 401 && response?.raw()?.request?.header("Authorization") != null) {
-        return ApiException(401, "SESSION_EXPIRED", "Sesi berakhir. Silakan masuk kembali.")
-    }
     val body = response?.errorBody()?.string().orEmpty()
     val parsed = try {
         json.decodeFromString<ErrorBody>(body)
     } catch (_: IllegalArgumentException) {
         null
+    }
+    // 401 pada request bertoken berarti TokenAuthenticator sudah gagal memulihkan sesi, kecuali 401 token Strava.
+    if (status == 401 && response?.raw()?.request?.header("Authorization") != null && parsed?.code != "STRAVA_NOT_CONNECTED") {
+        return ApiException(401, "SESSION_EXPIRED", "Sesi berakhir. Silakan masuk kembali.")
     }
     return ApiException(status, parsed?.code ?: "HTTP_$status", parsed?.message ?: "Permintaan gagal ($status).")
 }

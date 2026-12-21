@@ -12,6 +12,7 @@ import id.nama.hiqeo.core.network.HikeApi
 import id.nama.hiqeo.core.network.hasValidatedInternet
 import id.nama.hiqeo.feature.achievements.data.AchievementSyncer
 import id.nama.hiqeo.data.db.HiqeoDatabase
+import id.nama.hiqeo.feature.history.data.CloudBackupSyncer
 import id.nama.hiqeo.feature.map.data.MountainCatalogRepository
 import id.nama.hiqeo.feature.tracking.application.SessionSignals
 import id.nama.hiqeo.feature.tracking.application.TrackingController
@@ -42,8 +43,14 @@ object TrackingModule {
 
     @Provides
     @Singleton
-    fun hikeSyncer(repository: RoomTrackingRepository, api: HikeApi, json: Json, tokenStore: TokenStore, catalog: MountainCatalogRepository) =
-        HikeSyncer(repository, api, json, tokenStore, catalog::mountainDisplayName)
+    fun hikeSyncer(
+        repository: RoomTrackingRepository,
+        api: HikeApi,
+        json: Json,
+        tokenStore: TokenStore,
+        catalog: MountainCatalogRepository,
+        cloudBackup: CloudBackupSyncer,
+    ) = HikeSyncer(repository, api, json, tokenStore, catalog::mountainDisplayName, cloudBackup::backupSessionAfterSync)
 
     /** Satu percobaan sync langsung setelah sesi disimpan; sisanya lewat WorkManager. */
     @Provides

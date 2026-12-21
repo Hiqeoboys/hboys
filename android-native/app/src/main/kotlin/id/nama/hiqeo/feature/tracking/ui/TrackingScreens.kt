@@ -57,6 +57,7 @@ import id.nama.hiqeo.feature.tracking.domain.formatPaceValue
 import id.nama.hiqeo.feature.tracking.domain.formatTimer
 import id.nama.hiqeo.feature.tracking.domain.isValidSessionDistance
 import id.nama.hiqeo.feature.tracking.domain.shortSessionConfirmMessage
+import id.nama.hiqeo.feature.weather.ui.WeatherGlanceCard
 import id.nama.hiqeo.ui.BackTopBar
 import id.nama.hiqeo.ui.glass.GlassSurface
 import id.nama.hiqeo.ui.nav.NavBarReservedHeight
@@ -113,13 +114,15 @@ fun LacakHomeScreen(onHiking: () -> Unit, onOpenLive: (jogging: Boolean) -> Unit
     }
 }
 
-/** Siap Naik inti: pilih gunung dan jalur, cek peta offline, izin, baterai, lalu mulai. Cuaca menyusul di Fase 6. */
+/** Siap Naik: pilih gunung dan jalur, cek cuaca (Plus), peta offline, izin, baterai, lalu mulai. */
 @Composable
-fun SiapNaikScreen(onBack: () -> Unit, onStarted: () -> Unit, viewModel: TrackingViewModel = hiltViewModel()) {
+fun SiapNaikScreen(onBack: () -> Unit, onStarted: () -> Unit, onOpenPaywall: () -> Unit, viewModel: TrackingViewModel = hiltViewModel()) {
     val packs by viewModel.packs.collectAsStateWithLifecycle()
     val downloaded by viewModel.downloadedPacks.collectAsStateWithLifecycle()
     val starting by viewModel.starting.collectAsStateWithLifecycle()
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val plusAccess by viewModel.plusAccess.collectAsStateWithLifecycle()
+    val weatherState by viewModel.weatherState.collectAsStateWithLifecycle()
     var mountainId by rememberSaveable { mutableStateOf<String?>(null) }
     var trailId by rememberSaveable { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -131,6 +134,9 @@ fun SiapNaikScreen(onBack: () -> Unit, onStarted: () -> Unit, viewModel: Trackin
         if (message == null && pack != null && trail != null) viewModel.startHiking(pack, trail)
     }
     LaunchedEffect(state.phase) { if (state.phase == TrackingPhase.Preparing || state.phase == TrackingPhase.Recording) onStarted() }
+    LaunchedEffect(pack?.id, trail?.id, plusAccess.hasPlus) {
+        if (pack != null && trail != null) viewModel.loadWeather(pack, trail)
+    }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         BackTopBar("Siap Naik", onBack = if (trail != null || pack != null) ({ if (trailId != null) trailId = null else mountainId = null }) else onBack)
@@ -151,7 +157,17 @@ fun SiapNaikScreen(onBack: () -> Unit, onStarted: () -> Unit, viewModel: Trackin
                 trail == null -> items(pack.pack.trails, key = { it.id }) { t ->
                     Card(t.name, "${formatDistanceValue(t.distanceM ?: 0.0)} km · naik ${formatElevationValue(t.elevationGainM ?: 0.0)} m") { trailId = t.id }
                 }
-                else -> item { Checklist(pack, trail, downloadKeyFor(pack.id, trail.id) in downloaded || pack.id in downloaded, viewModel.batteryPercent()) }
+                else -> {
+                    item { Checklist(pack, trail, downloadKeyFor(pack.id, trail.id) in downloaded || pack.id in downloaded, viewModel.batteryPercent()) }
+                    item {
+                        WeatherGlanceCard(
+                            state = weatherState,
+                            onRetry = { viewModel.loadWeather(pack, trail, forceRefresh = true) },
+                            onRefresh = { viewModel.loadWeather(pack, trail, forceRefresh = true) },
+                            onOpenPaywall = onOpenPaywall,
+                        )
+                    }
+                }
             }
         }
         if (pack != null && trail != null) {

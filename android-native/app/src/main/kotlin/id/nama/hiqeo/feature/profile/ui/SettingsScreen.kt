@@ -54,14 +54,22 @@ import id.nama.hiqeo.core.auth.TokenStore
 import id.nama.hiqeo.core.network.ApiException
 import id.nama.hiqeo.core.network.OfflineGetCache
 import id.nama.hiqeo.core.network.dto.ProfilePatch
+import id.nama.hiqeo.core.plus.isActivePlus
+import id.nama.hiqeo.data.AccountPrefs
 import id.nama.hiqeo.data.AppPreferences
 import id.nama.hiqeo.data.ThemeMode
 import id.nama.hiqeo.feature.auth.AuthRepository
+import id.nama.hiqeo.feature.history.data.BackupNowResult
+import id.nama.hiqeo.feature.history.data.CloudBackupSyncer
 import id.nama.hiqeo.feature.tracking.service.hasFineLocation
 import id.nama.hiqeo.ui.BackTopBar
 import id.nama.hiqeo.ui.glass.GlassSurface
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,13 +85,25 @@ import kotlinx.coroutines.withContext
 private const val PRIVACY_POLICY_URL = "https://hiqeo.app/privasi"
 
 private val STATS_VISIBILITY = listOf("everyone" to "Semua orang", "friends" to "Hanya teman", "none" to "Hanya saya")
+private val BACKUP_TIME_FORMAT = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.forLanguageTag("id-ID"))
+
+data class CloudBackupUiState(
+    val signedIn: Boolean = false,
+    val activePlus: Boolean = false,
+    val autoBackup: Boolean = true,
+    val wifiOnly: Boolean = true,
+    val busy: Boolean = false,
+    val lastBackupAt: Instant? = null,
+)
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val preferences: AppPreferences,
+    private val accountPrefs: AccountPrefs,
+    private val cloudBackup: CloudBackupSyncer,
     private val auth: AuthRepository,
-    tokenStore: TokenStore,
+    private val tokenStore: TokenStore,
     private val apiCache: OfflineGetCache,
 ) : ViewModel() {
     val theme: StateFlow<ThemeMode> = preferences.themeMode.stateIn(viewModelScope, SharingStarted.Eagerly, ThemeMode.System)
@@ -92,8 +112,31 @@ class SettingsViewModel @Inject constructor(
     val statsVisibility: StateFlow<String?> = tokenStore.session.map { s -> s?.user?.let { it.statsVisibility ?: "everyone" } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    private val mutableBackup = MutableStateFlow(CloudBackupUiState())
+    val backupState: StateFlow<CloudBackupUiState> = mutableBackup.asStateFlow()
+
     private val mutableMessage = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = mutableMessage.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            tokenStore.session.collect { session ->
+                val user = session?.user
+                if (user == null) {
+                    mutableBackup.value = CloudBackupUiState()
+                } else {
+                    mutableBackup.value = CloudBackupUiState(
+                        signedIn = true,
+                        activePlus = isActivePlus(user.isPlus, user.plusPlanId, user.plusExpiresAt),
+                        autoBackup = accountPrefs.isBackupAuto(user.id),
+                        wifiOnly = accountPrefs.isBackupWifiOnly(user.id),
+                        busy = mutableBackup.value.busy,
+                        lastBackupAt = accountPrefs.lastBackupAt(user.id),
+                    )
+                }
+            }
+        }
+    }
 
     fun setTheme(mode: ThemeMode) {
         viewModelScope.launch { preferences.setThemeMode(mode) }
@@ -101,6 +144,45 @@ class SettingsViewModel @Inject constructor(
 
     fun setWifiOnly(value: Boolean) {
         viewModelScope.launch { preferences.setWifiOnlyDownload(value) }
+    }
+
+    fun setBackupAuto(enabled: Boolean) {
+        val uid = tokenStore.current()?.user?.id ?: return
+        viewModelScope.launch {
+            accountPrefs.setBackupAuto(uid, enabled)
+            mutableBackup.value = mutableBackup.value.copy(autoBackup = enabled)
+        }
+    }
+
+    fun setBackupWifiOnly(wifiOnly: Boolean) {
+        val uid = tokenStore.current()?.user?.id ?: return
+        viewModelScope.launch {
+            accountPrefs.setBackupWifiOnly(uid, wifiOnly)
+            mutableBackup.value = mutableBackup.value.copy(wifiOnly = wifiOnly)
+        }
+    }
+
+    fun backupNow() {
+        val uid = tokenStore.current()?.user?.id ?: return
+        if (mutableBackup.value.busy) return
+        mutableBackup.value = mutableBackup.value.copy(busy = true)
+        viewModelScope.launch {
+            mutableMessage.value = when (val result = cloudBackup.backupNow()) {
+                is BackupNowResult.Success -> buildString {
+                    append("Backup cloud selesai")
+                    if (result.uploaded > 0 || result.restored > 0) {
+                        append(": ${result.uploaded} diunggah, ${result.restored} dipulihkan")
+                    }
+                    if (result.skippedOversized > 0) append(" (${result.skippedOversized} sesi terlalu besar dilewati)")
+                    append(".")
+                }
+                BackupNowResult.RequiresPlus -> "Backup cloud memerlukan Hiqeo Plus aktif."
+                BackupNowResult.Offline -> "Offline: sambungkan ke internet untuk mencadangkan sekarang."
+                BackupNowResult.NotSignedIn -> "Masuk ke akun terlebih dahulu."
+                is BackupNowResult.Failed -> result.message
+            }
+            mutableBackup.value = mutableBackup.value.copy(busy = false, lastBackupAt = accountPrefs.lastBackupAt(uid))
+        }
     }
 
     fun setStatsVisibility(value: String) {
@@ -159,6 +241,7 @@ fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewMo
     val theme by viewModel.theme.collectAsStateWithLifecycle()
     val wifiOnly by viewModel.wifiOnly.collectAsStateWithLifecycle()
     val visibility by viewModel.statsVisibility.collectAsStateWithLifecycle()
+    val backup by viewModel.backupState.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     var status by remember { mutableStateOf(context.permissionStatus()) }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
@@ -215,6 +298,43 @@ fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewMo
                     Switch(checked = wifiOnly, onCheckedChange = null)
                 }
                 OutlinedButton(onClick = { confirmClear = true }, modifier = Modifier.fillMaxWidth()) { Text("Bersihkan cache") }
+            }
+            if (backup.signedIn) {
+                Section("Cadangan cloud") {
+                    if (!backup.activePlus) {
+                        Text(
+                            "Unggah cadangan cloud memerlukan Hiqeo Plus aktif (tanpa masa tenggang).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                        )
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().toggleable(value = backup.autoBackup, role = Role.Switch, onValueChange = viewModel::setBackupAuto),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Cadangkan otomatis setelah sinkronisasi", Modifier.weight(1f))
+                        Switch(checked = backup.autoBackup, onCheckedChange = null)
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().toggleable(value = backup.wifiOnly, role = Role.Switch, onValueChange = viewModel::setBackupWifiOnly),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Cadangkan hanya lewat Wi-Fi", Modifier.weight(1f))
+                        Switch(checked = backup.wifiOnly, onCheckedChange = null)
+                    }
+                    backup.lastBackupAt?.let { at ->
+                        Text(
+                            "Terakhir dicadangkan: ${at.atZone(ZoneId.systemDefault()).format(BACKUP_TIME_FORMAT)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = viewModel::backupNow,
+                        enabled = !backup.busy && backup.activePlus,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(if (backup.busy) "Mencadangkan…" else "Cadangkan sekarang") }
+                }
             }
             TextButton(onClick = { CustomTabsIntent.Builder().build().launchUrl(context, PRIVACY_POLICY_URL.toUri()) }) {
                 Text("Kebijakan privasi")

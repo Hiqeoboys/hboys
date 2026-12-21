@@ -33,6 +33,8 @@ class TokenAuthenticator(
         val sentAuth = response.request.header("Authorization") ?: return null
         // Maksimal satu percobaan per request: request ini sudah pernah diulang.
         if (response.priorResponse != null) return null
+        // 401 STRAVA_NOT_CONNECTED berasal dari token OAuth Strava, bukan JWT Hiqeo: jangan putar refresh token atau ulangi POST.
+        if (runCatching { response.peekBody(4096).string() }.getOrNull()?.contains("STRAVA_NOT_CONNECTED") == true) return null
 
         synchronized(lock) {
             val current = tokenStore.current() ?: return null

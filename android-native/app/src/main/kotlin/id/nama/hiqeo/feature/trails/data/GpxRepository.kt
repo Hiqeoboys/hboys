@@ -58,6 +58,14 @@ class GpxRepository(private val api: CatalogApi, private val dir: File) {
         parse(gpxFile.readText(), trailId)
     }
 
+    /** Membaca rute dari cache disk saja tanpa panggilan jaringan; null bila belum ada atau rusak. */
+    suspend fun loadCached(trailId: String): TrackRoute? = withContext(Dispatchers.IO) {
+        if (!TRAIL_ID.matches(trailId)) return@withContext null
+        val gpxFile = File(dir, "$trailId.gpx")
+        if (!gpxFile.exists()) return@withContext null
+        runCatching { parse(gpxFile.readText(), trailId) }.getOrNull()
+    }
+
     private fun parse(xml: String, trailId: String) =
         parseGpxXmlString(xml, id = trailId, simplifyToleranceM = 5.0, elevationThresholdM = 2.5)
 

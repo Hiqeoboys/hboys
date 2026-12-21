@@ -61,7 +61,8 @@ CameraX tidak dipakai: rekam video chat (5C) lewat kamera sistem.
   - menyimpan pasangan token baru sebelum lock dilepas,
   - maksimal satu percobaan per request (`priorResponse != null` berarti berhenti),
   - menghapus sesi hanya bila refresh dijawab 400/401, bukan saat offline.
-- Retry hanya untuk GET dan PUT, pada status 408/429/502/503/504 serta IOException. Maksimal 3 percobaan, jeda 250 ms lalu 1000 ms. POST/PATCH/DELETE tidak pernah diulang otomatis.
+- Retry hanya untuk GET dan PUT, pada status 408/429/502/503/504 serta IOException, kecuali request bertanda `X-Hiqeo-No-Retry` (dihapus `RetryInterceptor` sebelum dikirim; dipakai `PUT /v1/backups/sessions/{sessionId}`, `GET /v1/strava/oauth/start`, dan `GET /v1/strava/activities`). Maksimal 3 percobaan, jeda 250 ms lalu 1000 ms. POST/PATCH/DELETE tidak pernah diulang otomatis.
+- `401 STRAVA_NOT_CONNECTED` berasal dari token OAuth Strava (bukan JWT Hiqeo), jadi `TokenAuthenticator` tidak memutar refresh token dan `ApiError` mempertahankan kode `STRAVA_NOT_CONNECTED` alih-alih `SESSION_EXPIRED`.
 - Endpoint publik ditandai header `X-Hiqeo-No-Auth` (dihapus `AuthInterceptor` sebelum dikirim) supaya tidak membawa token dan tidak memicu refresh.
 
 ### Auth dan profil (Fase 1)
@@ -222,6 +223,17 @@ Rencana dan keputusan K1–K16 ada di `docs/fase-6-rencana.md`.
   - Pengguna tanpa Plus sosial penuh hanya melihat, dengan catatan tanpa nama paket. Pengguna sosial penuh dengan `stats_visibility` ≠ `everyone` diberi petunjuk privasi; server hanya memasukkan `everyone`.
 - Profil publik menampilkan status pertemanan (`friendStatusLabel` dari `GET /v1/friends` cache privat): "Sudah berteman", "Permintaan pertemanan terkirim", atau "Menunggu jawabanmu di Teman". Tombol tambah disembunyikan bila sudah ada relasi.
 
+### Cuaca Siap Naik, segmen, backup cloud, Strava (Fase 6B)
+
+- Cuaca Siap Naik (K7): `RouteWeatherRepository` memanggil langsung Open-Meteo `https://api.open-meteo.com/v1/forecast` lewat `@BareHttpClient` (timeout 12 detik, tanpa token Hiqeo). Cache di namespace **publik** `OfflineGetCache` (`weather_<trailId>`, TTL 3 jam, bertahan saat logout); saat offline/galat jaringan, cache lama dipakai dengan label umur. `RouteWeather` mem-port `parseOpenMeteoForecast`, lapse rate −0,65 °C/100 m, ringkasan jendela pendakian 06:00–17:00, dan peringatan keselamatan (hipotermia < 8 °C, badai/hujan ≥ 75%, angin ≥ 35 km/jam, UV ≥ 8). `WeatherGlanceCard` di `SiapNaikScreen` tampil penuh untuk `hasPlus` (termasuk tenggang 3 hari); non-Plus melihat kartu teaser ke `Paywall`. Halaman cuaca rute penuh tidak di-port.
+- Perbandingan segmen (K9): `TrailSegmentComparisonBuilder` port 1:1 (`buildGroups`, `comparePair`, `routeKeyForSession`). `HistoryDetailViewModel` memuat waypoint dari `GpxRepository.loadCached` (cache lokal saja tanpa jaringan wajib) dan merender `SegmentSection` untuk rincian segmen sesi itu sendiri (label, jarak, naik/turun, durasi, pace, VAM, tanda terberat & paling stabil).
+- Backup cloud (K8 = a): `SessionBundle` (`encodeSessionBundle`, `encodeSessionBundleWithinLimits`, `decodeSessionBundle`) menyederhanakan titik RDP ε 8 m hingga maks 350 titik; bila > 65.536 byte atau base64 > 90.000 karakter, ε dinaikkan bertahap lalu sesi dilewati bila tetap melebihi batas. `BackupApi` (`GET /v1/backups/sessions`, `PUT /v1/backups/sessions/{sessionId}` bertanda `NO_RETRY`) + `CloudBackupSyncer`:
+  - Unggah setelah `HikeSyncer` berhasil hanya bila `isActivePlus` (**tanpa** masa tenggang, selaras server), `backup_auto_<uid>`, dan `backup_wifi_only_<uid>` (default `true`).
+  - `403 HIQEO_PLUS_REQUIRED` menghentikan percobaan unggah sampai status Plus profil berubah.
+  - Pulihkan saat login di `HiqeoApp` setelah `HistoryHydrator.hydrate()` selesai; sesi yang cocok (`id`/`local_uuid` atau waktu mulai ±5 detik lewat `HistoryHydrator.findMatching`) dilewati, sisanya masuk Room.
+  - Kontrol di `SettingsScreen`: otomatis, hanya Wi-Fi, dan "Cadangkan sekarang".
+- Strava (K6): `StravaApi` + `StravaRepository` + `StravaViewModel` + `StravaImportSheet` (dari layar Riwayat). Kuota dari `GET /v1/strava/status`, OAuth via Custom Tabs ke `authorizeUrl` (`GET /v1/strava/oauth/start`) dan cek ulang `status` saat `ON_RESUME`, daftar 20 aktivitas (`GET /v1/strava/activities`) + impor (`POST /v1/strava/activities/{id}/import`). Tanpa disconnect (backend belum punya endpoint). Setelah impor/duplikat menjalankan `HistoryHydrator.hydrate()` lalu membuka sesi (`decodeSimplifiedRoutePolyline` mendukung baik gzip array Hiqeo maupun JSON objek base64 dari Strava OAuth). Status UI terpisah untuk `403 STRAVA_IMPORT_LIMIT_REACHED` (CTA Paywall + kuota), `503 STRAVA_OAUTH_NOT_CONFIGURED`, dan `401 STRAVA_NOT_CONNECTED`. Impor berkas GPX saja (TCX/FIT ditunda): stream dibaca berbatas 20 MB (`readBoundedBytes`), parse lewat `GpxTrailParser` (tolak DOCTYPE/ENTITY), maks 10.000 titik, `source_format: gpx`, `external_key` dari SHA-256 isi berkas.
+
 ### Endpoint fase berikutnya (inventaris dari `../app/lib`)
 
 - Fase 2 (sudah): `/v1/catalog/mountains` dan `/v1/catalog/gpx/{trailId}`, keduanya publik (`NO_AUTH`). `/v1/catalog/mountains/{id}` belum dipakai.
@@ -230,7 +242,8 @@ Rencana dan keputusan K1–K16 ada di `docs/fase-6-rencana.md`.
 - Fase 5A (sudah): `GET /v1/hikes`, `/v1/friends`, `/v1/reports`, `/v1/media/presign`, `GET /v1/profiles/{id}`, `GET /v1/profiles/search`, `/v1/achievements/sync`, `/v1/achievements/pins`, `/v1/users/{id}/achievements`.
 - Fase 5B (sudah, kecuali `/v1/profiles/batch` dan `/v1/profiles/lookup`): `/v1/communities/*`, WebSocket (`subscribe_community`, `unsubscribe_community`), `/v1/mutes`, `/v1/notifications/*` (selain fcm-token), `/v1/presence/heartbeat`, `/v1/profiles/batch`, `/v1/profiles/lookup`. `/v1/jejak/*` dilewati (Flutter tidak punya UI).
 - Fase 6A (sudah): `/v1/plus/config` (publik), `/v1/leaderboard`.
-- Fase 6B/6C: `/v1/strava/*`, `/v1/backups/sessions`, cuaca Siap Naik langsung ke Open-Meteo `https://api.open-meteo.com/v1/forecast` (K7). `/v1/forecast` bukan endpoint backend Hiqeo; backend hanya punya proxy `/v1/weather/route`, dan Flutter tidak memakainya. Mapbox Static tidak dipakai (K15).
+- Fase 6B (sudah): `/v1/strava/*`, `/v1/backups/sessions`, cuaca Siap Naik langsung ke Open-Meteo `https://api.open-meteo.com/v1/forecast` (K7). `/v1/forecast` bukan endpoint backend Hiqeo; backend hanya punya proxy `/v1/weather/route`, dan Flutter tidak memakainya.
+- Fase 6C: tanpa endpoint baru; Kartu Pendakian memakai polyline Canvas (tanpa Mapbox Static, K15).
 
 ## Database lokal
 
@@ -255,7 +268,7 @@ Room `hiqeo.db`. Nama tabel, kolom, dan indeks sama dengan drift (`../app/lib/in
    - 5C (kode selesai, menunggu uji manual di perangkat nyata): kirim video chat (galeri atau kamera sistem, kompres H.264, thumbnail, unggah R2).
 6. Plus dan sisanya, dipecah sesuai `docs/fase-6-rencana.md` (K16):
    - 6A (kode selesai, menunggu uji manual di emulator): inti Plus (mock billing di balik `SubscriptionRepository`, entitlement Ed25519, Paywall), guard peta offline, rim avatar, leaderboard, status "sudah berteman".
-   - 6B: cuaca Siap Naik (Open-Meteo), rincian segmen riwayat, backup cloud, Strava.
+   - 6B (kode selesai, menunggu uji manual di emulator): cuaca Siap Naik (Open-Meteo), rincian segmen riwayat, backup cloud, Strava.
    - 6C: Kartu Pendakian (4 preset, PNG, polyline Canvas).
    - Polish/rilis: Panduan Pemula (K10), badge unread navbar.
 
