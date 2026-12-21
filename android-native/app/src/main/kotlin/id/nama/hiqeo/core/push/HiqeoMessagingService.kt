@@ -113,7 +113,7 @@ object SafetyNotifications {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
         ensureChannels(context)
         val notification = NotificationCompat.Builder(context, channel)
-            .setSmallIcon(if (urgent) R.drawable.ic_lucide_siren else R.drawable.ic_lucide_users)
+            .setSmallIcon(R.drawable.ic_stat_hiqeo)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

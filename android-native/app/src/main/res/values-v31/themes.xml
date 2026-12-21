@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ SplashScreen API: latar Obsidian + logo berpadding zona aman (splash_logo Flutter). -->
+    <style name="Theme.Hiqeo.Launch">
+        <item name="android:windowBackground">@color/hiqeo_splash_background</item>
+        <item name="android:windowSplashScreenBackground">@color/hiqeo_splash_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_logo</item>
+    </style>
+</resources>

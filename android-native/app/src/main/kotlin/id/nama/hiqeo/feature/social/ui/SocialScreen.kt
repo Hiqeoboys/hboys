@@ -6,7 +6,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,7 +38,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -234,7 +232,7 @@ private fun LazyListScope.communitySection(
 private fun CommunityRow(row: CommunitySummary, muted: Boolean, onClick: () -> Unit) {
     val colors = LocalHiqeoColors.current
     val c = row.community
-    GlassSurface(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Buka ruang ${c.name}", onClick = onClick)) {
+    GlassSurface(Modifier.fillMaxWidth(), onClick = onClick, onClickLabel = "Buka ruang ${c.name}") {
         Row(Modifier.padding(HiqeoSpacing.md), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.md)) {
             Avatar(c.avatarUrl, c.name, 44.dp)
             Column(Modifier.weight(1f)) {

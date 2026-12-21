@@ -32,6 +32,8 @@ data class HiqeoColors(
     val glassHighlight: Color,
     val glassShadow: Color,
     val notificationBadge: Color,
+    /** Kisi mikro-titik latar (`HiqeoPrismTheme.microDotColor`). */
+    val microDot: Color,
 ) {
     companion object {
         val Light = HiqeoColors(
@@ -58,6 +60,7 @@ data class HiqeoColors(
             glassHighlight = Color(0xFFFFFFFF),
             glassShadow = Color(0x1A0F172A),
             notificationBadge = Color(0xFFD32F2F),
+            microDot = Color(0x16111827),
         )
 
         val Dark = HiqeoColors(
@@ -84,6 +87,7 @@ data class HiqeoColors(
             glassHighlight = Color(0x40FFFFFF),
             glassShadow = Color(0x59000000),
             notificationBadge = Color(0xFFEF4444),
+            microDot = Color(0x1AF5F7FA),
         )
     }
 }

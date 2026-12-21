@@ -1,6 +1,5 @@
 package id.nama.hiqeo.feature.map.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -85,7 +84,7 @@ fun MountainListScreen(onOpen: (String) -> Unit, viewModel: MountainListViewMode
 @Composable
 private fun MountainCard(pack: MountainPack, onClick: () -> Unit) {
     val colors = LocalHiqeoColors.current
-    GlassSurface(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+    GlassSurface(Modifier.fillMaxWidth(), onClick = onClick) {
         Row(Modifier.padding(HiqeoSpacing.lg), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.md)) {
             Icon(painterResource(R.drawable.ic_lucide_mountain), contentDescription = null, tint = colors.textPrimary)
             Column(Modifier.weight(1f)) {

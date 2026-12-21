@@ -16,7 +16,9 @@ import id.nama.hiqeo.feature.safety.isPushConfigured
 import kotlinx.serialization.json.Json
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.DisposableEffect
 import androidx.activity.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -55,6 +57,8 @@ class MainActivity : ComponentActivity() {
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Manifest memakai Theme.Hiqeo.Launch untuk splash; ganti ke tema jendela biasa sebelum jendela dibuat.
+        setTheme(R.style.Theme_Hiqeo)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         // Saat activity dibuat ulang, intent lama masih membawa kode OAuth yang sudah terpakai.
@@ -68,6 +72,14 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.System -> isSystemInDarkTheme()
                 ThemeMode.Light -> false
                 ThemeMode.Dark -> true
+            }
+            // Ikon bilah sistem mengikuti tema aplikasi, bukan mode gelap sistem (tema Terang di sistem Gelap tetap terbaca).
+            DisposableEffect(dark) {
+                enableEdgeToEdge(
+                    statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark },
+                    navigationBarStyle = SystemBarStyle.auto(NAV_SCRIM_LIGHT, NAV_SCRIM_DARK) { dark },
+                )
+                onDispose {}
             }
             HiqeoTheme(dark = dark) { HiqeoNavHost(authViewModel, alerts) }
         }
@@ -118,3 +130,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+// Scrim navigasi 3 tombol bawaan enableEdgeToEdge (konstanta androidx.activity bersifat internal).
+private val NAV_SCRIM_LIGHT = android.graphics.Color.argb(0xE6, 0xFF, 0xFF, 0xFF)
+private val NAV_SCRIM_DARK = android.graphics.Color.argb(0x80, 0x1B, 0x1B, 0x1B)

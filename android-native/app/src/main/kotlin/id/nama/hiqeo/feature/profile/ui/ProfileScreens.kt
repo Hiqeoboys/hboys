@@ -229,7 +229,7 @@ fun ProfileScreen(
             Text("Kartu Pendakian", Modifier.padding(HiqeoSpacing.lg), style = MaterialTheme.typography.titleMedium)
         }
         links.forEach { (title, onClick) ->
-            GlassSurface(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)) {
+            GlassSurface(Modifier.fillMaxWidth(), onClick = onClick) {
                 Text(title, Modifier.padding(HiqeoSpacing.lg), style = MaterialTheme.typography.titleMedium)
             }
         }

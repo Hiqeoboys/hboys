@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -35,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -87,6 +87,7 @@ import id.nama.hiqeo.feature.tracking.ui.LacakHomeScreen
 import id.nama.hiqeo.feature.tracking.ui.LiveTrackingScreen
 import id.nama.hiqeo.feature.tracking.ui.SiapNaikScreen
 import id.nama.hiqeo.ui.background.AppBackground
+import id.nama.hiqeo.ui.background.BackgroundPage
 import id.nama.hiqeo.ui.glass.GlassSurface
 import id.nama.hiqeo.ui.glass.LocalHazeState
 import id.nama.hiqeo.ui.nav.HiqeoNavBar
@@ -175,7 +176,7 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
 
     CompositionLocalProvider(LocalHazeState provides hazeState) {
         Box(Modifier.fillMaxSize()) {
-            AppBackground(Modifier.hazeSource(hazeState)) {
+            AppBackground(Modifier.hazeSource(hazeState), page = backgroundPageFor(destination)) {
                 NavHost(
                     navController,
                     startDestination = BerandaGraph,
@@ -290,6 +291,31 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
     }
 }
 
+/**
+ * Latar per rute seperti Flutter: tab memakai halaman cabang shell (`_pageForBranch`), rute penuh layar memakai
+ * `PageBackground(page:)` masing-masing. Rute yang di Flutter hanya menggambar kisi titik di atas `canvasColor`
+ * (tanpa aura) dipetakan ke [BackgroundPage.PetaPenuh].
+ */
+private fun backgroundPageFor(destination: NavDestination?): BackgroundPage {
+    fun on(vararg routes: KClass<*>) = destination?.hierarchy?.any { d -> routes.any { d.hasRoute(it) } } == true
+    return when {
+        on(BerandaGraph::class, NotifikasiRoute::class, SiapNaikRoute::class) -> BackgroundPage.Beranda
+        on(LacakGraph::class) -> BackgroundPage.Track
+        on(GrupGraph::class) -> BackgroundPage.Grup
+        on(ProfilGraph::class) -> BackgroundPage.Profil
+        on(PengaturanRoute::class, Akun::class, LengkapiProfil::class, SosRoute::class) -> BackgroundPage.Pengaturan
+        on(PaywallRoute::class) -> BackgroundPage.HiqeoPlus
+        // Tab Peta native adalah daftar gunung (Flutter: peta penuh), jadi memakai konfigurasi petaDaftar.
+        on(PetaGraph::class) -> BackgroundPage.PetaDaftar
+        on(
+            PetaDetail::class, PetaJalur::class, PetaJalur3D::class, LacakLive::class, RiwayatRoute::class,
+            RiwayatDetail::class, PencapaianRoute::class, TemanRoute::class, P3kRoute::class, P3kDetail::class,
+            PanduanPemulaRoute::class, Kartu::class,
+        ) -> BackgroundPage.PetaPenuh
+        else -> BackgroundPage.Lainnya
+    }
+}
+
 private fun NavHostController.openRoute(route: AppRoute) {
     when (route) {
         is AppRoute.Community -> navigate(KomunitasChat(route.communityId)) { launchSingleTop = true }
@@ -387,7 +413,7 @@ private fun TabHome(title: String, subtitle: String?, links: List<Pair<String, (
         item { Text(title, style = MaterialTheme.typography.displaySmall) }
         subtitle?.let { item { Text(it, style = MaterialTheme.typography.bodyMedium, color = LocalHiqeoColors.current.textSecondary) } }
         items(links, key = { it.first }) { (label, onClick) ->
-            GlassSurface(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+            GlassSurface(Modifier.fillMaxWidth(), onClick = onClick) {
                 Text(label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = HiqeoSpacing.xl, vertical = 18.dp))
             }
         }

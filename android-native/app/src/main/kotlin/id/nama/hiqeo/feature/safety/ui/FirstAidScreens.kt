@@ -1,7 +1,6 @@
 package id.nama.hiqeo.feature.safety.ui
 
 import android.content.Context
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -71,7 +70,7 @@ fun FirstAidListScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
                 }
             }
             items(guide.topicsIn(category), key = { it.id }) { topic ->
-                GlassSurface(Modifier.fillMaxWidth().clickable { onOpen(topic.id) }) {
+                GlassSurface(Modifier.fillMaxWidth(), onClick = { onOpen(topic.id) }) {
                     Column(Modifier.padding(HiqeoSpacing.lg)) {
                         Text(topic.title, style = MaterialTheme.typography.titleMedium)
                         Text(topic.summary, style = MaterialTheme.typography.bodySmall, color = LocalHiqeoColors.current.textSecondary)

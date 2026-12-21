@@ -45,3 +45,6 @@ val HiqeoTypography = Typography(
 /** `overline` tidak ada di Material 3. */
 val HiqeoOverline = style(11, FontWeight.Bold, 1.3, 1.1)
 
+
+/** Angka telemetri (timer, jarak, pace, mdpl): digit selebar sama agar tidak bergoyang (`kHiqeoTabularFigures`). Font bundel punya fitur `tnum`. */
+fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")

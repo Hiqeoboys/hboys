@@ -3,7 +3,6 @@ package id.nama.hiqeo.feature.tracking.ui
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -63,6 +62,7 @@ import id.nama.hiqeo.ui.glass.GlassSurface
 import id.nama.hiqeo.ui.nav.NavBarReservedHeight
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
+import id.nama.hiqeo.ui.theme.tabular
 import java.time.Duration
 import java.time.Instant
 import kotlin.math.roundToInt
@@ -70,14 +70,14 @@ import kotlinx.coroutines.delay
 
 @Composable
 private fun Banner(text: String, onDismiss: (() -> Unit)? = null) {
-    GlassSurface(Modifier.fillMaxWidth().let { if (onDismiss != null) it.clickable(onClick = onDismiss) else it }) {
+    GlassSurface(Modifier.fillMaxWidth(), onClick = onDismiss) {
         Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(HiqeoSpacing.lg))
     }
 }
 
 @Composable
 private fun Card(title: String, subtitle: String?, onClick: () -> Unit) {
-    GlassSurface(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+    GlassSurface(Modifier.fillMaxWidth(), onClick = onClick) {
         Column(Modifier.padding(horizontal = HiqeoSpacing.xl, vertical = 18.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = LocalHiqeoColors.current.textSecondary) }
@@ -337,7 +337,7 @@ private fun LivePanel(state: TrackingUiState, now: Instant) {
         else -> if (status?.hasValidFix == true) "Merekam" else "Menunggu sinyal GPS..."
     }
     Text(phaseText, color = colors.textSecondary)
-    Text(formatTimer(moving), style = MaterialTheme.typography.displayMedium)
+    Text(formatTimer(moving), style = MaterialTheme.typography.displayMedium.tabular())
     val distance = status?.distanceM ?: 0.0
     val stats = buildList {
         add("Jarak" to if (state.isJogging) "${formatJoggingDistanceKm(distance)} km" else "${formatDistanceValue(distance)} km")
@@ -359,7 +359,7 @@ private fun LivePanel(state: TrackingUiState, now: Instant) {
                 GlassSurface(Modifier.weight(1f)) {
                     Column(Modifier.padding(HiqeoSpacing.lg)) {
                         Text(label, style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
-                        Text(value, style = MaterialTheme.typography.titleLarge)
+                        Text(value, style = MaterialTheme.typography.titleLarge.tabular())
                     }
                 }
             }

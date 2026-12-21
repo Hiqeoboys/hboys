@@ -1,7 +1,6 @@
 package id.nama.hiqeo.feature.social.ui
 
 import android.os.SystemClock
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,7 +21,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -201,7 +199,7 @@ fun LeaderboardTab(
                 }
                 if (!viewModel.canJoin) {
                     item {
-                        GlassSurface(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpenPaywall)) {
+                        GlassSurface(Modifier.fillMaxWidth(), onClick = onOpenPaywall) {
                             Text(
                                 "Kamu dapat melihat papan peringkat. Tingkatkan langganan untuk ikut masuk peringkat pendaki.",
                                 Modifier.padding(HiqeoSpacing.md),
@@ -238,7 +236,7 @@ fun LeaderboardTab(
 @Composable
 private fun EntryRow(entry: LeaderboardEntryDto, metric: String, isMe: Boolean, onOpen: () -> Unit) {
     val colors = LocalHiqeoColors.current
-    GlassSurface(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Buka profil", onClick = onOpen)) {
+    GlassSurface(Modifier.fillMaxWidth(), onClick = onOpen, onClickLabel = "Buka profil") {
         Row(
             Modifier.padding(HiqeoSpacing.md),
             verticalAlignment = Alignment.CenterVertically,

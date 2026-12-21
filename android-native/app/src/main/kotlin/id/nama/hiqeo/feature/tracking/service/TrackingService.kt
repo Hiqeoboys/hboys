@@ -207,7 +207,7 @@ class TrackingService : Service(), TrackingSessionHost {
             trailName = state.selection?.trailName,
         )
         return NotificationCompat.Builder(this, CHANNEL_TRACKING)
-            .setSmallIcon(R.drawable.ic_lucide_activity)
+            .setSmallIcon(R.drawable.ic_stat_hiqeo)
             .setContentTitle(content.title)
             .setContentText(content.text)
             .setContentIntent(openAppIntent(this))
@@ -253,7 +253,7 @@ class TrackingService : Service(), TrackingSessionHost {
             ensureChannels(context)
             if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
             val notification = NotificationCompat.Builder(context, CHANNEL_RECOVERY)
-                .setSmallIcon(R.drawable.ic_lucide_activity)
+                .setSmallIcon(R.drawable.ic_stat_hiqeo)
                 .setContentTitle(context.getString(R.string.tracking_recovery_title))
                 .setContentText(context.getString(R.string.tracking_recovery_text))
                 .setContentIntent(openAppIntent(context))

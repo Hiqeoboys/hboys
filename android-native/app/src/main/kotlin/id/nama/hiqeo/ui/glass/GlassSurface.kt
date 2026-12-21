@@ -2,6 +2,7 @@ package id.nama.hiqeo.ui.glass
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,6 +14,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -43,12 +45,17 @@ private fun GlassTier.fill(colors: HiqeoColors, blur: Boolean): Color = when (th
     GlassTier.Card -> colors.surface
 }
 
-/** Port GlassSurface: fill, pantulan vertikal (alfa 0,10 ke 0 di 60%), border 1 dp, dan bayangan. */
+/**
+ * Port GlassSurface: fill, pantulan vertikal (alfa 0,10 ke 0 di 60%), border 1 dp, dan bayangan.
+ * [onClick] dipasang setelah `clip` agar ripple mengikuti sudut bulat (bukan `Modifier.clickable` dari pemanggil).
+ */
 @Composable
 fun GlassSurface(
     modifier: Modifier = Modifier,
     tier: GlassTier = GlassTier.Panel,
     shape: Shape = tier.defaultShape(),
+    onClick: (() -> Unit)? = null,
+    onClickLabel: String? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val colors = LocalHiqeoColors.current
@@ -61,6 +68,7 @@ fun GlassSurface(
         modifier
             .then(if (tier != GlassTier.Card) Modifier.shadow(HiqeoGlass.shadowOffsetY, shape, ambientColor = colors.glassShadow, spotColor = colors.glassShadow) else Modifier)
             .clip(shape)
+            .then(if (onClick != null) Modifier.clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick) else Modifier)
             .then(
                 if (haze != null) {
                     Modifier.hazeEffect(haze, HazeStyle(backgroundColor = colors.background, tint = HazeTint(fill), blurRadius = HiqeoGlass.blurRadius, noiseFactor = 0f))

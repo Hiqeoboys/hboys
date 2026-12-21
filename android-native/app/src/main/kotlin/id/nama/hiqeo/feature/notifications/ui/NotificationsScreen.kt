@@ -1,7 +1,6 @@
 package id.nama.hiqeo.feature.notifications.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +22,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -142,7 +140,7 @@ fun NotificationsScreen(onBack: () -> Unit, onRoute: (AppRoute) -> Unit, viewMod
         LazyColumn(contentPadding = PaddingValues(HiqeoSpacing.lg), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
             if (items.isEmpty()) item { Text("Belum ada notifikasi.", color = colors.textSecondary) }
             items(items, key = { it.id }) { item ->
-                GlassSurface(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Buka notifikasi") { viewModel.open(item, onRoute) }) {
+                GlassSurface(Modifier.fillMaxWidth(), onClick = { viewModel.open(item, onRoute) }, onClickLabel = "Buka notifikasi") {
                     Row(Modifier.padding(HiqeoSpacing.md), horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.md), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(item.title ?: "Notifikasi", style = MaterialTheme.typography.titleSmall)

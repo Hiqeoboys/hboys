@@ -11,7 +11,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -172,7 +171,7 @@ fun HistoryListScreen(
             }
             if (sessions.isEmpty()) item { Text("Belum ada aktivitas tersimpan.", style = MaterialTheme.typography.bodyMedium) }
             items(sessions, key = { it.id }) { s ->
-                GlassSurface(Modifier.fillMaxWidth().clickable { onOpen(s.id) }) {
+                GlassSurface(Modifier.fillMaxWidth(), onClick = { onOpen(s.id) }) {
                     Row(Modifier.padding(HiqeoSpacing.lg), verticalAlignment = Alignment.CenterVertically) {
                         val points by produceState(emptyList<TrackPoint>(), s.id) { value = viewModel.points(s.id) }
                         RouteThumbnail(points, Modifier.size(56.dp))

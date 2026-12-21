@@ -2,7 +2,6 @@ package id.nama.hiqeo.feature.safety.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -40,7 +39,7 @@ import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 
 @Composable
 internal fun InfoCard(text: String, warning: Boolean = false, onClick: (() -> Unit)? = null) {
-    GlassSurface(Modifier.fillMaxWidth().let { if (onClick != null) it.clickable(onClick = onClick) else it }) {
+    GlassSurface(Modifier.fillMaxWidth(), onClick = onClick) {
         Text(
             text,
             style = MaterialTheme.typography.bodyMedium,
