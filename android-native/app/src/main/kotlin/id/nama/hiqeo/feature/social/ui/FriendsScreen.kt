@@ -35,6 +35,8 @@ import id.nama.hiqeo.core.network.ApiException
 import id.nama.hiqeo.core.network.dto.FriendshipDto
 import id.nama.hiqeo.core.network.dto.UserSummaryDto
 import id.nama.hiqeo.core.plus.hasFullPlusSocial
+import id.nama.hiqeo.core.realtime.RealtimeClient
+import id.nama.hiqeo.core.realtime.RealtimeEvent
 import id.nama.hiqeo.feature.profile.data.UserDirectory
 import id.nama.hiqeo.feature.social.data.SocialRepository
 import id.nama.hiqeo.ui.BackTopBar
@@ -50,6 +52,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
@@ -69,6 +72,7 @@ class FriendsViewModel @Inject constructor(
     private val social: SocialRepository,
     private val directory: UserDirectory,
     private val tokenStore: TokenStore,
+    realtime: RealtimeClient,
 ) : ViewModel() {
     private val mutable = MutableStateFlow(FriendsState())
     val state: StateFlow<FriendsState> = mutable.asStateFlow()
@@ -89,6 +93,8 @@ class FriendsViewModel @Inject constructor(
 
     init {
         refresh()
+        // Event WS `friendship`: permintaan/penerimaan dari HP lain langsung terlihat.
+        viewModelScope.launch { realtime.events.filter { it is RealtimeEvent.Friendship }.collect { refresh() } }
     }
 
     fun refresh() = run { null }

@@ -18,6 +18,7 @@ import id.nama.hiqeo.core.network.BareHttpClient
 import id.nama.hiqeo.core.network.OfflineGetCache
 import id.nama.hiqeo.core.push.PushTokenRegistrar
 import id.nama.hiqeo.core.push.SafetyNotifications
+import id.nama.hiqeo.core.realtime.RealtimeLifecycle
 import id.nama.hiqeo.data.AccountPrefs
 import id.nama.hiqeo.feature.achievements.data.AchievementSyncer
 import id.nama.hiqeo.feature.history.data.HistoryHydrator
@@ -53,6 +54,8 @@ class HiqeoApp : Application(), Configuration.Provider, SingletonImageLoader.Fac
 
     @Inject lateinit var apiCache: OfflineGetCache
 
+    @Inject lateinit var realtimeLifecycle: RealtimeLifecycle
+
     @Inject @BareHttpClient
     lateinit var bareClient: OkHttpClient
 
@@ -74,6 +77,7 @@ class HiqeoApp : Application(), Configuration.Provider, SingletonImageLoader.Fac
         // Sesi pending dari pembukaan sebelumnya; worker tidak melakukan apa-apa bila tidak ada.
         HikeSyncWorker.enqueue(this)
         SosSyncWorker.enqueue(this, policy = ExistingWorkPolicy.KEEP)
+        realtimeLifecycle.attach()
         appScope.launch {
             tokenStore.load()
             var previous: String? = null

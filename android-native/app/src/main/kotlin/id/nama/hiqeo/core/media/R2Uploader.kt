@@ -29,8 +29,8 @@ class R2Uploader @Inject constructor(
     private val json: Json,
 ) {
     /** Mengembalikan URL publik https berkas. */
-    suspend fun upload(kind: String, bytes: ByteArray, contentType: String): String {
-        val grant = apiCall(json) { api.presign(PresignRequest(kind, contentType, bytes.size.toLong())) }
+    suspend fun upload(kind: String, bytes: ByteArray, contentType: String, communityId: String? = null): String {
+        val grant = apiCall(json) { api.presign(PresignRequest(kind, contentType, bytes.size.toLong(), communityId)) }
         val publicUrl = grant.publicUrl?.takeIf { it.startsWith("https://") && !it.contains("X-Amz-", ignoreCase = true) }
             ?: throw ApiException(0, "INVALID_PUBLIC_URL", "URL publik media tidak valid.")
         val url = grant.uploadUrl.toHttpUrlOrNull()?.takeIf { it.isHttps }

@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import id.nama.hiqeo.core.push.AppRoute
 import id.nama.hiqeo.core.push.PushTokenRegistrar
 import id.nama.hiqeo.core.push.SafetyAlerts
 import id.nama.hiqeo.core.push.SafetyNotifications
@@ -104,14 +105,16 @@ class MainActivity : ComponentActivity() {
 
     private fun handleDeepLink(intent: Intent?) {
         oauthCodeFrom(intent?.dataString)?.let(authViewModel::completeOAuth)
-        // Ketukan notifikasi push: SOS dibuka sebagai overlay di layar aktif, permintaan kontak membuka layar kontak.
+        // Ketukan notifikasi push: SOS dibuka sebagai overlay di layar aktif.
         intent?.getStringExtra(SafetyNotifications.EXTRA_ALERT)?.let { raw ->
             runCatching { Json.decodeFromString(SosAlert.serializer(), raw) }.getOrNull()?.let(alerts::show)
             intent.removeExtra(SafetyNotifications.EXTRA_ALERT)
         }
-        if (intent?.getBooleanExtra(SafetyNotifications.EXTRA_OPEN_CONTACTS, false) == true) {
-            alerts.requestOpenContacts()
-            intent.removeExtra(SafetyNotifications.EXTRA_OPEN_CONTACTS)
+        // Rute ketukan notifikasi (ruang komunitas, teman, kontak). onCreate hanya memprosesnya saat savedInstanceState null,
+        // jadi rotasi layar tidak membuka rute yang sama dua kali.
+        intent?.getStringExtra(SafetyNotifications.EXTRA_ROUTE)?.let { raw ->
+            AppRoute.parse(raw)?.let(alerts::requestRoute)
+            intent.removeExtra(SafetyNotifications.EXTRA_ROUTE)
         }
     }
 }

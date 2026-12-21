@@ -17,6 +17,7 @@ class AccountPrefs(private val store: DataStore<Preferences>) {
     private fun pins(userId: String) = stringPreferencesKey("achievements_pinned_$userId")
     private fun lastSync(userId: String) = stringPreferencesKey("achievements_last_server_sync_$userId")
     private fun pending(userId: String) = booleanPreferencesKey("achievements_pending_sync_$userId")
+    private fun mutes(userId: String) = stringPreferencesKey("chat_mutes_$userId")
 
     suspend fun isHistoryHydrated(userId: String): Boolean = store.data.first()[hydrated(userId)] == true
 
@@ -51,5 +52,12 @@ class AccountPrefs(private val store: DataStore<Preferences>) {
             it[lastSync(userId)] = serverTime.toString()
             it[pending(userId)] = false
         }
+    }
+
+    /** JSON mute ruang chat (lihat ChatMuteRepository); dibaca juga oleh service FCM saat proses dibangunkan push. */
+    suspend fun chatMutes(userId: String): String? = store.data.first()[mutes(userId)]
+
+    suspend fun setChatMutes(userId: String, raw: String) {
+        store.edit { it[mutes(userId)] = raw }
     }
 }

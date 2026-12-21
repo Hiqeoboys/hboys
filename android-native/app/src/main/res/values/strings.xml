@@ -57,4 +57,6 @@
     <string name="push_channel_sos">SOS darurat</string>
     <string name="push_channel_sos_desc">Peringatan SOS dari kontak darurat atau pendaki dalam radius 5 km.</string>
     <string name="push_channel_social">Sosial &amp; persiapan</string>
+    <string name="push_channel_community">Pesan komunitas</string>
+    <string name="push_channel_mentions">Sebutan</string>
 </resources>

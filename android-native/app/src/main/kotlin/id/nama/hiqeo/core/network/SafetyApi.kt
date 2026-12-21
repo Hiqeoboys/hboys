@@ -128,4 +128,8 @@ interface PresenceApi {
     /** Lokasi ≤ 2 jam dipakai server untuk memilih penerima SOS radius 5 km. */
     @PUT("v1/presence/device-location")
     suspend fun deviceLocation(@Body body: DeviceLocationRequest): JsonObject
+
+    /** Memperbarui `last_seen_at`. 401 di sini memicu TokenAuthenticator, jadi juga dipakai RealtimeClient untuk refresh. */
+    @POST("v1/presence/heartbeat")
+    suspend fun heartbeat(): JsonObject
 }

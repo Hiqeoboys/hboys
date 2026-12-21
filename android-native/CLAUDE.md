@@ -27,6 +27,8 @@ Port aplikasi Flutter Hiqeo (`../app`) ke Kotlin + Jetpack Compose. Proyek Flutt
 - `androidx.webkit` 1.18.0 dan `androidx.hilt:hilt-lifecycle-viewmodel-compose` 1.3.0 (untuk `hiltViewModel()`).
 - Coil ditahan di 3.5.0 (`coil-compose` + `coil-network-okhttp`), karena 3.6+ menarik Compose foundation 1.12 yang menuntut compileSdk 37. `HiqeoApp` adalah `SingletonImageLoader.Factory` dengan `OkHttpNetworkFetcherFactory` di atas klien `@BareHttpClient` (tanpa `AuthInterceptor`/`TokenAuthenticator`), jadi token Hiqeo tidak pernah ikut ke URL gambar publik. `Avatar` hanya memuat URL `https://`.
 - `androidx.exifinterface` 1.4.2 (sudah ditarik Coil) dideklarasikan langsung untuk `ImageCompressor`. `android.media.ExifInterface` tidak dipakai karena punya bug keamanan di API lama.
+- `androidx.lifecycle:lifecycle-process` 2.10.0 (`ProcessLifecycleOwner` untuk WS + heartbeat) dan Media3 1.9.2 (`media3-exoplayer`, `media3-ui`; `minCompileSdk` 35). Keduanya tidak menaikkan Compose BOM, lifecycle, atau `core` (dicek `dependencyInsight` + `checkDevDebugAarMetadata`).
+- ExoPlayer memakai `DefaultHttpDataSource` bawaan (HttpURLConnection), bukan OkHttp Hiqeo, jadi token tidak ikut ke R2. Hanya URL `https://` yang diputar. Player di-`pause()` saat `ON_PAUSE` dan di-`release()` di `DisposableEffect.onDispose`.
 - Avatar: Photo Picker (`PickVisualMedia`, tanpa izin media) dan kamera sistem (`TakePicture`, tanpa izin `CAMERA`, tanpa CameraX). `FileProvider` memakai authority `${applicationId}.fileprovider` dan hanya membagikan `cacheDir/camera/`. Foto kamera mentah dihapus setelah diproses.
 - Peta 3D memakai WebView + `WebViewAssetLoader` di `https://appassets.androidplatform.net/assets/maplibre/trail_3d_map.html`. Navigasi dibatasi ke domain itu dan `about:blank`. `allowFileAccess`/`allowContentAccess` mati, dan `allowUniversalAccessFromFileURLs` tidak pernah diaktifkan. Saat dibuang, panggil `destroyTrailMap()` lalu `WebView.destroy()`.
 - Kompas (`CompassSensor.compassEvents`) berupa `callbackFlow` yang melepas listener di `awaitClose`. Koleksi hanya lewat `collectAsStateWithLifecycle`.
@@ -34,9 +36,9 @@ Port aplikasi Flutter Hiqeo (`../app`) ke Kotlin + Jetpack Compose. Proyek Flutt
 
 ## Stack
 
-Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation Compose (rute type-safe), Hilt + KSP, Retrofit 3 + OkHttp 5 + kotlinx.serialization, Room 2.8, DataStore Preferences, Tink, Credential Manager + `googleid`, AndroidX Browser (Custom Tabs), Mapbox Maps 11 (OfflineManager + TileStore), Haze, AndroidX WebKit, Play Services Location 21.3, WorkManager 2.11 + `androidx.hilt:hilt-work`, Firebase Messaging (BOM 35.3.0, tanpa plugin google-services), Coil 3.5.0, ExifInterface 1.4.2. Tes: JUnit4, Robolectric (Room dan `android.net.Uri`), OkHttp MockWebServer. Versi ada di `gradle/libs.versions.toml`.
+Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation Compose (rute type-safe), Hilt + KSP, Retrofit 3 + OkHttp 5 + kotlinx.serialization, Room 2.8, DataStore Preferences, Tink, Credential Manager + `googleid`, AndroidX Browser (Custom Tabs), Mapbox Maps 11 (OfflineManager + TileStore), Haze, AndroidX WebKit, Play Services Location 21.3, WorkManager 2.11 + `androidx.hilt:hilt-work`, Firebase Messaging (BOM 35.3.0, tanpa plugin google-services), Coil 3.5.0, ExifInterface 1.4.2, lifecycle-process 2.10.0, Media3 1.9.2 (ExoPlayer + UI). Tes: JUnit4, Robolectric (Room dan `android.net.Uri`), OkHttp MockWebServer. Versi ada di `gradle/libs.versions.toml`.
 
-Fase berikutnya: Media3 (5B, putar video), CameraX hanya bila 5C butuh rekam video kustom.
+Fase berikutnya: CameraX hanya bila 5C butuh rekam video kustom.
 
 ## Aset peta (Fase 2)
 
@@ -112,7 +114,7 @@ Fase berikutnya: Media3 (5B, putar video), CameraX hanya bila 5C butuh rekam vid
 - Senter Morse + sirene (`SosAlarm`, stream alarm, volume tidak dipaksa) dimiliki `SosViewModel`: `stop()` dipanggil saat batal dan `onCleared()`, selalu mematikan senter dan melepas `MediaPlayer`. Belum ada service SOS, jadi alarm berhenti saat layar SOS ditutup.
 - Kontak darurat: `GET/POST /v1/safety/contacts`, `DELETE /v1/safety/contacts/{id}`, `POST /v1/safety/contacts/{id}/respond {accept}`. Native hanya membuat kontak `phone` (maks 3); permintaan `hiqeo_account` masuk bisa diterima/ditolak, mengundang akun Hiqeo menyusul di Fase 5. Kontak tamu disimpan dengan owner `local-device` dan tidak dipindah saat login. Kontak yang ditambah offline ber-id `local-` dan didorong saat sync berikutnya (409 = sudah ada, baris lokal dibuang).
 - FCM tanpa `google-services.json`: `FirebaseInitProvider` dihapus di manifest, `HiqeoApp` memanggil `FirebaseApp.initializeApp` hanya bila keempat `BuildConfig.FIREBASE_*` terisi. Semua akses `FirebaseMessaging` dijaga `isPushConfigured`. Token: `POST /v1/notifications/fcm-token` (login) atau `POST /v1/presence/anonymous-device` (tamu, `NO_AUTH`), dilepas dengan `DELETE /v1/notifications/fcm-token` saat logout. Lokasi perangkat `PUT /v1/presence/device-location` maks tiap 10 menit.
-- Push backend data-only. `decidePush` hanya menangani `sos`, `sos_nearby` (ditolak bila jarak server atau GPS perangkat > 5 km, port `strict_5km`) dan `emergency_contact_request`; tipe lain diabaikan sampai Fase 5. SOS dari diri sendiri diabaikan, satu `sosId` hanya diperingatkan sekali. Aplikasi di depan: overlay Compose (tanpa `SYSTEM_ALERT_WINDOW`); di belakang: notifikasi kanal `hiqeo_sos_urgent` tanpa full-screen intent.
+- Push backend data-only. `decidePush` hanya menangani `sos`, `sos_nearby` (ditolak bila jarak server atau GPS perangkat > 5 km, port `strict_5km`) dan `emergency_contact_request`. Tipe sosial diputuskan `decideSocialPush` (Fase 5B). SOS dari diri sendiri diabaikan, satu `sosId` hanya diperingatkan sekali. Aplikasi di depan: overlay Compose (tanpa `SYSTEM_ALERT_WINDOW`); di belakang: notifikasi kanal `hiqeo_sos_urgent` tanpa full-screen intent.
 - P3K: `assets/guides/first_aid.json` dibuat `node tools/sync-first-aid.mjs` dari `first_aid_data.dart` + `field_sketch_spec.dart` (16 topik). Hanya 37 sketsa `p3k_*` yang dibundel; 6 topik survival tampil tanpa gambar. Panduan Pemula masih stub.
 
 ### Sosial, profil, riwayat, pencapaian (Fase 5A)
@@ -139,13 +141,44 @@ Fase berikutnya: Media3 (5B, putar video), CameraX hanya bila 5C butuh rekam vid
 - Unduh peta dengan setelan "hanya Wi-Fi" saat HP di data seluler menampilkan konfirmasi (port `mobileDataWarning` Flutter), bukan larangan.
 - "Bersihkan cache" hanya menghapus `cacheDir`, cache Coil, dan cache GET privat. Riwayat, peta offline, GPX, dan katalog tidak disentuh.
 
+### Realtime, komunitas, chat, notifikasi (Fase 5B)
+
+- WebSocket `GET /v1/ws` (`RealtimeClient`, satu per proses):
+  - Token lewat header `Authorization: Bearer`, tidak pernah di query. Klien OkHttp `@BareHttpClient` + `pingInterval` 25 detik; server mengirim ping tiap 30 detik.
+  - Frame klien `{type: subscribe_community|unsubscribe_community, communityId}`. Server maks 25 ruang dan diam-diam menolak ruang yang belum `first-entry`, jadi `ChatViewModel` memanggil `first-entry` sebelum subscribe. Ruang disubscribe ulang setiap `onOpen`, lalu event `Reconnected` dipancarkan dan layar chat mengambil ulang halaman terbaru.
+  - Event server (`event`): `community_message`, `community_message_deleted`, `friendship`, `emergency_contact`, `sos`, `sos_nearby`. Frame rusak, `pong`, dan event lain diabaikan.
+  - Backoff 1, 2, 4, 8 detik lalu 15 detik, direset saat `onOpen`. Callback dari `WebSocket` lama diabaikan (dibandingkan per referensi, di bawah satu Mutex dan satu jalur `limitedParallelism(1)`).
+  - Close 4001 `SESSION_REVOKED`/`ACCOUNT_NOT_FOUND` dan 4003 langsung `Stopped`. 4001 lain (`INVALID_TOKEN`, `AUTH_REQUIRED`) memicu refresh lewat `POST /v1/presence/heartbeat` (401 di sana menjalankan `TokenAuthenticator`, jadi tidak ada jalur refresh kedua). Setelah refresh selalu lewat backoff, maksimal 2 kali berturut-turut, lalu `Stopped`. Hitungan direset hanya oleh pesan masuk atau close non-4001. Heartbeat yang dijawab `SESSION_EXPIRED` juga berarti `Stopped`.
+  - `RealtimeLifecycle` menyalakan WS + heartbeat hanya saat login dan `ProcessLifecycleOwner` STARTED; di latar belakang keduanya berhenti (subscribe disimpan). `AuthRepository.signOut`/`deleteAccount` memanggil `realtime.stop()` sebelum `tokenStore.clear()`.
+- `PresenceHeartbeat`: ping saat start lalu tiap 150 detik, jeda minimal 30 detik kecuali `force`, galat jaringan diabaikan.
+- Komunitas (`CommunityRepository`):
+  - `GET /v1/communities` mengirim `last_read_at` sebagai teks Postgres (`2026-11-20 10:00:00.123+00`), dibaca `parseServerInstant`. Daftar di-cache privat `communities_list`, halaman pertama pesan di `comm_msgs_<uuid tanpa tanda hubung>` (K8). Halaman lama (`before`) tidak di-cache.
+  - Unread (K7, port `SocialUnreadStore`): pesan orang lain, id-nya bukan `last_read_message_id` lokal/server, dan lebih baru dari max(baca lokal, `last_read_at` daftar + `latest-unread`, `joined_at`, `first_entered_at`, `account_created_at`). Bila `latest-unread` berhasil tetapi ruang tidak ada di dalamnya, ruang itu tidak unread. Saat daftar dari cache, `latest-unread` tidak dipanggil.
+  - `POST /{id}/read {messageId?}` best effort setelah tanda baca lokal (`UnreadTracker`, hanya di memori).
+  - Buat: `POST /v1/communities {name, description?}` (Plus), lalu avatar `community-avatar` (butuh id + owner) dan `PATCH avatar_url = publicUrl?v=<epoch ms>`. PATCH memakai `coalesce`, jadi field null tidak dikirim dan tidak bisa menghapus nilai. Hapus/ubah hanya owner (403 `OWNER_REQUIRED`).
+  - `PresignRequest.communityId` wajib untuk `community-media` (anggota + Plus) dan `community-avatar`.
+- Chat:
+  - `POST /{id}/messages` strict; `SendMessageRequest` tanpa default null, jadi hanya field terisi yang dikirim. Kirim optimistis dengan id `local-<uuid>`; POST tidak pernah diulang otomatis, pesan gagal bisa "Ulangi" atau "Buang". Event WS untuk pesan yang sama digabung per id server.
+  - Foto: `compressChatPhotoWebp` (sisi terpanjang ≤ 1920, WebP q86 lalu q82, ≤ 10 MiB, EXIF dibuang), unggah `community-media`, lalu pesan `image` dengan `media_url` + `media_mime`.
+  - Sebutan: `activeMentionQuery`/`mentionCandidates` (maks 6, tanpa diri sendiri), `resolveMentionedUserIds` maks 20 dari daftar anggota.
+  - Hapus `DELETE /v1/communities/messages/{id}` (pengirim atau owner). Lapor `community_message` lewat `SocialRepository.report` dengan `community_id` + `reported_user_id`.
+  - Kirim pesan butuh Plus sosial penuh (403 `HIQEO_PLUS_SOCIAL_REQUIRED`, `ApiException.requiresPlusSocial`); membaca, bergabung, keluar tetap gratis.
+- Mute (`ChatMuteRepository`): `GET/PUT /v1/mutes` (`{room_type, room_id, is_muted, muted_until?}` strict), disimpan per akun di `AccountPrefs` `chat_mutes_<userId>` supaya service FCM bisa memeriksa tanpa jaringan. Selamanya = `9999-12-31T23:59:59Z`; baris server `is_muted` dengan `muted_until` null juga selamanya. Aksi offline disimpan `pending` dan dikirim ulang saat `refresh` (daftar komunitas dibuka); pending menang atas server.
+- Inbox: `GET /v1/notifications?limit=100`, `POST /{id}/read`, `POST /read-all`. Dimuat ulang saat event WS `friendship`, `emergency_contact`, `sos`, `sos_nearby`. Ketukan: `friend_request` ke Teman, `emergency_contact*` ke Kontak Darurat, SOS lewat `decidePush` (radius 5 km yang sama) ke overlay.
+- Push sosial (`decideSocialPush`, dicek sebelum `decidePush`):
+  - `community_chat` ke kanal `hiqeo_community_messages`, `community_mention` ke `hiqeo_mentions` (IMPORTANCE_HIGH), `friend_request` ke `hiqeo_social_prep`.
+  - Diabaikan bila pengirim = diri sendiri, ruang dimute lokal (chat dan sebutan), atau ruang sedang terbuka (`SafetyAlerts.activeCommunityId`, diisi saat layar chat resumed). Dedup `msg:<message_id>` lewat `SafetyAlerts.firstTime`. SOS tidak pernah terkena mute.
+  - Satu notifikasi per ruang (id = hash `community:<id>`). Ketukan membawa extra `EXTRA_ROUTE` (`community:<id>|friends|contacts|notifications`, `AppRoute.parse`) dengan `FLAG_IMMUTABLE or FLAG_UPDATE_CURRENT`. `MainActivity` memprosesnya di `onCreate` (hanya bila `savedInstanceState == null`) dan `onNewIntent`, lalu `removeExtra`, jadi rotasi tidak membuka rute dua kali.
+- Navigasi: tab Grup = `SocialScreen` (Komunitas + stub Leaderboard Fase 6, tautan Teman dan Notifikasi). Rute penuh layar `KomunitasChat(id)`, `KomunitasInfo(id)`, `NotifikasiRoute`. `StubRoute.Notifikasi` dihapus.
+- Tidak di-port di 5B: `/v1/profiles/batch` dan `/v1/profiles/lookup` (nama anggota sudah ada di `/members`), pemisah "pesan belum dibaca" di dalam ruang, sorot teks sebutan, badge unread di navbar, dan tanda baca yang bertahan saat proses mati.
+
 ### Endpoint fase berikutnya (inventaris dari `../app/lib`)
 
 - Fase 2 (sudah): `/v1/catalog/mountains` dan `/v1/catalog/gpx/{trailId}`, keduanya publik (`NO_AUTH`). `/v1/catalog/mountains/{id}` belum dipakai.
 - Fase 3 (sudah): `/v1/hikes/sync`. Ditunda: `GET /v1/hikes` (hidrasi riwayat) ke Fase 5, `/v1/backups/sessions` ke Fase 6.
 - Fase 4 (sudah): `/v1/sos/activate`, `/v1/sos/{id}/cancel`, `/v1/safety/contacts`, `/v1/safety/contacts/{id}`, `/v1/safety/contacts/{id}/respond`, `/v1/notifications/fcm-token`, `/v1/presence/anonymous-device`, `/v1/presence/device-location`.
 - Fase 5A (sudah): `GET /v1/hikes`, `/v1/friends`, `/v1/reports`, `/v1/media/presign`, `GET /v1/profiles/{id}`, `GET /v1/profiles/search`, `/v1/achievements/sync`, `/v1/achievements/pins`, `/v1/users/{id}/achievements`.
-- Fase 5B: `/v1/communities/*`, WebSocket (`subscribe_community`, `unsubscribe_community`), `/v1/mutes`, `/v1/notifications/*` (selain fcm-token), `/v1/presence/heartbeat`, `/v1/profiles/batch`, `/v1/profiles/lookup`. `/v1/jejak/*` dilewati (Flutter tidak punya UI).
+- Fase 5B (sudah, kecuali `/v1/profiles/batch` dan `/v1/profiles/lookup`): `/v1/communities/*`, WebSocket (`subscribe_community`, `unsubscribe_community`), `/v1/mutes`, `/v1/notifications/*` (selain fcm-token), `/v1/presence/heartbeat`, `/v1/profiles/batch`, `/v1/profiles/lookup`. `/v1/jejak/*` dilewati (Flutter tidak punya UI).
 - Fase 6: `/v1/strava/*`, `/v1/leaderboard`, `/v1/forecast`, Open-Meteo, Mapbox Static.
 
 ## Database lokal
@@ -167,7 +200,7 @@ Room `hiqeo.db`. Nama tabel, kolom, dan indeks sama dengan drift (`../app/lib/in
 4. (Kode selesai, menunggu uji manual di emulator dan perangkat nyata) Safety: SOS tahan 3 detik + hitung mundur + kategori + tangga status, antrean SOS di Room + WorkManager, kontak darurat, P3K, slide-to-call 115/112 (`ACTION_DIAL`), FCM + overlay SOS terdekat.
 5. Sosial dan akun, dipecah tiga (rencana di `docs/fase-5-rencana.md`):
    - 5A (kode selesai, menunggu uji manual di emulator): riwayat + hidrasi + peta riwayat, pencapaian + sinyal tracking, profil + avatar R2, profil publik, pengaturan, teman + cari + lapor akun, kontak darurat akun Hiqeo.
-   - 5B: WebSocket + presence, komunitas + chat, mute, unread, inbox notifikasi, push FCM non-SOS, putar video.
+   - 5B (kode selesai, menunggu uji manual di emulator dan perangkat nyata): WebSocket + presence, komunitas + chat, mute, unread, inbox notifikasi, push FCM non-SOS, putar video.
    - 5C (opsional): kirim video chat.
 6. Kartu Pendakian (20 preset, PNG 1080×1350, video), Strava, Plus (billing tetap mock, Open-Meteo, Ed25519, recap, leaderboard, verifikasi pelajar, backup cloud, ekspor GPX).
 

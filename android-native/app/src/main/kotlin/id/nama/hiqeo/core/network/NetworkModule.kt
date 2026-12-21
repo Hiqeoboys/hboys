@@ -128,6 +128,18 @@ object NetworkModule {
     @Singleton
     fun mediaApi(retrofit: Retrofit): MediaApi = retrofit.create(MediaApi::class.java)
 
+    @Provides
+    @Singleton
+    fun communityApi(retrofit: Retrofit): CommunityApi = retrofit.create(CommunityApi::class.java)
+
+    @Provides
+    @Singleton
+    fun muteApi(retrofit: Retrofit): MuteApi = retrofit.create(MuteApi::class.java)
+
+    @Provides
+    @Singleton
+    fun notificationApi(retrofit: Retrofit): NotificationApi = retrofit.create(NotificationApi::class.java)
+
     // noBackupFilesDir: cache boleh hilang dan tidak ikut backup.
     @Provides
     @Singleton

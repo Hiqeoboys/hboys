@@ -38,6 +38,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import id.nama.hiqeo.R
 import id.nama.hiqeo.core.auth.TokenStore
 import id.nama.hiqeo.core.network.ApiException
+import id.nama.hiqeo.core.realtime.RealtimeClient
+import id.nama.hiqeo.core.realtime.RealtimeEvent
 import id.nama.hiqeo.core.network.dto.UserSummaryDto
 import id.nama.hiqeo.data.db.EmergencyContactEntity
 import id.nama.hiqeo.data.db.LocalHiqeoEmergencyContactEntity
@@ -60,6 +62,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
@@ -78,6 +81,7 @@ class EmergencyContactsViewModel @Inject constructor(
     private val repository: EmergencyContactRepository,
     private val tokenStore: TokenStore,
     private val directory: UserDirectory,
+    realtime: RealtimeClient,
 ) : ViewModel() {
     val signedIn: StateFlow<Boolean> = tokenStore.session.map { it != null }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
@@ -107,6 +111,8 @@ class EmergencyContactsViewModel @Inject constructor(
 
     init {
         refresh()
+        // Event WS `emergency_contact`: status undangan akun Hiqeo berubah di HP lain.
+        viewModelScope.launch { realtime.events.filter { it is RealtimeEvent.EmergencyContact }.collect { refresh() } }
     }
 
     private fun perform(block: suspend () -> String?) {

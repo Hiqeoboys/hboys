@@ -35,3 +35,7 @@ fun isActivePlus(isPlus: Boolean?, planId: String?, expiresAt: String?, now: Ins
 /** Fitur sosial penuh (buat komunitas, kirim pesan, minta pertemanan, unggah media komunitas). */
 fun hasFullPlusSocial(isPlus: Boolean?, planId: String?, expiresAt: String?, now: Instant = Instant.now()): Boolean =
     isActivePlus(isPlus, planId, expiresAt, now) && normalizePlanId(planId) in SOCIAL_PLANS
+
+/** 403 gerbang Plus dari server (kirim pesan, buat komunitas, unggah media komunitas, minta pertemanan). */
+val id.nama.hiqeo.core.network.ApiException.requiresPlusSocial: Boolean
+    get() = statusCode == 403 && code == "HIQEO_PLUS_SOCIAL_REQUIRED"

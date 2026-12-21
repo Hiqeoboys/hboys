@@ -14,6 +14,7 @@ import id.nama.hiqeo.MainActivity
 import id.nama.hiqeo.R
 import id.nama.hiqeo.core.auth.TokenStore
 import id.nama.hiqeo.feature.safety.application.SosLocationProvider
+import id.nama.hiqeo.feature.social.data.ChatMuteRepository
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +35,8 @@ class HiqeoMessagingService : FirebaseMessagingService() {
 
     @Inject lateinit var location: SosLocationProvider
 
+    @Inject lateinit var mutes: ChatMuteRepository
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onNewToken(token: String) {
@@ -42,10 +45,11 @@ class HiqeoMessagingService : FirebaseMessagingService() {
 
     // Dipanggil di thread latar dengan jatah ±20 detik; runBlocking aman di sini.
     override fun onMessageReceived(message: RemoteMessage) {
-        val action = decidePush(message.data, tokenStore.current()?.user?.id) {
-            runBlocking { location.lastKnown() }?.let { it.lat to it.lon }
-        }
+        val me = tokenStore.current()?.user?.id
+        val action = decideSocialPush(message.data, me, { runBlocking { mutes.isMutedNow("community", it) } }, alerts.activeCommunityId)
+            ?: decidePush(message.data, me) { runBlocking { location.lastKnown() }?.let { it.lat to it.lon } }
         when (action) {
+            is PushAction.Social -> if (action.dedupKey == null || alerts.firstTime(action.dedupKey)) SafetyNotifications.showSocial(this, action)
             is PushAction.Sos -> if (alerts.firstTime(action.alert.sosId)) {
                 if (alerts.appInForeground) alerts.show(action.alert) else SafetyNotifications.showSos(this, action.alert)
             }
@@ -63,9 +67,8 @@ class HiqeoMessagingService : FirebaseMessagingService() {
 /** Notifikasi saat aplikasi di latar. Tanpa full-screen intent dan tanpa SYSTEM_ALERT_WINDOW. */
 object SafetyNotifications {
     const val CHANNEL_SOS = "hiqeo_sos_urgent"
-    const val CHANNEL_SOCIAL = "hiqeo_social_prep"
     const val EXTRA_ALERT = "id.nama.hiqeo.push.ALERT"
-    const val EXTRA_OPEN_CONTACTS = "id.nama.hiqeo.push.OPEN_CONTACTS"
+    const val EXTRA_ROUTE = "id.nama.hiqeo.push.ROUTE"
     private const val CONTACT_REQUEST_ID = 4100
 
     fun ensureChannels(context: Context) {
@@ -76,7 +79,13 @@ object SafetyNotifications {
             },
         )
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_SOCIAL, context.getString(R.string.push_channel_social), NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(CHANNEL_SOCIAL_PREP, context.getString(R.string.push_channel_social), NotificationManager.IMPORTANCE_DEFAULT),
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_COMMUNITY, context.getString(R.string.push_channel_community), NotificationManager.IMPORTANCE_DEFAULT),
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_MENTIONS, context.getString(R.string.push_channel_mentions), NotificationManager.IMPORTANCE_HIGH),
         )
     }
 
@@ -88,17 +97,23 @@ object SafetyNotifications {
     }
 
     fun showContactRequest(context: Context, title: String, body: String) {
-        val intent = Intent(context, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra(EXTRA_OPEN_CONTACTS, true)
-        post(context, CHANNEL_SOCIAL, CONTACT_REQUEST_ID, title, body, intent, urgent = false)
+        post(context, CHANNEL_SOCIAL_PREP, CONTACT_REQUEST_ID, title, body, routeIntent(context, AppRoute.Contacts), urgent = false)
     }
+
+    /** Satu notifikasi per ruang/permintaan ([PushAction.Social.tag]); pesan baru di ruang yang sama menggantikannya. */
+    fun showSocial(context: Context, action: PushAction.Social) {
+        post(context, action.channel, action.tag.hashCode(), action.title, action.body, routeIntent(context, action.route), urgent = false)
+    }
+
+    private fun routeIntent(context: Context, route: AppRoute) = Intent(context, MainActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        .putExtra(EXTRA_ROUTE, route.wire)
 
     private fun post(context: Context, channel: String, id: Int, title: String, body: String, intent: Intent, urgent: Boolean) {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
         ensureChannels(context)
         val notification = NotificationCompat.Builder(context, channel)
-            .setSmallIcon(R.drawable.ic_lucide_siren)
+            .setSmallIcon(if (urgent) R.drawable.ic_lucide_siren else R.drawable.ic_lucide_users)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

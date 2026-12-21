@@ -24,6 +24,7 @@ import id.nama.hiqeo.core.network.dto.RegisterRequest
 import id.nama.hiqeo.core.network.dto.TokenPairResponse
 import id.nama.hiqeo.core.network.dto.UsernameRequest
 import id.nama.hiqeo.core.push.PushTokenRegistrar
+import id.nama.hiqeo.core.realtime.RealtimeClient
 import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -39,6 +40,7 @@ class AuthRepository @Inject constructor(
     private val google: GoogleCredentialClient,
     private val json: Json,
     private val pushRegistrar: PushTokenRegistrar,
+    private val realtime: RealtimeClient,
 ) {
     val session: StateFlow<StoredSession?> = tokenStore.session
 
@@ -114,12 +116,15 @@ class AuthRepository @Inject constructor(
         } catch (_: ApiException) {
             // Offline: sesi lokal tetap dihapus; refresh token di server kedaluwarsa sendiri.
         }
+        // WebSocket ditutup (dan subscribe dikosongkan) sebelum sesi dihapus, supaya tidak ada koneksi akun lama yang tersisa.
+        realtime.stop()
         tokenStore.clear()
         google.clearState(context)
     }
 
     suspend fun deleteAccount(context: Context) {
         apiCall(json) { authApi.deleteAccount() }
+        realtime.stop()
         tokenStore.clear()
         google.clearState(context)
     }

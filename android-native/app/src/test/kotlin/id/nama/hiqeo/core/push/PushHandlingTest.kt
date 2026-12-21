@@ -59,4 +59,60 @@ class PushHandlingTest {
         // Riwayat dibatasi 50 entri, jadi id paling lama boleh diperingatkan lagi.
         assertTrue(alerts.firstTime("sos-1"))
     }
+
+    private val chatData = mapOf(
+        "type" to "community_chat", "community_id" to "c-1", "room_id" to "c-1", "room_name" to "Pendaki Merbabu",
+        "message_id" to "m-1", "sender_id" to "u-rani", "sender_name" to "Rani", "message_text" to "Berangkat jam 4",
+        "route" to "/grup", "channel_id" to CHANNEL_COMMUNITY,
+    )
+
+    @Test
+    fun pesanKomunitasMembukaRuangDanTanpaJudulServerMemakaiFormatFlutter() {
+        val action = decideSocialPush(chatData, "u-me", { false }, null) as PushAction.Social
+        assertEquals(CHANNEL_COMMUNITY, action.channel)
+        assertEquals(AppRoute.Community("c-1"), action.route)
+        assertEquals("Pendaki Merbabu - Rani", action.title)
+        assertEquals("Rani: Berangkat jam 4", action.body)
+        assertEquals("msg:m-1", action.dedupKey)
+        assertEquals(AppRoute.Community("c-1"), AppRoute.parse(action.route.wire))
+
+        val mention = decideSocialPush(chatData + ("type" to TYPE_COMMUNITY_MENTION), "u-me", { false }, null) as PushAction.Social
+        assertEquals(CHANNEL_MENTIONS, mention.channel)
+        assertEquals("Rani menyebut Anda di Pendaki Merbabu", mention.title)
+    }
+
+    @Test
+    fun pesanSendiriRuangDimuteDanRuangTerbukaTidakDitampilkan() {
+        assertEquals(PushAction.Ignore, decideSocialPush(chatData + ("sender_id" to "u-me"), "u-me", { false }, null))
+        assertEquals(PushAction.Ignore, decideSocialPush(chatData, "u-me", { it == "c-1" }, null))
+        assertEquals(PushAction.Ignore, decideSocialPush(chatData, "u-me", { false }, "c-1"))
+        // Sebutan juga ikut mute ruang, seperti Flutter.
+        assertEquals(PushAction.Ignore, decideSocialPush(chatData + ("type" to TYPE_COMMUNITY_MENTION), "u-me", { true }, null))
+        assertTrue(decideSocialPush(chatData, "u-me", { false }, "c-lain") is PushAction.Social)
+    }
+
+    @Test
+    fun sosTidakPernahTerkenaMuteRuang() {
+        assertEquals(null, decideSocialPush(nearbyData, "u-me", { true }, "c-1"))
+        assertTrue(decidePush(nearbyData, "u-me", near) is PushAction.Sos)
+    }
+
+    @Test
+    fun messageIdSamaHanyaDitampilkanSekali() {
+        val alerts = SafetyAlerts()
+        val action = decideSocialPush(chatData, "u-me", { false }, null) as PushAction.Social
+        assertTrue(alerts.firstTime(action.dedupKey!!))
+        assertFalse(alerts.firstTime(action.dedupKey!!))
+    }
+
+    @Test
+    fun permintaanTemanMembukaLayarTeman() {
+        val action = decideSocialPush(mapOf("type" to "friend_request", "friendshipId" to "f-1"), "u-me", { true }, null) as PushAction.Social
+        assertEquals(CHANNEL_SOCIAL_PREP, action.channel)
+        assertEquals(AppRoute.Friends, action.route)
+        assertEquals("Permintaan Pertemanan Baru", action.title)
+        assertEquals(AppRoute.Friends, AppRoute.parse("friends"))
+        assertEquals(null, AppRoute.parse("community:"))
+        assertEquals(null, AppRoute.parse("https://evil.example"))
+    }
 }

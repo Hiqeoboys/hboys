@@ -55,10 +55,18 @@ import id.nama.hiqeo.feature.profile.ui.ProfilPublik
 import id.nama.hiqeo.feature.profile.ui.ProfileScreen
 import id.nama.hiqeo.feature.profile.ui.PublicProfileScreen
 import id.nama.hiqeo.feature.profile.ui.SettingsScreen
+import id.nama.hiqeo.feature.notifications.ui.NotificationsScreen
+import id.nama.hiqeo.feature.notifications.ui.NotifikasiRoute
+import id.nama.hiqeo.feature.social.ui.CommunityChatScreen
+import id.nama.hiqeo.feature.social.ui.CommunityInfoScreen
 import id.nama.hiqeo.feature.social.ui.FriendsScreen
+import id.nama.hiqeo.feature.social.ui.KomunitasChat
+import id.nama.hiqeo.feature.social.ui.KomunitasInfo
+import id.nama.hiqeo.feature.social.ui.SocialScreen
 import id.nama.hiqeo.feature.auth.AuthUiState
 import id.nama.hiqeo.feature.auth.AuthViewModel
 import id.nama.hiqeo.feature.auth.ProfileOnboardingScreen
+import id.nama.hiqeo.core.push.AppRoute
 import id.nama.hiqeo.core.push.SafetyAlerts
 import id.nama.hiqeo.feature.safety.ui.EmergencyContactsScreen
 import id.nama.hiqeo.feature.safety.ui.FirstAidDetailScreen
@@ -117,7 +125,6 @@ import kotlinx.serialization.Serializable
 /** Rute penuh layar Flutter yang belum di-port, beserta fase pengerjaannya. */
 enum class StubRoute(val path: String, val title: String, val phase: Int) {
     PanduanPemula("/panduan-pemula", "Panduan Pemula", 4),
-    Notifikasi("/notifikasi", "Notifikasi", 5),
     Kartu("/kartu", "Kartu Pendakian", 6),
 }
 
@@ -142,15 +149,16 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts) {
     val hazeState = rememberHazeState()
 
     val sosAlert by alerts.alert.collectAsStateWithLifecycle()
-    val openContacts by alerts.openContacts.collectAsStateWithLifecycle()
+    val pendingRoute by alerts.route.collectAsStateWithLifecycle()
 
     LaunchedEffect(state.needsOnboarding) {
         if (state.needsOnboarding) navController.navigate(LengkapiProfil) { launchSingleTop = true }
     }
-    LaunchedEffect(openContacts) {
-        if (openContacts) {
-            alerts.consumeOpenContacts()
-            navController.navigate(KontakDarurat) { launchSingleTop = true }
+    // Rute dari ketukan notifikasi push (MainActivity) dan baris inbox.
+    LaunchedEffect(pendingRoute) {
+        pendingRoute?.let {
+            alerts.consumeRoute()
+            navController.openRoute(it)
         }
     }
 
@@ -203,6 +211,20 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts) {
                         FriendsScreen(onBack = navController::popBackStack, onOpenProfile = { navController.navigate(ProfilPublik(it)) })
                     }
                     composable<ProfilPublik> { PublicProfileScreen(onBack = navController::popBackStack) }
+                    composable<KomunitasChat> {
+                        CommunityChatScreen(onBack = navController::popBackStack, onOpenInfo = { navController.navigate(KomunitasInfo(it)) })
+                    }
+                    composable<KomunitasInfo> {
+                        CommunityInfoScreen(
+                            onBack = navController::popBackStack,
+                            // Keluar/hapus: kembali ke daftar komunitas, ruang chat ikut ditutup.
+                            onGone = { navController.popBackStack<KomunitasChat>(inclusive = true) },
+                            onOpenProfile = { navController.navigate(ProfilPublik(it)) },
+                        )
+                    }
+                    composable<NotifikasiRoute> {
+                        NotificationsScreen(onBack = navController::popBackStack, onRoute = navController::openRoute)
+                    }
                     composable<PengaturanRoute> { SettingsScreen(onBack = navController::popBackStack) }
                     composable<FullScreenStub> { backStack ->
                         val stub = backStack.toRoute<FullScreenStub>().stub
@@ -226,6 +248,15 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts) {
             }
             sosAlert?.let { NearbySosOverlay(it, onDismiss = alerts::dismiss, modifier = Modifier.align(Alignment.TopCenter)) }
         }
+    }
+}
+
+private fun NavHostController.openRoute(route: AppRoute) {
+    when (route) {
+        is AppRoute.Community -> navigate(KomunitasChat(route.communityId)) { launchSingleTop = true }
+        AppRoute.Friends -> navigate(TemanRoute) { launchSingleTop = true }
+        AppRoute.Contacts -> navigate(KontakDarurat) { launchSingleTop = true }
+        AppRoute.Notifications -> navigate(NotifikasiRoute) { launchSingleTop = true }
     }
 }
 
@@ -270,7 +301,12 @@ private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController
     }
     navigation<GrupGraph>(startDestination = GrupHome) {
         composable<GrupHome> {
-            TabHome("Sosial", null, listOf("Teman" to { nav.navigate(TemanRoute) }, StubRoute.Notifikasi.title to { open(StubRoute.Notifikasi) }))
+            SocialScreen(
+                onOpenCommunity = { nav.navigate(KomunitasChat(it)) },
+                onOpenNotifications = { nav.navigate(NotifikasiRoute) },
+                onOpenFriends = { nav.navigate(TemanRoute) },
+                onSignIn = { nav.navigate(Akun) },
+            )
         }
     }
     navigation<ProfilGraph>(startDestination = ProfilHome) {
