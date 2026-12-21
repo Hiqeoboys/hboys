@@ -185,7 +185,14 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts) {
                         )
                     }
                     composable<PetaJalur> { TrailMapScreen(onBack = navController::popBackStack) }
-                    composable<PetaJalur3D> { Trail3DScreen(onBack = navController::popBackStack) }
+                    composable<PetaJalur3D> { backStack ->
+                        val route = backStack.toRoute<PetaJalur3D>()
+                        Trail3DScreen(
+                            onBack = navController::popBackStack,
+                            // WebGL tidak tersedia: ganti layar 3D dengan peta 2D jalur yang sama.
+                            onOpen2D = { navController.navigate(PetaJalur(route.mountainId, route.trailId)) { popUpTo<PetaJalur3D> { inclusive = true } } },
+                        )
+                    }
                     composable<SiapNaikRoute> {
                         SiapNaikScreen(
                             onBack = navController::popBackStack,

@@ -11,11 +11,13 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,7 +50,7 @@ internal fun isAllowedTrail3DNavigation(url: Uri): Boolean =
     url.toString() == "about:blank" || (url.scheme == "https" && url.host == WebViewAssetLoader.DEFAULT_DOMAIN)
 
 @Composable
-fun Trail3DScreen(onBack: () -> Unit, viewModel: TrailViewModel = hiltViewModel()) {
+fun Trail3DScreen(onBack: () -> Unit, onOpen2D: () -> Unit, viewModel: TrailViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val dark = LocalHiqeoColors.current.isDark
     Box(Modifier.fillMaxSize()) {
@@ -57,12 +59,23 @@ fun Trail3DScreen(onBack: () -> Unit, viewModel: TrailViewModel = hiltViewModel(
             is TrailLoadState.Failed -> Text(stringResource(R.string.map_gpx_failed, s.message), Modifier.align(Alignment.Center).padding(HiqeoSpacing.xl))
             is TrailLoadState.Loaded -> {
                 var rendererGone by remember { mutableStateOf(false) }
-                if (rendererGone) {
+                var webGlUnavailable by remember { mutableStateOf(false) }
+                if (webGlUnavailable) {
+                    Column(Modifier.align(Alignment.Center).padding(HiqeoSpacing.xl), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(stringResource(R.string.map_3d_unsupported))
+                        TextButton(onClick = onOpen2D) { Text(stringResource(R.string.map_open_2d)) }
+                    }
+                } else if (rendererGone) {
                     Text(stringResource(R.string.map_3d_stopped), Modifier.align(Alignment.Center).padding(HiqeoSpacing.xl))
                 } else {
                     AndroidView(
                         factory = { context ->
-                            Trail3DWebView(context, trailInitConfig(s.route, dark, isSatellite = false)) { rendererGone = true }
+                            Trail3DWebView(
+                                context,
+                                trailInitConfig(s.route, dark, isSatellite = false),
+                                onRendererGone = { rendererGone = true },
+                                onWebGlUnavailable = { webGlUnavailable = true },
+                            )
                         },
                         modifier = Modifier.fillMaxSize(),
                         onRelease = { it.release() },
@@ -82,6 +95,7 @@ private class Trail3DWebView(
     context: Context,
     private val initConfig: JsonObject,
     private val onRendererGone: () -> Unit,
+    private val onWebGlUnavailable: () -> Unit,
 ) : WebView(context) {
     private val main = Handler(Looper.getMainLooper())
     private var configSent = false
@@ -125,6 +139,7 @@ private class Trail3DWebView(
         fun postMessage(message: String) {
             val type = runCatching { Json.parseToJsonElement(message).jsonObject["type"]?.jsonPrimitive?.content }.getOrNull()
             if (type == "htmlLoaded" || type == "ready") main.post(::pushInitialConfig)
+            if (type == "webglUnavailable") main.post { if (!released) onWebGlUnavailable() }
         }
     }
 

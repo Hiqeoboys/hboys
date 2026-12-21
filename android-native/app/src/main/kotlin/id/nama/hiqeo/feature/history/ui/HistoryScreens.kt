@@ -87,9 +87,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 @Serializable data class RiwayatDetail(val sessionId: String)
 
@@ -269,11 +272,21 @@ fun HistoryDetailScreen(
             Box(Modifier.fillMaxWidth().height(320.dp)) {
                 if (d.points.count { isUsableCoordinate(it.lat, it.lon) } >= 2) {
                     var rendererGone by remember { mutableStateOf(false) }
-                    if (rendererGone) {
+                    var webGlUnavailable by remember { mutableStateOf(false) }
+                    if (webGlUnavailable) {
+                        Text("Perangkat ini belum mendukung peta rute (WebGL).", Modifier.align(Alignment.Center).padding(HiqeoSpacing.lg))
+                    } else if (rendererGone) {
                         Text("Peta berhenti. Buka ulang layar ini.", Modifier.align(Alignment.Center))
                     } else {
                         AndroidView(
-                            factory = { HistoryMapWebView(it, historyMapPayload(d.points, dark, s.isJogging)) { rendererGone = true } },
+                            factory = {
+                                HistoryMapWebView(
+                                    it,
+                                    historyMapPayload(d.points, dark, s.isJogging),
+                                    onRendererGone = { rendererGone = true },
+                                    onWebGlUnavailable = { webGlUnavailable = true },
+                                )
+                            },
                             modifier = Modifier.fillMaxSize(),
                             onRelease = { it.release() },
                         )
@@ -338,6 +351,7 @@ private class HistoryMapWebView(
     context: Context,
     private val payload: JsonObject,
     private val onRendererGone: () -> Unit,
+    private val onWebGlUnavailable: () -> Unit,
 ) : WebView(context) {
     private val main = Handler(Looper.getMainLooper())
     private var initialized = false
@@ -376,7 +390,10 @@ private class HistoryMapWebView(
     private inner class Bridge {
         // progress/offline/basemap belum dipakai UI; `ready` datang setelah init, jadi tidak perlu ditangani.
         @JavascriptInterface
-        fun postMessage(@Suppress("UNUSED_PARAMETER") message: String) = Unit
+        fun postMessage(message: String) {
+            val type = runCatching { Json.parseToJsonElement(message).jsonObject["type"]?.jsonPrimitive?.content }.getOrNull()
+            if (type == "webglUnavailable") main.post { if (!released) onWebGlUnavailable() }
+        }
     }
 
     private fun pushInitialConfig() {

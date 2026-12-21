@@ -1082,21 +1082,28 @@
 
         var style = buildBaseStyle(hiqeoState.styleMode, isDarkTheme());
 
-        map = new maplibregl.Map({
-          container: 'map',
-          style: style,
-          center: initCenter,
-          zoom: initZoom,
-          pitch: 62,
-          bearing: initBearing,
-          maxPitch: 78,
-          pixelRatio: Math.min(window.devicePixelRatio || 1, 1.5),
-          attributionControl: { compact: true },
-          antialias: false,
-          preserveDrawingBuffer: true,
-          fadeDuration: 150,
-          maxTileCacheSize: 40
-        });
+        try {
+          map = new maplibregl.Map({
+            container: 'map',
+            style: style,
+            center: initCenter,
+            zoom: initZoom,
+            pitch: 62,
+            bearing: initBearing,
+            maxPitch: 78,
+            pixelRatio: Math.min(window.devicePixelRatio || 1, 1.5),
+            attributionControl: { compact: true },
+            antialias: false,
+            preserveDrawingBuffer: true,
+            fadeDuration: 150,
+            maxTileCacheSize: 40
+          });
+        } catch (_) {
+          // WebGL tidak tersedia (GPU di-blocklist, WebView lama): native menampilkan pesan pengganti.
+          map = null;
+          postToFlutter({ type: 'webglUnavailable' });
+          return;
+        }
 
         var mapContainer = document.getElementById('map');
         if (mapContainer && typeof ResizeObserver === 'function') {

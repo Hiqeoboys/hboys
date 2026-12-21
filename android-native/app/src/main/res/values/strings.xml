@@ -43,6 +43,7 @@
     <string name="map_estimate">Perkiraan ukuran %1$d MB</string>
     <string name="map_downloaded">Tersedia offline</string>
     <string name="map_3d_stopped">Peta 3D berhenti. Kembali lalu buka lagi.</string>
+    <string name="map_3d_unsupported">Perangkat ini belum mendukung peta 3D (WebGL).</string>
     <string name="map_not_configured">Peta belum dikonfigurasi. Isi MAPBOX_ACCESS_TOKEN di keys.properties.</string>
     <string name="map_gpx_failed">Jalur belum bisa dimuat: %1$s</string>
     <string name="map_style_outdoors">Standar</string>

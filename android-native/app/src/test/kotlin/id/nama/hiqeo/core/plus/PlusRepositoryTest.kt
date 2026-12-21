@@ -39,17 +39,22 @@ class PlusRepositoryTest {
     @Before
     fun setUp() {
         server.start()
-        val base = server.url("/").toString().trimEnd('/')
         tokens = TokenStore(testDataStore(tmp.newFolder()), testAead(), hiqeoJson)
         store = EntitlementStore(testDataStore(tmp.newFolder()), testAead())
+        repository = newRepository(keepTokenOnFreeAccount = true)
+    }
+
+    private fun newRepository(keepTokenOnFreeAccount: Boolean): PlusRepository {
+        val base = server.url("/").toString().trimEnd('/')
         val retrofit = buildRetrofit(base, buildApiClient(base, tokens, hiqeoJson, sleep = {}), hiqeoJson)
-        repository = PlusRepository(
+        return PlusRepository(
             tokens,
             store,
             retrofit.create(PlusApi::class.java),
             OfflineGetCache(tmp.newFolder(), hiqeoJson),
             hiqeoJson,
             EntitlementVerifier(DEV_PUBLIC_KEY),
+            keepTokenOnFreeAccount,
         ) { now }
     }
 
@@ -111,6 +116,35 @@ class PlusRepositoryTest {
         assertEquals(PlusAccessState.Active, access.state)
         assertEquals("starter", access.planId)
         assertFalse(access.hasFullSocialAccess)
+    }
+
+    @Test
+    fun releaseMencabutTokenSaatAkunBukanPlus() = runBlocking {
+        val release = newRepository(keepTokenOnFreeAccount = false)
+        signIn(ProfileDto(id = me, isPlus = true, plusPlanId = "annual", plusExpiresAt = "2026-12-01T00:00:00Z"))
+        store.saveToken(devToken(me, "annual", now, Duration.ofDays(30)))
+        assertEquals(PlusAccessState.Active, release.refresh().state)
+        assertTrue(store.token() != null)
+
+        signIn(ProfileDto(id = me, isPlus = false))
+        assertEquals(PlusAccessState.Free, release.refresh().state)
+        assertNull(store.token())
+    }
+
+    @Test
+    fun debugMempertahankanTokenUjiDiAkunGratis() = runBlocking {
+        signIn(ProfileDto(id = me, isPlus = false))
+        store.saveToken(devToken(me, "annual", now, Duration.ofDays(30)))
+        assertEquals(PlusAccessState.Active, repository.refresh().state)
+        assertTrue(store.token() != null)
+    }
+
+    @Test
+    fun releaseMempertahankanTokenTamu() = runBlocking {
+        val release = newRepository(keepTokenOnFreeAccount = false)
+        store.saveToken(devToken(PlusRepository.GUEST_SUBJECT, "annual", now, Duration.ofDays(30)))
+        assertTrue(release.refresh().hasPlus)
+        assertTrue(store.token() != null)
     }
 
     @Test

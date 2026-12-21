@@ -32,6 +32,8 @@ class PlusRepository internal constructor(
     private val cache: OfflineGetCache,
     private val json: Json,
     private val verifier: EntitlementVerifier,
+    /** Debug saja: token uji dipertahankan di akun gratis agar gerbang klien bisa diuji. Release mencabutnya seperti Flutter. */
+    private val keepTokenOnFreeAccount: Boolean,
     private val clock: () -> Instant,
 ) {
     @Inject
@@ -43,6 +45,7 @@ class PlusRepository internal constructor(
         json,
         // Release: hanya PLUS_PUBLIC_KEY (fallback null). Debug: kunci dev bila PLUS_PUBLIC_KEY kosong.
         EntitlementVerifier(BuildConfig.PLUS_PUBLIC_KEY.ifBlank { PlusDevTools.fallbackPublicKey.orEmpty() }),
+        BuildConfig.DEBUG,
         Instant::now,
     )
 
@@ -61,10 +64,10 @@ class PlusRepository internal constructor(
         val user = tokenStore.current()?.user
         val subject = user?.id ?: GUEST_SUBJECT
 
-        // shortcut: token tidak dicabut saat akun bukan Plus (Flutter mencabutnya) supaya token uji debug bisa menguji
-        // gerbang klien di akun gratis; tinjau ulang saat token diterbitkan server bersama billing.
+        // Sama dengan syncAccountPlus Flutter: token dibuang bila subjeknya lain atau akun yang login bukan Plus (kecuali debug).
+        val revokeForFreeAccount = !keepTokenOnFreeAccount && user != null && !user.isPlus
         val payload = store.token()?.let { raw ->
-            val parsed = verifier.verify(raw)?.takeIf { it.subject == subject }
+            val parsed = verifier.verify(raw)?.takeIf { it.subject == subject && !revokeForFreeAccount }
             if (parsed == null) store.clearToken()
             parsed
         }
