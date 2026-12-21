@@ -1,5 +1,5 @@
 // Mengubah SVG Lucide (paket npm lucide-static, lisensi ISC) menjadi VectorDrawable res/drawable/ic_lucide_*.xml.
-// Daftar ikon = semua `LucideIcons.<nama>` di ../app/lib ditambah EXTRA (ikon khusus native).
+// Daftar ikon = semua `LucideIcons.<nama>` di ../app/lib.
 // Unduh paket sekali ke folder sementara, lalu jalankan:
 //   node tools/sync-lucide-icons.mjs <folder>/package/icons
 // Gagal bila ada ikon yang tidak ditemukan atau SVG memakai elemen/atribut yang tidak didukung.
@@ -17,8 +17,6 @@ if (!iconsDir || !existsSync(iconsDir)) {
   process.exit(1);
 }
 
-/** Ikon yang dipakai native tetapi tidak dipakai Flutter (BackTopBar memakai panah kiri). */
-const EXTRA = ['arrow-left'];
 const STROKE = '1.8'; // HiqeoMetrics.ICON_STROKE
 
 const dartFiles = (dir) =>
@@ -32,7 +30,7 @@ const dartFiles = (dir) =>
 const kebab = (camel) =>
   camel.replace(/([a-z0-9])([A-Z])/g, '$1-$2').replace(/([a-zA-Z])([0-9])/g, '$1-$2').toLowerCase();
 
-const names = new Set(EXTRA);
+const names = new Set();
 for (const file of dartFiles(flutterLib)) {
   for (const m of readFileSync(file, 'utf8').matchAll(/LucideIcons\.([a-zA-Z0-9]+)/g)) names.add(kebab(m[1]));
 }

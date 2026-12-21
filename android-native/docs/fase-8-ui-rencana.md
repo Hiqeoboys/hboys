@@ -1,6 +1,6 @@
 # Rencana Fase 8: UI & Kosmetik Visual
 
-Status: K1–K18 dikonfirmasi (2026-12-21). Kode 8A selesai dan gerbang Gradle hijau (2026-12-22), menunggu uji di HP; lihat bagian 9. Rencana sudah diperiksa dengan skill UI/UX Pro Max (bagian 1.4); K17–K18 berasal dari pemeriksaan itu.
+Status: K1–K18 dikonfirmasi (2026-12-21). Kode 8A dan 8B selesai, gerbang Gradle hijau (2026-12-22), menunggu uji di HP; lihat bagian 9. Rencana sudah diperiksa dengan skill UI/UX Pro Max (bagian 1.4); K17–K18 berasal dari pemeriksaan itu.
 
 Pemicu: uji di HP fisik setelah Fase 7. Fungsi dan tombol berjalan, tetapi tampilan terasa polos, tidak rapi, dan kosong.
 
@@ -468,3 +468,21 @@ Diisi saat tahap berjalan: penyimpangan dari rencana, hasil uji di HP fisik, dan
 - Aset brand disalin ke `drawable-nodpi/` sebagai `hiqeo_logo_light.webp` (untuk tema gelap, seperti `HiqeoLogo` Flutter), `hiqeo_logo_dark.webp`, `ic_brand_google.png`, `ic_brand_apple.png`. Dipakai mulai 8B/8D.
 - Ikon Lucide (K1): `lucide-static` 1.94.0 (tarball 8,3 MB, sha512 dicocokkan dengan `npm view dist.integrity`) diekstrak ke folder sementara; hanya `package/icons/*.svg` yang dibaca. `tools/sync-lucide-icons.mjs` mengambil semua `LucideIcons.<nama>` di `../app/lib` (129 nama, semuanya ada di paket) + `arrow-left`, lalu menulis 130 `ic_lucide_*.xml` (139 KB, bukan ±66 KB seperti perkiraan). Elemen `circle`/`ellipse`/`rect`/`line`/`polyline`/`polygon` diubah ke `pathData`; `fill="currentColor"` (titik di `palette` dan sejenisnya) menjadi `fillColor`. Skrip gagal bila nama hilang atau SVG memakai elemen/atribut lain. Dari 14 berkas lama hanya `ic_lucide_siren.xml` berubah (format angka `.707.707`, valid sejak API 24). `LucideIconsTest` mem-parse setiap `pathData` dengan `PathParser` Compose.
 - Lint: 0 error. Peringatan naik dari 40 ke 156 karena `UnusedResources` (ikon dan aset brand yang baru dipakai di 8B–8E); `IconDuplicates` (ikon launcher) sudah ada sebelumnya.
+
+### 8B
+
+- Komponen baru di `ui/components/`: `HiqeoButton.kt` (`HiqeoButton`, `HiqeoButtonPair`, `HiqeoIconButton`, `Modifier.pressFeedback`), `HiqeoHeaders.kt` (`HiqeoTabHeader`, `Modifier.hiqeoContentWidth`), `TelemetrySurface.kt` (`TelemetrySurface`, `LocalFramedCards`, `OpenCanvasDivider`), `GradientCard.kt` (`MeshPalette`, `MeshInk`, `GradientCard`), `DotMatrixText.kt`, `HiqeoControls.kt` (`HiqeoStateView`, `SegmentedSelector`, `HiqeoChip`, `HiqeoSearchField`, `HiqeoSwitch`, `MenuRow`), `HiqeoOverlays.kt` (`HiqeoSheet`, `LocalHiqeoSnackbar`, `HiqeoSnackbarHost`, `HiqeoLogo`, `HiqeoSkeleton`). Token bayangan `HiqeoShadow` (telemetri, glow mesh) di `HiqeoTokens.kt`; gaya `HiqeoTabTitle` di `HiqeoTypography.kt`. Bayangan memakai `Modifier.dropShadow` (Compose UI 1.9+).
+- `BackTopBar` ditulis ulang sesuai `HiqeoSubpageHeader` (API lama tetap, ditambah `trailing`). Tombol kembali kini `chevron-left` kaca seperti Flutter, jadi `ic_lucide_arrow_left.xml` dihapus dan `tools/sync-lucide-icons.mjs` tidak lagi punya daftar EXTRA (129 ikon).
+- `HiqeoSnackbarHost` dipasang sekali di `HiqeoNavHost` (di atas navbar bila tampil, dan di atas IME/bilah navigasi).
+- `Avatar` mendapat `onClick` dan tepi `surface` 1,5 dp.
+- Penyimpangan:
+  - Tidak ada dependensi `ui-test` Compose (K16), jadi `hiqeo_button_test.dart` di-port sebagai tes fungsi murni (`HiqeoButtonTest`: warna varian dan nilai skala/opasitas tekan).
+  - `HiqeoSwitch`: posisi mati memakai track `secondary` + tepi/thumb `textSecondary`. `switchTheme` Flutter (track `hairline`, thumb `surface`) hampir tak terlihat di kartu putih (< 3:1).
+  - `SegmentedSelector` langsung pindah saat reduce motion (Flutter 150 ms), sesuai rencana.
+  - Semua palet mesh cerah, jadi tinta mesh berupa konstanta `MeshInk` (bukan `LocalMeshInk`). `GradientCard` mengisi `LocalContentColor` dengan `MeshInk.primary`.
+  - `MenuRow` memakai ubin ikon `secondary` (tanpa kartu lipat mesh; K13). `HiqeoStateView` memakai `TelemetrySurface` berbingkai (bukan gradien `HiqeoGlassCard`).
+  - Logo `hiqeo_logo_{light,dark}.webp` diperkecil dari 2048 px ke 512 px (batas `cacheWidth` Flutter): 300 KB menjadi 26 KB, dan `painterResource` tidak lagi men-decode bitmap 16 MB.
+  - `GlassSurface` tetap memakai `Modifier.shadow` (token `HiqeoGlass`); belum dipindah ke `dropShadow`.
+- Tes: `DotMatrixGlyphTest`, `MeshPaletteContrastTest` (22 palet, tinta ≥ 4,5:1 di 4 stop setelah kalibrasi, `ensureBrightStop`, `orderFourHues`), `HiqeoButtonTest`.
+- Belum ada layar yang memakai komponen baru selain `BackTopBar`; pemakaiannya mulai 8C.
+

@@ -1,0 +1,123 @@
+package id.nama.hiqeo.ui.components
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetState
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import id.nama.hiqeo.R
+import id.nama.hiqeo.ui.glass.LocalVisualEffectPolicy
+import id.nama.hiqeo.ui.theme.HiqeoRadius
+import id.nama.hiqeo.ui.theme.LocalHiqeoColors
+
+/**
+ * Port `HiqeoSheet`: `ModalBottomSheet` berlatar `glassFillSafe` dengan gagang 36×4 dp dan judul (+ subjudul).
+ * Isi sheet di bawah judul diurus pemanggil, termasuk `imePadding` bila berisi form.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HiqeoSheet(
+    title: String,
+    onDismiss: () -> Unit,
+    subtitle: String? = null,
+    sheetState: SheetState = rememberModalBottomSheetState(),
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val c = LocalHiqeoColors.current
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = HiqeoRadius.hero, topEnd = HiqeoRadius.hero),
+        containerColor = c.glassFillSafe,
+        contentColor = c.textPrimary,
+        dragHandle = { Box(Modifier.padding(top = 10.dp).size(36.dp, 4.dp).background(c.textSecondary.copy(alpha = 0.4f), CircleShape)) },
+    ) {
+        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 6.dp)) {
+            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+            if (subtitle != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+            }
+        }
+        content()
+    }
+}
+
+/** Satu `SnackbarHostState` untuk seluruh aplikasi (K8). Host-nya dipasang sekali di `HiqeoNavHost`. */
+val LocalHiqeoSnackbar = staticCompositionLocalOf { SnackbarHostState() }
+
+/** Snackbar Hiqeo: pil gelap/terang terbalik (`inverseSurface`), selalu di atas navbar dan keyboard. */
+@Composable
+fun HiqeoSnackbarHost(state: SnackbarHostState, modifier: Modifier = Modifier) {
+    val c = LocalHiqeoColors.current
+    SnackbarHost(state, modifier.windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))) { data ->
+        Snackbar(data, Modifier.padding(horizontal = 16.dp), shape = RoundedCornerShape(16.dp), containerColor = c.textPrimary, contentColor = c.surface, actionColor = c.surface)
+    }
+}
+
+/** Port `HiqeoLogo`: logo terang di tema gelap dan sebaliknya (aset 512 px, setara batas `cacheWidth` Flutter). */
+@Composable
+fun HiqeoLogo(modifier: Modifier = Modifier, size: Dp = 24.dp, contentDescription: String? = null) {
+    val res = if (LocalHiqeoColors.current.isDark) R.drawable.hiqeo_logo_light else R.drawable.hiqeo_logo_dark
+    Image(painterResource(res), contentDescription, modifier.size(size), contentScale = ContentScale.Fit)
+}
+
+/**
+ * Placeholder daftar saat memuat lebih dari ±300 ms: [rows] blok kartu dengan pulsa alfa (diam saat reduce motion).
+ * Spinner tetap dipakai untuk aksi tombol.
+ */
+@Composable
+fun HiqeoSkeleton(modifier: Modifier = Modifier, rows: Int = 4, rowHeight: Dp = 64.dp) {
+    val c = LocalHiqeoColors.current
+    val reduce = LocalVisualEffectPolicy.current.reduceMotion
+    val pulse = rememberInfiniteTransition(label = "skeleton").animateFloat(0.45f, 0.85f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "skeletonAlpha")
+    Column(modifier.fillMaxWidth().semantics { contentDescription = "Memuat" }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        repeat(rows) { i ->
+            Box(
+                Modifier
+                    .fillMaxWidth(if (i == rows - 1) 0.6f else 1f)
+                    .height(rowHeight)
+                    .graphicsLayer { alpha = if (reduce) 0.65f else pulse.value }
+                    .background(c.secondary, RoundedCornerShape(18.dp)),
+            )
+        }
+    }
+}

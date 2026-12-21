@@ -1,5 +1,9 @@
 package id.nama.hiqeo.ui
 
+import androidx.compose.material3.SnackbarHostState
+import id.nama.hiqeo.ui.components.HiqeoSnackbarHost
+import id.nama.hiqeo.ui.components.LocalHiqeoSnackbar
+import androidx.compose.runtime.remember
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -159,6 +163,7 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
     val selectedTab = tabs.indexOfFirst { tab -> destination?.hierarchy?.any { it.hasRoute(tab.graph::class) } == true }.coerceAtLeast(0)
     val showNavBar = tabs.any { destination?.hasRoute(it.home) == true }
     val hazeState = rememberHazeState()
+    val snackbar = remember { SnackbarHostState() }
 
     val sosAlert by alerts.alert.collectAsStateWithLifecycle()
     val pendingRoute by alerts.route.collectAsStateWithLifecycle()
@@ -174,7 +179,7 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
         }
     }
 
-    CompositionLocalProvider(LocalHazeState provides hazeState) {
+    CompositionLocalProvider(LocalHazeState provides hazeState, LocalHiqeoSnackbar provides snackbar) {
         Box(Modifier.fillMaxSize()) {
             AppBackground(Modifier.hazeSource(hazeState), page = backgroundPageFor(destination)) {
                 NavHost(
@@ -286,6 +291,7 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
                     onSelect = { navController.switchTab(tabs[it].graph) },
                 )
             }
+            HiqeoSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = if (showNavBar) NavBarReservedHeight else 0.dp))
             sosAlert?.let { NearbySosOverlay(it, onDismiss = alerts::dismiss, modifier = Modifier.align(Alignment.TopCenter)) }
         }
     }

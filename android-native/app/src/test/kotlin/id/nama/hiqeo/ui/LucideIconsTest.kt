@@ -11,7 +11,7 @@ class LucideIconsTest {
     @Test
     fun semuaPathDataIkonLucideValid() {
         val files = File("src/main/res/drawable").listFiles { f -> f.name.startsWith("ic_lucide_") && f.extension == "xml" }.orEmpty()
-        assertTrue("ikon Lucide hilang", files.size >= 130)
+        assertTrue("ikon Lucide hilang", files.size >= 129)
         files.forEach { file ->
             val xml = file.readText()
             val paths = Regex("android:pathData=\"([^\"]+)\"").findAll(xml).map { it.groupValues[1] }.toList()

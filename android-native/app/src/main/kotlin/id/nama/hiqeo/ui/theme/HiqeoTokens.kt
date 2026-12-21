@@ -1,6 +1,9 @@
 package id.nama.hiqeo.ui.theme
 
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 
 // Port HiqeoSpacing, HiqeoRadius, HiqeoMetrics, HiqeoGlass, HiqeoMotion dari app/lib/design/tokens.dart.
@@ -56,4 +59,17 @@ object HiqeoMotion {
     val standard = CubicBezierEasing(0.215f, 0.61f, 0.355f, 1f)
     /** `Cubic(0.4, 0, 0.2, 1)` untuk sembunyi/tampil navbar. */
     val navHide = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
+}
+
+/** Bayangan Prism. Layar memakai token ini, bukan nilai lepas. */
+object HiqeoShadow {
+    /** `HiqeoTelemetrySurface` berbingkai: blur 18, spread −4, offset 6. */
+    fun telemetry(dark: Boolean) = Shadow(radius = 18.dp, color = if (dark) Color(0x3D000000) else Color(0x140F172A), spread = (-4).dp, offset = DpOffset(0.dp, 6.dp))
+
+    /** `_prismGradientGlowShadows`: glow utama 26/−3/10 dan sekunder 15/−5/4, alfa dikali [intensity]. */
+    fun meshGlow(glow: Color, dark: Boolean, intensity: Float = 1f) =
+        Shadow(radius = 26.dp, color = glow, spread = (-3).dp, offset = DpOffset(0.dp, 10.dp), alpha = ((if (dark) 0.26f else 0.18f) * intensity).coerceIn(0f, 0.42f))
+
+    fun meshGlowSecondary(glow: Color, dark: Boolean, intensity: Float = 1f) =
+        Shadow(radius = 15.dp, color = glow, spread = (-5).dp, offset = DpOffset(0.dp, 4.dp), alpha = ((if (dark) 0.14f else 0.10f) * intensity).coerceIn(0f, 0.28f))
 }
