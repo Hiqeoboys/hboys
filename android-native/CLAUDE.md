@@ -46,7 +46,7 @@ CameraX tidak dipakai: rekam video chat (5C) lewat kamera sistem.
 - `assets/catalog/gpx_catalog.json` dibuat oleh `node tools/sync-gpx-catalog.mjs` dari `generated_gpx_catalog.g.dart` dan `trail_geojson_registry.dart` di proyek Flutter. Isinya 37 jalur dari 31 gunung, beserta pemetaan jalur ke GeoJSON. Jalankan ulang skrip ini bila katalog Flutter berubah.
 - Berkas GPX tidak dibundel. GPX diunduh dari backend lalu di-cache. Tes parser memakai `../data_pipeline/gpx/*.gpx` bila folder itu ada.
 - Region offline `pack_<downloadKey>`. `downloadKey` adalah trailId, atau mountainId bila trailId kosong. Isinya dua style pack (Outdoors, Satellite Streets; `acceptExpired=false`), lalu satu tile region (`acceptExpired=true`, `NetworkRestriction.NONE`) berisi tiga descriptor: vektor z10–15, satelit sampai z14, dan terrain DEM `mapbox://mapbox.mapbox-terrain-dem-v1` sampai z14. Geometri region memakai poligon GeoJSON, atau koridor 750 m bila GeoJSON tidak ada. Metadata region `offline_modes_version` bernilai 3.
-- `OfflineMapAccessGuard` saat ini selalu mengizinkan. Di Fase 6 guard ini dihubungkan ke entitlement Plus (gratis: 1 peta).
+- `OfflineMapAccessGuard` diimplementasikan `PlusOfflineMapGuard` (6A, lihat bagian Plus).
 
 ## Kontrak jaringan (wajib sama dengan `../backend`)
 
@@ -169,13 +169,58 @@ CameraX tidak dipakai: rekam video chat (5C) lewat kamera sistem.
   - `community_chat` ke kanal `hiqeo_community_messages`, `community_mention` ke `hiqeo_mentions` (IMPORTANCE_HIGH), `friend_request` ke `hiqeo_social_prep`.
   - Diabaikan bila pengirim = diri sendiri, ruang dimute lokal (chat dan sebutan), atau ruang sedang terbuka (`SafetyAlerts.activeCommunityId`, diisi saat layar chat resumed). Dedup `msg:<message_id>` lewat `SafetyAlerts.firstTime`. SOS tidak pernah terkena mute.
   - Satu notifikasi per ruang (id = hash `community:<id>`). Ketukan membawa extra `EXTRA_ROUTE` (`community:<id>|friends|contacts|notifications`, `AppRoute.parse`) dengan `FLAG_IMMUTABLE or FLAG_UPDATE_CURRENT`. `MainActivity` memprosesnya di `onCreate` (hanya bila `savedInstanceState == null`) dan `onNewIntent`, lalu `removeExtra`, jadi rotasi tidak membuka rute dua kali.
-- Navigasi: tab Grup = `SocialScreen` (Komunitas + stub Leaderboard Fase 6, tautan Teman dan Notifikasi). Rute penuh layar `KomunitasChat(id)`, `KomunitasInfo(id)`, `NotifikasiRoute`. `StubRoute.Notifikasi` dihapus.
+- Navigasi: tab Grup = `SocialScreen` (Komunitas + Leaderboard 6A, tautan Teman dan Notifikasi). Rute penuh layar `KomunitasChat(id)`, `KomunitasInfo(id)`, `NotifikasiRoute`. `StubRoute.Notifikasi` dihapus.
 - Kirim video (5C):
   - Sumber: Photo Picker `ImageAndVideo` (dibedakan MIME) atau kamera sistem `CaptureVideo` dengan `EXTRA_DURATION_LIMIT` 60, tanpa izin `CAMERA` (manifest gabungan tidak boleh mendeklarasikannya, karena `ACTION_VIDEO_CAPTURE` lalu menuntut izin itu). Rekaman di `cacheDir/camera/chat_capture.mp4` (FileProvider) dan dihapus setelah diproses.
   - `prepareChatVideo` (port `uploadCommunityVideo`): salin ke `cacheDir/chat_video/`, durasi `MediaMetadataRetriever` > 60 detik ditolak, thumbnail frame pertama lebar ≤ 960 WebP q85, lalu `HiqeoVideoCompressor` (disalin 1:1 dari `../app/android/.../media/`, kecuali konversi `SAMPLE_FLAG_SYNC` ke `BUFFER_FLAG_KEY_FRAME`) dengan `computeVideoCompressionProfile` (port 1:1: 1080p hanya bila sumber HD dan anggaran 23 MB cukup, bitrate 2,5–4 Mbps). Hasil MP4 maks 25 MiB.
   - Fail-closed seperti Flutter: bila kompresi gagal, berkas mentah (bisa membawa atom GPS) tidak pernah diunggah.
   - Unggah video `community-media` `video/mp4` lewat `R2Uploader.upload(kind, file, …)` (dialirkan dari berkas, Content-Length = ukuran berkas), thumbnail `image/webp` best effort, lalu pesan `video` dengan `media_url`, `media_thumbnail_url?`, `media_mime`, `media_duration_sec` 1–60. Tanpa keterangan teks, sama seperti foto.
 - Tidak di-port di 5B: `/v1/profiles/batch` dan `/v1/profiles/lookup` (nama anggota sudah ada di `/members`), pemisah "pesan belum dibaca" di dalam ruang, sorot teks sebutan, badge unread di navbar, dan tanda baca yang bertahan saat proses mati.
+
+### Plus, guard peta offline, leaderboard (Fase 6A)
+
+Rencana dan keputusan K1–K16 ada di `docs/fase-6-rencana.md`.
+
+- Billing (K1): `SubscriptionRepository` dengan `MockSubscriptionRepository`. Beli selalu `Unavailable`. Pulihkan membaca ulang `GET /v1/profiles/me`. Backend belum punya endpoint verifikasi pembelian; Google Play Billing dipasang di balik interface ini nanti, tanpa mengubah Paywall.
+- Status Plus (`PlusRepository.access`, port PlusController Flutter tanpa billing) menggabungkan dua sumber lewat `mergePlusAccess`:
+  - Grant akun dari `TokenStore.current().user` (`is_plus`, `plus_plan_id`, `plus_expires_at`), memakai daftar paket server (`PlusEligibility.kt`).
+  - Token Ed25519 tersimpan (opsional).
+  - Prioritas: aktif > tenggang > kedaluwarsa > gratis. Bila seri, akun menang kalau lifetime atau sosial penuh.
+  - Tenggang klien tetap 3 hari (`PLUS_GRACE_DAYS`). Selama tenggang, peta offline tetap terbuka. Sosial dan leaderboard langsung terkunci, sama seperti server.
+  - Jam efektif = max(jam, `lastSeen`), jadi jam yang diputar mundur tidak memperpanjang token.
+  - Dihitung ulang setiap profil atau akun berubah (`HiqeoApp`) dan setiap guard dipanggil.
+- Token entitlement `payloadB64url.signatureB64url`:
+  - Payload `{v:1, sub, plan, iat, exp|null}`. Tanda tangan dibuat atas byte ASCII segmen payload.
+  - Diverifikasi `EntitlementVerifier` lewat konstruktor `Ed25519Verify(byte[])` Tink (Java murni, aman di API 26; bukan `KeyFactory("Ed25519")`).
+  - Disimpan AEAD di DataStore `hiqeo_secure` (`EntitlementStore`, kunci `plus_entitlement_token_v1` dan `plus_entitlement_last_seen_v1`). Subjek = userId, atau `local-device` untuk tamu.
+  - Token dengan subjek lain dibuang saat `refresh()`, termasuk saat logout.
+  - Shortcut: token tidak dicabut walau akun bukan Plus (Flutter mencabutnya), supaya token uji bisa dipakai di akun gratis.
+- Kunci: `BuildConfig.PLUS_PUBLIC_KEY` (base64url 32 byte; build gagal bila formatnya salah). Bila kosong:
+  - Release: `PlusDevTools.fallbackPublicKey` null, jadi semua token ditolak.
+  - Debug: memakai kunci dev Flutter (`A6EHv_…`).
+- `PlusDevTools` punya dua versi:
+  - `src/debug/kotlin/...`: seed dev `00..1f` (Tink `Ed25519Sign`) dan `canIssueTestToken = true`.
+  - `src/release/kotlin/...`: tanpa seed, tanpa kunci, `issueTestToken` = null.
+  - Tombol "Aktifkan Plus uji" (30 hari, `annual`) dan "Hapus token uji" ada di Paywall dan hanya tampil bila `canIssueTestToken`. Token uji hanya membuka gerbang klien; server tetap 403.
+  - Tesnya ada di `src/testDebug`.
+- Paywall (`PaywallRoute`, dari Profil dan dialog batas peta): paket dari `GET /v1/plus/config` (publik, `NO_AUTH`, cache publik `plus_config`).
+  - Entri rusak (id/judul kosong, harga negatif, durasi ≤ 0, ID ganda) dilewati.
+  - Bila gagal dan cache kosong: `FALLBACK_PLUS_PLANS` (`starter`, `alam_monthly`, `student_alam`, `annual`) tanpa harga, tombol pilih nonaktif, dan tombol "Coba lagi".
+  - Harga diformat `formatRupiah` ("Rp7.900").
+- Guard peta offline (K4, port 1:1 `evaluateOpen`/`evaluateDownload` Flutter):
+  - Plus (termasuk tenggang) tanpa batas. Tamu tidak pernah dianggap Plus.
+  - Gratis dan tamu dapat satu slot (`AccountPrefs` `offline_slot_<user_<id>|guest>`). Buka peta pertama mengklaim slot. Unduh tidak mengklaim, tetapi ditolak bila slot atau peta lain sudah terunduh atau sedang diunduh.
+  - Slot yang petanya tidak terunduh lagi dilepas. Jadi menghapus peta pemegang slot (dialog "Hapus peta …" di detail gunung) selalu membebaskan slot.
+  - Slot direset saat akun keluar atau berganti (`clearOfflineSlots`). Berkas peta tidak pernah dihapus.
+  - Buka peta 2D/3D dari detail gunung lewat `MountainDetailViewModel.open`. Gerbang dilewati selama `TrackingController.state.isActive`. Mulai mendaki di Siap Naik tidak digerbang.
+  - `OfflinePackRepository.download` mengecek ulang dengan `downloaded + jobs.keys` sebagai pertahanan.
+- Rim avatar (K14): `Avatar(plusRim = …)`, cincin `sweepGradient` statis 2 dp di dalam ukuran avatar, warna sapuan Flutter. Sumbernya `has_plus_rim` server (anggota, teman, cari, profil publik, leaderboard), dan `hasFullPlusSocial` untuk avatar sendiri.
+- Leaderboard (K5): `GET /v1/leaderboard?category=mountains|distance|elevation&period=yearly` (butuh token).
+  - Cache privat `leaderboard_<cat>_yearly`. Di memori ada SWR 20 menit per kategori.
+  - Status: belum login, offline (0/504 tanpa cache), galat, kosong.
+  - Banner "N pendakian belum tersinkron" dengan tombol sinkron (`HikeSyncer.flushPending`).
+  - Pengguna tanpa Plus sosial penuh hanya melihat, dengan catatan tanpa nama paket. Pengguna sosial penuh dengan `stats_visibility` ≠ `everyone` diberi petunjuk privasi; server hanya memasukkan `everyone`.
+- Profil publik menampilkan status pertemanan (`friendStatusLabel` dari `GET /v1/friends` cache privat): "Sudah berteman", "Permintaan pertemanan terkirim", atau "Menunggu jawabanmu di Teman". Tombol tambah disembunyikan bila sudah ada relasi.
 
 ### Endpoint fase berikutnya (inventaris dari `../app/lib`)
 
@@ -184,7 +229,8 @@ CameraX tidak dipakai: rekam video chat (5C) lewat kamera sistem.
 - Fase 4 (sudah): `/v1/sos/activate`, `/v1/sos/{id}/cancel`, `/v1/safety/contacts`, `/v1/safety/contacts/{id}`, `/v1/safety/contacts/{id}/respond`, `/v1/notifications/fcm-token`, `/v1/presence/anonymous-device`, `/v1/presence/device-location`.
 - Fase 5A (sudah): `GET /v1/hikes`, `/v1/friends`, `/v1/reports`, `/v1/media/presign`, `GET /v1/profiles/{id}`, `GET /v1/profiles/search`, `/v1/achievements/sync`, `/v1/achievements/pins`, `/v1/users/{id}/achievements`.
 - Fase 5B (sudah, kecuali `/v1/profiles/batch` dan `/v1/profiles/lookup`): `/v1/communities/*`, WebSocket (`subscribe_community`, `unsubscribe_community`), `/v1/mutes`, `/v1/notifications/*` (selain fcm-token), `/v1/presence/heartbeat`, `/v1/profiles/batch`, `/v1/profiles/lookup`. `/v1/jejak/*` dilewati (Flutter tidak punya UI).
-- Fase 6: `/v1/strava/*`, `/v1/leaderboard`, `/v1/forecast`, Open-Meteo, Mapbox Static.
+- Fase 6A (sudah): `/v1/plus/config` (publik), `/v1/leaderboard`.
+- Fase 6B/6C: `/v1/strava/*`, `/v1/backups/sessions`, cuaca Siap Naik langsung ke Open-Meteo `https://api.open-meteo.com/v1/forecast` (K7). `/v1/forecast` bukan endpoint backend Hiqeo; backend hanya punya proxy `/v1/weather/route`, dan Flutter tidak memakainya. Mapbox Static tidak dipakai (K15).
 
 ## Database lokal
 
@@ -207,7 +253,11 @@ Room `hiqeo.db`. Nama tabel, kolom, dan indeks sama dengan drift (`../app/lib/in
    - 5A (kode selesai, menunggu uji manual di emulator): riwayat + hidrasi + peta riwayat, pencapaian + sinyal tracking, profil + avatar R2, profil publik, pengaturan, teman + cari + lapor akun, kontak darurat akun Hiqeo.
    - 5B (kode selesai, menunggu uji manual di emulator dan perangkat nyata): WebSocket + presence, komunitas + chat, mute, unread, inbox notifikasi, push FCM non-SOS, putar video.
    - 5C (kode selesai, menunggu uji manual di perangkat nyata): kirim video chat (galeri atau kamera sistem, kompres H.264, thumbnail, unggah R2).
-6. Kartu Pendakian (20 preset, PNG 1080×1350, video), Strava, Plus (billing tetap mock, Open-Meteo, Ed25519, recap, leaderboard, verifikasi pelajar, backup cloud, ekspor GPX).
+6. Plus dan sisanya, dipecah sesuai `docs/fase-6-rencana.md` (K16):
+   - 6A (kode selesai, menunggu uji manual di emulator): inti Plus (mock billing di balik `SubscriptionRepository`, entitlement Ed25519, Paywall), guard peta offline, rim avatar, leaderboard, status "sudah berteman".
+   - 6B: cuaca Siap Naik (Open-Meteo), rincian segmen riwayat, backup cloud, Strava.
+   - 6C: Kartu Pendakian (4 preset, PNG, polyline Canvas).
+   - Polish/rilis: Panduan Pemula (K10), badge unread navbar.
 
 WorkManager punya backoff minimal 10 detik dan tidak bisa dibatasi 300 detik. Rumus Flutter `5·2^n + jitter, maks 300 s` dihitung sendiri lewat `setInitialDelay`. SOS selalu dicoba langsung sebelum masuk antrean.
 
@@ -215,9 +265,11 @@ WorkManager punya backoff minimal 10 detik dan tidak bisa dibatasi 300 detik. Ru
 
 Windows tanpa `java` di PATH: set `JAVA_HOME` ke JBR Android Studio dulu.
 
+Bila Gradle gagal dengan `Unable to establish loopback connection` (sandbox memblokir socket AF_UNIX `Selector` JDK), set `JAVA_TOOL_OPTIONS="-Djdk.net.unixdomain.tmpdir=C:\nonexistent_uds_dir"`. JDK lalu jatuh ke pipe TCP loopback.
+
 Jangan menulis `/*` di dalam komentar Kotlin (misalnya path `` `/v1/friends/*` ``). Kotlin mendukung komentar blok bersarang, jadi sisa berkas ikut jadi komentar. Gejalanya KSP melapor kelas "could not be resolved".
 
 ```bash
-export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"
+export JAVA_HOME="/c/Program Files/Android/Android Studio1/jbr"
 ./gradlew assembleDevDebug testDevDebugUnitTest lint
 ```

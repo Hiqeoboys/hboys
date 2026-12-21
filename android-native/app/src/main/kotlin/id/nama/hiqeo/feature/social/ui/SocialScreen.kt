@@ -146,6 +146,8 @@ fun SocialScreen(
     onOpenNotifications: () -> Unit,
     onOpenFriends: () -> Unit,
     onSignIn: () -> Unit,
+    onOpenPaywall: () -> Unit,
+    onOpenProfile: (String) -> Unit,
     viewModel: SocialViewModel = hiltViewModel(),
 ) {
     val signedIn by viewModel.signedIn.collectAsStateWithLifecycle()
@@ -175,7 +177,7 @@ fun SocialScreen(
             Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Leaderboard") })
         }
         when {
-            tab == 1 -> Text("Leaderboard hadir di Fase 6.", Modifier.padding(HiqeoSpacing.lg), color = colors.textSecondary)
+            tab == 1 -> LeaderboardTab(onSignIn = onSignIn, onOpenPaywall = onOpenPaywall, onOpenProfile = onOpenProfile)
             !signedIn -> Column(Modifier.padding(HiqeoSpacing.lg), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.md)) {
                 Text("Masuk akun untuk bergabung dengan komunitas pendaki.", color = colors.textSecondary)
                 Button(onClick = onSignIn) { Text("Masuk") }

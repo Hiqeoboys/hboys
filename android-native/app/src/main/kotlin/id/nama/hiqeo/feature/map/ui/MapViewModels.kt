@@ -17,6 +17,8 @@ import id.nama.hiqeo.feature.map.domain.OfflineMapSizeEstimator
 import id.nama.hiqeo.feature.map.offline.OfflineDownloadState
 import id.nama.hiqeo.feature.map.offline.OfflinePackRepository
 import id.nama.hiqeo.feature.map.offline.OfflinePackRepository.Companion.downloadKeyFor
+import id.nama.hiqeo.feature.map.offline.PlusOfflineMapGuard
+import id.nama.hiqeo.feature.tracking.application.TrackingController
 import id.nama.hiqeo.feature.trails.data.GpxRepository
 import id.nama.hiqeo.feature.trails.domain.TrackRoute
 import javax.inject.Inject
@@ -101,6 +103,8 @@ class MountainDetailViewModel @Inject constructor(
     private val offline: OfflinePackRepository,
     private val preferences: AppPreferences,
     @param:ApplicationContext private val context: Context,
+    private val guard: PlusOfflineMapGuard,
+    private val tracking: TrackingController,
 ) : ViewModel() {
     private val mountainId: String = checkNotNull(savedStateHandle["mountainId"])
     private val pack = MutableStateFlow<MountainPack?>(null)
@@ -145,8 +149,43 @@ class MountainDetailViewModel @Inject constructor(
                 mobileDataPrompt.value = trailId
                 return@launch
             }
+            val key = downloadKeyFor(mountainId, trailId)
+            val occupied = offline.downloaded.value + offline.states.value.filterValues { it is OfflineDownloadState.Downloading }.keys
+            val gate = guard.evaluateDownload(key, occupied)
+            if (!gate.allowed) {
+                gatePrompt.value = gatePromptFor(gate.blockerKey, download = true)
+                return@launch
+            }
             offline.download(p, trailId, catalog.geometryFor(p, trailId), estimates.value[trailId] ?: 0L)
         }
+    }
+
+    /** Gerbang Plus (K4) aktif: peta lain memegang slot gratis. */
+    val gatePrompt = MutableStateFlow<OfflineGatePrompt?>(null)
+
+    /** Buka peta 2D/3D lewat gerbang. Sesi tracking yang sedang berjalan tidak pernah diblokir. */
+    fun open(trailId: String, navigate: () -> Unit) {
+        viewModelScope.launch {
+            if (tracking.state.value.isActive) return@launch navigate()
+            val gate = guard.evaluateOpen(downloadKeyFor(mountainId, trailId), offline.downloaded.value)
+            if (gate.allowed) navigate() else gatePrompt.value = gatePromptFor(gate.blockerKey, download = false)
+        }
+    }
+
+    /** Hapus peta pemegang slot supaya gunung lain bisa dipakai; slot lepas sendiri karena petanya tidak terunduh lagi. */
+    fun deleteBlocker() {
+        val prompt = gatePrompt.value ?: return
+        gatePrompt.value = null
+        viewModelScope.launch {
+            if (offline.states.value[prompt.blockerKey] is OfflineDownloadState.Downloading) offline.cancel(prompt.blockerKey)
+            offline.delete(prompt.blockerKey)
+        }
+    }
+
+    private fun gatePromptFor(blockerKey: String?, download: Boolean): OfflineGatePrompt? {
+        blockerKey ?: return null
+        val name = catalog.mountainDisplayName(blockerKey, blockerKey) ?: blockerKey
+        return OfflineGatePrompt(blockerKey, name, removable = blockerKey in offline.downloaded.value || offline.states.value.containsKey(blockerKey), download = download)
     }
 
     fun cancel(trailId: String) = offline.cancel(downloadKeyFor(mountainId, trailId))
@@ -155,6 +194,9 @@ class MountainDetailViewModel @Inject constructor(
         viewModelScope.launch { offline.delete(downloadKeyFor(mountainId, trailId)) }
     }
 }
+
+/** [removable]: peta pemegang slot masih ada di HP (atau sedang diunduh), jadi bisa dihapus dari dialog. */
+data class OfflineGatePrompt(val blockerKey: String, val blockerName: String, val removable: Boolean, val download: Boolean)
 
 sealed interface TrailLoadState {
     data object Loading : TrailLoadState

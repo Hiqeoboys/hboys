@@ -170,25 +170,25 @@ fun FriendsScreen(onBack: () -> Unit, onOpenProfile: (String) -> Unit, viewModel
                     item { Text("Mengirim permintaan pertemanan butuh Hiqeo Plus.", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary) }
                 }
                 items(results, key = { "search-${it.id}" }) { user ->
-                    PersonRow(user.avatarUrl, user.label, "@${user.username.orEmpty()}", onOpen = { onOpenProfile(user.id) }) {
+                    PersonRow(user.avatarUrl, user.label, "@${user.username.orEmpty()}", user.hasPlusRim, onOpen = { onOpenProfile(user.id) }) {
                         if (viewModel.canRequest) TextButton(onClick = { viewModel.request(user) }, enabled = !state.loading) { Text("Tambah") }
                     }
                 }
             }
             state.message?.let { item { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary) } }
             section("Permintaan masuk", state.incoming) { f ->
-                PersonRow(f.avatarUrl, f.label, null, onOpen = { f.otherId?.let(onOpenProfile) }) {
+                PersonRow(f.avatarUrl, f.label, null, f.hasPlusRim, onOpen = { f.otherId?.let(onOpenProfile) }) {
                     TextButton(onClick = { viewModel.respond(f, true) }, enabled = !state.loading) { Text("Terima") }
                     TextButton(onClick = { viewModel.respond(f, false) }, enabled = !state.loading) { Text("Tolak") }
                 }
             }
             section("Menunggu jawaban", state.outgoing) { f ->
-                PersonRow(f.avatarUrl, f.label, null, onOpen = { f.otherId?.let(onOpenProfile) }) {
+                PersonRow(f.avatarUrl, f.label, null, f.hasPlusRim, onOpen = { f.otherId?.let(onOpenProfile) }) {
                     TextButton(onClick = { viewModel.remove(f) }, enabled = !state.loading) { Text("Batalkan") }
                 }
             }
             section("Teman", state.accepted) { f ->
-                PersonRow(f.avatarUrl, f.label, f.username?.let { "@$it" }, onOpen = { f.otherId?.let(onOpenProfile) }) {
+                PersonRow(f.avatarUrl, f.label, f.username?.let { "@$it" }, f.hasPlusRim, onOpen = { f.otherId?.let(onOpenProfile) }) {
                     TextButton(onClick = { removing = f.id }, enabled = !state.loading) { Text("Hapus") }
                 }
             }
@@ -221,7 +221,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.section(title: String
 }
 
 @Composable
-private fun PersonRow(avatarUrl: String?, label: String, subtitle: String?, onOpen: () -> Unit, actions: @Composable () -> Unit) {
+private fun PersonRow(
+    avatarUrl: String?,
+    label: String,
+    subtitle: String?,
+    plusRim: Boolean,
+    onOpen: () -> Unit,
+    actions: @Composable () -> Unit,
+) {
     GlassSurface(Modifier.fillMaxWidth()) {
         Row(
             Modifier.padding(HiqeoSpacing.md),
@@ -233,7 +240,7 @@ private fun PersonRow(avatarUrl: String?, label: String, subtitle: String?, onOp
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm),
             ) {
-                Avatar(avatarUrl, label, 40.dp)
+                Avatar(avatarUrl, label, 40.dp, plusRim = plusRim)
                 Column {
                     Text(label, style = MaterialTheme.typography.bodyLarge)
                     subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = LocalHiqeoColors.current.textSecondary) }

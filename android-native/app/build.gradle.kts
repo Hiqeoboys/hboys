@@ -1,3 +1,4 @@
+import java.util.Base64
 import java.util.Properties
 
 plugins {
@@ -51,6 +52,12 @@ android {
                 // Token rahasia sk. bisa diekstrak dari APK; hanya token publik pk. yang boleh dibundel.
                 require(!mapboxToken.startsWith("sk.")) { "MAPBOX_ACCESS_TOKEN ($flavor) harus token publik pk., bukan sk." }
                 buildConfigField("String", "MAPBOX_ACCESS_TOKEN", "\"$mapboxToken\"")
+                // Kunci publik Ed25519 (base64url, 32 byte) penerbit entitlement Plus. Kosong: build release menolak semua token.
+                val plusPublicKey = key(flavor, "PLUS_PUBLIC_KEY")
+                require(plusPublicKey.isEmpty() || Base64.getUrlDecoder().decode(plusPublicKey.trimEnd('=')).size == 32) {
+                    "PLUS_PUBLIC_KEY ($flavor) harus kunci publik Ed25519 32 byte dalam base64url."
+                }
+                buildConfigField("String", "PLUS_PUBLIC_KEY", "\"$plusPublicKey\"")
                 // Nilai publik dari google-services.json (tanpa plugin google-services). Kosong berarti push nonaktif.
                 listOf("FIREBASE_APP_ID", "FIREBASE_API_KEY", "FIREBASE_PROJECT_ID", "FIREBASE_GCM_SENDER_ID").forEach {
                     buildConfigField("String", it, "\"${key(flavor, it)}\"")

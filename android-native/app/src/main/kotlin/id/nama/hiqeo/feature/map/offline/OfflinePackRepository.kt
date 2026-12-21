@@ -42,9 +42,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 
-/** Izin mengunduh peta offline. Fase 6 menghubungkannya ke entitlement Plus (gratis: 1 peta). */
+/** Izin mengunduh peta offline. Implementasinya [PlusOfflineMapGuard] (Plus tanpa batas, gratis 1 slot). */
 fun interface OfflineMapAccessGuard {
-    suspend fun canDownload(downloadKey: String, downloadedKeys: Set<String>): Boolean
+    /** [occupiedKeys]: region yang sudah lengkap plus unduhan yang sedang berjalan (termasuk [downloadKey] sendiri). */
+    suspend fun canDownload(downloadKey: String, occupiedKeys: Set<String>): Boolean
 }
 
 sealed interface OfflineDownloadState {
@@ -57,9 +58,10 @@ sealed interface OfflineDownloadState {
  * `pack_<downloadKey>` berisi vektor z10–15, satelit sampai z14, dan terrain DEM sampai z14.
  */
 @Singleton
-class OfflinePackRepository @Inject constructor(@param:ApplicationContext private val context: Context) {
-    // shortcut: selalu mengizinkan; ganti dengan guard entitlement Plus di Fase 6.
-    var accessGuard = OfflineMapAccessGuard { _, _ -> true }
+class OfflinePackRepository @Inject constructor(
+    @param:ApplicationContext private val context: Context,
+    private val accessGuard: OfflineMapAccessGuard,
+) {
 
     private val offlineManager by lazy { OfflineManager() }
     private val tileStore by lazy { TileStore.create() }
@@ -113,7 +115,7 @@ class OfflinePackRepository @Inject constructor(@param:ApplicationContext privat
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 check(isConfigured) { "Token Mapbox belum dikonfigurasi." }
-                check(accessGuard.canDownload(key, _downloaded.value)) { "Batas peta offline gratis tercapai." }
+                check(accessGuard.canDownload(key, _downloaded.value + jobs.keys)) { "Batas peta offline gratis tercapai. Hapus peta lain atau pakai Hiqeo Plus." }
                 val free = StatFs(context.filesDir.path).availableBytes
                 check(free >= estimatedBytes + DISK_MARGIN_BYTES) { "Ruang penyimpanan tidak cukup untuk peta ini." }
 

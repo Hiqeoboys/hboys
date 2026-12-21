@@ -16,6 +16,7 @@ import id.nama.hiqeo.core.auth.TokenStore
 import id.nama.hiqeo.core.network.ApiException
 import id.nama.hiqeo.core.network.BareHttpClient
 import id.nama.hiqeo.core.network.OfflineGetCache
+import id.nama.hiqeo.core.plus.PlusRepository
 import id.nama.hiqeo.core.push.PushTokenRegistrar
 import id.nama.hiqeo.core.push.SafetyNotifications
 import id.nama.hiqeo.core.realtime.RealtimeLifecycle
@@ -56,6 +57,8 @@ class HiqeoApp : Application(), Configuration.Provider, SingletonImageLoader.Fac
 
     @Inject lateinit var realtimeLifecycle: RealtimeLifecycle
 
+    @Inject lateinit var plus: PlusRepository
+
     @Inject @BareHttpClient
     lateinit var bareClient: OkHttpClient
 
@@ -87,6 +90,8 @@ class HiqeoApp : Application(), Configuration.Provider, SingletonImageLoader.Fac
                     // Akun keluar atau berganti: cache GET privat dihapus (katalog tetap), dan login ulang menunggu hidrasi lagi.
                     apiCache.clearPrivate()
                     accountPrefs.resetHistoryHydrated(old)
+                    // Slot peta offline gratis direset seperti Flutter; berkas peta di disk tidak disentuh.
+                    accountPrefs.clearOfflineSlots()
                 }
                 previous = userId
                 pushRegistrar.register()
@@ -95,6 +100,11 @@ class HiqeoApp : Application(), Configuration.Provider, SingletonImageLoader.Fac
                     launch { hydrateThenSyncAchievements(userId) }
                 }
             }
+        }
+        appScope.launch {
+            tokenStore.load()
+            // Profil (is_plus, paket, kedaluwarsa) berubah atau akun berganti: hitung ulang Plus. Token akun lain dibuang di sini.
+            tokenStore.session.map { it?.user }.distinctUntilChanged().collect { plus.refresh() }
         }
         appScope.launch {
             trackingController.state.mapNotNull { it.status?.lastPoint }.collect { p ->

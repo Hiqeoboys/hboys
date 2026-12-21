@@ -174,7 +174,7 @@ fun CommunityInfoScreen(onBack: () -> Unit, onGone: () -> Unit, onOpenProfile: (
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.md),
                 ) {
-                    Avatar(member.avatarUrl, member.label, 40.dp)
+                    Avatar(member.avatarUrl, member.label, 40.dp, plusRim = member.hasPlusRim)
                     Column(Modifier.weight(1f)) {
                         Text(member.label)
                         member.username?.let { Text("@$it", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary) }

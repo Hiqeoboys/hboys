@@ -40,10 +40,38 @@ fun MountainDetailScreen(
     onBack: () -> Unit,
     onOpenTrail: (mountainId: String, trailId: String) -> Unit,
     onOpenTrail3D: (mountainId: String, trailId: String) -> Unit,
+    onOpenPaywall: () -> Unit,
     viewModel: MountainDetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val mobilePrompt by viewModel.mobileDataPrompt.collectAsStateWithLifecycle()
+    val gatePrompt by viewModel.gatePrompt.collectAsStateWithLifecycle()
+    gatePrompt?.let { gate ->
+        AlertDialog(
+            onDismissRequest = { viewModel.gatePrompt.value = null },
+            title = { Text("Batas peta offline gratis") },
+            text = {
+                Text(
+                    "Akun gratis memakai satu peta offline. Slot ini sedang dipakai peta ${gate.blockerName}. " +
+                        (if (gate.removable) "Hapus peta itu untuk ganti gunung, atau " else "") +
+                        "pakai Hiqeo Plus untuk peta tanpa batas.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.gatePrompt.value = null
+                    onOpenPaywall()
+                }) { Text("Lihat Hiqeo Plus") }
+            },
+            dismissButton = {
+                if (gate.removable) {
+                    TextButton(onClick = viewModel::deleteBlocker) { Text("Hapus peta ${gate.blockerName}") }
+                } else {
+                    TextButton(onClick = { viewModel.gatePrompt.value = null }) { Text("Tutup") }
+                }
+            },
+        )
+    }
     val pack = state.pack
     val colors = LocalHiqeoColors.current
     mobilePrompt?.let { trailId ->
@@ -74,8 +102,8 @@ fun MountainDetailScreen(
                 TrailCard(
                     row,
                     mapConfigured = state.mapConfigured,
-                    onOpen2D = { onOpenTrail(pack.id, row.trail.id) },
-                    onOpen3D = { onOpenTrail3D(pack.id, row.trail.id) },
+                    onOpen2D = { viewModel.open(row.trail.id) { onOpenTrail(pack.id, row.trail.id) } },
+                    onOpen3D = { viewModel.open(row.trail.id) { onOpenTrail3D(pack.id, row.trail.id) } },
                     onDownload = { viewModel.download(row.trail.id) },
                     onCancel = { viewModel.cancel(row.trail.id) },
                     onDelete = { viewModel.delete(row.trail.id) },

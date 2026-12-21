@@ -54,6 +54,7 @@ import id.nama.hiqeo.feature.history.ui.RiwayatDetail
 import id.nama.hiqeo.feature.profile.ui.ProfilPublik
 import id.nama.hiqeo.feature.profile.ui.ProfileScreen
 import id.nama.hiqeo.feature.profile.ui.PublicProfileScreen
+import id.nama.hiqeo.feature.plus.ui.PaywallScreen
 import id.nama.hiqeo.feature.profile.ui.SettingsScreen
 import id.nama.hiqeo.feature.notifications.ui.NotificationsScreen
 import id.nama.hiqeo.feature.notifications.ui.NotifikasiRoute
@@ -122,6 +123,8 @@ import kotlinx.serialization.Serializable
 @Serializable object TemanRoute
 @Serializable object PengaturanRoute
 
+@Serializable object PaywallRoute
+
 /** Rute penuh layar Flutter yang belum di-port, beserta fase pengerjaannya. */
 enum class StubRoute(val path: String, val title: String, val phase: Int) {
     PanduanPemula("/panduan-pemula", "Panduan Pemula", 4),
@@ -177,6 +180,7 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts) {
                             onBack = navController::popBackStack,
                             onOpenTrail = { m, t -> navController.navigate(PetaJalur(m, t)) },
                             onOpenTrail3D = { m, t -> navController.navigate(PetaJalur3D(m, t)) },
+                            onOpenPaywall = { navController.navigate(PaywallRoute) },
                         )
                     }
                     composable<PetaJalur> { TrailMapScreen(onBack = navController::popBackStack) }
@@ -226,6 +230,7 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts) {
                         NotificationsScreen(onBack = navController::popBackStack, onRoute = navController::openRoute)
                     }
                     composable<PengaturanRoute> { SettingsScreen(onBack = navController::popBackStack) }
+                    composable<PaywallRoute> { PaywallScreen(onBack = navController::popBackStack) }
                     composable<FullScreenStub> { backStack ->
                         val stub = backStack.toRoute<FullScreenStub>().stub
                         StubScreen(stub.title, stub.phase, onBack = navController::popBackStack)
@@ -306,6 +311,8 @@ private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController
                 onOpenNotifications = { nav.navigate(NotifikasiRoute) },
                 onOpenFriends = { nav.navigate(TemanRoute) },
                 onSignIn = { nav.navigate(Akun) },
+                onOpenPaywall = { nav.navigate(PaywallRoute) },
+                onOpenProfile = { nav.navigate(ProfilPublik(it)) },
             )
         }
     }
@@ -320,6 +327,7 @@ private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController
                     "Pencapaian" to { nav.navigate(PencapaianRoute) },
                     "Kontak Darurat" to { nav.navigate(KontakDarurat) },
                     StubRoute.Kartu.title to { open(StubRoute.Kartu) },
+                    "Hiqeo Plus" to { nav.navigate(PaywallRoute) },
                     "Pengaturan" to { nav.navigate(PengaturanRoute) },
                 ),
             )

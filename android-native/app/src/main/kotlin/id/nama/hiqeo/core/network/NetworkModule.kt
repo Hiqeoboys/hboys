@@ -140,6 +140,14 @@ object NetworkModule {
     @Singleton
     fun notificationApi(retrofit: Retrofit): NotificationApi = retrofit.create(NotificationApi::class.java)
 
+    @Provides
+    @Singleton
+    fun plusApi(retrofit: Retrofit): PlusApi = retrofit.create(PlusApi::class.java)
+
+    @Provides
+    @Singleton
+    fun leaderboardApi(retrofit: Retrofit): LeaderboardApi = retrofit.create(LeaderboardApi::class.java)
+
     // noBackupFilesDir: cache boleh hilang dan tidak ikut backup.
     @Provides
     @Singleton

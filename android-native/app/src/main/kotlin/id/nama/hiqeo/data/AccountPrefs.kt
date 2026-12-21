@@ -54,10 +54,32 @@ class AccountPrefs(private val store: DataStore<Preferences>) {
         }
     }
 
+    /** downloadKey yang memegang satu slot peta offline gratis untuk [scope] (`user_<id>` atau `guest`). */
+    suspend fun offlineSlot(scope: String): String? = store.data.first()[slot(scope)]
+
+    suspend fun setOfflineSlot(scope: String, downloadKey: String) {
+        store.edit { it[slot(scope)] = downloadKey }
+    }
+
+    suspend fun clearOfflineSlot(scope: String) {
+        store.edit { it.remove(slot(scope)) }
+    }
+
+    /** Saat akun keluar atau berganti (setara resetForAccountChange Flutter). Berkas peta di disk tidak disentuh. */
+    suspend fun clearOfflineSlots() {
+        store.edit { prefs -> prefs.asMap().keys.filter { it.name.startsWith(SLOT_PREFIX) }.forEach { prefs.remove(it) } }
+    }
+
+    private fun slot(scope: String) = stringPreferencesKey("$SLOT_PREFIX$scope")
+
     /** JSON mute ruang chat (lihat ChatMuteRepository); dibaca juga oleh service FCM saat proses dibangunkan push. */
     suspend fun chatMutes(userId: String): String? = store.data.first()[mutes(userId)]
 
     suspend fun setChatMutes(userId: String, raw: String) {
         store.edit { it[mutes(userId)] = raw }
+    }
+
+    private companion object {
+        const val SLOT_PREFIX = "offline_slot_"
     }
 }

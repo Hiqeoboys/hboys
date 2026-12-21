@@ -49,6 +49,7 @@ import id.nama.hiqeo.core.network.apiCall
 import id.nama.hiqeo.core.network.dto.ProfileDto
 import id.nama.hiqeo.core.network.dto.ProfilePatch
 import id.nama.hiqeo.core.network.dto.PublicProfileDto
+import id.nama.hiqeo.core.network.dto.FriendshipDto
 import id.nama.hiqeo.core.plus.hasFullPlusSocial
 import id.nama.hiqeo.feature.achievements.data.AchievementSyncer
 import id.nama.hiqeo.feature.achievements.domain.HIQEO_BADGE_BY_ID
@@ -166,7 +167,7 @@ fun ProfileScreen(
         Text("Profil", style = MaterialTheme.typography.headlineSmall)
         val label = user?.fullName?.takeIf { it.isNotBlank() } ?: user?.username?.let { "@$it" } ?: "Tamu"
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.md)) {
-            Avatar(user?.avatarUrl, label, 72.dp)
+            Avatar(user?.avatarUrl, label, 72.dp, plusRim = user?.let { hasFullPlusSocial(it.isPlus, it.plusPlanId, it.plusExpiresAt) } == true)
             Column(Modifier.weight(1f)) {
                 Text(label, style = MaterialTheme.typography.titleLarge)
                 user?.username?.let { Text("@$it", color = colors.textSecondary) }
@@ -227,7 +228,20 @@ data class PublicProfileState(
     val pinnedBadges: List<String> = emptyList(),
     val error: String? = null,
     val notice: String? = null,
+    /** Teks status pertemanan dari `GET /v1/friends` (cache privat); null bila belum berteman atau tidak diketahui. */
+    val friendStatus: String? = null,
 )
+
+/** Daftar teman hanya memuat `accepted` dan `pending`. */
+internal fun friendStatusLabel(friendships: List<FriendshipDto>, me: String, other: String): String? {
+    val f = friendships.firstOrNull { it.otherId == other || setOf(it.requesterId, it.addresseeId) == setOf(me, other) } ?: return null
+    return when {
+        f.status == "accepted" -> "Sudah berteman"
+        f.status == "pending" && f.requesterId == me -> "Permintaan pertemanan terkirim"
+        f.status == "pending" -> "Menunggu jawabanmu di Teman"
+        else -> null
+    }
+}
 
 @HiltViewModel
 class PublicProfileViewModel @Inject constructor(
@@ -257,15 +271,26 @@ class PublicProfileViewModel @Inject constructor(
                 } catch (_: ApiException) {
                     emptyList()
                 }
-                PublicProfileState(profile, pinned)
+                PublicProfileState(profile, pinned, friendStatus = friendStatus())
             } catch (e: ApiException) {
                 PublicProfileState(error = if (e.statusCode == 404) "Profil tidak ditemukan." else e.message)
             }
         }
     }
 
+    private suspend fun friendStatus(): String? {
+        val myId = me?.id?.takeIf { it != userId } ?: return null
+        return try {
+            friendStatusLabel(social.friendships(), myId, userId)
+        } catch (_: ApiException) {
+            null
+        }
+    }
+
     fun addFriend() = launchNotice {
-        if (social.requestFriend(userId)) "Permintaan pertemanan sudah pernah dikirim." else "Permintaan pertemanan dikirim."
+        val notice = if (social.requestFriend(userId)) "Permintaan pertemanan sudah pernah dikirim." else "Permintaan pertemanan dikirim."
+        mutable.value = mutable.value.copy(friendStatus = "Permintaan pertemanan terkirim")
+        notice
     }
 
     fun report(reason: String, details: String?) = launchNotice {
@@ -302,7 +327,7 @@ fun PublicProfileScreen(onBack: () -> Unit, viewModel: PublicProfileViewModel = 
                 return@Column
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.md)) {
-                Avatar(p.avatarUrl, p.label, 72.dp)
+                Avatar(p.avatarUrl, p.label, 72.dp, plusRim = p.hasPlusRim)
                 Column {
                     Text(p.label + if (p.isOfficial) " · Resmi" else "", style = MaterialTheme.typography.titleLarge)
                     p.username?.let { Text("@$it", color = colors.textSecondary) }
@@ -328,7 +353,10 @@ fun PublicProfileScreen(onBack: () -> Unit, viewModel: PublicProfileViewModel = 
             }
             state.notice?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary) }
             if (viewModel.signedIn && !viewModel.isSelf) {
-                if (viewModel.canAddFriend) {
+                val friendStatus = state.friendStatus
+                if (friendStatus != null) {
+                    Text(friendStatus, style = MaterialTheme.typography.labelLarge, color = colors.successText)
+                } else if (viewModel.canAddFriend) {
                     Button(onClick = viewModel::addFriend, modifier = Modifier.fillMaxWidth()) { Text("Tambah teman") }
                 } else {
                     Text("Menambah teman butuh Hiqeo Plus.", color = colors.textSecondary)
