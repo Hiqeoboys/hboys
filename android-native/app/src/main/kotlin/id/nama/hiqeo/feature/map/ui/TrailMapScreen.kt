@@ -1,14 +1,23 @@
 package id.nama.hiqeo.feature.map.ui
 
 import android.hardware.SensorManager
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,7 +30,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -35,21 +49,23 @@ import com.mapbox.maps.EdgeInsets
 import com.mapbox.maps.MapView
 import com.mapbox.maps.Style
 import com.mapbox.maps.extension.style.expressions.generated.Expression.Companion.get
+import com.mapbox.maps.extension.style.layers.addLayer
 import com.mapbox.maps.extension.style.layers.generated.circleLayer
 import com.mapbox.maps.extension.style.layers.generated.lineLayer
 import com.mapbox.maps.extension.style.layers.generated.symbolLayer
 import com.mapbox.maps.extension.style.layers.properties.generated.LineCap
 import com.mapbox.maps.extension.style.layers.properties.generated.LineJoin
 import com.mapbox.maps.extension.style.layers.properties.generated.TextAnchor
-import com.mapbox.maps.extension.style.sources.generated.geoJsonSource
-import com.mapbox.maps.extension.style.layers.addLayer
 import com.mapbox.maps.extension.style.sources.addSource
+import com.mapbox.maps.extension.style.sources.generated.geoJsonSource
 import id.nama.hiqeo.BuildConfig
 import id.nama.hiqeo.R
 import id.nama.hiqeo.feature.trails.domain.HeadingProvider
 import id.nama.hiqeo.feature.trails.domain.TrackRoute
 import id.nama.hiqeo.feature.trails.sensor.compassEvents
-import id.nama.hiqeo.ui.BackTopBar
+import id.nama.hiqeo.ui.components.HiqeoChip
+import id.nama.hiqeo.ui.components.HiqeoIconButton
+import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.glass.GlassSurface
 import id.nama.hiqeo.ui.glass.GlassTier
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
@@ -63,18 +79,15 @@ fun TrailMapScreen(onBack: () -> Unit, viewModel: TrailViewModel = hiltViewModel
     Box(Modifier.fillMaxSize()) {
         when (val s = state) {
             TrailLoadState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-            is TrailLoadState.Failed -> Text(stringResource(R.string.map_gpx_failed, s.message), Modifier.align(Alignment.Center).padding(HiqeoSpacing.xl))
+            is TrailLoadState.Failed -> MapStateView(R.drawable.ic_lucide_map_pin_off, "Jalur belum bisa dimuat", stringResource(R.string.map_gpx_failed, s.message))
             is TrailLoadState.Loaded -> if (BuildConfig.MAPBOX_ACCESS_TOKEN.isBlank()) {
-                Text(stringResource(R.string.map_not_configured), Modifier.align(Alignment.Center).padding(HiqeoSpacing.xl))
+                MapStateView(R.drawable.ic_lucide_map, "Peta belum siap", stringResource(R.string.map_not_configured))
             } else {
                 TrailMapbox(s.route)
             }
         }
         Column(Modifier.safeDrawingPadding()) {
-            // Di atas peta: fill pekat tanpa blur (GlassTier.OverMap).
-            GlassSurface(Modifier.padding(HiqeoSpacing.sm), tier = GlassTier.OverMap) {
-                BackTopBar((state as? TrailLoadState.Loaded)?.route?.name.orEmpty(), onBack)
-            }
+            MapTopBar((state as? TrailLoadState.Loaded)?.route?.name.orEmpty(), onBack)
             HeadingChip()
         }
     }
@@ -92,9 +105,13 @@ private fun TrailMapbox(route: TrackRoute) {
             // MapView memegang konteks GL dan listener; lepas bersih saat composable dibuang.
             onRelease = { it.onDestroy() },
         )
-        Row(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(HiqeoSpacing.lg)) {
-            FilterChip(!satellite, { satellite = false }, { Text(stringResource(R.string.map_style_outdoors)) })
-            FilterChip(satellite, { satellite = true }, { Text(stringResource(R.string.map_style_satellite)) }, Modifier.padding(start = HiqeoSpacing.sm))
+        // Pil lapisan peta di atas peta: kaca pekat tanpa blur (GlassTier.OverMap).
+        GlassSurface(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(HiqeoSpacing.lg), tier = GlassTier.OverMap, shape = CircleShape) {
+            Row(Modifier.padding(4.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_lucide_layers), contentDescription = null, Modifier.padding(start = 10.dp, end = 4.dp).size(18.dp), tint = colors.textSecondary)
+                HiqeoChip(stringResource(R.string.map_style_outdoors), !satellite, { satellite = false })
+                HiqeoChip(stringResource(R.string.map_style_satellite), satellite, { satellite = true })
+            }
         }
     }
 }
@@ -178,3 +195,28 @@ private fun HeadingChip() {
     }
 }
 
+/** Bilah atas di atas peta: tombol kembali kaca 44 dp + pil judul (`GlassTier.OverMap`, tanpa blur). */
+@Composable
+internal fun MapTopBar(title: String, onBack: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = HiqeoSpacing.md, vertical = HiqeoSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
+        HiqeoIconButton(R.drawable.ic_lucide_chevron_left, stringResource(R.string.back), onBack, tier = GlassTier.OverMap)
+        if (title.isNotBlank()) {
+            Spacer(Modifier.width(HiqeoSpacing.sm))
+            GlassSurface(Modifier.weight(1f, fill = false), tier = GlassTier.OverMap, shape = CircleShape) {
+                Text(
+                    title,
+                    Modifier.padding(horizontal = 16.dp, vertical = 11.dp).semantics { heading() },
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** Status kosong/galat di tengah layar peta. */
+@Composable
+internal fun BoxScope.MapStateView(@DrawableRes icon: Int, title: String, message: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
+    HiqeoStateView(icon, title, message, Modifier.align(Alignment.Center).padding(HiqeoSpacing.xl), actionLabel = actionLabel, onAction = onAction)
+}

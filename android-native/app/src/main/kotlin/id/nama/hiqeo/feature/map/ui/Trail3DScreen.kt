@@ -11,18 +11,14 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -32,10 +28,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewClientCompat
 import id.nama.hiqeo.R
-import id.nama.hiqeo.ui.BackTopBar
-import id.nama.hiqeo.ui.glass.GlassSurface
-import id.nama.hiqeo.ui.glass.GlassTier
-import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -56,17 +48,14 @@ fun Trail3DScreen(onBack: () -> Unit, onOpen2D: () -> Unit, viewModel: TrailView
     Box(Modifier.fillMaxSize()) {
         when (val s = state) {
             TrailLoadState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-            is TrailLoadState.Failed -> Text(stringResource(R.string.map_gpx_failed, s.message), Modifier.align(Alignment.Center).padding(HiqeoSpacing.xl))
+            is TrailLoadState.Failed -> MapStateView(R.drawable.ic_lucide_map_pin_off, "Jalur belum bisa dimuat", stringResource(R.string.map_gpx_failed, s.message))
             is TrailLoadState.Loaded -> {
                 var rendererGone by remember { mutableStateOf(false) }
                 var webGlUnavailable by remember { mutableStateOf(false) }
                 if (webGlUnavailable) {
-                    Column(Modifier.align(Alignment.Center).padding(HiqeoSpacing.xl), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(stringResource(R.string.map_3d_unsupported))
-                        TextButton(onClick = onOpen2D) { Text(stringResource(R.string.map_open_2d)) }
-                    }
+                    MapStateView(R.drawable.ic_lucide_box, "Peta 3D tidak tersedia", stringResource(R.string.map_3d_unsupported), stringResource(R.string.map_open_2d), onOpen2D)
                 } else if (rendererGone) {
-                    Text(stringResource(R.string.map_3d_stopped), Modifier.align(Alignment.Center).padding(HiqeoSpacing.xl))
+                    MapStateView(R.drawable.ic_lucide_circle_alert, "Peta 3D berhenti", stringResource(R.string.map_3d_stopped))
                 } else {
                     AndroidView(
                         factory = { context ->
@@ -83,9 +72,7 @@ fun Trail3DScreen(onBack: () -> Unit, onOpen2D: () -> Unit, viewModel: TrailView
                 }
             }
         }
-        GlassSurface(Modifier.safeDrawingPadding().padding(HiqeoSpacing.sm), tier = GlassTier.OverMap) {
-            BackTopBar((state as? TrailLoadState.Loaded)?.route?.name.orEmpty(), onBack)
-        }
+        Box(Modifier.safeDrawingPadding()) { MapTopBar((state as? TrailLoadState.Loaded)?.route?.name.orEmpty(), onBack) }
     }
 }
 

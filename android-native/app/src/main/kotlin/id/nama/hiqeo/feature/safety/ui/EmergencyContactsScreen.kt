@@ -1,25 +1,28 @@
 package id.nama.hiqeo.feature.safety.ui
 
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,7 +32,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -38,19 +44,27 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import id.nama.hiqeo.R
 import id.nama.hiqeo.core.auth.TokenStore
 import id.nama.hiqeo.core.network.ApiException
+import id.nama.hiqeo.core.network.dto.UserSummaryDto
 import id.nama.hiqeo.core.realtime.RealtimeClient
 import id.nama.hiqeo.core.realtime.RealtimeEvent
-import id.nama.hiqeo.core.network.dto.UserSummaryDto
 import id.nama.hiqeo.data.db.EmergencyContactEntity
 import id.nama.hiqeo.data.db.LocalHiqeoEmergencyContactEntity
+import id.nama.hiqeo.feature.profile.data.UserDirectory
 import id.nama.hiqeo.feature.safety.data.EmergencyContactRepository
 import id.nama.hiqeo.feature.safety.data.IncomingContactRequest
 import id.nama.hiqeo.feature.safety.domain.IndonesianPhoneValidator
 import id.nama.hiqeo.feature.safety.domain.LOCAL_EMERGENCY_CONTACT_OWNER
-import id.nama.hiqeo.feature.profile.data.UserDirectory
 import id.nama.hiqeo.feature.safety.domain.MAX_EMERGENCY_CONTACTS
 import id.nama.hiqeo.ui.BackTopBar
-import id.nama.hiqeo.ui.glass.GlassSurface
+import id.nama.hiqeo.ui.components.HiqeoButton
+import id.nama.hiqeo.ui.components.HiqeoButtonPair
+import id.nama.hiqeo.ui.components.HiqeoButtonVariant
+import id.nama.hiqeo.ui.components.HiqeoChip
+import id.nama.hiqeo.ui.components.HiqeoDialog
+import id.nama.hiqeo.ui.components.HiqeoIconButton
+import id.nama.hiqeo.ui.components.SnackbarEffect
+import id.nama.hiqeo.ui.components.TelemetrySurface
+import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import javax.inject.Inject
@@ -161,20 +175,22 @@ fun EmergencyContactsScreen(onBack: () -> Unit, viewModel: EmergencyContactsView
     var confirmDelete by rememberSaveable { mutableStateOf<String?>(null) }
     val activeCount = contacts.size + hiqeoContacts.count { it.consentStatus != "revoked" }
 
+    SnackbarEffect(state.message)
+    // safeDrawingPadding sudah memuat inset IME, jadi tombol simpan tetap terlihat saat keyboard terbuka.
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         BackTopBar("Kontak Darurat", onBack)
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = HiqeoSpacing.lg),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).hiqeoContentWidth().padding(start = 20.dp, end = 20.dp, bottom = HiqeoSpacing.xl),
             verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.md),
         ) {
-            state.message?.let { InfoCard(it, warning = true) }
             InfoCard(
                 if (signedIn) "Kontak telepon menerima SMS/WhatsApp darurat berisi koordinat saat kamu mengirim SOS."
                 else "Mode tamu: kontak hanya tersimpan di HP ini. Masuk akun agar tersinkron.",
             )
             contacts.forEach { c ->
-                GlassSurface(Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(HiqeoSpacing.lg), verticalAlignment = Alignment.CenterVertically) {
+                TelemetrySurface(Modifier.fillMaxWidth(), framed = true, radius = 20.dp, padding = PaddingValues(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ContactIcon(R.drawable.ic_lucide_phone)
                         Column(Modifier.weight(1f)) {
                             Text(c.name, style = MaterialTheme.typography.titleMedium)
                             Text(
@@ -184,15 +200,14 @@ fun EmergencyContactsScreen(onBack: () -> Unit, viewModel: EmergencyContactsView
                                 color = LocalHiqeoColors.current.textSecondary,
                             )
                         }
-                        IconButton(onClick = { confirmDelete = c.id }, enabled = !state.busy) {
-                            Icon(painterResource(R.drawable.ic_lucide_trash_2), contentDescription = "Hapus ${c.name}")
-                        }
+                        if (!state.busy) HiqeoIconButton(R.drawable.ic_lucide_trash_2, "Hapus ${c.name}", { confirmDelete = c.id })
                     }
                 }
             }
             hiqeoContacts.forEach { c ->
-                GlassSurface(Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(HiqeoSpacing.lg), verticalAlignment = Alignment.CenterVertically) {
+                TelemetrySurface(Modifier.fillMaxWidth(), framed = true, radius = 20.dp, padding = PaddingValues(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ContactIcon(R.drawable.ic_lucide_user)
                         Column(Modifier.weight(1f)) {
                             Text(c.displayName, style = MaterialTheme.typography.titleMedium)
                             Text(
@@ -205,9 +220,7 @@ fun EmergencyContactsScreen(onBack: () -> Unit, viewModel: EmergencyContactsView
                                 color = LocalHiqeoColors.current.textSecondary,
                             )
                         }
-                        IconButton(onClick = { confirmDelete = c.id }, enabled = !state.busy) {
-                            Icon(painterResource(R.drawable.ic_lucide_trash_2), contentDescription = "Hapus ${c.displayName}")
-                        }
+                        if (!state.busy) HiqeoIconButton(R.drawable.ic_lucide_trash_2, "Hapus ${c.displayName}", { confirmDelete = c.id })
                     }
                 }
             }
@@ -218,50 +231,52 @@ fun EmergencyContactsScreen(onBack: () -> Unit, viewModel: EmergencyContactsView
                 InfoCard("Maksimal $MAX_EMERGENCY_CONTACTS kontak darurat.")
             }
             if (signedIn) {
-                Text("Permintaan masuk", style = MaterialTheme.typography.titleMedium)
+                Text("Permintaan masuk", Modifier.padding(top = HiqeoSpacing.sm).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                 if (state.incoming.isEmpty()) InfoCard("Tidak ada permintaan menjadi kontak darurat.")
                 state.incoming.forEach { req ->
-                    GlassSurface(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(HiqeoSpacing.lg), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-                            Text("${req.label} ingin menjadikanmu kontak darurat.", style = MaterialTheme.typography.bodyMedium)
-                            Row(horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-                                Button(onClick = { viewModel.respond(req, true) }, enabled = !state.busy) { Text("Terima") }
-                                OutlinedButton(onClick = { viewModel.respond(req, false) }, enabled = !state.busy) { Text("Tolak") }
-                            }
-                        }
+                    TelemetrySurface(Modifier.fillMaxWidth(), framed = true, radius = 20.dp) {
+                        Text("${req.label} ingin menjadikanmu kontak darurat.", style = MaterialTheme.typography.bodyMedium)
+                        Spacer(Modifier.height(HiqeoSpacing.md))
+                        HiqeoButtonPair("Tolak", { viewModel.respond(req, false) }, "Terima", { viewModel.respond(req, true) })
                     }
                 }
-                OutlinedButton(onClick = viewModel::refresh, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text("Muat ulang") }
+                HiqeoButton(
+                    "Muat ulang",
+                    viewModel::refresh,
+                    variant = HiqeoButtonVariant.Secondary,
+                    loading = state.busy,
+                    leading = { Icon(painterResource(R.drawable.ic_lucide_refresh_cw), contentDescription = null, Modifier.size(18.dp)) },
+                )
             }
         }
     }
 
     contacts.firstOrNull { it.id == confirmDelete }?.let { contact ->
-        AlertDialog(
-            onDismissRequest = { confirmDelete = null },
-            title = { Text("Hapus ${contact.name}?") },
-            text = { Text("Kontak ini tidak lagi menerima pesan SOS darurat.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = null
-                    viewModel.delete(contact)
-                }) { Text("Hapus") }
+        HiqeoDialog(
+            title = "Hapus ${contact.name}?",
+            message = "Kontak ini tidak lagi menerima pesan SOS darurat.",
+            confirmLabel = "Hapus",
+            onConfirm = {
+                confirmDelete = null
+                viewModel.delete(contact)
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text(stringResource(R.string.cancel)) } },
+            onDismiss = { confirmDelete = null },
+            dismissLabel = stringResource(R.string.cancel),
+            icon = R.drawable.ic_lucide_trash_2,
         )
     }
     hiqeoContacts.firstOrNull { it.id == confirmDelete }?.let { contact ->
-        AlertDialog(
-            onDismissRequest = { confirmDelete = null },
-            title = { Text("Hapus ${contact.displayName}?") },
-            text = { Text("Akun ini tidak lagi menerima push SOS darimu.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = null
-                    viewModel.deleteHiqeo(contact)
-                }) { Text("Hapus") }
+        HiqeoDialog(
+            title = "Hapus ${contact.displayName}?",
+            message = "Akun ini tidak lagi menerima push SOS darimu.",
+            confirmLabel = "Hapus",
+            onConfirm = {
+                confirmDelete = null
+                viewModel.deleteHiqeo(contact)
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text(stringResource(R.string.cancel)) } },
+            onDismiss = { confirmDelete = null },
+            dismissLabel = stringResource(R.string.cancel),
+            icon = R.drawable.ic_lucide_trash_2,
         )
     }
 }
@@ -270,9 +285,9 @@ fun EmergencyContactsScreen(onBack: () -> Unit, viewModel: EmergencyContactsView
 private fun InviteAccountForm(viewModel: EmergencyContactsViewModel, busy: Boolean) {
     val query by viewModel.accountQuery.collectAsStateWithLifecycle()
     val results by viewModel.accountResults.collectAsStateWithLifecycle()
-    GlassSurface(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(HiqeoSpacing.lg), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-            Text("Undang akun Hiqeo", style = MaterialTheme.typography.titleMedium)
+    TelemetrySurface(Modifier.fillMaxWidth(), framed = true, radius = 22.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
+            Text("Undang akun Hiqeo", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
             Text(
                 "Akun yang menerima undangan mendapat push saat kamu mengirim SOS.",
                 style = MaterialTheme.typography.bodySmall,
@@ -293,7 +308,7 @@ private fun InviteAccountForm(viewModel: EmergencyContactsViewModel, busy: Boole
                             Text(user.label, style = MaterialTheme.typography.bodyMedium)
                             Text("@${user.username.orEmpty()}", style = MaterialTheme.typography.bodySmall, color = LocalHiqeoColors.current.textSecondary)
                         }
-                        TextButton(onClick = { viewModel.invite(user) }, enabled = !busy) { Text("Undang") }
+                        if (!busy) HiqeoChip("Undang", selected = false, onClick = { viewModel.invite(user) })
                     }
                 }
             }
@@ -307,9 +322,9 @@ private fun AddContactForm(busy: Boolean, onAdd: (String, String, String, () -> 
     var phone by rememberSaveable { mutableStateOf("") }
     var channel by rememberSaveable { mutableStateOf("whatsapp") }
     val phoneError = phone.takeIf { it.isNotBlank() }?.let(IndonesianPhoneValidator::validateError)
-    GlassSurface(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(HiqeoSpacing.lg), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-            Text("Tambah kontak", style = MaterialTheme.typography.titleMedium)
+    TelemetrySurface(Modifier.fillMaxWidth(), framed = true, radius = 22.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
+            Text("Tambah kontak", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(name, { name = it.take(80) }, label = { Text("Nama") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(
                 phone,
@@ -322,20 +337,30 @@ private fun AddContactForm(busy: Boolean, onAdd: (String, String, String, () -> 
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 modifier = Modifier.fillMaxWidth(),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-                FilterChip(selected = channel == "whatsapp", onClick = { channel = "whatsapp" }, label = { Text("WhatsApp") })
-                FilterChip(selected = channel == "sms", onClick = { channel = "sms" }, label = { Text("SMS") })
+            Text("Kirim lewat", style = MaterialTheme.typography.labelMedium, color = LocalHiqeoColors.current.textSecondary)
+            Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
+                HiqeoChip("WhatsApp", channel == "whatsapp", { channel = "whatsapp" })
+                HiqeoChip("SMS", channel == "sms", { channel = "sms" })
             }
-            Button(
-                onClick = {
+            HiqeoButton(
+                "Simpan kontak",
+                {
                     onAdd(name, phone, channel) {
                         name = ""
                         phone = ""
                     }
                 },
-                enabled = !busy && name.isNotBlank() && phone.isNotBlank() && phoneError == null,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Simpan kontak") }
+                enabled = name.isNotBlank() && phone.isNotBlank() && phoneError == null,
+                loading = busy,
+            )
         }
+    }
+}
+
+@Composable
+private fun ContactIcon(@DrawableRes icon: Int) {
+    val colors = LocalHiqeoColors.current
+    Box(Modifier.padding(end = 12.dp).size(40.dp).background(colors.secondary, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+        Icon(painterResource(icon), contentDescription = null, Modifier.size(20.dp), tint = colors.textPrimary)
     }
 }

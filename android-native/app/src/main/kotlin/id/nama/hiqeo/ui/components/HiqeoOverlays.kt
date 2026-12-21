@@ -1,11 +1,18 @@
 package id.nama.hiqeo.ui.components
 
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,12 +25,8 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Snackbar
@@ -36,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -45,6 +49,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import id.nama.hiqeo.R
 import id.nama.hiqeo.ui.glass.LocalVisualEffectPolicy
 import id.nama.hiqeo.ui.theme.HiqeoRadius
@@ -79,6 +85,47 @@ fun HiqeoSheet(
             }
         }
         content()
+    }
+}
+
+/**
+ * Dialog Hiqeo: panel berbingkai radius 28 dengan judul, pesan, lalu [HiqeoButton] utama dan sekunder bertumpuk
+ * (pengganti `AlertDialog` + `TextButton`). [dismissLabel] null menyembunyikan tombol kedua; tombol kedua
+ * menjalankan [onSecondary] bila diisi (mis. aksi hapus), selain itu [onDismiss]. Back/ketuk luar selalu [onDismiss];
+ * [dismissible] false mematikannya (dialog hasil yang wajib dipilih).
+ */
+@Composable
+fun HiqeoDialog(
+    title: String,
+    message: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    dismissLabel: String? = "Batal",
+    @DrawableRes icon: Int? = null,
+    confirmEnabled: Boolean = true,
+    dismissible: Boolean = true,
+    onSecondary: (() -> Unit)? = null,
+) {
+    val c = LocalHiqeoColors.current
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(dismissOnBackPress = dismissible, dismissOnClickOutside = dismissible)) {
+        TelemetrySurface(Modifier.fillMaxWidth(), framed = true, radius = HiqeoRadius.hero, padding = PaddingValues(24.dp)) {
+            if (icon != null) {
+                Box(Modifier.size(48.dp).background(c.primary.copy(alpha = 0.10f), CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(painterResource(icon), contentDescription = null, Modifier.size(24.dp), tint = c.primary)
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+            Spacer(Modifier.height(8.dp))
+            Text(message, style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
+            Spacer(Modifier.height(20.dp))
+            HiqeoButton(confirmLabel, onConfirm, enabled = confirmEnabled)
+            if (dismissLabel != null) {
+                Spacer(Modifier.height(10.dp))
+                HiqeoButton(dismissLabel, onSecondary ?: onDismiss, variant = HiqeoButtonVariant.Secondary)
+            }
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 # Rencana Fase 8: UI & Kosmetik Visual
 
-Status: K1–K18 dikonfirmasi (2026-12-21). Kode 8A, 8B, dan 8C selesai, gerbang Gradle hijau (2026-12-22), menunggu uji di HP; lihat bagian 9. Rencana sudah diperiksa dengan skill UI/UX Pro Max (bagian 1.4); K17–K18 berasal dari pemeriksaan itu.
+Status: K1–K18 dikonfirmasi (2026-12-21). Kode 8A, 8B, 8C, dan 8D selesai, gerbang Gradle hijau (2026-12-22), menunggu uji di HP; lihat bagian 9. Rencana sudah diperiksa dengan skill UI/UX Pro Max (bagian 1.4); K17–K18 berasal dari pemeriksaan itu.
 
 Pemicu: uji di HP fisik setelah Fase 7. Fungsi dan tombol berjalan, tetapi tampilan terasa polos, tidak rapi, dan kosong.
 
@@ -498,3 +498,20 @@ Diisi saat tahap berjalan: penyimpangan dari rencana, hasil uji di HP fisik, dan
   - Peta tanpa pull-to-refresh dan tanpa ikon `lock`: katalog dibaca dari aset lokal, dan status slot offline hanya ada di `PlusOfflineMapGuard` (ViewModel daftar tidak diubah, K16). Kunci tetap muncul saat membuka/mengunduh di Detail Gunung.
   - `HiqeoSheet` tidak lagi menerima `SheetState` (tipe eksperimental M3); sheet selalu terbuka penuh (`skipPartiallyExpanded`).
 
+### 8D
+
+- `HiqeoDialog` (di `HiqeoOverlays.kt`) menggantikan `AlertDialog` + `TextButton` di layar 8D: kartu berbingkai dengan ikon opsional, judul, pesan, tombol utama `HiqeoButton`, dan tombol kedua opsional. `onSecondary` dipakai bila tombol kedua menjalankan aksi lain (hapus peta penghalang, akhiri tanpa simpan); Back/ketuk luar selalu `onDismiss`. Dialog puncak dan basecamp memakai `dismissible = false`.
+- `SlideToConfirm` ditulis ulang sesuai rencana: `systemGestureExclusion`, ketuk membuka `HiqeoDialog` yang sama dengan jalur TalkBack, haptik `Confirm` satu kali saat melewati ambang 0,85, `heightIn(min = 64.dp)`, label maks 2 baris, warna nonaktif `hairline`/`textSecondary`. Parameter baru `color` dan `icon`.
+- Siap Naik: langkah gunung/jalur sebagai `MenuRow` (`mountain_snow`/`route`), kartu pilihan `periwinkleCrest`, checklist berikon dalam grup berbingkai, dan geser untuk mulai (`footprints`) di bawah daftar. Pesan izin lokasi tetap membuka pengaturan lokasi saat diketuk.
+- Lacak Live: hero timer `rosewoodSummit`/`jadePulse` (DotMatrix), kanvas jejak tanpa bingkai (rute `textSecondary` 45 %), grid metrik berikon, kontrol bulat jeda/lanjut + selesai, dan pil SOS `warning` di header. Galat/notice pindah ke snackbar. Mode turun memakai hero `rosewoodSummit`.
+- Detail Gunung: hero `alpenglowRose` dengan elevasi DotMatrix, jalur dipisah `OpenCanvasDivider`, metrik jarak/naik/waktu berikon, kartu unduh offline berbingkai dengan persentase dan progres, aksi `HiqeoButton` (2D/3D). Kedua prompt (batas slot gratis, data seluler) memakai `HiqeoDialog`.
+- Peta Jalur / 3D: `MapTopBar` (tombol kembali kaca 44 dp + pil judul, `GlassTier.OverMap`) dan pil lapisan `HiqeoChip` di atas kaca pekat. Status galat/WebGL memakai `HiqeoStateView`.
+- SOS: hero `crimsonBeacon`, hitung mundur DotMatrix (liveRegion assertive), kategori `HiqeoChip`, telepon 115/112 sebagai `SlideToConfirm` berikon `phone_call`, kontak WhatsApp sebagai `MenuRow`, status antrean berikon `wifi_off`/`circle_check`. `InfoCard` kini berbingkai dengan ikon dan dipakai juga oleh Kontak Darurat dan P3K.
+- P3K: chip kategori `HiqeoChip`, topik sebagai `MenuRow` dalam grup berbingkai, langkah bernomor dengan gambar bersudut bulat.
+- Kontak Darurat: kontak dalam kartu berbingkai dengan ubin ikon dan tombol hapus `HiqeoIconButton`, form dengan label terlihat dan pilihan kanal `HiqeoChip`, `HiqeoButtonPair` untuk permintaan masuk, pesan ke snackbar. `KeyboardType.Phone` sudah ada; kolom menggulir di dalam `safeDrawingPadding` (sudah memuat inset IME), jadi tidak perlu `imePadding` terpisah.
+- Overlay SOS sekitar: `GradientCard` `crimsonBeacon` dengan ikon sirene dan `HiqeoButtonPair` (Tutup/Buka di Maps).
+- Penyimpangan:
+  - Tombol "Batalkan SOS" memakai varian Primary (bukan Inverse) agar kontras di kedua tema.
+  - Peta Jalur tidak mendapat tombol lokasi baru: layar native tidak punya aksi lokasi (ViewModel tidak diubah, K16).
+  - Selama `busy`, tombol hapus kontak disembunyikan (bukan dinonaktifkan): `HiqeoIconButton` tidak punya status nonaktif.
+- Gerbang: hijau, lint 0 error / 105 peringatan (72 `UnusedResources`).
