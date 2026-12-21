@@ -49,3 +49,8 @@ fun resolveMentionedUserIds(text: String, members: List<CommunityMemberDto>): Li
     val byUsername = members.mapNotNull { m -> m.username?.trim()?.trimStart('@')?.lowercase()?.takeIf { it.isNotEmpty() }?.let { it to m.userId } }.toMap()
     return MENTION.findAll(text).mapNotNull { byUsername[it.groupValues[1].lowercase()] }.distinct().take(20).toList()
 }
+
+private val MENTION_TOKEN = Regex("(^|\\s)(@[A-Za-z0-9_.]{2,32})")
+
+/** Port `buildHighlightedMentionSpans`: rentang setiap token `@username` di [text] (tanpa cek keanggotaan). */
+fun mentionRanges(text: String): List<IntRange> = MENTION_TOKEN.findAll(text).map { it.groups[2]!!.range }.toList()

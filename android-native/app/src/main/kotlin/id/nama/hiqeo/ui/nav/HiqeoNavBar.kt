@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -45,7 +46,8 @@ import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.PlusJakartaSans
 
-data class NavBarItem(val label: String, @param:DrawableRes val icon: Int)
+/** [badge]: titik merah "ada yang belum dibaca" di pojok ikon, ikut dibacakan pembaca layar. */
+data class NavBarItem(val label: String, @param:DrawableRes val icon: Int, val badge: Boolean = false)
 
 /**
  * Navbar kaca 64 dp: tab aktif memakai lensa (putih 42%/18%) berisi ikon + label, tab lain hanya ikon.
@@ -86,7 +88,23 @@ fun HiqeoNavBar(items: List<NavBarItem>, selected: Int, onSelect: (Int) -> Unit,
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
-                    Icon(painterResource(item.icon), contentDescription = item.label, tint = iconColor, modifier = Modifier.size(24.dp))
+                    Box {
+                        Icon(
+                            painterResource(item.icon),
+                            contentDescription = if (item.badge) "${item.label}, ada pesan belum dibaca" else item.label,
+                            tint = iconColor,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        if (item.badge) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(9.dp)
+                                    .background(colors.notificationBadge, CircleShape)
+                                    .border(1.5.dp, colors.surface, CircleShape),
+                            )
+                        }
+                    }
                     AnimatedVisibility(active, enter = fadeIn(tween(200, delayMillis = if (reduceMotion) 0 else 320)), exit = fadeOut(tween(100))) {
                         Row {
                             Spacer(Modifier.width(6.dp))

@@ -10,8 +10,10 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -29,6 +31,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -45,8 +48,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -58,8 +65,10 @@ import id.nama.hiqeo.feature.social.domain.MuteChoice
 import id.nama.hiqeo.feature.social.domain.activeMentionQuery
 import id.nama.hiqeo.feature.social.domain.communitySnippet
 import id.nama.hiqeo.feature.social.domain.mentionCandidates
+import id.nama.hiqeo.feature.social.domain.mentionRanges
 import id.nama.hiqeo.feature.social.domain.parseServerInstant
 import id.nama.hiqeo.ui.BackTopBar
+import id.nama.hiqeo.ui.theme.HiqeoColors
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import java.time.ZoneId
@@ -89,9 +98,23 @@ fun CommunityChatScreen(onBack: () -> Unit, onOpenInfo: (String) -> Unit, viewMo
         viewModel.setVisible(true)
         onPauseOrDispose { viewModel.setVisible(false) }
     }
+    // Posisi awal sekali per ruang: pemisah unread diletakkan dekat tepi atas; markRead ditunda sampai posisi ini selesai.
+    var placed by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(state.loading, newestFirst.isNotEmpty()) {
+        if (placed || state.loading || newestFirst.isEmpty()) return@LaunchedEffect
+        val index = state.unreadDivider?.let { d -> newestFirst.indexOfFirst { it.dto.id == d.firstUnreadId } } ?: -1
+        if (index > 0) {
+            // Daftar terbalik menaruh item tujuan di tepi bawah; mundur hampir satu layar agar pemisah tampil di atas.
+            listState.scrollToItem(index)
+            val viewport = listState.layoutInfo.viewportSize.height
+            val itemSize = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.size ?: 0
+            listState.scrollBy(-(viewport * 5 / 6 - itemSize).coerceAtLeast(0).toFloat())
+        }
+        placed = true
+    }
     val atBottom by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
-    LaunchedEffect(atBottom, newestFirst.firstOrNull()?.dto?.id) {
-        if (atBottom && newestFirst.isNotEmpty()) {
+    LaunchedEffect(atBottom, newestFirst.firstOrNull()?.dto?.id, placed) {
+        if (placed && atBottom && newestFirst.isNotEmpty()) {
             viewModel.onLatestVisible()
             listState.animateScrollToItem(0)
         }
@@ -125,14 +148,17 @@ fun CommunityChatScreen(onBack: () -> Unit, onOpenInfo: (String) -> Unit, viewMo
             verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm),
         ) {
             items(newestFirst, key = { it.dto.id }) { message ->
-                MessageBubble(
-                    message = message,
-                    mine = message.dto.senderId == viewModel.myUserId,
-                    onLongPress = { actionsFor = message.dto },
-                    onOpenMedia = { viewing = message.dto },
-                    onRetry = { viewModel.retry(message.dto.id) },
-                    onDiscard = { viewModel.discard(message.dto.id) },
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
+                    state.unreadDivider?.takeIf { it.firstUnreadId == message.dto.id }?.let { UnreadDivider(it.count) }
+                    MessageBubble(
+                        message = message,
+                        mine = message.dto.senderId == viewModel.myUserId,
+                        onLongPress = { actionsFor = message.dto },
+                        onOpenMedia = { viewing = message.dto },
+                        onRetry = { viewModel.retry(message.dto.id) },
+                        onDiscard = { viewModel.discard(message.dto.id) },
+                    )
+                }
             }
             if (state.loadingOlder || state.loading) item { Text("Memuat…", color = colors.textSecondary, modifier = Modifier.padding(HiqeoSpacing.md)) }
             if (!state.loading && state.messages.isEmpty()) item { Text("Belum ada pesan. Sapa anggota lain!", color = colors.textSecondary) }
@@ -235,6 +261,43 @@ private fun Composer(viewModel: ChatViewModel, state: ChatUiState) {
     }
 }
 
+/** Aksen chat dari palet Flutter; terang digelapkan ke teal-800 agar tetap ≥ 4,5:1 di bubble sendiri. */
+private fun chatAccent(colors: HiqeoColors): Color = if (colors.isDark) Color(0xFFA7F3D0) else Color(0xFF115E59)
+
+@Composable
+private fun UnreadDivider(count: Int) {
+    val colors = LocalHiqeoColors.current
+    val accent = chatAccent(colors)
+    val shape = RoundedCornerShape(50)
+    Row(Modifier.fillMaxWidth().padding(vertical = HiqeoSpacing.xs), verticalAlignment = Alignment.CenterVertically) {
+        HorizontalDivider(Modifier.weight(1f), color = colors.hairline)
+        Text(
+            "$count pesan belum dibaca",
+            Modifier
+                .padding(horizontal = HiqeoSpacing.sm)
+                .background(accent.copy(alpha = 0.12f), shape)
+                .border(1.dp, accent.copy(alpha = 0.45f), shape)
+                .padding(horizontal = HiqeoSpacing.md, vertical = HiqeoSpacing.xs),
+            style = MaterialTheme.typography.labelMedium,
+            color = accent,
+        )
+        HorizontalDivider(Modifier.weight(1f), color = colors.hairline)
+    }
+}
+
+/** Isi pesan dengan token `@username` disorot (port `buildHighlightedMentionSpans`). */
+@Composable
+private fun MessageText(text: String) {
+    val accent = chatAccent(LocalHiqeoColors.current)
+    val annotated = remember(text, accent) {
+        buildAnnotatedString {
+            append(text)
+            mentionRanges(text).forEach { addStyle(SpanStyle(color = accent, fontWeight = FontWeight.SemiBold), it.first, it.last + 1) }
+        }
+    }
+    Text(annotated, style = MaterialTheme.typography.bodyMedium)
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubble(message: ChatMessage, mine: Boolean, onLongPress: () -> Unit, onOpenMedia: () -> Unit, onRetry: () -> Unit, onDiscard: () -> Unit) {
@@ -274,7 +337,7 @@ private fun MessageBubble(message: ChatMessage, mine: Boolean, onLongPress: () -
                     )
                 }
             }
-            if (!dto.isDeleted && !dto.content.isNullOrBlank()) Text(dto.content, style = MaterialTheme.typography.bodyMedium)
+            if (!dto.isDeleted && !dto.content.isNullOrBlank()) MessageText(dto.content)
             Row(horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     when (message.status) {

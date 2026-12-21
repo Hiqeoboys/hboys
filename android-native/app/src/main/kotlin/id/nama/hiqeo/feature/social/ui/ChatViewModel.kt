@@ -28,6 +28,9 @@ import id.nama.hiqeo.feature.social.data.CommunityRepository.Companion.LOCAL_ID_
 import id.nama.hiqeo.feature.social.data.ReportTarget
 import id.nama.hiqeo.feature.social.data.SocialRepository
 import id.nama.hiqeo.feature.social.domain.MuteChoice
+import id.nama.hiqeo.feature.social.domain.ReadMark
+import id.nama.hiqeo.feature.social.domain.UnreadMarker
+import id.nama.hiqeo.feature.social.domain.computeUnreadMarker
 import id.nama.hiqeo.feature.social.domain.muteChoice
 import id.nama.hiqeo.feature.social.domain.muteKey
 import id.nama.hiqeo.feature.social.domain.muteStatusLabel
@@ -70,6 +73,8 @@ data class ChatUiState(
     val mediaStatus: String? = null,
     val plusRequired: Boolean = false,
     val notice: String? = null,
+    /** Pemisah "N pesan belum dibaca" dari kursor baca saat ruang dibuka; hilang setelah mengirim pesan sendiri. */
+    val unreadDivider: UnreadMarker? = null,
 )
 
 /**
@@ -97,6 +102,8 @@ class ChatViewModel @Inject constructor(
 
     private val pendingRequests = HashMap<String, SendMessageRequest>()
     private var lastMarkedId: String? = null
+    private var openCursor: ReadMark? = null
+    private var dividerResolved = false
 
     val myUserId: String? get() = tokenStore.current()?.user?.id
 
@@ -115,6 +122,8 @@ class ChatViewModel @Inject constructor(
                 }
                 mutable.update { it.copy(community = repository.cached(communityId)) }
             }
+            // Diambil sebelum pesan tampil: layar menunda markRead sampai posisi awal (pemisah) selesai.
+            openCursor = repository.readCursor(communityId)
             loadLatest()
             try {
                 mutable.update { it.copy(members = repository.members(communityId)) }
@@ -138,17 +147,29 @@ class ChatViewModel @Inject constructor(
         try {
             val page = repository.messages(communityId)
             mutable.update { s ->
+                val messages = merge(s.messages, page.messages)
                 s.copy(
-                    messages = merge(s.messages, page.messages),
+                    messages = messages,
+                    unreadDivider = if (dividerResolved) s.unreadDivider else unreadMarker(messages),
                     loading = false,
                     fromCache = page.fromCache,
                     reachedStart = s.messages.isEmpty() && page.messages.size < CommunityRepository.PAGE_SIZE,
                 )
             }
+            dividerResolved = true
         } catch (e: ApiException) {
             mutable.update { it.copy(loading = false, notice = if (e.statusCode == 0) "Tidak ada koneksi internet." else e.message) }
         }
     }
+
+    private fun unreadMarker(messages: List<ChatMessage>): UnreadMarker? = computeUnreadMarker(
+        messages.map { it.dto }.filterNot { it.id.startsWith(LOCAL_ID_PREFIX) },
+        openCursor,
+        myUserId.orEmpty(),
+        idOf = { it.id },
+        senderIdOf = { it.senderId },
+        createdAtOf = { parseServerInstant(it.createdAt) },
+    )
 
     fun loadOlder() {
         val s = mutable.value
@@ -294,7 +315,8 @@ class ChatViewModel @Inject constructor(
             createdAt = Instant.now().toString(),
         )
         pendingRequests[local.id] = request
-        mutable.update { it.copy(messages = it.messages + ChatMessage(local, SendStatus.Sending), replyTo = null) }
+        dividerResolved = true
+        mutable.update { it.copy(messages = it.messages + ChatMessage(local, SendStatus.Sending), replyTo = null, unreadDivider = null) }
         deliver(local.id)
     }
 

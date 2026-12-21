@@ -68,4 +68,43 @@ class UnreadRulesTest {
         assertEquals("Rani: Pesan telah dihapus", communitySnippet("Rani", "text", "rahasia", isDeleted = true))
         assertEquals("Pesan baru", communitySnippet(null, "text", "  ", isDeleted = false))
     }
+
+    private data class Msg(val id: String, val sender: String, val at: Instant)
+
+    private fun marker(messages: List<Msg>, cursor: ReadMark?) =
+        computeUnreadMarker(messages, cursor, "u-me", idOf = { it.id }, senderIdOf = { it.sender }, createdAtOf = { it.at })
+
+    /** Port kasus `computeUnreadMarker` di `wave2_chat_profile_cache_test.dart` dan `chat_camera_preview_scroll_fix_test.dart`. */
+    @Test
+    fun penandaUnreadDariKursorBaca() {
+        val t3 = Instant.parse("2026-11-20T10:10:00Z")
+        val messages = listOf(Msg("m-1", "u-other", t1), Msg("m-2", "u-other", t2), Msg("m-3", "u-other", t3))
+        assertEquals(UnreadMarker("m-2", 2), marker(messages, ReadMark(t1.toEpochMilli(), "m-1")))
+        // Kunjungan perdana tanpa kursor: tanpa pemisah.
+        assertNull(marker(messages.take(1), null))
+        // Id kursor usang diabaikan bila waktu kursor sudah lebih baru.
+        assertNull(marker(messages, ReadMark(t3.toEpochMilli(), "m-1")))
+        // Pesan sendiri tidak dihitung; hanya id tanpa waktu berarti semua sesudah id itu.
+        assertEquals(UnreadMarker("m-3", 1), marker(listOf(messages[0], Msg("m-2", "u-me", t2), messages[2]), ReadMark(t1.toEpochMilli(), null)))
+        assertEquals(UnreadMarker("m-3", 1), marker(messages, ReadMark(0, "m-2")))
+        assertNull(marker(messages, ReadMark(0, "m-hilang")))
+    }
+
+    @Test
+    fun penandaBacaDisimpanDanDipulihkan() {
+        val marks = mapOf("c-1" to ReadMark(t1.toEpochMilli(), "m-1"), "c-2" to ReadMark(t2.toEpochMilli(), null))
+        assertEquals(marks, decodeReadMarks(encodeReadMarks(marks)))
+        assertEquals(emptyMap<String, ReadMark>(), decodeReadMarks(null))
+        assertEquals(emptyMap<String, ReadMark>(), decodeReadMarks("bukan json"))
+        assertEquals(mapOf("c-1" to ReadMark(5, null)), decodeReadMarks("""{"c-1":{"at":5},"c-2":{"id":"tanpa-waktu"}}"""))
+
+        val tracker = UnreadTracker()
+        tracker.restore(marks)
+        assertEquals(marks, tracker.snapshot())
+        assertTrue(tracker.retain(setOf("c-1")))
+        assertFalse(tracker.retain(setOf("c-1")))
+        assertEquals(setOf("c-1"), tracker.snapshot().keys)
+        assertEquals(ReadMark(t2.toEpochMilli(), "m-9"), latestReadMark(tracker.mark("c-1"), ReadMark(t2.toEpochMilli(), "m-9")))
+        assertEquals(ReadMark(t1.toEpochMilli(), "m-1"), latestReadMark(tracker.mark("c-1"), null))
+    }
 }

@@ -26,6 +26,7 @@ import id.nama.hiqeo.feature.history.data.CloudBackupSyncer
 import id.nama.hiqeo.feature.history.data.HistoryHydrator
 import id.nama.hiqeo.feature.safety.data.SosSyncWorker
 import id.nama.hiqeo.feature.safety.domain.SosFix
+import id.nama.hiqeo.feature.social.data.CommunityRepository
 import id.nama.hiqeo.feature.tracking.application.TrackingController
 import id.nama.hiqeo.feature.tracking.sync.HikeSyncWorker
 import javax.inject.Inject
@@ -62,6 +63,8 @@ class HiqeoApp : Application(), Configuration.Provider, SingletonImageLoader.Fac
 
     @Inject lateinit var plus: PlusRepository
 
+    @Inject lateinit var communities: CommunityRepository
+
     @Inject @BareHttpClient
     lateinit var bareClient: OkHttpClient
 
@@ -95,6 +98,9 @@ class HiqeoApp : Application(), Configuration.Provider, SingletonImageLoader.Fac
                     accountPrefs.resetHistoryHydrated(old)
                     // Slot peta offline gratis direset seperti Flutter; berkas peta di disk tidak disentuh.
                     accountPrefs.clearOfflineSlots()
+                    // Penanda baca chat akun lama dibuang; badge Sosial akun baru dihitung dari kursor server lagi.
+                    accountPrefs.clearChatReadMarks(old)
+                    communities.clearForAccountChange()
                 }
                 previous = userId
                 pushRegistrar.register()

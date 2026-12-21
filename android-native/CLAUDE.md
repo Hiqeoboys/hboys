@@ -2,7 +2,7 @@
 
 Port aplikasi Flutter Hiqeo (`../app`) ke Kotlin + Jetpack Compose. Proyek Flutter tetap utuh sebagai referensi dan tetap menjadi aplikasi iOS.
 
-Detail implementasi historis Fase 1–5 diarsipkan di `docs/arsip-fase-1-5.md`. Rencana & keputusan Fase 6 (K1–K16) ada di `docs/fase-6-rencana.md`.
+Detail implementasi historis Fase 1–5 diarsipkan di `docs/arsip-fase-1-5.md`. Rencana & keputusan Fase 6 (K1–K16) ada di `docs/fase-6-rencana.md`; Fase 7 (K1–K16) di `docs/fase-7-polish-rencana.md`.
 
 ## Prinsip migrasi
 
@@ -74,12 +74,23 @@ Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation
 - Berbagi PNG (`KartuSharer`): menulis `cacheDir/share/kartu_<sessionId>.png` (nama file disanitasi, berkas lama di `share/` dihapus setiap ekspor), dibagikan lewat `FileProvider` (`${applicationId}.fileprovider`, `<cache-path name="share" path="share/" />` di `res/xml/file_paths.xml`) dengan `Intent.ACTION_SEND` (`image/png`, `EXTRA_STREAM`, `FLAG_GRANT_READ_URI_PERMISSION`) via `Intent.createChooser`.
 - Navigasi: `StubRoute.Kartu` diganti rute `Kartu(sessionId)` dari `HistoryDetailScreen` ("Buat Kartu Bagikan"); menu "Kartu Pendakian" di Profil membuka sesi selesai terbaru bila ada atau mengarahkan ke `RiwayatRoute` bila belum ada sesi.
 
+### Fase 7: Polish & Panduan Pemula
+
+- Gerbang Plus release (7A): `PlusRepository(keepTokenOnFreeAccount = BuildConfig.DEBUG)`. Release mencabut token Ed25519 tersimpan bila akun yang login bukan Plus (seperti `syncAccountPlus` Flutter); token tamu tetap. Debug mempertahankannya agar gerbang klien bisa diuji.
+- Fallback WebGL (7A): `new maplibregl.Map` dibungkus `try/catch` di kedua HTML MapLibre. Bila gagal, bridge mengirim `{type: "webglUnavailable"}` dan layar menampilkan teks fallback (Trail3D ditambah tombol "Peta 2D").
+- Panduan Pemula (7B): `BeginnerGuideData.kt` + `FieldSketch.kt` port 1:1 (3 bab, 9 topik, langkah tenda per jenis × ukuran). `PanduanPemulaRoute(topicId)` merender `BeginnerGuideScreen` (chip bab, kartu topik, `HorizontalPager` langkah, pil overlay tenda). Tidak ada lagi rute stub; `ui/BackTopBar.kt` berisi `BackTopBar`.
+- Aset panduan (7B): 101 sketsa WebP di `assets/guides/` (40 Panduan, 24 `surv_*`, 37 `p3k_*`) dihasilkan `tools/compress-guides.py` (Pillow lokal, lebar maks 960 px, q70; hasil di-commit, tanpa dependensi build). Jalankan ulang skrip lalu `node tools/sync-first-aid.mjs` bila sketsa Flutter berubah. `BeginnerGuideDataTest` menjaga tiap berkas < 150 KB dan tanpa aset yatim. `ui/components/AssetImage` men-decode aset dengan downsample.
+- Unread persisten (7C): penanda baca komunitas disimpan di `AccountPrefs` `chat_read_marks_<userId>` (JSON `encodeReadMarks`), dipangkas ke komunitas yang diikuti, dan dihapus beserta `CommunityRepository.clearForAccountChange()` saat akun keluar/berganti. `readCursor(roomId)` = penanda lokal atau kursor server yang lebih baru.
+- Badge navbar (7C): `NavBarItem.badge` menggambar titik `notificationBadge` di tab Sosial dari `CommunityList.hasAnyUnread` (`ui/ShellViewModel`), disegarkan lewat `LifecycleStartEffect(userId)`. Fitur native; Flutter tidak punya badge navbar.
+- Ruang chat (7C): pil "N pesan belum dibaca" dari `computeUnreadMarker` (port Dart) dengan kursor yang diambil sebelum `markRead`; `markRead` ditunda sampai posisi awal selesai; pil hilang saat mengirim pesan. Token `@username` disorot (`mentionRanges`) dengan aksen `#A7F3D0` gelap / `#115E59` terang (≥ 4,5:1 di kedua bubble).
+
 ### Inventaris endpoint
 
 - Fase 1–5 (sudah; detail di `docs/arsip-fase-1-5.md`): `/v1/auth/*`, `/v1/profiles/*` (kecuali `batch`/`lookup`), `/v1/catalog/mountains`, `/v1/catalog/gpx/{trailId}`, `/v1/hikes/sync`, `GET /v1/hikes`, `/v1/sos/*`, `/v1/safety/contacts/*`, `/v1/notifications/*`, `/v1/presence/*`, `/v1/friends/*`, `/v1/reports`, `/v1/media/presign`, `/v1/achievements/*`, `/v1/users/{id}/achievements`, `/v1/communities/*`, `GET /v1/ws`, `/v1/mutes`.
 - Fase 6A (sudah): `/v1/plus/config` (publik), `/v1/leaderboard`.
 - Fase 6B (sudah): `/v1/strava/*`, `/v1/backups/sessions`, Open-Meteo `https://api.open-meteo.com/v1/forecast` (K7).
 - Fase 6C (sudah): tanpa endpoint baru.
+- Fase 7 (sudah): tanpa endpoint baru.
 
 ## Database lokal
 
@@ -105,7 +116,7 @@ Room `hiqeo.db` versi **4** (skema diekspor ke `app/schemas/`). Nama tabel/kolom
    - 6A (kode selesai, menunggu uji manual di emulator): inti Plus (mock billing + Ed25519 + Paywall), guard peta offline, rim avatar, leaderboard, status berteman.
    - 6B (kode selesai, menunggu uji manual di emulator): cuaca Siap Naik (Open-Meteo), segmen riwayat, backup cloud, Strava.
    - 6C (kode selesai, menunggu uji manual di emulator): Kartu Pendakian (4 preset Canvas 1080×1350, foto latar EXIF-safe, berbagi PNG via FileProvider).
-   - Polish/rilis: Panduan Pemula (K10), badge unread navbar.
+7. Polish & Panduan Pemula (`docs/fase-7-polish-rencana.md`; kode selesai, menunggu uji manual di emulator): 7A gerbang Plus release + fallback WebGL, 7B Panduan Pemula + kompresi aset panduan, 7C unread persisten + badge navbar + pemisah unread + sorotan sebutan.
 
 ## Perintah
 

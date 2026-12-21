@@ -1,6 +1,6 @@
 # Rencana Fase 7: Polish & Panduan Pemula
 
-Status: final. Keputusan K1–K16 di bagian 8 dikonfirmasi (2026-12-21). Eksekusi berurutan 7A → 7B → 7C.
+Status: selesai (2026-12-21). Keputusan K1–K16 di bagian 8 dikonfirmasi. Commit: 7A `35d4cd0`, 7B `87b2148` (aset) + `3ad4062` (kode), 7C sesudahnya. Penyimpangan dari rencana dicatat di bagian 10.
 
 Sumber audit (2026-12-21):
 
@@ -281,7 +281,7 @@ Setiap sub-fase selesai bila `./gradlew :app:checkDevDebugAarMetadata assembleDe
 |---|---|---|
 | `core/plus/PlusRepositoryTest` (ubah) | Release (`keepTokenOnFreeAccount = false`): token sah dicabut saat akun login bukan Plus. Debug (`true`): token dipertahankan. Tamu: token `local-device` dipertahankan. | `plus_controller.dart` `syncAccountPlus` |
 | `feature/guides/domain/BeginnerGuideDataTest` (baru) | 3 bab dan 9 topik. Topik statis punya 3–5 langkah. Tanpa karakter "—". Tiap `chapterId` valid. Overlay per ukuran (`1 orang`, `2 orang saat tegakkan frame`, ridge pole hanya non-solo, tali badai hanya keluarga). Langkah pertama tunnel `tunnelStep1RearStake`. Langkah terakhir semua kombinasi `tentStake45Vs90`. Semua 12 kombinasi tidak kosong. | `guides_and_mute_fix_test.dart` |
-| `feature/guides/domain/GuideAssetsTest` (baru) | Tiap `FieldSketchId` punya berkas `assets/guides/<slug>.webp`. Tiap `.webp` di `assets/guides` dirujuk Panduan atau `first_aid.json` (tanpa aset yatim). Tiap berkas < 150 KB (penjaga agar aset mentah tidak ikut). | baru |
+| `feature/guides/domain/BeginnerGuideDataTest` (tes aset, digabung; lihat bagian 10) | Tiap `FieldSketchId` punya berkas `assets/guides/<slug>.webp`. Tiap `.webp` di `assets/guides` dirujuk Panduan atau `first_aid.json` (tanpa aset yatim). Tiap berkas < 150 KB (penjaga agar aset mentah tidak ikut). | baru |
 | `feature/safety/domain/FirstAidDataTest` (ubah) | Jumlah gambar langkah 37 → 61. Topik Survival tidak lagi `null`. | `guides_and_mute_fix_test.dart` |
 | `feature/social/domain/UnreadRulesTest` (ubah) | Encode/decode penanda pulang-pergi. JSON rusak → kosong. `restore` + `retain`. `computeUnreadMarker`: kursor id, kursor waktu lebih baru mengalahkan id usang, pesan sendiri dilewati, kursor kosong → null. | `wave2_chat_profile_cache_test.dart`, `chat_camera_preview_scroll_fix_test.dart` |
 | `feature/social/domain/ChatRulesTest` (ubah) | `mentionRanges`: awal teks, setelah spasi, tidak di tengah kata/email (`a@b.co`), minimal 2 karakter, maksimal 32. | `wave2_chat_profile_cache_test.dart` (`buildHighlightedMentionSpans`) |
@@ -371,3 +371,11 @@ node tools/sync-first-aid.mjs
 - Profil tubuh (berat/tinggi) untuk kalori dan estimasi langkah.
 - Tabel Room `cached_user_profiles`/`cached_public_profiles`.
 - Preset Kartu lainnya + video.
+
+## 10. Catatan pelaksanaan
+
+- Tes aset tidak dibuat sebagai `GuideAssetsTest` terpisah. Pemeriksaannya ada di `BeginnerGuideDataTest.asetPanduanLengkapTanpaYatimDanSudahDikompres`.
+- K11 dan 7C.7: `primary` monokrom (`#182032` terang, `#F4F1EA` gelap), jadi sebutan hanya berbeda ketebalan dari teks biasa. Sebutan dan pil pemisah memakai aksen chat Flutter. Tema gelap memakai `#A7F3D0`. Tema terang memakai `#115E59` (teal-800), karena `#0F766E` dari Flutter hanya 3,39:1 di bubble pesan sendiri. `#115E59` memberi ≥ 4,7:1 di bubble sendiri, 7,58:1 di bubble orang lain, dan 6,75:1 di latar. Warnanya privat di `CommunityChatScreen` (`chatAccent`), tanpa token baru di `HiqeoColors`.
+- Pil pemisah digambar di dalam item pesan belum dibaca pertama, bukan item terpisah, agar kunci `LazyColumn` tetap id pesan. Gulir awal: `scrollToItem` lalu mundur ±5/6 tinggi layar, sehingga pil tampil dekat tepi atas pada daftar terbalik.
+- Badge navbar: titik 9 dp `notificationBadge` dengan pinggir 1,5 dp `surface`. Badge tidak berubah dari event WebSocket karena WS hanya di-subscribe per ruang yang terbuka. Badge diperbarui saat aplikasi ke depan, saat login, saat tab Sosial di-refresh, dan saat ruang ditandai dibaca.
+- Ukuran: aset `assets/guides` di APK turun dari 11,59 MB (38 berkas) ke 6,02 MB (102 berkas). APK debug tetap ±127,1 MB karena 64 sketsa baru ikut dibundel.

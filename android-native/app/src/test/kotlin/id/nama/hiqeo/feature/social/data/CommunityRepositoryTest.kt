@@ -14,9 +14,12 @@ import id.nama.hiqeo.core.network.dto.ProfileDto
 import id.nama.hiqeo.core.network.dto.SendMessageRequest
 import id.nama.hiqeo.core.network.hiqeoJson
 import id.nama.hiqeo.core.plus.requiresPlusSocial
+import id.nama.hiqeo.data.AccountPrefs
+import id.nama.hiqeo.feature.social.domain.ReadMark
 import id.nama.hiqeo.testAead
 import id.nama.hiqeo.testDataStore
 import java.io.File
+import java.time.Instant
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -27,12 +30,14 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import retrofit2.Retrofit
 
 class CommunityRepositoryTest {
     @get:Rule
@@ -41,24 +46,32 @@ class CommunityRepositoryTest {
     private val me = "11111111-1111-1111-1111-111111111111"
     private val server = MockWebServer()
     private lateinit var cacheDir: File
+    private lateinit var store: TokenStore
+    private lateinit var retrofit: Retrofit
+    private lateinit var prefs: AccountPrefs
     private lateinit var repository: CommunityRepository
 
     @Before
     fun setUp() {
         server.start()
         val base = server.url("/").toString().trimEnd('/')
-        val store = TokenStore(testDataStore(tmp.newFolder()), testAead(), hiqeoJson)
+        store = TokenStore(testDataStore(tmp.newFolder()), testAead(), hiqeoJson)
         store.saveBlocking(StoredSession("a", "r", ProfileDto(id = me)))
-        val retrofit = buildRetrofit(base, buildApiClient(base, store, hiqeoJson, sleep = {}), hiqeoJson)
+        retrofit = buildRetrofit(base, buildApiClient(base, store, hiqeoJson, sleep = {}), hiqeoJson)
         cacheDir = tmp.newFolder()
-        repository = CommunityRepository(
-            retrofit.create(CommunityApi::class.java),
-            R2Uploader(retrofit.create(MediaApi::class.java), OkHttpClient(), hiqeoJson),
-            OfflineGetCache(cacheDir, hiqeoJson),
-            store,
-            hiqeoJson,
-        )
+        prefs = AccountPrefs(testDataStore(tmp.newFolder()))
+        repository = newRepository()
     }
+
+    /** Instans baru dengan disk yang sama, setara proses aplikasi dimulai ulang. */
+    private fun newRepository() = CommunityRepository(
+        retrofit.create(CommunityApi::class.java),
+        R2Uploader(retrofit.create(MediaApi::class.java), OkHttpClient(), hiqeoJson),
+        OfflineGetCache(cacheDir, hiqeoJson),
+        store,
+        hiqeoJson,
+        prefs,
+    )
 
     @After
     fun tearDown() = server.shutdown()
@@ -158,6 +171,36 @@ class CommunityRepositoryTest {
         val cached = repository.refresh()
         assertTrue(cached.fromCache)
         assertEquals(3, cached.items.size)
+    }
+
+    @Test
+    fun penandaBacaBertahanSetelahProsesMatiDanHilangSaatGantiAkun() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"communities":[{"id":"c-1","name":"Merbabu","is_member":true,"last_message_id":"m-5","last_message_sender_id":"u-rani",
+                  "last_message_at":"2026-12-01T08:00:00.000Z","last_read_at":"2026-12-01T07:00:00.000Z"}]}""",
+            ),
+        )
+        server.enqueue(MockResponse().setBody("""{"items":[{"room_id":"c-1","message_id":"m-5","last_read_message_id":"m-4"}]}"""))
+        assertTrue(repository.refresh().hasAnyUnread)
+        assertEquals(ReadMark(Instant.parse("2026-12-01T07:00:00Z").toEpochMilli(), "m-4"), repository.readCursor("c-1"))
+        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"code":"INTERNAL","message":"x"}"""))
+        // POST read gagal: penanda lokal tetap tersimpan dan kursor ruang ikut maju.
+        repository.markRead("c-1", CommunityMessageDto(id = "m-5", communityId = "c-1", senderId = "u-rani", createdAt = "2026-12-01T08:00:00.000Z"))
+        assertEquals("m-5", repository.readCursor("c-1")?.messageId)
+        repeat(3) { server.takeRequest() }
+
+        // Proses mati lalu offline: daftar dari cache, titik unread tidak muncul lagi karena penanda dimuat dari disk.
+        val restarted = newRepository()
+        repeat(3) { server.enqueue(MockResponse().setResponseCode(503)) }
+        assertFalse(restarted.refresh().hasAnyUnread)
+
+        // Logout/ganti akun: penanda akun lama dibuang dari memori dan disk.
+        restarted.clearForAccountChange()
+        prefs.clearChatReadMarks(me)
+        assertNull(restarted.list.value)
+        repeat(3) { server.enqueue(MockResponse().setResponseCode(503)) }
+        assertTrue(restarted.refresh().hasAnyUnread)
     }
 
     @Test

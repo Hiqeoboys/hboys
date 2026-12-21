@@ -16,9 +16,14 @@ import id.nama.hiqeo.core.network.dto.MessagesEnvelope
 import id.nama.hiqeo.core.network.dto.ReadRequest
 import id.nama.hiqeo.core.network.dto.SendMessageRequest
 import id.nama.hiqeo.core.network.dto.UpdateCommunityRequest
+import id.nama.hiqeo.data.AccountPrefs
+import id.nama.hiqeo.feature.social.domain.ReadMark
 import id.nama.hiqeo.feature.social.domain.UnreadRow
 import id.nama.hiqeo.feature.social.domain.UnreadTracker
 import id.nama.hiqeo.feature.social.domain.communitySnippet
+import id.nama.hiqeo.feature.social.domain.decodeReadMarks
+import id.nama.hiqeo.feature.social.domain.encodeReadMarks
+import id.nama.hiqeo.feature.social.domain.latestReadMark
 import id.nama.hiqeo.feature.social.domain.parseServerInstant
 import java.io.File
 import javax.inject.Inject
@@ -44,7 +49,8 @@ data class MessagePage(val messages: List<CommunityMessageDto>, val fromCache: B
 
 /**
  * REST `/v1/communities`. Daftar komunitas dan halaman pertama pesan di-cache di namespace privat akun (K8), jadi
- * terhapus saat logout. Unread dihitung dari field daftar + `latest-unread` (K7).
+ * terhapus saat logout. Unread dihitung dari field daftar + `latest-unread` (K7) dan penanda baca lokal yang disimpan per
+ * akun di [AccountPrefs] (Fase 7, K8).
  */
 @Singleton
 class CommunityRepository @Inject constructor(
@@ -53,6 +59,7 @@ class CommunityRepository @Inject constructor(
     private val cache: OfflineGetCache,
     private val tokenStore: TokenStore,
     private val json: Json,
+    private val accountPrefs: AccountPrefs,
 ) {
     private val unread = UnreadTracker()
     private var trackerOwner: String? = null
@@ -74,12 +81,53 @@ class CommunityRepository @Inject constructor(
         } catch (_: ApiException) {
             null
         }
-        synchronized(this) {
-            if (trackerOwner != uid) unread.clear()
-            trackerOwner = uid
-            lastRows = communities to latest
-        }
+        ensureTracker(uid)
+        synchronized(this) { lastRows = communities to latest }
+        // Penanda ruang yang tidak lagi diikuti dibuang agar data tersimpan tidak tumbuh tanpa batas.
+        if (unread.retain(communities.filter { it.isMember }.map { it.id }.toSet())) persistMarks(uid)
         return publish(uid, entry.fromCache)
+    }
+
+    /** Penanda baca akun [uid] dimuat dari disk sekali; ganti akun memuat penanda akun itu sendiri. */
+    private suspend fun ensureTracker(uid: String) {
+        if (synchronized(this) { trackerOwner } == uid) return
+        val saved = decodeReadMarks(accountPrefs.chatReadMarks(uid))
+        synchronized(this) {
+            if (trackerOwner != uid) {
+                unread.restore(saved)
+                trackerOwner = uid
+            }
+        }
+    }
+
+    private suspend fun persistMarks(uid: String) = accountPrefs.setChatReadMarks(uid, encodeReadMarks(unread.snapshot()))
+
+    /** Akun keluar atau berganti: daftar, penanda, dan baris unread akun lama dibuang dari memori (badge ikut hilang). */
+    fun clearForAccountChange() {
+        synchronized(this) {
+            unread.clear()
+            trackerOwner = null
+            lastRows = emptyList<CommunityDto>() to null
+        }
+        mutableList.value = null
+    }
+
+    /** Kursor baca saat ruang dibuka, sebelum `markRead`: penanda lokal atau kursor server, mana yang lebih baru. */
+    suspend fun readCursor(communityId: String): ReadMark? {
+        val uid = tokenStore.current()?.user?.id ?: return null
+        ensureTracker(uid)
+        val (communities, latest) = synchronized(this) { lastRows }
+        val l = latest?.get(communityId)
+        val serverAt = listOfNotNull(
+            parseServerInstant(communities.firstOrNull { it.id == communityId }?.lastReadAt),
+            parseServerInstant(l?.lastReadAt),
+        ).maxOrNull()
+        val server = when {
+            serverAt != null -> ReadMark(serverAt.toEpochMilli(), l?.lastReadMessageId)
+            l?.lastReadMessageId != null -> ReadMark(0, l.lastReadMessageId)
+            else -> null
+        }
+        return latestReadMark(unread.mark(communityId), server)
     }
 
     private fun publish(uid: String, fromCache: Boolean): CommunityList {
@@ -114,8 +162,10 @@ class CommunityRepository @Inject constructor(
     /** Titik unread hilang segera; `POST read` best effort (gagal tidak mengganggu chat). */
     suspend fun markRead(communityId: String, last: CommunityMessageDto?) {
         val uid = tokenStore.current()?.user?.id ?: return
+        ensureTracker(uid)
         val atMs = maxOf(System.currentTimeMillis(), parseServerInstant(last?.createdAt)?.toEpochMilli() ?: 0)
         unread.markRead(communityId, atMs, last?.id)
+        persistMarks(uid)
         if (mutableList.value != null) publish(uid, mutableList.value!!.fromCache)
         try {
             apiCall(json) { api.read(communityId, ReadRequest(last?.id?.takeUnless { it.startsWith(LOCAL_ID_PREFIX) })) }

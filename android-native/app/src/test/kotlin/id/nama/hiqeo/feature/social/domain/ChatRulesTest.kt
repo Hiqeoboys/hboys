@@ -37,4 +37,14 @@ class ChatRulesTest {
         assertEquals("Rani W", resolveCommunitySenderName(fullName = "Rani W", username = "rani"))
         assertEquals("rani", resolveCommunitySenderName(username = "rani", email = "r@x.id"))
     }
+
+    /** Port `buildHighlightedMentionSpans menyorot token @username` + alamat email bukan sebutan. */
+    @Test
+    fun rentangSorotanSebutan() {
+        val text = "Halo @raka_hiker ayo berangkat"
+        assertEquals(listOf("@raka_hiker"), mentionRanges(text).map { text.substring(it) })
+        val many = "@rani.w dan @budi_99, email test@rak, @x terlalu pendek"
+        assertEquals(listOf("@rani.w", "@budi_99"), mentionRanges(many).map { many.substring(it) })
+        assertEquals(emptyList<IntRange>(), mentionRanges("tanpa sebutan"))
+    }
 }

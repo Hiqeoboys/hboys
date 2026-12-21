@@ -32,6 +32,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -141,8 +143,15 @@ private val tabs = listOf(
 )
 
 @Composable
-fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts) {
+fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: ShellViewModel = hiltViewModel()) {
     val navController = rememberNavController()
+    val socialUnread by shell.socialUnread.collectAsStateWithLifecycle()
+    val userId by shell.userId.collectAsStateWithLifecycle()
+    // Badge Sosial disegarkan saat aplikasi kembali ke depan dan saat akun berganti.
+    LifecycleStartEffect(userId) {
+        shell.refresh()
+        onStopOrDispose {}
+    }
     val state by authViewModel.state.collectAsStateWithLifecycle()
     val entry by navController.currentBackStackEntryAsState()
     val destination = entry?.destination
@@ -270,7 +279,11 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts) {
                 enter = slideInVertically(tween(HiqeoMotion.NAV_HIDE_MS, easing = HiqeoMotion.navHide)) { it * 2 },
                 exit = slideOutVertically(tween(HiqeoMotion.NAV_HIDE_MS, easing = HiqeoMotion.navHide)) { it * 2 },
             ) {
-                HiqeoNavBar(tabs.map { it.item }, selectedTab, onSelect = { navController.switchTab(tabs[it].graph) })
+                HiqeoNavBar(
+                    tabs.map { tab -> if (tab.graph == GrupGraph) tab.item.copy(badge = socialUnread) else tab.item },
+                    selectedTab,
+                    onSelect = { navController.switchTab(tabs[it].graph) },
+                )
             }
             sosAlert?.let { NearbySosOverlay(it, onDismiss = alerts::dismiss, modifier = Modifier.align(Alignment.TopCenter)) }
         }

@@ -3,6 +3,14 @@ package id.nama.hiqeo.feature.social.domain
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 
 private val SHORT_OFFSET = Regex("[+-]\\d{2}$")
 
@@ -62,11 +70,27 @@ fun hasUnread(row: UnreadRow, myUserId: String, local: ReadMark?): Boolean {
 }
 
 /**
- * Penanda baca lokal di memori, supaya titik unread hilang saat ruang dibuka walau `POST read` belum sampai server.
- * shortcut: tidak bertahan saat proses mati; server tetap sumber `last_read_at` sesudah POST berhasil.
+ * Penanda baca lokal, supaya titik unread hilang saat ruang dibuka walau `POST read` belum sampai server. Isinya disimpan
+ * per akun lewat [snapshot]/[restore] (`AccountPrefs.chatReadMarks`) sehingga bertahan saat proses mati.
  */
 class UnreadTracker {
     private val local = HashMap<String, ReadMark>()
+
+    @Synchronized
+    fun mark(roomId: String): ReadMark? = local[roomId]
+
+    @Synchronized
+    fun snapshot(): Map<String, ReadMark> = HashMap(local)
+
+    @Synchronized
+    fun restore(marks: Map<String, ReadMark>) {
+        local.clear()
+        local.putAll(marks)
+    }
+
+    /** Buang penanda ruang yang tidak lagi diikuti; true bila ada yang dibuang. */
+    @Synchronized
+    fun retain(roomIds: Set<String>): Boolean = local.keys.retainAll(roomIds)
 
     @Synchronized
     fun previews(rows: List<UnreadRow>, myUserId: String): Map<String, RoomPreview> = rows.associate { row ->
@@ -87,4 +111,68 @@ class UnreadTracker {
 
     @Synchronized
     fun clear() = local.clear()
+}
+
+/** `{roomId: {"at": epochMs, "id": messageId?}}` untuk `AccountPrefs.chatReadMarks`. */
+fun encodeReadMarks(marks: Map<String, ReadMark>): String = buildJsonObject {
+    marks.forEach { (roomId, mark) ->
+        putJsonObject(roomId) {
+            put("at", mark.atMs)
+            mark.messageId?.let { put("id", it) }
+        }
+    }
+}.toString()
+
+/** Kebalikan [encodeReadMarks]; isi rusak atau kosong berarti belum ada penanda (server tetap punya kursornya). */
+fun decodeReadMarks(raw: String?): Map<String, ReadMark> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    return try {
+        Json.parseToJsonElement(raw).jsonObject.mapNotNull { (roomId, value) ->
+            val obj = value.jsonObject
+            val at = obj["at"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+            roomId to ReadMark(at, obj["id"]?.jsonPrimitive?.contentOrNull)
+        }.toMap()
+    } catch (_: IllegalArgumentException) {
+        emptyMap()
+    }
+}
+
+/** Gabungan kursor baca: waktu terbaru menang, beserta id pesannya. */
+fun latestReadMark(a: ReadMark?, b: ReadMark?): ReadMark? = when {
+    a == null -> b
+    b == null -> a
+    b.atMs > a.atMs -> b
+    else -> a
+}
+
+/** Posisi pemisah "N pesan belum dibaca": id pesan belum dibaca pertama dan jumlahnya. */
+data class UnreadMarker(val firstUnreadId: String, val count: Int)
+
+/**
+ * Port `computeUnreadMarker` Flutter. [messages] urut naik. Mulai setelah id pesan kursor bila ditemukan, lalu hitung pesan
+ * orang lain yang lebih baru dari waktu kursor. Tanpa kursor (kunjungan pertama) tidak ada pemisah.
+ */
+fun <T> computeUnreadMarker(
+    messages: List<T>,
+    cursor: ReadMark?,
+    myUserId: String,
+    idOf: (T) -> String,
+    senderIdOf: (T) -> String?,
+    createdAtOf: (T) -> Instant?,
+): UnreadMarker? {
+    if (messages.isEmpty() || cursor == null || (cursor.atMs <= 0 && cursor.messageId.isNullOrEmpty())) return null
+    val start = cursor.messageId?.takeIf { it.isNotEmpty() }?.let { id -> messages.indexOfFirst { idOf(it) == id } + 1 } ?: 0
+    var first: String? = null
+    var count = 0
+    for (i in start until messages.size) {
+        val m = messages[i]
+        val sender = senderIdOf(m).orEmpty()
+        val isOwn = sender.isNotEmpty() && sender == myUserId
+        val afterCursor = if (cursor.atMs > 0) (createdAtOf(m)?.toEpochMilli() ?: 0) > cursor.atMs else start > 0
+        if (afterCursor && !isOwn) {
+            if (first == null) first = idOf(m)
+            count++
+        }
+    }
+    return first?.let { UnreadMarker(it, count) }
 }

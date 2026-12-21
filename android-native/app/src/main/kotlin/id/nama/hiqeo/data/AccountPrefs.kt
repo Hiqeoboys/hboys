@@ -18,6 +18,7 @@ class AccountPrefs(private val store: DataStore<Preferences>) {
     private fun lastSync(userId: String) = stringPreferencesKey("achievements_last_server_sync_$userId")
     private fun pending(userId: String) = booleanPreferencesKey("achievements_pending_sync_$userId")
     private fun mutes(userId: String) = stringPreferencesKey("chat_mutes_$userId")
+    private fun readMarks(userId: String) = stringPreferencesKey("chat_read_marks_$userId")
     private fun backupAutoKey(userId: String) = booleanPreferencesKey("backup_auto_$userId")
     private fun backupWifiOnlyKey(userId: String) = booleanPreferencesKey("backup_wifi_only_$userId")
     private fun backupLastSyncKey(userId: String) = stringPreferencesKey("backup_last_sync_$userId")
@@ -80,6 +81,18 @@ class AccountPrefs(private val store: DataStore<Preferences>) {
 
     suspend fun setChatMutes(userId: String, raw: String) {
         store.edit { it[mutes(userId)] = raw }
+    }
+
+    /** JSON penanda baca ruang komunitas (`encodeReadMarks`), supaya titik unread tidak muncul lagi setelah proses mati. */
+    suspend fun chatReadMarks(userId: String): String? = store.data.first()[readMarks(userId)]
+
+    suspend fun setChatReadMarks(userId: String, raw: String) {
+        store.edit { it[readMarks(userId)] = raw }
+    }
+
+    /** Saat akun keluar atau berganti; kursor server tetap menjadi sumber setelah login lagi. */
+    suspend fun clearChatReadMarks(userId: String) {
+        store.edit { it.remove(readMarks(userId)) }
     }
 
     /** Backup cloud otomatis per akun (default aktif bagi pengguna Plus, sama seperti SharedPreferences Flutter). */
