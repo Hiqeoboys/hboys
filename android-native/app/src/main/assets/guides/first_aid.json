@@ -314,10 +314,10 @@
     "JANGAN berpencar dari rombongan saat mencari jalur balik."
    ],
    "stepImages": [
-    null,
-    null,
-    null,
-    null
+    "surv_stop_golden_3h",
+    "surv_no_fog_night_walk",
+    "surv_no_wild_stream_descent",
+    "surv_climb_ridge_daylight"
    ]
   },
   {
@@ -341,10 +341,10 @@
     "JANGAN menahan diri minum air bersih yang ada terlalu ketat sampai dehidrasi berat (minum sedikit tetapi teratur)."
    ],
    "stepImages": [
-    null,
-    null,
-    null,
-    null
+    "surv_rule_of_3_hierarchy",
+    "surv_rule_3_hours_shelter",
+    "surv_rule_3_days_water",
+    "surv_rule_3_weeks_food"
    ]
   },
   {
@@ -368,10 +368,10 @@
     "JANGAN membangun bivak terlalu tinggi sehingga angin bebas masuk dari samping."
    ],
    "stepImages": [
-    null,
-    null,
-    null,
-    null
+    "surv_bivouac_site_wind",
+    "surv_bivouac_a_frame",
+    "surv_bivouac_lean_to",
+    "surv_bivouac_leaf_bed_15cm"
    ]
   },
   {
@@ -395,10 +395,10 @@
     "JANGAN mengandalkan kain saring saja tanpa perebusan untuk menghilangkan bakteri/parasit gunung."
    ],
    "stepImages": [
-    null,
-    null,
-    null,
-    null
+    "surv_water_rain_poncho",
+    "surv_water_morning_dew",
+    "surv_water_safe_liana",
+    "surv_water_filter_boil"
    ]
   },
   {
@@ -422,10 +422,10 @@
     "JANGAN meninggalkan api menyala tanpa sekat tanah/batu pembersih dari dedaunan kering sekitar."
    ],
    "stepImages": [
-    null,
-    null,
-    null,
-    null
+    "surv_fire_feather_stick",
+    "surv_fire_teepee_tinder",
+    "surv_sar_signal_3x",
+    "surv_battery_gps_sos_airplane"
    ]
   },
   {
@@ -449,10 +449,10 @@
     "MITOS BERBAHAYA: \"Jika dimakan burung atau monyet berarti aman untuk manusia\". Sistem pencernaan satwa liar berbeda dan tetap bisa beracun fatal bagi manusia."
    ],
    "stepImages": [
-    null,
-    null,
-    null,
-    null
+    "surv_mental_routine",
+    "surv_rationing_water_food",
+    "surv_plant_patch_test",
+    "surv_avoid_poison_mushrooms"
    ]
   }
  ]

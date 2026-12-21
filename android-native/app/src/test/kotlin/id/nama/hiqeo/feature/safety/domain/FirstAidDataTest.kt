@@ -26,7 +26,9 @@ class FirstAidDataTest {
             assertEquals(t.id, t.firstAidSteps.size, t.stepImages.size)
             t.stepImages.filterNotNull()
         }
-        assertEquals(37, images.size)
+        // 37 sketsa P3K + 24 sketsa Survival (Fase 7): setiap langkah kini bergambar.
+        assertEquals(61, images.size)
+        assertTrue(guide.topics.all { t -> t.stepImages.all { it != null } })
         images.forEach { assertTrue(it, File(assets, "guides/$it.webp").isFile) }
     }
 }
