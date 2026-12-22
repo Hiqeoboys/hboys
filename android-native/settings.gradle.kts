@@ -7,6 +7,9 @@ pluginManagement {
         gradlePluginPortal()
     }
 }
+plugins {
+    id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
+}
 
 // Repo release Mapbox publik; token unduhan opsional (env atau keys.properties), tidak pernah masuk APK.
 val mapboxDownloadsToken: String = System.getenv("MAPBOX_DOWNLOADS_TOKEN")?.trim().orEmpty().ifEmpty {
