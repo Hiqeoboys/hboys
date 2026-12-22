@@ -21,6 +21,8 @@ enum class SosCategory(val code: Int, val label: String) {
     }
 }
 
+const val SOS_COUNTDOWN_SECONDS = 5L
+
 enum class SosTriggerState { Idle, Holding, Countdown, Triggered, Cancelled }
 
 /**
@@ -29,7 +31,7 @@ enum class SosTriggerState { Idle, Holding, Countdown, Triggered, Cancelled }
  */
 class SosTriggerController(
     val holdDuration: Duration = Duration.ofSeconds(3),
-    val countdownDuration: Duration = Duration.ofSeconds(5),
+    val countdownDuration: Duration = Duration.ofSeconds(SOS_COUNTDOWN_SECONDS),
 ) {
     var state: SosTriggerState = SosTriggerState.Idle
         private set

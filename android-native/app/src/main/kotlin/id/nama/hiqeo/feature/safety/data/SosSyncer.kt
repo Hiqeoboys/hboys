@@ -113,15 +113,17 @@ class SosSyncer(
         SosSendResult.Queued
     }
 
-    /** Batal sebelum aktivasi terkirim: baris antrean dihapus dan SOS tidak pernah sampai ke server. */
+    /**
+     * Aktivasi yang masih antre dihapus, tetapi batal tetap dikirim: server bisa sudah menerima SOS walau jawabannya tidak
+     * sampai, dan tanpa batal pendaki sekitar terus melihat SOS aktif. Server yang tidak mengenal SOS ini menjawab 404.
+     */
     suspend fun cancel(sosId: String) {
+        // Tanpa fix GPS barisnya belum ada: tidak pernah dikirim, dan mengantrekannya melanggar foreign key.
+        if (dao.sosEvent(sosId) == null) return
         dao.markSosCancelled(sosId, clock())
         mutex.withLock {
             val pending = dao.queueItem(sosId)
-            if (pending?.action == ACTION_ACTIVATE) {
-                dao.deleteQueue(sosId)
-                return
-            }
+            if (pending?.action == ACTION_ACTIVATE) dao.deleteQueue(sosId)
             if (!isSignedIn()) return
             val failure = try {
                 withTimeoutOrNull(CANCEL_TIMEOUT) { sendCancel(sosId) } ?: throw ApiException(504, "REQUEST_TIMEOUT", "Koneksi ke server habis waktu.")

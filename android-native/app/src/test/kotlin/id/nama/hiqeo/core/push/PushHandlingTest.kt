@@ -25,6 +25,9 @@ class PushHandlingTest {
         assertEquals("sos-1", allowed.alert.sosId)
         assertEquals(18, allowed.alert.batteryPct)
         assertEquals("19:22", allowed.alert.timeHhmm)
+        // Jarak dari posisi HP ini (4,9 km) menggantikan jarak hitungan server (850 m).
+        assertEquals(4900.0, allowed.alert.distanceM!!, 20.0)
+        assertEquals(850.0, (decidePush(nearbyData, "u-me") { null } as PushAction.Sos).alert.distanceM!!, 0.0)
 
         // Kontak darurat pribadi (type=sos) tetap diterima walau 17 km.
         val personal = mapOf("type" to "sos", "sos_id" to "sos-2", "sender_name" to "Budi", "lat" to "$lat0", "lon" to "$lon0")
@@ -32,6 +35,8 @@ class PushHandlingTest {
         assertEquals(TYPE_SOS, action.alert.type)
         assertEquals("Budi", action.alert.senderName)
         assertEquals("DARURAT SOS HIQEO", action.alert.title)
+        assertEquals(17000.0, action.alert.distanceM!!, 60.0)
+        assertEquals(null, (decidePush(personal, "u-me") { null } as PushAction.Sos).alert.distanceM)
     }
 
     @Test

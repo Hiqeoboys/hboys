@@ -33,7 +33,8 @@ val SOS_MORSE_PATTERN: List<MorseStep> = buildList {
 /** `tel:` aman untuk `Intent.ACTION_DIAL` (tanpa izin CALL_PHONE). */
 fun buildEmergencyCallUri(number: String): String = "tel:" + number.replace(Regex("[^0-9+]"), "")
 
-private fun fixed5(value: Double) = String.format(Locale.ROOT, "%.5f", value)
+/** Derajat dengan 5 desimal (ketelitian sekitar 1 m). */
+internal fun fixed5(value: Double) = String.format(Locale.ROOT, "%.5f", value)
 
 /** Sama dengan `Uri.encodeComponent` Dart: spasi menjadi `%20`, bukan `+`. */
 fun encodeUriComponent(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
@@ -72,12 +73,12 @@ fun buildEmergencySmsUri(phones: List<String>, body: String): String {
     return "sms:$recipients?body=${encodeUriComponent(body)}"
 }
 
-/** `whatsapp://send`, atau `https://wa.me/` bila [webFallback]. Null bila nomor tidak 8–15 digit. */
-fun buildWhatsappUri(phoneE164: String, message: String, webFallback: Boolean = false): String? {
+/** `whatsapp://send`. Null bila nomor tidak 8–15 digit. */
+fun buildWhatsappUri(phoneE164: String, message: String): String? {
     val digits = phoneE164.replace(Regex("[^0-9]"), "")
     if (!Regex("^[0-9]{8,15}$").matches(digits)) return null
     val text = encodeUriComponent(message)
-    return if (webFallback) "https://wa.me/$digits?text=$text" else "whatsapp://send?phone=$digits&text=$text"
+    return "whatsapp://send?phone=$digits&text=$text"
 }
 
 fun formatNearbySosDistance(meters: Double): String {
@@ -111,24 +112,74 @@ fun SosOutcome.withServerResult(nearbyCount: Int, emergencyContactsNotified: Int
     return copy(tracker = t, queued = false, rejectedMessage = null)
 }
 
-data class SosStatusBanner(val keyId: String, val text: String, val isWarning: Boolean = false)
+/**
+ * Ringkasan pengiriman untuk pil, judul, dan pesan di layar SOS. Klaim "terkirim" hanya untuk SOS yang sudah diterima server.
+ */
+enum class SosDelivery(val pill: String, val title: String, val body: String) {
+    Sending("Mengirim", "Mengirim SOS…", "Tetap di tempat aman. Biarkan layar ini terbuka."),
+    NoLocation("Belum terkirim", "SOS belum terkirim", "GPS belum didapat. Telepon 112/115, lalu coba lagi di tempat terbuka."),
+    Sent("Terkirim", "SOS terkirim", "Tetap di tempat aman bila memungkinkan dan hemat baterai."),
+    Queued("Antre", "Menunggu sinyal", "Masuk antrean, terkirim otomatis saat sinyal kembali. Coba telepon 112/115."),
+    Rejected("Gagal", "SOS ditolak server", "Telepon 112/115 atau kirim SMS darurat sekarang."),
+    Guest("Tidak terkirim", "SOS hanya di HP ini", "Mode tamu tidak mengirim ke server. Telepon 112/115 atau kirim SMS."),
 
-/** Hanya kondisi yang benar-benar tercapai yang ditampilkan (aturan status jujur). */
-fun buildSosStatusBanners(outcome: SosOutcome?): List<SosStatusBanner> {
-    outcome ?: return emptyList()
-    val t = outcome.tracker
-    return buildList {
-        if (t.reached(SosDeliveryStage.SavedLocally)) add(SosStatusBanner("sos-status-saved", "SOS tersimpan di perangkat"))
-        if (t.reached(SosDeliveryStage.ForwardedToServer)) add(SosStatusBanner("sos-status-server", "SOS diterima server Hiqeo"))
-        if (t.peerCount > 0) add(SosStatusBanner("sos-status-nearby", "SOS dikirim ke ${t.peerCount} pendaki sekitar (radius 5 km)"))
-        if (t.mayClaimDeliveredToContact) add(SosStatusBanner("sos-status-contacts", "SOS diteruskan ke kontak darurat akun Hiqeo"))
-        if (outcome.messagingOpened) add(SosStatusBanner("sos-status-messaging", "Pesan darurat dibuka di WhatsApp/SMS. Pastikan sudah terkirim."))
-        if (outcome.queued) {
-            add(SosStatusBanner("sos-status-offline-queue", "Sedang offline · Sinyal masuk antrean kirim otomatis saat sinyal kembali", isWarning = true))
-        }
-        outcome.rejectedMessage?.let { add(SosStatusBanner("sos-status-rejected", "SOS gagal diterima server: $it", isWarning = true)) }
-        if (!outcome.signedIn) {
-            add(SosStatusBanner("sos-status-guest", "Mode tamu: SOS tidak dikirim ke server. Pakai telepon 112/115 atau SMS.", isWarning = true))
-        }
-    }
+    /** SOS dari pembukaan sebelumnya yang tidak lagi antre: server menerima atau menolak, tetapi hasilnya tidak disimpan. */
+    Unknown("Aktif", "SOS masih aktif", "Hasil kirim sebelumnya tidak tercatat. Telepon 112/115 bila masih darurat."),
+}
+
+/** [outcome] null berarti SOS belum tersimpan (menunggu atau gagal mendapat GPS). */
+fun sosDelivery(outcome: SosOutcome?, sending: Boolean): SosDelivery = when {
+    outcome == null -> if (sending) SosDelivery.Sending else SosDelivery.NoLocation
+    outcome.tracker.reached(SosDeliveryStage.ForwardedToServer) -> SosDelivery.Sent
+    outcome.rejectedMessage != null -> SosDelivery.Rejected
+    !outcome.signedIn -> SosDelivery.Guest
+    outcome.queued -> SosDelivery.Queued
+    sending -> SosDelivery.Sending
+    else -> SosDelivery.Unknown
+}
+
+enum class SosStepState { Done, Waiting, Problem, Skipped }
+
+data class SosDeliveryStep(val title: String, val detail: String, val state: SosStepState)
+
+/**
+ * Tangga status: selalu empat baris yang sama, jadi isi layar tidak bergeser saat status berubah. Hanya tahap yang
+ * benar-benar tercapai yang ditandai [SosStepState.Done] (aturan status jujur).
+ */
+fun sosDeliverySteps(outcome: SosOutcome?, sending: Boolean): List<SosDeliveryStep> {
+    val delivery = sosDelivery(outcome, sending)
+    val peers = outcome?.tracker?.peerCount ?: 0
+    val accountContact = outcome?.tracker?.mayClaimDeliveredToContact == true
+    val messaging = outcome?.messagingOpened == true
+    fun step(title: String, state: SosStepState, detail: String) = SosDeliveryStep(title, detail, state)
+    return listOf(
+        when {
+            outcome != null -> step("HP ini", SosStepState.Done, "SOS tersimpan.")
+            sending -> step("HP ini", SosStepState.Waiting, "Mencari lokasi GPS…")
+            else -> step("HP ini", SosStepState.Problem, "Belum tersimpan karena lokasi GPS belum didapat.")
+        },
+        when (delivery) {
+            SosDelivery.Sent -> step("Server Hiqeo", SosStepState.Done, "SOS diterima.")
+            SosDelivery.Sending -> step("Server Hiqeo", SosStepState.Waiting, "Menunggu jawaban server…")
+            SosDelivery.Queued -> step("Server Hiqeo", SosStepState.Problem, "Offline. Dikirim otomatis saat sinyal kembali.")
+            SosDelivery.Rejected -> step("Server Hiqeo", SosStepState.Problem, "Ditolak: ${outcome?.rejectedMessage}")
+            SosDelivery.Guest -> step("Server Hiqeo", SosStepState.Skipped, "Tidak dikirim karena belum masuk akun.")
+            SosDelivery.NoLocation -> step("Server Hiqeo", SosStepState.Skipped, "Belum dikirim.")
+            SosDelivery.Unknown -> step("Server Hiqeo", SosStepState.Skipped, "Hasil kirim sebelumnya tidak tercatat.")
+        },
+        when {
+            peers > 0 -> step("Pendaki sekitar", SosStepState.Done, "$peers pendaki dalam radius 5 km diberi tahu.")
+            delivery == SosDelivery.Sent -> step("Pendaki sekitar", SosStepState.Skipped, "Belum ada pendaki dalam radius 5 km yang menerima.")
+            delivery == SosDelivery.Sending || delivery == SosDelivery.Queued -> step("Pendaki sekitar", SosStepState.Waiting, "Menunggu server.")
+            delivery == SosDelivery.Unknown -> step("Pendaki sekitar", SosStepState.Skipped, "Tidak tercatat.")
+            else -> step("Pendaki sekitar", SosStepState.Skipped, "Tidak diberi tahu.")
+        },
+        when {
+            accountContact && messaging -> step("Kontak darurat", SosStepState.Done, "Akun Hiqeo diberi tahu. Pastikan pesan WhatsApp/SMS juga terkirim.")
+            accountContact -> step("Kontak darurat", SosStepState.Done, "Akun Hiqeo kontak daruratmu diberi tahu.")
+            // Terbukanya aplikasi pesan bukan bukti pesan terkirim.
+            messaging -> step("Kontak darurat", SosStepState.Waiting, "Pesan dibuka di WhatsApp/SMS. Pastikan sudah terkirim.")
+            else -> step("Kontak darurat", SosStepState.Skipped, "Belum dihubungi. Kirim SMS atau WhatsApp.")
+        },
+    )
 }

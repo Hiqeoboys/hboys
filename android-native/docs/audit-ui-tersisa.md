@@ -1,0 +1,269 @@
+# Audit UI tersisa: Android native
+
+Tanggal: 23 Desember 2026. Cabang `feat/android-native`, commit `0fe36d7`.
+
+Audit ini hanya membaca kode; tidak ada kode aplikasi yang diubah. Pembandingnya adalah kode Flutter di `../app/lib/`. Tidak ada build, tes, atau pemeriksaan di emulator/HP selama audit, jadi temuan yang bergantung pada tampilan nyata ditandai **[cek di HP]**.
+
+Lokasi berkas relatif terhadap `app/src/main/kotlin/id/nama/hiqeo/`. Nomor baris merujuk ke commit di atas.
+
+**Status 23 Desember 2026:** Batch 1 (Keselamatan) selesai di kode, menunggu uji di HP fisik. Baris yang terkait di bawah sudah diperbarui.
+
+## Ringkasan
+
+- **Tidak ada rute stub.** Ke-30 rute di `ui/HiqeoNavHost.kt` membuka layar sungguhan. Yang belum ada adalah fitur Flutter tertentu (bagian 2).
+- **Area terlemah adalah Keselamatan** (sudah dikerjakan di Batch 1). SOS, overlay SOS sekitar, Kontak Darurat, dan slider geser belum ikut batch paritas terakhir.
+- **Satu temuan bukan soal tampilan, tetapi paling mendesak:** menekan Back saat hitung mundur SOS membuat SOS tidak pernah terkirim, tanpa pemberitahuan. Lihat K-1 (sudah diperbaiki).
+- **Sisa komponen stok Material 3 terkumpul di satu layar:** Kontak Darurat (sudah diganti).
+- **Lengkapi Profil** adalah layar pertama pengguna baru, dan tampilannya paling jauh dari Flutter.
+
+### Temuan yang perlu didahulukan
+
+| Kode | Temuan | Lokasi |
+|---|---|---|
+| K-1 (selesai) | Back saat hitung mundur menghancurkan `SosViewModel`. `countdownJob` ikut batal, sehingga SOS tidak terkirim dan pengguna tidak diberi tahu. Tidak ada `BackHandler` di layar ini. | `feature/safety/ui/SosViewModel.kt:146`, `feature/safety/ui/SosScreen.kt` |
+| K-2 (selesai) | Back saat SOS aktif mematikan sirene dan senter tanpa konfirmasi (`onCleared()`). SOS di server tetap aktif dan bisa dibuka lagi. Flutter memakai `PopScope` dengan dialog "Matikan SOS?". | `feature/safety/ui/SosViewModel.kt:304` |
+| K-3 (selesai) | Teks putih di atas `warning` pada tema gelap hanya berkontras 3,16:1 (batas 4,5:1) di pil SOS Lacak Live. Merah tetap `#B82934` yang sudah dipakai di tempat lain memberi 6,17:1. | `feature/tracking/ui/LiveTrackingScreen.kt:244` |
+| K-4 | Layar Estimasi kosong total, tanpa tombol kembali, selama rute belum termuat. Bila gunung atau jalur tidak ada di katalog, layar tetap kosong selamanya. | `feature/preparation/ui/EstimasiScreen.kt:103`, `PreparationViewModel.kt:198` |
+| K-5 | Peta Mapbox tidak punya penanganan gagal muat. Tanpa sinyal dan tanpa paket offline, peta kosong tanpa penjelasan. | `feature/map/ui/TrailMapLayers.kt:59` |
+
+## 1. Inventaris layar dan sub-komponen
+
+Status: `Belum Ada UI / Stub`, `Masih Polos`, `Perlu Polish Lanjutan`, `Sudah Matang`. Baris berstatus `Sudah Matang` tetap mencantumkan celah kecil bila ada.
+
+### 1.1 Kerangka aplikasi
+
+| Layar / komponen | Status | Celah spesifik | Prioritas |
+|---|---|---|---|
+| Navigasi dan navbar kaca: `ui/HiqeoNavHost.kt`, `ui/nav/` | Sudah Matang | `KontakDarurat` dan `ProfilPublik` tidak terdaftar di `backgroundPageFor`, jadi latarnya tidak bergerak. Ketukan tab tanpa haptik. | Rendah |
+| Splash dan mulai aplikasi: `MainActivity.kt` | Perlu Polish Lanjutan | Izin notifikasi langsung diminta saat pertama dibuka, tanpa penjelasan (baris 110). Sesi aktif yang dipulihkan tidak membuka Lacak Live; hanya ada pita di tab Lacak. Tema bisa berkedip satu frame bila pilihan pengguna berbeda dari sistem **[cek di HP]**. | Sedang |
+| Snackbar global: `ui/components/HiqeoOverlays.kt:150` | Perlu Polish Lanjutan | Lima layar memanggil `SnackbarEffect` tanpa mengosongkan pesan: Pencapaian, Notifikasi, Paywall, Teman, dan daftar komunitas. Pesan yang sama persis tidak muncul untuk kedua kalinya. | Sedang |
+| Sheet: `HiqeoSheet`, `GlassSheetHost`, `ModalBottomSheet` | Perlu Polish Lanjutan | Tiga gaya hidup berdampingan. `HiqeoSheet` (Strava, Bandingkan segmen) dan `ModalBottomSheet` mentah (Lencana) memakai jendela sendiri: tanpa blur, dan snackbar global tertutup di belakangnya. | Sedang |
+| Dialog: `HiqeoDialog`, `HiqeoAlertDialog` | Perlu Polish Lanjutan | Dua susunan tombol berbeda: bertumpuk dan sebaris. `HiqeoDialog` tidak punya varian destruktif, sehingga "Hapus" tampil seperti tombol utama. | Sedang |
+| State kosong: `HiqeoStateView`, `PlusEmptyState` | Sudah Matang | Dua komponen untuk kebutuhan yang sama, dengan gaya sedikit berbeda. | Rendah |
+
+### 1.2 Beranda, Notifikasi, dan Persiapan
+
+| Layar / komponen | Status | Celah spesifik | Prioritas |
+|---|---|---|---|
+| Beranda: `feature/home/ui/BerandaScreen.kt` | Sudah Matang | Kartu "LIHAT KARTU" tetap menampilkan panah saat belum ada sesi, tetapi tidak bisa diketuk (baris 380). SOS tersembunyi di "Fitur Lainnya", butuh dua ketukan. Tanpa tarik-untuk-segarkan. | Sedang |
+| Kartu cuaca Beranda | Perlu Polish Lanjutan | Berganti gunung setiap 3 detik (`WEATHER_HOLD_MS`, baris 628) tanpa jeda, jadi ketukan bisa membuka gunung yang salah. Kartu hilang diam-diam bila cuaca tidak tersedia. | Sedang |
+| Notifikasi: `feature/notifications/ui/NotificationsScreen.kt` | Perlu Polish Lanjutan | Spinner satu halaman, bukan `HiqeoSkeleton`. `PullToRefreshBox` mentah dengan warna indikator bawaan (baris 231). Tamu tidak punya keadaan khusus atau tombol "Masuk"; pemuatannya jatuh ke layar galat. Item tanpa tujuan tidak memberi respons saat diketuk. | Sedang |
+| Siap Naik: `feature/preparation/ui/SiapNaikScreen.kt` | Sudah Matang | Header dibuat sendiri (21 sp), bukan `BackTopBar`. `OpenCanvasChip` menggandakan `HiqeoChip`. | Rendah |
+| Sheet Pilih gunung & jalur (`MountainPicker`, baris 745) | Perlu Polish Lanjutan | Daftar puluhan gunung tanpa kolom cari dan tanpa saringan provinsi, padahal keduanya sudah ada di tab Peta. | Sedang |
+| Estimasi: `feature/preparation/ui/EstimasiScreen.kt` | Perlu Polish Lanjutan | Halaman kosong saat rute belum termuat (K-4). Pemilih jam masih `TimePickerDialog` Material 3, sama seperti Flutter. | Tinggi |
+| Cuaca Rute: `feature/weather/ui/CuacaRuteScreen.kt` | Sudah Matang | Label 9,5 sp dan 10,5 sp di kartu mesh dan sumbu grafik. | Rendah |
+
+### 1.3 Peta
+
+`WeatherGlanceCard` sudah tidak ada. Penggantinya adalah baris ringkasan di Detail Gunung dan `WeatherGlanceSheet`.
+
+| Layar / komponen | Status | Celah spesifik | Prioritas |
+|---|---|---|---|
+| Daftar gunung: `feature/map/ui/MountainListScreen.kt` | Sudah Matang | Bila katalog kosong tanpa provinsi dan kata cari, judulnya bisa menjadi "Belum ada gunung di null" (baris 78). | Rendah |
+| Detail Gunung: `MountainDetailScreen.kt` | Sudah Matang | Dialog hapus peta memakai tombol utama, bukan gaya destruktif. Header dibuat sendiri (22 sp). | Rendah |
+| Sheet ringkas Cuaca dan Estimasi: `RouteGlanceSheets.kt` | Sudah Matang | Saat memuat hanya teks "Memuat cuaca...". Data tidak tersedia berupa teks tanpa ikon. | Rendah |
+| Informasi Jalur: `TrailGuideSection.kt` | Sudah Matang | Tidak ada. | Rendah |
+| Pratinjau jalur: `TrailPreviewMap.kt` | Sudah Matang | Tanpa sinyal bisa tampil sebagai kotak kosong (K-5) **[cek di HP]**. | Sedang |
+| Peta Jalur: `TrailMapScreen.kt` | Perlu Polish Lanjutan | Tidak ada pesan saat peta gagal dimuat (K-5). Ikon status bar selalu gelap di peta Outdoors, padahal tema gelap meredupkan peta **[cek di HP]**. Haptik hanya di tombol menu. | Tinggi |
+| Panel Petunjuk, Kompas, HUD, info titik | Sudah Matang | Tombol ikon 44 dp. SOS hanya muncul saat petunjuk memakai mode garis lurus. | Rendah |
+| Peta 3D cadangan: `Trail3DScreen.kt` | Perlu Polish Lanjutan | Hanya tampil bila token Mapbox kosong. Spinner tanpa warna dan label. Keadaan gagal dan "Peta 3D berhenti" tanpa tombol coba lagi. | Rendah |
+
+### 1.4 Lacak dan Analitik
+
+| Layar / komponen | Status | Celah spesifik | Prioritas |
+|---|---|---|---|
+| Hub Lacak: `feature/tracking/ui/LacakHomeScreen.kt` | Sudah Matang | Tidak ada. | Rendah |
+| Lacak Live: `LiveTrackingScreen.kt`, `LiveGauges.kt` | Sudah Matang | Pil SOS kini 6,17:1 dan 48 dp (K-3 selesai). | Rendah |
+| Alur izin rekam: `TrackingPermissions.kt` | Masih Polos | Hanya dialog sistem lalu snackbar. Saat izin ditolak, tidak ada tombol "Buka pengaturan". Flutter punya halaman "Izin & baterai" yang dibuka dari layar rekam; di Android daftar itu hanya ada di Pengaturan. | Sedang |
+| Analitik Lanjutan: `feature/analytics/ui/` | Sudah Matang | Sheet Bandingkan memakai `HiqeoSheet`, bukan sheet kaca. | Rendah |
+| Rekap Tahunan: `feature/recap/ui/RecapScreen.kt` | Sudah Matang | Video 9:16 belum di-port (bagian 2). | Rendah |
+
+### 1.5 Keselamatan
+
+| Layar / komponen | Status | Celah spesifik | Prioritas |
+|---|---|---|---|
+| SOS: `feature/safety/ui/SosScreen.kt` | Sudah Matang | Batch 1: penjaga Back, cincin garis, koordinat 5 desimal, elevasi/akurasi/baterai, dan kisi 2 × 2. **[cek di HP]** | Rendah |
+| Pesan status di layar SOS | Sudah Matang | Batch 1: judul dan pesan dua baris tetap, pil status jujur, dan tangga status empat baris. | Rendah |
+| Slider geser: `SlideToConfirm.kt` | Sudah Matang | Batch 1: tinta mesh, ikon gembok saat nonaktif, dan cincin mengikuti geseran. **[cek di HP]** | Rendah |
+| Overlay SOS sekitar: `NearbySosOverlay.kt` | Sudah Matang | Batch 1: modal dengan baris berikon, jarak, koordinat, Salin, dan "Buka di Maps". Tanpa animasi masuk. **[cek di HP]** | Rendah |
+| Kontak Darurat, layar dan sheet: `EmergencyContactsScreen.kt` | Sudah Matang | Batch 1: seluruh kontrol Hiqeo, keadaan memuat/kosong/tamu/gagal cari, dan pesan lewat snackbar. | Rendah |
+| Panduan Keselamatan (P3K): `FirstAidScreens.kt` | Sudah Matang | Spinner satu halaman (baris 122). Pil SOS 44 dp. | Rendah |
+
+### 1.6 Sosial
+
+| Layar / komponen | Status | Celah spesifik | Prioritas |
+|---|---|---|---|
+| Daftar komunitas: `feature/social/ui/SocialScreen.kt` | Sudah Matang | Spinner, bukan kerangka. Tidak ada pencarian komunitas. Unread hanya titik, tanpa jumlah. | Rendah |
+| Leaderboard: `LeaderboardTab.kt` | Perlu Polish Lanjutan | Tarik-untuk-segarkan tidak menahan indikator, karena `refreshing` hanya berlaku di tab 0 (`SocialScreen.kt:244`). Petunjuk "Ubah di Pengaturan." tanpa tombol (baris 221). Peringkat sendiri tidak terlihat bila di luar daftar. Angka metrik tidak `tabular()`. | Sedang |
+| Ruang chat: `CommunityChatScreen.kt`, `ChatRoomChrome.kt`, `ChatBubbles.kt`, `ChatComposer.kt` | Sudah Matang | Ruang kosong hanya teks tanpa ikon. Spinner saat memuat. Label "Komunitas" 9,5 sp. | Rendah |
+| Sheet chat, penampil, dan pratinjau media: `ChatSheets.kt`, `ChatMedia.kt` | Sudah Matang | "Menunggu jawabanmu di Teman" tidak membuka Teman. Galat media tanpa tombol coba lagi. | Rendah |
+| Dialog Lapor: `ReportDialog.kt` | Sudah Matang | Baris pilihan setinggi 32 dp (baris 72). | Sedang |
+| Teman: `FriendsScreen.kt` | Perlu Polish Lanjutan | Keadaan tamu tanpa tombol "Masuk" (baris 198). Catatan "butuh Hiqeo Plus" tanpa tombol ke Paywall (baris 262). | Sedang |
+
+### 1.7 Profil, Akun, dan Pengaturan
+
+| Layar / komponen | Status | Celah spesifik | Prioritas |
+|---|---|---|---|
+| Profil: `feature/profile/ui/ProfileScreens.kt` | Sudah Matang | "Kartu Pendakian" tanpa sesi membuka Riwayat tanpa penjelasan. Ajakan masuk untuk tamu ada di paling bawah, setelah menu. | Sedang |
+| Profil publik (`PublicProfileScreen`) | Perlu Polish Lanjutan | "Menambah teman butuh Hiqeo Plus." tanpa tombol (baris 656). "Menunggu jawabanmu di Teman" tidak bisa diketuk. Profil 404 memakai ikon Wi-Fi mati dan "Coba lagi". Tanpa tarik-untuk-segarkan. | Sedang |
+| Lengkapi Profil: `feature/auth/ProfileOnboardingScreen.kt` | Masih Polos | Judul, satu paragraf, dua kolom, satu baris tanggal, satu tombol. Flutter (`AccountSetupPage`) punya Piko yang bereaksi, kartu, ikon kolom, cek ketersediaan username langsung, dan pesan selamat datang. Di Android username yang sudah dipakai baru ketahuan setelah menekan simpan, padahal `GET /v1/profiles/username-availability` sudah ada di backend. Back sistem meninggalkan layar tanpa username. | Tinggi |
+| Akun: `AccountScreen.kt`, `AccountSheets.kt` | Sudah Matang | Tidak ada tanda proses saat keluar, ganti, atau hapus akun; tombol hanya mati. | Rendah |
+| Dialog tanggal lahir: `BirthDateDialog.kt` | Sudah Matang | `DatePicker` Material 3 yang sudah diberi warna. Flutter memakai roda tanggal. | Rendah |
+| Pengaturan: `SettingsScreen.kt` | Sudah Matang | Tombol kebijakan privasi bisa crash di HP tanpa peramban (baris 394, tanpa `ActivityNotFoundException`). Bagian visibilitas dan cadangan hilang tanpa penjelasan bagi tamu. Impor `RadioButton` tidak terpakai (baris 51). | Sedang |
+
+### 1.8 Riwayat, Pencapaian, Kartu, Strava, dan Plus
+
+| Layar / komponen | Status | Celah spesifik | Prioritas |
+|---|---|---|---|
+| Daftar Riwayat: `feature/history/ui/HistoryScreens.kt` | Sudah Matang | Keadaan kosong tanpa tombol "Mulai aktivitas" (baris 253). Tombol Strava hilang bagi tamu tanpa penjelasan. | Rendah |
+| Detail Riwayat: `HistoryDetailScreen.kt`, `SessionReportSections.kt` | Sudah Matang | Sesi tidak ditemukan dan peta gagal tanpa tombol. Label 10 sp. Tidak ada peta layar penuh (bagian 2). | Rendah |
+| Segmen jalur: `SegmentSection.kt` | Perlu Polish Lanjutan | Angka digabung " · " dalam baris teks. Pace dan VAM tidak `tabular()`. `DeltaBar` dari Analitik bisa dipakai. | Rendah |
+| Pencapaian: `feature/achievements/ui/AchievementsScreen.kt` | Perlu Polish Lanjutan | Sheet lencana `ModalBottomSheet` mentah (baris 535). Spinner satu halaman (baris 189). Hasil saringan kosong hanya teks. `PillButton` menggandakan `HiqeoButton`. Bagikan streak dan lencana hanya berupa teks. | Sedang |
+| Editor Kartu: `feature/kartu/ui/KartuScreen.kt` | Perlu Polish Lanjutan | 4 preset (Flutter 20), dipilih lewat chip teks tanpa gambar kecil. Tanpa rasio, editor teks, warna, geser dan zoom, atau simpan ke galeri. Kerangka muat hanya selebar 60% karena `rows = 1`. Tidak ada tanda saat kartu digambar ulang. | Tinggi |
+| Sheet Strava: `feature/strava/ui/StravaImportSheet.kt` | Perlu Polish Lanjutan | Kosong di bawah baris GPX saat status pertama dimuat, karena kerangka hanya tampil setelah `oauthConnected`. Daftar maks 360 dp di dalam kolom yang tidak bergulir, jadi bisa terpotong di layar pendek **[cek di HP]**. Belum terhubung hanya teks. Chip dipakai sebagai tombol "Impor". | Sedang |
+| Paywall: `feature/plus/ui/PaywallScreen.kt` | Sudah Matang | Isi Ketentuan dan Privasi masih satu kalimat. Tab paket 44 dp. | Sedang |
+| Halaman terkunci dan pemberitahuan Plus: `PlusWidgets.kt` | Sudah Matang | `PlusNotice` tidak punya slot tombol. Itu sebabnya catatan di Teman buntu. | Sedang |
+| Panduan Pemula: `feature/guides/ui/` | Sudah Matang | Tidak ada. | Rendah |
+
+### 1.9 Pemeriksaan lintas layar
+
+| Hal | Hasil |
+|---|---|
+| Padding bawah dan navbar kaca | Aman. Tab utama memakai `NavBarReservedHeight`, sub-halaman memakai `safeDrawingPadding` atau `navigationBars`. |
+| Kontras teks sekunder | Aman: 6,74:1 di tema terang dan 8,00:1 di tema gelap terhadap latar. |
+| Kontras lain | Pil SOS sudah diperbaiki (K-3). `success` sebagai warna isi di tema terang 2,93:1, jadi hanya boleh untuk titik atau ikon yang ditemani teks. |
+| Target sentuh | Sekitar 37 tempat memakai 44 dp (pedoman Android 48 dp). Yang di bawah 44 dp: Lapor 32 dp, chip Pencapaian 39 dp, saringan Riwayat dan kontrol putar ulang 40 dp, tombol konfirmasi `HiqeoAlertDialog` 40 dp. |
+| Teks di bawah 11 sp | Sekitar 24 tempat, terbanyak di Detail Riwayat, Beranda, dan Cuaca. |
+| Haptik | Belum ada di Kontak Darurat, kategori Leaderboard, dan kontrol peta. |
+| Tarik-untuk-segarkan | Belum ada di Beranda dan Profil publik. Pencapaian dihitung lokal, jadi tidak wajib. |
+| Sisa Material 3 lain | Tidak ditemukan `PrimaryTabRow`, `Switch`, atau `AlertDialog` standar. |
+
+## 2. Fitur dan halaman Flutter yang belum di-port
+
+Ini pekerjaan fitur, bukan polish.
+
+| Fitur | Sumber Flutter | Keadaan di Android |
+|---|---|---|
+| Verifikasi pelajar | `plus/presentation/student_verification_page.dart` | Tidak ada. Paket Pelajar tampil di Paywall tanpa jalur verifikasi. |
+| Kelola langganan | `plus/presentation/manage_subscription_page.dart` | Tombol membuka Play Store. Sakelar cadangan cloud sudah ada di Pengaturan. Status paket, tanggal berlaku, dan masa tenggang belum punya halaman. |
+| Riwayat langganan | `plus/presentation/widgets/plus_subscription_history_card.dart` | Tidak ada. |
+| Editor Kartu Streak dan Lencana | `achievements/presentation/story_card_editor_page.dart` | Diganti berbagi teks. |
+| 16 preset kartu, rasio, teks, warna, geser/zoom, latar video, simpan ke galeri | `kartu/presentation/` | 4 preset dan latar foto saja. |
+| Video putar ulang Rekap 9:16 | `plus/application/annual_recap_video_exporter.dart` | Tidak ada; butuh encoder. |
+| Peta riwayat layar penuh | `history/presentation/history_fullscreen_map_page.dart` | Tidak ada. Dipakai juga di profil publik Flutter. |
+| Panduan izin dan baterai dari layar rekam | `onboarding/permission_onboarding_page.dart` | Isinya ada di Pengaturan, tetapi tidak dibuka dari alur rekam. |
+| Membuka kembali sesi aktif saat aplikasi dimulai | `splash/presentation/startup_gate_screen.dart` | Sesi dipulihkan, layarnya tidak dibuka. |
+| Impor `.tcx` dan `.fit` | `strava/domain/strava_file_parser.dart` | GPX saja; keputusan K6. |
+| Kamera di dalam chat | `social/presentation/community_camera_page.dart` | Sengaja diganti kamera sistem. |
+
+Tidak perlu di-port:
+
+- `auth/presentation/profile_onboarding_page.dart` dan `showBodyMetricsDialog` tidak dipanggil dari mana pun di Flutter.
+- Rute `/plus/leaderboard` (beserta sheet persetujuannya) tidak dituju oleh halaman lain di Flutter. Leaderboard sudah ada di tab Sosial.
+- `map/presentation/offline_sheet.dart` sudah tergantikan oleh unduhan di Detail Gunung.
+- `glass_diagnostics_page.dart` dan `debug_simulation_panel.dart` hanya alat debug.
+
+## 3. Saran yang lebih baik dari Flutter
+
+1. **Kontak Darurat jangan ditiru (selesai di Batch 1).** Versi Flutter juga memakai form stok. Pakai `HiqeoOutlinedField`, `HiqeoButton`, `SegmentedSelector`, dan avatar di hasil pencarian.
+2. **SOS sekali ketuk dari Beranda.** Di kedua aplikasi SOS tersembunyi di "Fitur Lainnya". Beri ikon tetap di header Beranda.
+3. **Kartu cuaca mengikuti gunung yang direncanakan** di Siap Naik. Bila belum ada rencana, pakai geser manual dengan titik penanda, bukan putaran otomatis 3 detik.
+4. **Minta izin notifikasi pada saat yang tepat,** yaitu setelah masuk akun atau saat menambah kontak darurat, dengan satu kalimat alasan.
+5. **Setiap pesan buntu diberi tombol.** Tamu mendapat "Masuk", gerbang Plus mendapat "Lihat Paket", dan petunjuk privasi mendapat "Buka Pengaturan". Cukup tambahkan slot tombol di `PlusNotice`.
+6. **Peringkat sendiri selalu terlihat** di bawah Leaderboard, termasuk saat di luar daftar. Periksa dulu apakah respons server memuatnya.
+7. **Satu gaya sheet dan satu gaya dialog.** Pilih `GlassSheetHost` dan `HiqeoAlertDialog`, dengan varian destruktif berwarna `warning`.
+8. **Data tubuh untuk kalori.** Flutter punya dialognya tetapi tidak pernah membukanya, dan Android selalu menghitung dengan 170 cm / 65 kg. Tambahkan dua kolom di Akun, atau tulis asumsi itu di dekat angka kalori. Saat ini teks di Akun dan Lengkapi Profil menyebut tanggal lahir dipakai untuk kalori, padahal hitungan Android tidak memakainya.
+9. **Font "Buka Panduan Lengkap" di Beranda.** Android sengaja meniru kekeliruan font Flutter; sebaiknya memakai Plus Jakarta Sans.
+10. **Pemilih preset Kartu berupa gambar kecil** dari kartu pengguna sendiri, bukan nama preset.
+
+## 4. Usulan batch pengerjaan
+
+Setiap batch selesai bila perintah Gradle di `CLAUDE.md` hijau dan layarnya sudah dicek di HP fisik pada tema terang dan gelap.
+
+### Batch 1: Keselamatan (Tinggi) — kode selesai, menunggu uji di HP fisik
+
+Berkas: `feature/safety/`, `core/push/PushHandling.kt`, `LiveTrackingScreen.kt`.
+
+- [x] `BackHandler` di SOS untuk hitung mundur dan SOS aktif, dengan dialog "Batalkan SOS?" dan "Matikan SOS?" (K-1, K-2).
+- [x] Hero SOS baru: cincin garis, status GPS, koordinat, elevasi, akurasi, baterai. `SlideToConfirm` dipertahankan (bukan `SwipeToStartSlider`) karena punya pengaman gestur Back dan aksi TalkBack.
+- [x] Kisi 2 × 2 aksi cepat dengan tanda "Tersalin".
+- [x] Overlay SOS sekitar menjadi modal dengan baris berikon, jarak, koordinat, dan "Buka di Maps".
+- [x] Kontak Darurat dengan komponen Hiqeo beserta keadaan memuat, kosong, dan tamu.
+- [x] Warna pil SOS Lacak Live (K-3).
+
+Ditemukan dan diperbaiki selama pengerjaan:
+
+- Mematikan SOS yang belum mendapat GPS saat sudah masuk akun dan offline membuat aplikasi crash (`SQLiteConstraintException` di antrean SOS).
+- Ketukan "Batal" yang tiba tepat setelah hitung mundur habis mengembalikan layar ke siaga, padahal SOS tetap dikirim.
+- SOS yang dimatikan saat GPS masih dicari tetap terkirim ke server.
+- SOS yang waktu kirimnya habis di HP tetapi sudah diterima server tidak pernah dibatalkan di server. Kini batal selalu dikirim.
+- Di HP tanpa WhatsApp, pesan otomatis membuka browser dan menutupi layar SOS. Kini muncul saran kirim SMS.
+- Teks permintaan kontak terbalik: "ingin jadi kontak daruratmu" menjadi "ingin menjadikanmu kontak darurat".
+
+Ukuran selesai (terpenuhi): tidak ada lagi impor `Button`, `OutlinedButton`, `TextButton`, `FilterChip`, atau `OutlinedTextField` Material 3 di `feature/safety`. Back saat hitung mundur tidak pernah membatalkan SOS tanpa pemberitahuan.
+
+**[cek di HP]** untuk Batch 1:
+
+1. Geser SOS saat sesi mendaki: cincin mengikuti jari, getar di ambang, dan geser dari tepi kiri tidak memicu Back.
+2. Back lewat gestur saat hitung mundur dan saat SOS aktif: dialog muncul, sirene tetap bunyi sampai "Matikan SOS" ditekan.
+3. Sirene dan senter sungguhan menyala, lalu mati bersama SOS. Emulator diuji tanpa suara.
+4. Dengan akun: status "Terkirim" saat online, dan "Antre" lalu terkirim saat sinyal kembali.
+5. Push SOS sekitar dari HP kedua: modal, getar, jarak, dan "Buka di Maps".
+6. Pil SOS Lacak Live di luar ruang pada tema gelap.
+7. Koordinat dan pesan status terbaca di bawah matahari.
+8. "Pilih dari kontak HP" serta undangan akun Hiqeo (Terima/Tolak).
+
+### Batch 2: Kesan pertama dan jalan buntu (Tinggi/Sedang)
+
+Berkas: `ProfileOnboardingScreen.kt`, `MainActivity.kt`, `EstimasiScreen.kt`, `TrailMapScreen.kt`, `TrackingPermissions.kt`, `FriendsScreen.kt`, `NotificationsScreen.kt`, `ProfileScreens.kt`, `PlusWidgets.kt`, `SettingsScreen.kt`.
+
+- [ ] Lengkapi Profil dengan Piko, kartu, ikon kolom, cek username langsung, dan penanganan Back.
+- [ ] Keadaan memuat dan gagal di Estimasi (K-4) dan peta (K-5).
+- [ ] Tombol aksi di semua pesan tamu, Plus, dan izin yang ditolak.
+- [ ] Izin notifikasi pada saat yang tepat; sesi aktif dibuka kembali saat aplikasi dimulai.
+- [ ] Penjagaan `ActivityNotFoundException` di Pengaturan.
+
+Ukuran selesai: tidak ada layar kosong tanpa tombol kembali, dan setiap pesan "butuh Plus" atau "masuk dulu" punya tombol.
+
+### Batch 3: Penyeragaman komponen (Sedang)
+
+Berkas: `ui/components/`, lalu pemakainya.
+
+- [ ] Satu gaya sheet: pindahkan Lencana, Strava, dan Bandingkan segmen ke `GlassSheetHost`.
+- [ ] Satu gaya dialog dengan varian destruktif.
+- [ ] `HiqeoSkeleton` menggantikan spinner satu halaman di Pencapaian, Notifikasi, P3K, Sosial, dan chat.
+- [ ] `SnackbarEffect` selalu mengosongkan pesan setelah tampil.
+- [ ] Target sentuh di bawah 44 dp dinaikkan ke 48 dp; teks di bawah 11 sp ditinjau.
+- [ ] `HiqeoPullToRefresh` di Notifikasi dan indikator Leaderboard.
+
+Ukuran selesai: pencarian `ModalBottomSheet(` hanya menemukan paling banyak satu berkas di `ui/components/`.
+
+### Batch 4: Polish layar sekunder (Sedang/Rendah)
+
+- [ ] Beranda: kartu tanpa sesi bisa diketuk, kartu cuaca, pintasan SOS.
+- [ ] Pencarian di sheet Pilih gunung & jalur.
+- [ ] Leaderboard, Profil publik, Pencapaian, Segmen, sheet Strava, slider geser.
+- [ ] Haptik di tempat yang tercatat pada 1.9.
+- [ ] Peta 3D cadangan: tombol coba lagi.
+
+### Batch 5: Kartu dan berbagi (Tinggi, pekerjaan besar)
+
+- [ ] Pemilih preset bergambar, rasio, simpan ke galeri.
+- [ ] Editor teks, warna, geser, dan zoom.
+- [ ] Preset tambahan secara bertahap; pilih dulu yang paling dipakai.
+- [ ] Kartu Streak dan Lencana dengan mesin gambar yang sama.
+
+### Batch 6: Fitur Plus dan Riwayat (fitur baru)
+
+- [ ] Halaman Kelola Langganan dan riwayat langganan.
+- [ ] Verifikasi pelajar.
+- [ ] Peta riwayat layar penuh.
+- [ ] Video Rekap 9:16; putuskan dulu soal encoder.
+
+Urutan yang disarankan: 1, 2, 3, 4, 5, 6. Batch 3 sebelum 4 supaya layar sekunder langsung memakai komponen yang sudah seragam.
+
+## 5. Batas audit
+
+- Tidak ada pemeriksaan visual di HP. Tampilan blur, tepi layar, gerak, dan skala teks besar belum dinilai.
+- Kontras dihitung dari nilai warna di tema, bukan dari tangkapan layar.
+- Kesimpulan "tidak dipanggil di Flutter" berasal dari pencarian teks di `../app/lib`.

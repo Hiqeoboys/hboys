@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,30 +25,18 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -60,7 +49,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -69,7 +57,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
-import id.nama.hiqeo.ui.components.insetBorder
 import id.nama.hiqeo.R
 import id.nama.hiqeo.core.auth.TokenStore
 import id.nama.hiqeo.core.network.ApiException
@@ -84,14 +71,27 @@ import id.nama.hiqeo.feature.safety.data.IncomingContactRequest
 import id.nama.hiqeo.feature.safety.domain.IndonesianPhoneValidator
 import id.nama.hiqeo.feature.safety.domain.LOCAL_EMERGENCY_CONTACT_OWNER
 import id.nama.hiqeo.feature.safety.domain.MAX_EMERGENCY_CONTACTS
+import id.nama.hiqeo.feature.social.ui.FriendSearch
 import id.nama.hiqeo.ui.BackTopBar
+import id.nama.hiqeo.ui.components.Avatar
 import id.nama.hiqeo.ui.components.GlassSheetPanel
 import id.nama.hiqeo.ui.components.HiqeoButton
+import id.nama.hiqeo.ui.components.HiqeoButtonVariant
 import id.nama.hiqeo.ui.components.HiqeoDialog
+import id.nama.hiqeo.ui.components.HiqeoOutlinedField
+import id.nama.hiqeo.ui.components.HiqeoPillButton
+import id.nama.hiqeo.ui.components.HiqeoSearchField
+import id.nama.hiqeo.ui.components.HiqeoSkeleton
+import id.nama.hiqeo.ui.components.HiqeoStateView
+import id.nama.hiqeo.ui.components.OfficialBadge
+import id.nama.hiqeo.ui.components.SegmentedSelector
 import id.nama.hiqeo.ui.components.SheetHandle
+import id.nama.hiqeo.ui.components.SnackbarEffect
+import id.nama.hiqeo.ui.components.TelemetrySurface
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.hiqeoText
+import id.nama.hiqeo.ui.theme.tabular
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -115,6 +115,8 @@ data class ContactsUiState(
     val message: String? = null,
     /** Kabar sukses aksi terakhir. */
     val notice: String? = null,
+    /** Sinkronisasi pertama sudah selesai (berhasil atau tidak), jadi daftar kosong memang kosong. */
+    val synced: Boolean = false,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
@@ -127,26 +129,36 @@ class EmergencyContactsViewModel @Inject constructor(
 ) : ViewModel() {
     val signedIn: StateFlow<Boolean> = tokenStore.session.map { it != null }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    val contacts: StateFlow<List<EmergencyContactEntity>> = tokenStore.session
+    /** Null selama belum dibaca dari Room. */
+    val contacts: StateFlow<List<EmergencyContactEntity>?> = tokenStore.session
         .map { it?.user?.id ?: LOCAL_EMERGENCY_CONTACT_OWNER }
         .distinctUntilChanged()
         .flatMapLatest { repository.watch(it) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    val hiqeoContacts: StateFlow<List<LocalHiqeoEmergencyContactEntity>> = tokenStore.session
+    val hiqeoContacts: StateFlow<List<LocalHiqeoEmergencyContactEntity>?> = tokenStore.session
         .map { it?.user?.id ?: LOCAL_EMERGENCY_CONTACT_OWNER }
         .distinctUntilChanged()
         .flatMapLatest { repository.watchHiqeo(it) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val accountQuery = MutableStateFlow("")
 
-    /** Debounce 500 ms seperti Flutter; galat jaringan berarti daftar kosong, bukan crash. */
-    val accountResults: StateFlow<List<UserSummaryDto>> = accountQuery
+    /** Debounce 500 ms seperti Flutter; galat jaringan dibedakan dari "tidak ada akun yang cocok". */
+    val accountResults: StateFlow<FriendSearch> = accountQuery
         .debounce(500)
         .distinctUntilChanged()
-        .mapLatest { q -> runCatching { directory.search(q) }.getOrDefault(emptyList()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .mapLatest { q ->
+            FriendSearch(
+                q,
+                try {
+                    directory.search(q)
+                } catch (_: ApiException) {
+                    null
+                },
+            )
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FriendSearch("", emptyList()))
 
     private val mutable = MutableStateFlow(ContactsUiState())
     val state: StateFlow<ContactsUiState> = mutable.asStateFlow()
@@ -167,8 +179,16 @@ class EmergencyContactsViewModel @Inject constructor(
             } catch (e: ApiException) {
                 if (e.statusCode == 0 || e.statusCode == 504) "Offline: daftar lokal dipakai dan disinkron nanti." else e.message
             }
-            mutable.value = mutable.value.copy(busy = false, message = message, notice = success.takeIf { message == null })
+            mutable.value = mutable.value.copy(busy = false, message = message, notice = success.takeIf { message == null }, synced = true)
         }
+    }
+
+    fun notify(text: String) {
+        mutable.value = mutable.value.copy(notice = text, message = null)
+    }
+
+    fun clearMessages() {
+        mutable.value = mutable.value.copy(notice = null, message = null)
     }
 
     fun refresh() = perform {
@@ -202,12 +222,12 @@ class EmergencyContactsViewModel @Inject constructor(
 
 /** Rute layar penuh (Profil, SOS, notifikasi): isi yang sama dengan [EmergencyContactsSheet]. */
 @Composable
-fun EmergencyContactsScreen(onBack: () -> Unit, viewModel: EmergencyContactsViewModel = hiltViewModel()) {
+fun EmergencyContactsScreen(onBack: () -> Unit, onSignIn: () -> Unit, viewModel: EmergencyContactsViewModel = hiltViewModel()) {
     // safeDrawingPadding sudah memuat inset IME, jadi tombol simpan tetap terlihat saat keyboard terbuka.
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         BackTopBar("Kontak darurat", onBack)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).hiqeoContentWidth().padding(start = 20.dp, end = 20.dp, bottom = 32.dp)) {
-            EmergencyContactsBody(viewModel)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).hiqeoContentWidth().padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 32.dp)) {
+            EmergencyContactsBody(viewModel, onSignIn)
         }
     }
 }
@@ -217,7 +237,7 @@ fun EmergencyContactsScreen(onBack: () -> Unit, viewModel: EmergencyContactsView
  * tampil di layar tab (navbar tetap di atas sheet).
  */
 @Composable
-fun EmergencyContactsSheet(bottomInset: Dp = 0.dp, viewModel: EmergencyContactsViewModel = hiltViewModel()) {
+fun EmergencyContactsSheet(onSignIn: () -> Unit, bottomInset: Dp = 0.dp, viewModel: EmergencyContactsViewModel = hiltViewModel()) {
     GlassSheetPanel {
         Column(
             Modifier
@@ -230,63 +250,66 @@ fun EmergencyContactsSheet(bottomInset: Dp = 0.dp, viewModel: EmergencyContactsV
             Spacer(Modifier.height(16.dp))
             Text("Kontak darurat", Modifier.semantics { heading() }, style = hiqeoText(20.0, FontWeight.Bold), color = LocalHiqeoColors.current.textPrimary)
             Spacer(Modifier.height(4.dp))
-            EmergencyContactsBody(viewModel)
+            EmergencyContactsBody(viewModel, onSignIn)
         }
     }
 }
 
 @Composable
-private fun EmergencyContactsBody(viewModel: EmergencyContactsViewModel) {
+private fun EmergencyContactsBody(viewModel: EmergencyContactsViewModel, onSignIn: () -> Unit) {
     val c = LocalHiqeoColors.current
-    val contacts by viewModel.contacts.collectAsStateWithLifecycle()
-    val hiqeoContacts by viewModel.hiqeoContacts.collectAsStateWithLifecycle()
+    val loadedContacts by viewModel.contacts.collectAsStateWithLifecycle()
+    val loadedHiqeo by viewModel.hiqeoContacts.collectAsStateWithLifecycle()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val signedIn by viewModel.signedIn.collectAsStateWithLifecycle()
     var adding by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf<String?>(null) }
-    var localNotice by remember { mutableStateOf<String?>(null) }
-    val canAddMore = contacts.size + hiqeoContacts.count { it.consentStatus != "revoked" } < MAX_EMERGENCY_CONTACTS
-    LaunchedEffect(state.notice, state.message) { if (state.notice != null || state.message != null) localNotice = null }
+    val contacts = loadedContacts.orEmpty()
+    val hiqeoContacts = loadedHiqeo.orEmpty()
+    val empty = contacts.isEmpty() && hiqeoContacts.isEmpty()
+    val used = contacts.size + hiqeoContacts.count { it.consentStatus != "revoked" }
+    val canAddMore = used < MAX_EMERGENCY_CONTACTS
+    val closeForm = {
+        adding = false
+        viewModel.accountQuery.value = ""
+    }
+    SnackbarEffect(state.message ?: state.notice, viewModel::clearMessages)
 
-    Text("Nomor HP langsung aktif. Akun Hiqeo aktif setelah disetujui.", style = hiqeoText(13.5), color = c.textSecondary)
+    Text("Nomor HP langsung aktif untuk SMS dan WhatsApp darurat. Akun Hiqeo aktif setelah disetujui.", style = hiqeoText(13.5), color = c.textSecondary)
     Spacer(Modifier.height(16.dp))
     if (state.incoming.isNotEmpty()) {
-        Text("Permintaan kontak darurat (${state.incoming.size})", style = hiqeoText(13.0, FontWeight.Bold), color = c.primary)
-        Spacer(Modifier.height(8.dp))
+        SectionTitle("Permintaan kontak darurat (${state.incoming.size})")
         state.incoming.forEach { IncomingRequestCard(it, enabled = !state.busy, onRespond = viewModel::respond) }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
     }
-    (localNotice ?: state.notice)?.let { StatusLine(it, c.primary) }
-    state.message?.let { StatusLine(it, c.warningText) }
 
-    if (contacts.isEmpty() && hiqeoContacts.isEmpty()) {
-        if (!adding) Text("Belum ada kontak darurat.", Modifier.padding(vertical = 12.dp), style = hiqeoText(14.0), color = c.textSecondary)
-    } else {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            contacts.forEach { ContactRow(it.name, IndonesianPhoneValidator.mask(it.phoneE164), "granted") { confirmDelete = it.id } }
-            hiqeoContacts.forEach { ContactRow(it.displayName, "@${it.contactUsername}", it.consentStatus) { confirmDelete = it.id } }
+    when {
+        loadedContacts == null || loadedHiqeo == null || (empty && !state.synced) -> HiqeoSkeleton(rows = 2, rowHeight = 60.dp)
+        empty -> if (!adding) {
+            HiqeoStateView(
+                R.drawable.ic_lucide_phone_call,
+                "Belum ada kontak darurat",
+                "Tambahkan keluarga atau pendamping, supaya SMS dan WhatsApp darurat langsung terisi saat SOS.",
+            )
         }
-        Spacer(Modifier.height(16.dp))
+        else -> {
+            SectionTitle("Tersimpan ($used dari $MAX_EMERGENCY_CONTACTS)")
+            TelemetrySurface(Modifier.fillMaxWidth(), framed = true, radius = 20.dp, padding = PaddingValues(start = 14.dp, top = 4.dp, end = 6.dp, bottom = 4.dp)) {
+                contacts.forEach { ContactRow(it.name, IndonesianPhoneValidator.mask(it.phoneE164), "granted", enabled = !state.busy) { confirmDelete = it.id } }
+                hiqeoContacts.forEach { ContactRow(it.displayName, "@${it.contactUsername}", it.consentStatus, enabled = !state.busy) { confirmDelete = it.id } }
+            }
+        }
     }
+    if (!(empty && adding)) Spacer(Modifier.height(16.dp))
     if (adding && canAddMore) {
-        AddContactForm(viewModel, signedIn, state.busy, onNotice = { localNotice = it }, onClose = { adding = false })
-        Spacer(Modifier.height(16.dp))
-    }
-    Text(
-        "Kontak nomor HP langsung aktif untuk WhatsApp & SMS darurat saat SOS. Akun Hiqeo menerima permintaan persetujuan lewat notifikasi.",
-        style = hiqeoText(12.5, height = 1.4),
-        color = c.textSecondary,
-    )
-    Spacer(Modifier.height(16.dp))
-    if (!adding || !canAddMore) {
+        AddContactForm(viewModel, signedIn, state.busy, onSignIn, closeForm)
+    } else {
         HiqeoButton(
             if (canAddMore) "Tambah kontak darurat" else "Maksimal $MAX_EMERGENCY_CONTACTS kontak darurat",
-            {
-                adding = true
-                localNotice = null
-            },
+            { adding = true },
             enabled = canAddMore,
             minHeight = 52.dp,
+            leading = if (canAddMore) ({ Icon(painterResource(R.drawable.ic_lucide_user_plus), contentDescription = null, Modifier.size(18.dp)) }) else null,
         )
     }
 
@@ -295,7 +318,7 @@ private fun EmergencyContactsBody(viewModel: EmergencyContactsViewModel) {
     if (doomedName != null) {
         HiqeoDialog(
             title = "Hapus kontak darurat?",
-            message = "Hapus ${doomedName.first} (${doomedName.second}) dari daftar kontak darurat di HP ini?",
+            message = "${doomedName.first} (${doomedName.second}) tidak akan lagi menerima pesan saat kamu mengirim SOS.",
             confirmLabel = "Hapus",
             onConfirm = {
                 contacts.firstOrNull { it.id == confirmDelete }?.let(viewModel::delete)
@@ -304,184 +327,188 @@ private fun EmergencyContactsBody(viewModel: EmergencyContactsViewModel) {
             },
             onDismiss = { confirmDelete = null },
             dismissLabel = stringResource(R.string.cancel),
+            icon = R.drawable.ic_lucide_trash_2,
         )
     }
 }
 
 @Composable
-private fun StatusLine(text: String, color: Color) {
-    Text(text, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = hiqeoText(12.5, FontWeight.Bold), color = color)
-    Spacer(Modifier.height(10.dp))
+private fun SectionTitle(text: String) {
+    Text(text, Modifier.semantics { heading() }, style = hiqeoText(13.0, FontWeight.Bold).tabular(), color = LocalHiqeoColors.current.textSecondary)
+    Spacer(Modifier.height(8.dp))
 }
 
+/** Pemohon ingin menjadikan pengguna ini kontak daruratnya (teks Flutter terbalik: "ingin jadi kontak daruratmu"). */
 @Composable
 private fun IncomingRequestCard(request: IncomingContactRequest, enabled: Boolean, onRespond: (IncomingContactRequest, Boolean) -> Unit) {
     val c = LocalHiqeoColors.current
-    val shape = RoundedCornerShape(16.dp)
-    Column(Modifier.padding(bottom = 8.dp).fillMaxWidth().background(c.surface, shape).insetBorder(1.dp, c.hairline, shape).padding(12.dp)) {
-        Text(request.label, style = hiqeoText(14.0, FontWeight.Bold), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(2.dp))
-        Text("@${request.requesterUsername ?: "pendaki"} ingin jadi kontak daruratmu", style = hiqeoText(12.0), color = c.textSecondary)
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton({ onRespond(request, false) }, enabled = enabled, colors = ButtonDefaults.textButtonColors(contentColor = c.textPrimary)) { Text("Tolak") }
-            Button({ onRespond(request, true) }, enabled = enabled) { Text("Terima") }
+    TelemetrySurface(Modifier.padding(bottom = 8.dp).fillMaxWidth(), framed = true, radius = 18.dp, padding = PaddingValues(14.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Avatar(null, request.label, 42.dp, fill = c.secondary)
+            Column(Modifier.weight(1f)) {
+                Text(request.label, style = hiqeoText(14.5, FontWeight.Bold), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("@${request.requesterUsername ?: "pendaki"} ingin menjadikanmu kontak darurat", style = hiqeoText(12.5, height = 1.4), color = c.textSecondary)
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.spacedBy(8.dp, Alignment.End)) {
+            HiqeoPillButton("Tolak", { onRespond(request, false) }, enabled = enabled)
+            HiqeoPillButton("Terima", { onRespond(request, true) }, variant = HiqeoButtonVariant.Primary, enabled = enabled)
         }
     }
 }
 
-/** Port `_ContactRowItem`: inisial, nama, nomor tersamar atau @username, pil status, dan tombol hapus 44 dp. */
+/** Inisial, nama, nomor tersamar atau @username, pil status, dan tombol hapus 48 dp. */
 @Composable
-private fun ContactRow(name: String, detail: String, consent: String, onDelete: () -> Unit) {
+private fun ContactRow(name: String, detail: String, consent: String, enabled: Boolean, onDelete: () -> Unit) {
     val c = LocalHiqeoColors.current
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(38.dp).background(c.secondary, CircleShape), contentAlignment = Alignment.Center) {
-            Text(name.trim().take(1).uppercase().ifEmpty { "?" }, style = hiqeoText(15.0, FontWeight.Bold), color = c.textPrimary)
-        }
+    Row(Modifier.heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
+        Avatar(null, name, 40.dp, fill = c.secondary)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(name, style = hiqeoText(14.5, FontWeight.Bold), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(2.dp))
-            Text(detail, style = hiqeoText(12.5), color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(detail, style = hiqeoText(12.5).tabular(), color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(6.dp))
-        Text(
-            when (consent) {
-                "granted" -> "Aktif"
-                "revoked" -> "Ditolak"
-                else -> "Menunggu"
-            },
-            Modifier.background(c.hairline, CircleShape).padding(horizontal = 8.dp, vertical = 3.dp),
-            style = hiqeoText(11.0, FontWeight.Bold),
-            color = if (consent == "granted") c.textPrimary else c.textSecondary,
-        )
-        Spacer(Modifier.width(8.dp))
-        Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onDelete), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(40.dp).background(c.warning.copy(alpha = 0.12f), CircleShape), contentAlignment = Alignment.Center) {
-                Icon(painterResource(R.drawable.ic_material_delete_outline), "Hapus $name", Modifier.size(20.dp), tint = c.warningText)
-            }
+        val (label, ink, fill) = when (consent) {
+            "granted" -> Triple("Aktif", c.successText, c.success.copy(alpha = 0.14f))
+            "revoked" -> Triple("Ditolak", c.warningText, c.warning.copy(alpha = 0.12f))
+            else -> Triple("Menunggu", c.textSecondary, c.hairline)
+        }
+        Text(label, Modifier.background(fill, CircleShape).padding(horizontal = 8.dp, vertical = 3.dp), style = hiqeoText(11.5, FontWeight.Bold), color = ink)
+        Box(Modifier.size(48.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = onDelete), contentAlignment = Alignment.Center) {
+            Icon(painterResource(R.drawable.ic_material_delete_outline), "Hapus $name", Modifier.size(20.dp), tint = c.warningText)
         }
     }
 }
 
-/** Form tambah: nomor HP (manual atau dari kontak HP) atau pencarian akun Hiqeo. Komponen stok M3 seperti di Flutter. */
+/** Form tambah: nomor HP (manual atau dari kontak HP) atau pencarian akun Hiqeo. */
 @Composable
-private fun AddContactForm(viewModel: EmergencyContactsViewModel, signedIn: Boolean, busy: Boolean, onNotice: (String) -> Unit, onClose: () -> Unit) {
+private fun AddContactForm(viewModel: EmergencyContactsViewModel, signedIn: Boolean, busy: Boolean, onSignIn: () -> Unit, onClose: () -> Unit) {
     val c = LocalHiqeoColors.current
     val context = LocalContext.current
-    val shape = RoundedCornerShape(20.dp)
     var accountMode by rememberSaveable { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
     var phone by rememberSaveable { mutableStateOf("") }
-    val phoneError = phone.takeIf { it.isNotBlank() }?.let(IndonesianPhoneValidator::validateError)
+    // Galat baru muncul setelah mencoba menyimpan, bukan sejak digit pertama diketik.
+    var submitted by rememberSaveable { mutableStateOf(false) }
+    val phoneError = IndonesianPhoneValidator.validateError(phone)
     // URI kontak yang dipilih memberi izin baca sementara, jadi READ_CONTACTS tidak diperlukan.
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val picked = result.data?.data?.let { readPickedContact(context, it) } ?: return@rememberLauncherForActivityResult
-        name = picked.first.take(60)
-        phone = picked.second.take(20)
-        onNotice("Kontak dipilih. Periksa lalu simpan.")
+        name = picked.first.take(NAME_MAX)
+        phone = picked.second.take(PHONE_MAX)
+        viewModel.notify("Kontak dipilih. Periksa lalu simpan.")
     }
-    Column(Modifier.fillMaxWidth().background(c.surface, shape).insetBorder(1.dp, c.hairline, shape).padding(14.dp)) {
-        Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ModeChip("Nomor HP", !accountMode, Modifier.weight(1f)) { accountMode = false }
-            ModeChip("Akun Hiqeo", accountMode, Modifier.weight(1f)) { accountMode = true }
-        }
-        Spacer(Modifier.height(12.dp))
+    val save = {
+        submitted = true
+        if (!busy && name.isNotBlank() && phoneError == null) viewModel.add(name, phone, "whatsapp", onClose)
+    }
+    TelemetrySurface(Modifier.fillMaxWidth(), framed = true, radius = 22.dp, padding = PaddingValues(14.dp)) {
+        SegmentedSelector(listOf(false, true), accountMode, { accountMode = it }, { if (it) "Akun Hiqeo" else "Nomor HP" })
+        Spacer(Modifier.height(14.dp))
         if (accountMode) {
-            AccountSearch(viewModel, signedIn, busy, onClose)
-            return@Column
+            AccountSearch(viewModel, signedIn, busy, onSignIn, onClose)
+            return@TelemetrySurface
         }
-        OutlinedButton(
+        HiqeoButton(
+            "Pilih dari kontak HP",
             {
                 try {
                     picker.launch(Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI))
                 } catch (_: ActivityNotFoundException) {
-                    onNotice("Pemilih kontak tidak tersedia di perangkat ini. Masukkan nomor secara manual.")
+                    viewModel.notify("Pemilih kontak tidak tersedia di perangkat ini. Masukkan nomor secara manual.")
                 }
             },
-            Modifier.fillMaxWidth(),
+            variant = HiqeoButtonVariant.Secondary,
             enabled = !busy,
-        ) {
-            Icon(painterResource(R.drawable.ic_lucide_user), null, Modifier.size(18.dp), tint = c.primary)
-            Spacer(Modifier.width(8.dp))
-            Text("Pilih dari kontak HP", color = c.primary)
-        }
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
+            minHeight = 48.dp,
+            leading = { Icon(painterResource(R.drawable.ic_lucide_user), contentDescription = null, Modifier.size(18.dp)) },
+        )
+        Spacer(Modifier.height(20.dp))
+        HiqeoOutlinedField(
             name,
-            { name = it.take(60) },
-            Modifier.fillMaxWidth(),
-            label = { Text("Nama kontak") },
-            placeholder = { Text("Contoh: Ibu atau Pendamping") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
-        )
-        Spacer(Modifier.height(10.dp))
-        OutlinedTextField(
-            phone,
-            { phone = it.take(20) },
-            Modifier.fillMaxWidth(),
-            label = { Text("Nomor telepon Indonesia") },
-            placeholder = { Text("081234567890 atau +6281234567890") },
-            isError = phoneError != null,
-            supportingText = phoneError?.let { { Text(it) } },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done),
+            { name = it },
+            "Nama kontak",
+            NAME_MAX,
+            capitalization = KeyboardCapitalization.Words,
+            imeAction = ImeAction.Next,
+            radius = 16.dp,
+            fill = c.surface,
+            error = "Isi nama kontak.".takeIf { submitted && name.isBlank() },
         )
         Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClose, Modifier.weight(1f), enabled = !busy) { Text(stringResource(R.string.cancel)) }
-            Button({ viewModel.add(name, phone, "whatsapp", onClose) }, Modifier.weight(1f), enabled = !busy && name.isNotBlank() && phone.isNotBlank() && phoneError == null) {
-                Text(if (busy) "Menyimpan…" else "Simpan kontak")
-            }
+        HiqeoOutlinedField(
+            phone,
+            { phone = it },
+            "Nomor HP (08… atau +62…)",
+            PHONE_MAX,
+            imeAction = ImeAction.Done,
+            radius = 16.dp,
+            fill = c.surface,
+            error = phoneError.takeIf { submitted },
+            keyboardType = KeyboardType.Phone,
+            onDone = save,
+        )
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            HiqeoButton(stringResource(R.string.cancel), onClose, Modifier.weight(1f), HiqeoButtonVariant.Secondary, enabled = !busy, minHeight = 52.dp)
+            HiqeoButton("Simpan", save, Modifier.weight(1f), loading = busy, minHeight = 52.dp)
         }
     }
 }
 
 @Composable
-private fun ModeChip(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    FilterChip(
-        selected,
-        onClick,
-        { Text(label, Modifier.fillMaxWidth(), textAlign = TextAlign.Center) },
-        modifier,
-        leadingIcon = if (selected) ({ Icon(painterResource(R.drawable.ic_lucide_check), null, Modifier.size(18.dp)) }) else null,
-    )
-}
-
-@Composable
-private fun AccountSearch(viewModel: EmergencyContactsViewModel, signedIn: Boolean, busy: Boolean, onClose: () -> Unit) {
+private fun AccountSearch(viewModel: EmergencyContactsViewModel, signedIn: Boolean, busy: Boolean, onSignIn: () -> Unit, onClose: () -> Unit) {
     val c = LocalHiqeoColors.current
     val query by viewModel.accountQuery.collectAsStateWithLifecycle()
     val results by viewModel.accountResults.collectAsStateWithLifecycle()
-    OutlinedTextField(
-        query,
-        { viewModel.accountQuery.value = it.take(21) },
-        Modifier.fillMaxWidth(),
-        enabled = signedIn,
-        label = { Text("Cari @username akun Hiqeo") },
-        placeholder = { Text("Contoh: @rani") },
-        leadingIcon = { Icon(painterResource(R.drawable.ic_lucide_search), null, Modifier.size(20.dp)) },
-        supportingText = if (signedIn) null else ({ Text("Masuk akun untuk mengundang akun Hiqeo.") }),
-        singleLine = true,
-    )
-    Spacer(Modifier.height(10.dp))
-    if (query.isNotBlank()) {
-        results.forEach { user ->
-            Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(user.label, style = hiqeoText(13.0), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("@${user.username.orEmpty()}", style = hiqeoText(12.0), color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Spacer(Modifier.width(8.dp))
-                Button({ viewModel.invite(user, onClose) }, enabled = !busy) { Text("Minta") }
+    if (signedIn) {
+        HiqeoSearchField(query, { viewModel.accountQuery.value = it.take(21) }, "Cari @username akun Hiqeo")
+        val users = results.users
+        if (query.isNotBlank()) {
+            val note = when {
+                results.query != query -> "Mencari…"
+                users == null -> "Pencarian belum berhasil. Periksa koneksi internetmu."
+                users.isEmpty() -> "Tidak ada akun Hiqeo yang cocok."
+                else -> null
+            }
+            if (note != null) {
+                Text(note, Modifier.padding(vertical = 16.dp).semantics { liveRegion = LiveRegionMode.Polite }, style = hiqeoText(13.5), color = c.textSecondary)
+            } else {
+                users?.forEach { AccountRow(it, enabled = !busy) { viewModel.invite(it, onClose) } }
             }
         }
-        if (results.isEmpty()) Text("Tidak ada akun Hiqeo yang cocok.", style = hiqeoText(12.5), color = c.textSecondary)
+    } else {
+        Text(
+            "Masuk akun untuk mengundang pengguna Hiqeo sebagai kontak darurat. Nomor HP tetap bisa ditambahkan tanpa akun.",
+            style = hiqeoText(13.5, height = 1.4),
+            color = c.textSecondary,
+        )
+        Spacer(Modifier.height(14.dp))
+        HiqeoButton("Masuk", onSignIn, minHeight = 52.dp, leading = { Icon(painterResource(R.drawable.ic_lucide_log_in), contentDescription = null, Modifier.size(18.dp)) })
     }
-    Spacer(Modifier.height(8.dp))
-    OutlinedButton(onClose, Modifier.fillMaxWidth(), enabled = !busy) { Text(stringResource(R.string.cancel)) }
+    Spacer(Modifier.height(10.dp))
+    HiqeoButton(stringResource(R.string.cancel), onClose, variant = HiqeoButtonVariant.Secondary, enabled = !busy, minHeight = 52.dp)
 }
+
+@Composable
+private fun AccountRow(user: UserSummaryDto, enabled: Boolean, onInvite: () -> Unit) {
+    val c = LocalHiqeoColors.current
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Avatar(user.avatarUrl, user.label, 42.dp, plusRim = user.hasPlusRim)
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(user.label, Modifier.weight(1f, fill = false), style = hiqeoText(14.5, FontWeight.Bold), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (user.isOfficial) OfficialBadge(Modifier.padding(start = 5.dp), 15.dp)
+            }
+            user.username?.takeIf { "@$it" != user.label }?.let { Text("@$it", style = hiqeoText(12.5), color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+        HiqeoPillButton("Undang", onInvite, variant = HiqeoButtonVariant.Primary, enabled = enabled)
+    }
+}
+
+private const val NAME_MAX = 60
+private const val PHONE_MAX = 20
 
 /** Nama dan nomor dari URI `ACTION_PICK`; null bila penyedia kontak tidak mengembalikan baris. */
 private fun readPickedContact(context: Context, uri: Uri): Pair<String, String>? = try {

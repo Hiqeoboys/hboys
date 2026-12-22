@@ -251,7 +251,7 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
                         )
                     }
                     composable<P3kRoute> { FirstAidScreen(onBack = navController::popBackStack, onOpenSos = { navController.navigate(SosRoute) }) }
-                    composable<KontakDarurat> { EmergencyContactsScreen(onBack = navController::popBackStack) }
+                    composable<KontakDarurat> { EmergencyContactsScreen(onBack = navController::popBackStack, onSignIn = { navController.navigate(Akun) }) }
                     composable<RiwayatRoute> {
                         HistoryListScreen(
                             onBack = navController::popBackStack,
@@ -320,7 +320,7 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
                 )
             }
             HiqeoSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = if (showNavBar) NavBarReservedHeight else 0.dp))
-            sosAlert?.let { NearbySosOverlay(it, onDismiss = alerts::dismiss, modifier = Modifier.align(Alignment.TopCenter)) }
+            sosAlert?.let { NearbySosOverlay(it, onDismiss = alerts::dismiss) }
         }
     }
 }

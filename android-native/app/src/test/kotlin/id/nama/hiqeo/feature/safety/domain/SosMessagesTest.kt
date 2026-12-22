@@ -68,7 +68,6 @@ class SosMessagesTest {
         assertEquals("Butuh bantuan segera di jalur", URLDecoder.decode(sms.substringAfter("body="), Charsets.UTF_8))
 
         assertEquals("whatsapp://send?phone=6281234567890&text=SOS%20Darurat", buildWhatsappUri("+6281234567890", "SOS Darurat"))
-        assertEquals("https://wa.me/6281234567890?text=SOS%20Darurat", buildWhatsappUri("+6281234567890", "SOS Darurat", webFallback = true))
         assertNull(buildWhatsappUri("+12", "x"))
         // Baris baru dan & di pesan tidak boleh memecah query.
         assertTrue(buildWhatsappUri("+6281234567890", "a&b\nc")!!.endsWith("text=a%26b%0Ac"))
@@ -99,22 +98,43 @@ class SosMessagesTest {
         assertFalse(SOS_MORSE_PATTERN.last().on)
     }
 
+    private fun states(outcome: SosOutcome?, sending: Boolean = false) = sosDeliverySteps(outcome, sending).map { it.state }
+
     @Test
-    fun bannerStatusHanyaUntukKondisiYangTercapai() {
-        val online = buildSosStatusBanners(SosOutcome(signedIn = true).withServerResult(nearbyCount = 3, emergencyContactsNotified = 1))
-        assertEquals(listOf("sos-status-saved", "sos-status-server", "sos-status-nearby", "sos-status-contacts"), online.map { it.keyId })
-        assertTrue(online[2].text.contains("3 pendaki"))
+    fun ringkasanSosHanyaMengklaimTerkirimBilaServerMenerima() {
+        val sent = SosOutcome(signedIn = true).withServerResult(nearbyCount = 0, emergencyContactsNotified = 0)
+        assertEquals(SosDelivery.Sent, sosDelivery(sent, sending = false))
+        assertEquals(SosDelivery.Sending, sosDelivery(null, sending = true))
+        assertEquals(SosDelivery.NoLocation, sosDelivery(null, sending = false))
+        assertEquals(SosDelivery.Sending, sosDelivery(SosOutcome(signedIn = true), sending = true))
+        assertEquals(SosDelivery.Queued, sosDelivery(SosOutcome(signedIn = true, queued = true), sending = false))
+        assertEquals(SosDelivery.Rejected, sosDelivery(SosOutcome(signedIn = true, rejectedMessage = "x"), sending = false))
+        assertEquals(SosDelivery.Guest, sosDelivery(SosOutcome(signedIn = false), sending = true))
+        // SOS lama yang dipulihkan dan tidak lagi antre: hasilnya tidak diketahui, bukan "terkirim".
+        assertEquals(SosDelivery.Unknown, sosDelivery(SosOutcome(signedIn = true), sending = false))
+        assertEquals(listOf(SosDelivery.Sent), SosDelivery.entries.filter { it.pill == "Terkirim" })
+    }
+
+    @Test
+    fun tanggaStatusSelaluEmpatBarisDanJujur() {
+        val online = SosOutcome(signedIn = true).withServerResult(nearbyCount = 3, emergencyContactsNotified = 1)
+        assertEquals(List(4) { SosStepState.Done }, states(online))
+        assertTrue(sosDeliverySteps(online, false)[2].detail.contains("3 pendaki"))
 
         // Server menerima tetapi tidak ada pendaki sekitar/kontak akun: jangan klaim terkirim ke mereka.
-        val alone = buildSosStatusBanners(SosOutcome(signedIn = true).withServerResult(0, 0))
-        assertEquals(listOf("sos-status-saved", "sos-status-server"), alone.map { it.keyId })
+        val alone = SosOutcome(signedIn = true).withServerResult(0, 0)
+        assertEquals(listOf(SosStepState.Done, SosStepState.Done, SosStepState.Skipped, SosStepState.Skipped), states(alone))
 
-        val offline = buildSosStatusBanners(SosOutcome(signedIn = true, queued = true))
-        assertEquals(listOf("sos-status-saved", "sos-status-offline-queue"), offline.map { it.keyId })
-        assertTrue(offline.last().isWarning)
+        val offline = SosOutcome(signedIn = true, queued = true)
+        assertEquals(listOf(SosStepState.Done, SosStepState.Problem, SosStepState.Waiting, SosStepState.Skipped), states(offline))
 
-        val guest = buildSosStatusBanners(SosOutcome(signedIn = false, messagingOpened = true))
-        assertEquals(listOf("sos-status-saved", "sos-status-messaging", "sos-status-guest"), guest.map { it.keyId })
-        assertEquals(emptyList<SosStatusBanner>(), buildSosStatusBanners(null))
+        // Membuka WhatsApp/SMS bukan bukti pesan terkirim.
+        val guest = SosOutcome(signedIn = false, messagingOpened = true)
+        assertEquals(listOf(SosStepState.Done, SosStepState.Skipped, SosStepState.Skipped, SosStepState.Waiting), states(guest))
+
+        assertEquals(listOf(SosStepState.Problem, SosStepState.Skipped, SosStepState.Skipped, SosStepState.Skipped), states(null))
+        val all = listOf(null, online, alone, offline, guest, SosOutcome(signedIn = true, rejectedMessage = "x"), SosOutcome(signedIn = true))
+        val titles = sosDeliverySteps(null, true).map { it.title }
+        all.forEach { o -> listOf(true, false).forEach { sending -> assertEquals(titles, sosDeliverySteps(o, sending).map { it.title }) } }
     }
 }

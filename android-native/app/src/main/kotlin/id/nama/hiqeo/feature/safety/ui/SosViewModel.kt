@@ -54,6 +54,23 @@ import kotlinx.coroutines.withContext
 
 enum class SosPhase { Idle, Countdown, Sending, Active, Cancelling }
 
+/** Arti tombol Back (sistem maupun bilah atas) di layar SOS. */
+enum class SosBackAction {
+    Leave,
+
+    /** Minta konfirmasi dulu: keluar berarti SOS tidak terkirim atau dimatikan. */
+    Confirm,
+
+    /** SOS sedang dimatikan; keluar otomatis begitu selesai. */
+    LeaveWhenDone,
+}
+
+fun sosBackAction(phase: SosPhase): SosBackAction = when (phase) {
+    SosPhase.Idle -> SosBackAction.Leave
+    SosPhase.Countdown, SosPhase.Sending, SosPhase.Active -> SosBackAction.Confirm
+    SosPhase.Cancelling -> SosBackAction.LeaveWhenDone
+}
+
 /** Aplikasi luar yang harus dibuka UI (butuh Activity). [auto] = WhatsApp otomatis mode solo. */
 sealed interface ExternalRequest {
     data class Whatsapp(val phone: String, val message: String, val auto: Boolean) : ExternalRequest
@@ -67,7 +84,10 @@ data class SosUiState(
     val countdownSeconds: Int = 0,
     val category: SosCategory = SosCategory.Other,
     val sosId: String? = null,
+    /** Sebelum SOS: posisi terkini untuk ditampilkan. Sesudahnya: posisi yang dikirim. */
     val fix: SosFix? = null,
+    val locating: Boolean = false,
+    val batteryPercent: Int? = null,
     val message: String? = null,
     val outcome: SosOutcome? = null,
     val alarmOn: Boolean = false,
@@ -135,10 +155,27 @@ class SosViewModel @Inject constructor(
                 phase = SosPhase.Active,
                 sosId = event.id,
                 fix = fix,
+                batteryPercent = event.batteryPercent,
                 category = category,
                 message = formatSosEmergencyMessage(senderName(), fix, null, event.batteryPercent, category),
                 outcome = SosOutcome(signedIn = session != null, queued = dao.queueItem(event.id) != null),
             )
+        }
+    }
+
+    /** Pratinjau posisi dan baterai sebelum SOS. [announce] = diminta pengguna, jadi kegagalannya diberitahukan. */
+    fun locate(announce: Boolean = false) {
+        if (mutable.value.sosId != null || mutable.value.locating) return
+        mutable.update { it.copy(locating = true, batteryPercent = batteryPercent()) }
+        viewModelScope.launch {
+            val fix = location.currentFix()
+            mutable.update {
+                when {
+                    it.sosId != null -> it.copy(locating = false)
+                    fix == null && announce -> it.copy(fix = null, locating = false, notice = "Lokasi belum didapat. Pastikan GPS dan izin lokasi aktif.")
+                    else -> it.copy(fix = fix, locating = false)
+                }
+            }
         }
     }
 
@@ -161,11 +198,17 @@ class SosViewModel @Inject constructor(
         }
     }
 
-    fun cancelCountdown() {
+    /**
+     * Satu pintu untuk berhenti. Tahap dibaca saat dipanggil: ketukan yang tiba tepat setelah hitung mundur habis harus
+     * mematikan SOS yang sudah mulai dikirim, bukan hanya mengembalikan layar ke siaga.
+     */
+    fun stopSos() = if (mutable.value.phase == SosPhase.Countdown) cancelCountdown() else cancelSos()
+
+    private fun cancelCountdown() {
         trigger.cancel()
         countdownJob?.cancel()
         trigger.reset()
-        mutable.update { it.copy(phase = SosPhase.Idle) }
+        mutable.update { it.copy(phase = SosPhase.Idle, notice = "SOS dibatalkan. Tidak ada yang terkirim.") }
     }
 
     fun selectCategory(category: SosCategory) = mutable.update { if (it.phase == SosPhase.Countdown) it.copy(category = category) else it }
@@ -186,20 +229,15 @@ class SosViewModel @Inject constructor(
 
     private suspend fun send(sosId: String) {
         val fix = location.currentFix()
+        // Dimatikan saat GPS masih dicari: jangan sampai pendaki sekitar menerima SOS yang sudah dibatalkan.
+        if (mutable.value.phase == SosPhase.Cancelling) return
         val session = tokenStore.current()
         val category = mutable.value.category
         val mountain = tracking.state.value.selection?.mountainName
-        val battery = context.getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 }
+        val battery = batteryPercent()
         val message = formatSosEmergencyMessage(senderName(), fix, mountain, battery, category)
         if (fix == null) {
-            mutable.update {
-                it.copy(
-                    phase = SosPhase.Active,
-                    fix = null,
-                    message = message,
-                    notice = "Lokasi GPS belum didapat, jadi SOS belum tersimpan atau terkirim. Telepon 112/115 sekarang, lalu coba kirim lagi di tempat terbuka.",
-                )
-            }
+            mutable.update { it.copy(phase = if (it.phase == SosPhase.Sending) SosPhase.Active else it.phase, fix = null, batteryPercent = battery, message = message) }
             return
         }
         val now = Instant.now()
@@ -218,7 +256,7 @@ class SosViewModel @Inject constructor(
                 ),
             )
         }
-        mutable.update { it.copy(fix = fix, message = message, outcome = SosOutcome(signedIn = session != null)) }
+        mutable.update { it.copy(fix = fix, batteryPercent = battery, message = message, outcome = SosOutcome(signedIn = session != null)) }
         val payload = buildSosActivatePayload(sosId, category, fix, battery, mountain, message, now, LocalTime.now().format(HHMM))
         val result = syncer.activate(sosId, payload)
         mutable.update { s ->
@@ -252,7 +290,7 @@ class SosViewModel @Inject constructor(
     /** Dipanggil UI setelah mencoba membuka aplikasi luar. */
     fun onRequestHandled(opened: Boolean) = mutable.update { s ->
         val failedNotice = when (s.request) {
-            is ExternalRequest.Whatsapp -> "WhatsApp tidak bisa dibuka. Kirim pesan darurat lewat SMS di bawah."
+            is ExternalRequest.Whatsapp -> "WhatsApp tidak bisa dibuka. Kirim pesan darurat lewat SMS."
             is ExternalRequest.Sms -> "Aplikasi SMS tidak ditemukan. Telepon 112/115 atau salin koordinat."
             null -> null
         }
@@ -273,7 +311,7 @@ class SosViewModel @Inject constructor(
     }
 
     /** Batal menunggu kirim yang sedang berjalan, supaya aktivasi tidak pernah menyusul setelah batal. */
-    fun cancelSos() {
+    private fun cancelSos() {
         val id = mutable.value.sosId ?: return
         if (mutable.value.phase == SosPhase.Cancelling) return
         alarm.stop()
@@ -285,11 +323,16 @@ class SosViewModel @Inject constructor(
                 syncer.cancel(id)
             }
             trigger.reset()
-            mutable.value = SosUiState(notice = "SOS dibatalkan.")
+            mutable.update { SosUiState(fix = it.fix, batteryPercent = it.batteryPercent, notice = "SOS dimatikan.") }
         }
     }
 
+    fun notify(text: String) = mutable.update { it.copy(notice = text) }
+
     fun clearNotice() = mutable.update { it.copy(notice = null) }
+
+    private fun batteryPercent(): Int? =
+        context.getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 }
 
     private fun senderName(): String {
         val user = tokenStore.current()?.user

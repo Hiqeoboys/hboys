@@ -154,13 +154,31 @@ class SosSyncerTest {
     }
 
     @Test
-    fun batalSebelumAktivasiTerkirimTidakPernahSampaiKeServer() = runBlocking {
+    fun batalSaatAktivasiAntreTidakMengirimAktivasiLagiTetapiTetapMengirimBatal() = runBlocking {
+        // 504: server bisa saja sudah menerima SOS walau jawabannya tidak sampai.
+        server.enqueue(error(504, "GATEWAY_TIMEOUT"))
+        syncer.activate(id, payload())
+        server.enqueue(error(503, "UNAVAILABLE"))
+        syncer.cancel(id)
+        assertEquals("cancelled", db.safetyDao().sosEvent(id)!!.status)
+        assertEquals(SosSyncQueueEntity.ACTION_CANCEL, queued()!!.action)
+
+        server.enqueue(error(404, "SOS_NOT_FOUND"))
+        assertEquals(FlushResult.Done, syncer.flush())
+        assertNull(queued())
+        assertEquals(
+            listOf("/v1/sos/activate", "/v1/sos/$id/cancel", "/v1/sos/$id/cancel"),
+            List(server.requestCount) { server.takeRequest().path },
+        )
+    }
+
+    @Test
+    fun batalSetelahKeluarAkunMenghapusAktivasiYangAntre() = runBlocking {
         server.enqueue(error(503, "UNAVAILABLE"))
         syncer.activate(id, payload())
+        signedIn = false
         syncer.cancel(id)
         assertNull(queued())
-        assertEquals("cancelled", db.safetyDao().sosEvent(id)!!.status)
-        assertEquals(FlushResult.Done, syncer.flush())
         assertEquals(1, server.requestCount)
     }
 
@@ -191,6 +209,15 @@ class SosSyncerTest {
         server.enqueue(MockResponse().setBody("""{"ok":true,"sos":{"id":"$id","status":"cancelled"}}"""))
         assertEquals(FlushResult.Done, syncer.flush())
         assertNull(queued())
+    }
+
+    /** GPS belum didapat: `sos_events` belum punya baris, jadi antrean batal akan melanggar foreign key. */
+    @Test
+    fun batalSosYangBelumTersimpanTidakMengirimAtauMengantre() = runBlocking {
+        server.enqueue(error(503, "UNAVAILABLE"))
+        syncer.cancel("sos-tanpa-lokasi")
+        assertNull(db.safetyDao().queueItem("sos-tanpa-lokasi"))
+        assertEquals(0, server.requestCount)
     }
 
     @Test

@@ -70,6 +70,7 @@ import id.nama.hiqeo.R
 import id.nama.hiqeo.core.format.groupDigits
 import id.nama.hiqeo.core.geo.LatLng
 import id.nama.hiqeo.feature.plus.ui.PlusNotice
+import id.nama.hiqeo.feature.safety.ui.SOS_RED
 import id.nama.hiqeo.feature.tracking.application.TrackingPhase
 import id.nama.hiqeo.feature.tracking.application.TrackingStopOutcome
 import id.nama.hiqeo.feature.tracking.application.TrackingUiState
@@ -239,15 +240,14 @@ fun LiveTrackingScreen(prepareJogging: Boolean, onBack: () -> Unit, onClosed: ()
     }
 }
 
-/** Pil SOS `warning` di header Lacak Live. */
+/** Pil SOS di header Lacak Live. Merahnya [SOS_RED] di kedua tema: teks putih di atas `warning` tema gelap hanya 3,16:1. */
 @Composable
 private fun SosPill(onSos: () -> Unit) {
-    val colors = LocalHiqeoColors.current
     Row(
         Modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .clip(CircleShape)
-            .background(colors.warning)
+            .background(SOS_RED)
             .clickable(onClickLabel = "Buka SOS Darurat", role = Role.Button, onClick = onSos)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,

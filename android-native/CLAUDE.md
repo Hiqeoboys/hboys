@@ -162,6 +162,18 @@ Tanpa endpoint, tabel, atau dependensi baru.
 - Baris yang memuat `Avatar` berbingkai Plus jangan di-`clip`: bingkainya melebar melewati tepi baris.
 - "Kelola Langganan" membuka halaman langganan Play Store. Belum di-port: verifikasi pelajar dan riwayat langganan.
 
+### Keselamatan (Batch 1 audit UI)
+
+Status dan daftar uji HP ada di `docs/audit-ui-tersisa.md`. Tanpa endpoint, tabel, atau dependensi baru.
+
+- Back di layar SOS (tombol sistem dan bilah atas) lewat `sosBackAction(phase)`. Hitung mundur dan SOS aktif selalu meminta konfirmasi; tombol utama, ketuk luar, dan Back pada dialog mempertahankan SOS. Hitung mundur tetap berjalan di balik dialog.
+- `SosViewModel.stopSos()` adalah satu-satunya pintu untuk berhenti; tahap dibaca saat dipanggil. `leaveWhenIdle` sengaja tidak memakai `rememberSaveable`.
+- Status SOS dari `sosDelivery` dan `sosDeliverySteps` (`SosMessages.kt`): "Terkirim" hanya bila server menerima, dan tangga status selalu empat baris agar layar tidak bergeser.
+- Telepon 112/115 di layar SOS adalah ketuk biasa karena dialer masih meminta pengguna menekan panggil. `SlideToConfirm` hanya dipakai untuk mengirim SOS.
+- Koordinat ditampilkan 5 desimal (`CoordinateBox`), sama dengan teks yang disalin. Merah darurat memakai `SOS_RED` di kedua tema, bukan `warning`.
+- `NearbySosOverlay` adalah jendela `Dialog` yang tidak tertutup oleh ketuk luar. Jaraknya dihitung dari posisi HP ini bila ada.
+- `openWhatsapp` tidak punya cadangan `wa.me`; bila gagal, pengguna diarahkan ke SMS.
+
 ### Inventaris endpoint
 
 - Fase 1–5 (sudah; detail di `docs/arsip-fase-1-5.md`): `/v1/auth/*`, `/v1/profiles/*` (kecuali `batch`/`lookup`), `/v1/catalog/mountains`, `/v1/catalog/gpx/{trailId}`, `/v1/hikes/sync`, `GET /v1/hikes`, `/v1/sos/*`, `/v1/safety/contacts/*`, `/v1/notifications/*`, `/v1/presence/*`, `/v1/friends/*`, `/v1/reports`, `/v1/media/presign`, `/v1/achievements/*`, `/v1/users/{id}/achievements`, `/v1/communities/*`, `GET /v1/ws`, `/v1/mutes`.
@@ -186,7 +198,7 @@ Room `hiqeo.db` versi **4** (skema diekspor ke `app/schemas/`). Nama tabel/kolom
 1. Fondasi (selesai): Gradle, flavor, klien API + refresh JWT, Room v1, auth Google/Apple + deep link, onboarding username.
 2. Peta & shell (kode selesai, menunggu uji manual di emulator): 5 tab, design token, `geo_utils`, katalog + 37 GeoJSON, parser GPX, Mapbox offline, 3D WebView, cache GET offline.
 3. Tracking (kode selesai, menunggu uji manual di emulator): `TrackingService` foreground `location`, `TrackingEngine`, checkpoint recovery, Room v2, `HikeSyncWorker`, UI Lacak/Siap Naik/Live/Mode Turun.
-4. Safety (kode selesai, menunggu uji manual di emulator/perangkat nyata): SOS + antrean Room v3 + WorkManager (`setInitialDelay` manual 5·2^n+jitter maks 300 s), kontak darurat, P3K, slide-to-call 115/112, FCM + overlay SOS terdekat.
+4. Safety (kode selesai, menunggu uji manual di emulator/perangkat nyata): SOS + antrean Room v3 + WorkManager (`setInitialDelay` manual 5·2^n+jitter maks 300 s), kontak darurat, P3K, telepon 115/112, FCM + overlay SOS terdekat.
 5. Sosial & akun (`docs/fase-5-rencana.md`):
    - 5A (kode selesai, menunggu uji manual di emulator): riwayat + hidrasi + peta, pencapaian + sinyal, profil + avatar R2, profil publik, pengaturan, teman + lapor, kontak darurat akun Hiqeo (Room v4).
    - 5B (kode selesai, menunggu uji manual di emulator/perangkat nyata): WebSocket + presence, komunitas + chat, mute, unread, inbox, push non-SOS, putar video.

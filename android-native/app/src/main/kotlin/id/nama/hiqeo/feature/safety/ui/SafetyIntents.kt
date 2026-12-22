@@ -20,10 +20,9 @@ private fun Context.launch(action: String, uri: String, extras: Intent.() -> Uni
 /** Membuka dialer dengan nomor terisi; pengguna menekan panggil sendiri (tanpa izin CALL_PHONE). */
 fun Context.dialEmergency(number: String) = launch(Intent.ACTION_DIAL, buildEmergencyCallUri(number))
 
-/** Aplikasi WhatsApp dulu, lalu `wa.me` di browser. */
+/** Hanya aplikasi WhatsApp. Tanpa cadangan `wa.me` seperti Flutter: browser menutupi layar SOS dan tidak mengirim apa pun. */
 fun Context.openWhatsapp(phoneE164: String, message: String): Boolean =
-    buildWhatsappUri(phoneE164, message)?.let { launch(Intent.ACTION_VIEW, it) } == true ||
-        buildWhatsappUri(phoneE164, message, webFallback = true)?.let { launch(Intent.ACTION_VIEW, it) } == true
+    buildWhatsappUri(phoneE164, message)?.let { launch(Intent.ACTION_VIEW, it) } == true
 
 /** `sms:` tanpa izin SEND_SMS; `sms_body` untuk aplikasi SMS yang mengabaikan `?body=`. */
 fun Context.openSms(phones: List<String>, message: String) =

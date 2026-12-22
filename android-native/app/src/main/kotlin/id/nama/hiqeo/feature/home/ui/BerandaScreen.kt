@@ -159,7 +159,7 @@ fun BerandaScreen(
         sheet = when (sheet) {
             null -> null
             BerandaSheet.Contacts -> {
-                { EmergencyContactsSheet(NAV_BAR_SPACE) }
+                { EmergencyContactsSheet(onSignIn = { leave(BerandaLink.Akun) }, bottomInset = NAV_BAR_SPACE) }
             }
             BerandaSheet.WeatherGateway -> {
                 {

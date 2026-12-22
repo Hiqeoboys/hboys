@@ -98,10 +98,9 @@ fun decidePush(data: Map<String, String>, myUserId: String?, deviceLocation: () 
     val lat = data["lat"]?.toDoubleOrNull()
     val lon = data["lon"]?.toDoubleOrNull()
     val distance = data["distance_m"]?.toDoubleOrNull()
-    if (type == TYPE_SOS_NEARBY) {
-        val device = deviceLocation()
-        if (!evaluateSosNearbyRadius(distance, lat, lon, device?.first, device?.second).isAllowed) return PushAction.Ignore
-    }
+    val device = deviceLocation()
+    val radius = evaluateSosNearbyRadius(distance, lat, lon, device?.first, device?.second)
+    if (type == TYPE_SOS_NEARBY && !radius.isAllowed) return PushAction.Ignore
     return PushAction.Sos(
         SosAlert(
             sosId = sosId,
@@ -111,7 +110,8 @@ fun decidePush(data: Map<String, String>, myUserId: String?, deviceLocation: () 
             senderName = data["sender_name"]?.takeIf { it.isNotBlank() },
             lat = lat,
             lon = lon,
-            distanceM = distance,
+            // Jarak dari posisi HP ini lebih baru daripada jarak hitungan server.
+            distanceM = radius.computedDistanceM ?: distance,
             batteryPct = data["battery_pct"]?.toIntOrNull(),
             timeHhmm = data["sos_time_hhmm"]?.takeIf { it.isNotBlank() },
             mountainName = (data["mountainName"] ?: data["mountain_name"])?.takeIf { it.isNotBlank() },
