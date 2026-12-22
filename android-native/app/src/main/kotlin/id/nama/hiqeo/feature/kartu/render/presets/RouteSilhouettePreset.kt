@@ -66,7 +66,7 @@ internal fun drawRouteSilhouettePreset(canvas: Canvas, data: KartuData, backdrop
     )
 
     val titlePaint = textPaint(Color.WHITE, 58f, bold = true)
-    canvas.drawText(fitSingleLine(data.mountainTitle, titlePaint, panel.width() - 64f), panel.left + 32f, panel.top + 86f, titlePaint)
+    canvas.drawText(fitSingleLine(data.mountainTitle, titlePaint, panel.width() - 64f), panel.left + 32f, panel.top + 78f, titlePaint)
 
     val labelPaint = textPaint(argb(175, Color.WHITE), 22f, letterSpacing = 0.14f, monospace = true)
     val valuePaint = textPaint(Color.WHITE, 46f, bold = true)
@@ -79,7 +79,7 @@ internal fun drawRouteSilhouettePreset(canvas: Canvas, data: KartuData, backdrop
     val colW = (panel.width() - 64f) / 2f
     items.forEachIndexed { i, (label, value) ->
         val x = panel.left + 32f + (i % 2) * colW
-        val y = panel.top + 162f + (i / 2) * 102f
+        val y = panel.top + 146f + (i / 2) * 98f
         canvas.drawText(label, x, y, labelPaint)
         canvas.drawText(fitSingleLine(value, valuePaint, colW - 16f), x, y + 50f, valuePaint)
     }

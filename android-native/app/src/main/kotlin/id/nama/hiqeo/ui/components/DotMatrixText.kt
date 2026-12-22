@@ -10,11 +10,22 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 /** Glyph 5×7 `DotMatrixPainter.glyphs`: 7 baris 5-bit, bit 4 = kolom kiri. Karakter lain digambar sebagai spasi. */
 internal val DOT_GLYPHS: Map<Char, IntArray> = mapOf(
@@ -80,3 +91,36 @@ fun DotMatrixText(
 }
 
 private const val MAX_SCALE = 1.6f
+
+/** `FittedBox(scaleDown)`: diukur tanpa batas lebar, lalu dikecilkan bila tidak muat (angka matriks titik tidak bisa membungkus). */
+fun Modifier.scaleDownToWidth(): Modifier = this then ScaleDownElement
+
+private data object ScaleDownElement : ModifierNodeElement<ScaleDownNode>() {
+    override fun create() = ScaleDownNode()
+    override fun update(node: ScaleDownNode) = Unit
+}
+
+private class ScaleDownNode : Modifier.Node(), LayoutModifierNode {
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val placeable = measurable.measure(Constraints(maxHeight = constraints.maxHeight))
+        val scale = scaleFor(placeable.width, constraints.maxWidth)
+        return layout((placeable.width * scale).roundToInt(), (placeable.height * scale).roundToInt()) {
+            placeable.placeWithLayer(0, 0) {
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin(0f, 0f)
+            }
+        }
+    }
+
+    // Tinggi intrinsik bawaan memakai lebar semu 32.767 px, jadi skalanya nyaris nol dan isi `IntrinsicSize.Min` terpotong.
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int) = intrinsicHeight(measurable, width)
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int) = intrinsicHeight(measurable, width)
+
+    private fun intrinsicHeight(measurable: IntrinsicMeasurable, width: Int): Int {
+        val natural = measurable.maxIntrinsicWidth(Constraints.Infinity)
+        return (measurable.minIntrinsicHeight(Constraints.Infinity) * scaleFor(natural, width)).roundToInt()
+    }
+
+    private fun scaleFor(natural: Int, available: Int) = if (natural > available) available / natural.toFloat() else 1f
+}

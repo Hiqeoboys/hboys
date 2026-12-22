@@ -11,7 +11,20 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.annotation.DrawableRes
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,6 +32,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -28,23 +42,40 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -59,6 +90,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import id.nama.hiqeo.BuildConfig
 import id.nama.hiqeo.R
 import id.nama.hiqeo.core.auth.TokenStore
+import id.nama.hiqeo.core.format.formatDecimal
 import id.nama.hiqeo.core.network.ApiException
 import id.nama.hiqeo.core.network.OfflineGetCache
 import id.nama.hiqeo.core.network.dto.ProfilePatch
@@ -71,10 +103,20 @@ import id.nama.hiqeo.feature.history.data.BackupNowResult
 import id.nama.hiqeo.feature.history.data.CloudBackupSyncer
 import id.nama.hiqeo.feature.tracking.service.hasFineLocation
 import id.nama.hiqeo.ui.BackTopBar
+import id.nama.hiqeo.ui.components.HiqeoAlertDialog
+import id.nama.hiqeo.ui.components.HiqeoButton
+import id.nama.hiqeo.ui.components.HiqeoButtonVariant
+import id.nama.hiqeo.ui.components.HiqeoLogo
 import id.nama.hiqeo.ui.components.HiqeoSwitch
+import id.nama.hiqeo.ui.components.OpenCanvasDivider
+import id.nama.hiqeo.ui.components.SnackbarEffect
 import id.nama.hiqeo.ui.components.TelemetrySurface
-import id.nama.hiqeo.ui.theme.HiqeoSpacing
+import id.nama.hiqeo.ui.components.hiqeoContentWidth
+import id.nama.hiqeo.ui.components.insetBorder
+import id.nama.hiqeo.ui.glass.LocalVisualEffectPolicy
+import id.nama.hiqeo.ui.theme.HiqeoMotion
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
+import id.nama.hiqeo.ui.theme.hiqeoText
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -89,23 +131,16 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.foundation.layout.height
-import id.nama.hiqeo.ui.components.SnackbarEffect
-import id.nama.hiqeo.ui.components.hiqeoContentWidth
-import id.nama.hiqeo.ui.components.SegmentedSelector
-import id.nama.hiqeo.ui.components.HiqeoButtonPair
-import id.nama.hiqeo.ui.components.HiqeoButtonVariant
-import id.nama.hiqeo.ui.components.HiqeoButton
-import id.nama.hiqeo.ui.components.HiqeoDialog
-import id.nama.hiqeo.ui.components.MenuRow
-import id.nama.hiqeo.ui.components.HiqeoLogo
 
 /** Sama dengan default `HIQEO_PRIVACY_POLICY_URL` Flutter. */
 private const val PRIVACY_POLICY_URL = "https://hiqeo.app/privasi"
 
-private val STATS_VISIBILITY = listOf("everyone" to "Semua orang", "friends" to "Hanya teman", "none" to "Hanya saya")
+private enum class StatsVisibility(val apiValue: String, val label: String, val description: String, @param:DrawableRes val icon: Int) {
+    Everyone("everyone", "Semua orang", "Siapa saja di Hiqeo dapat melihat statistik dan riwayat aktivitasmu.", R.drawable.ic_lucide_globe),
+    Friends("friends", "Teman", "Hanya pengguna di daftar temanmu yang dapat melihat statistik dan riwayat.", R.drawable.ic_lucide_users),
+    None("none", "Tidak ada", "Statistik dan riwayat aktivitas hanya terlihat olehmu.", R.drawable.ic_lucide_lock),
+}
+
 private val BACKUP_TIME_FORMAT = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.forLanguageTag("id-ID"))
 
 data class CloudBackupUiState(
@@ -139,7 +174,15 @@ class SettingsViewModel @Inject constructor(
     private val mutableMessage = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = mutableMessage.asStateFlow()
 
+    private val mutableSavingVisibility = MutableStateFlow(false)
+    val savingVisibility: StateFlow<Boolean> = mutableSavingVisibility.asStateFlow()
+
+    /** Ukuran `cacheDir`, yaitu isi yang dihapus [clearCache]; null selama dihitung atau dibersihkan. */
+    private val mutableCacheBytes = MutableStateFlow<Long?>(null)
+    val cacheBytes: StateFlow<Long?> = mutableCacheBytes.asStateFlow()
+
     init {
+        viewModelScope.launch { measureCache() }
         viewModelScope.launch {
             tokenStore.session.collect { session ->
                 val user = session?.user
@@ -157,6 +200,14 @@ class SettingsViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    private suspend fun measureCache() {
+        mutableCacheBytes.value = withContext(Dispatchers.IO) { context.cacheDir.walkBottomUp().filter { it.isFile }.sumOf { it.length() } }
+    }
+
+    fun messageShown() {
+        mutableMessage.value = null
     }
 
     fun setTheme(mode: ThemeMode) {
@@ -207,12 +258,16 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun setStatsVisibility(value: String) {
+        if (mutableSavingVisibility.value) return
         viewModelScope.launch {
+            mutableSavingVisibility.value = true
             mutableMessage.value = try {
                 auth.patchProfile(ProfilePatch().statsVisibility(value))
-                "Privasi statistik disimpan."
+                "Pengaturan privasi disimpan."
             } catch (e: ApiException) {
                 if (e.statusCode == 0) "Butuh koneksi internet untuk mengubah privasi." else e.message
+            } finally {
+                mutableSavingVisibility.value = false
             }
         }
     }
@@ -222,13 +277,16 @@ class SettingsViewModel @Inject constructor(
      * GPX, dan katalog gunung tidak disentuh karena dibutuhkan saat di gunung tanpa sinyal.
      */
     fun clearCache() {
+        if (mutableCacheBytes.value == null) return
         viewModelScope.launch {
+            mutableCacheBytes.value = null
             withContext(Dispatchers.IO) { context.cacheDir.listFiles()?.forEach { it.deleteRecursively() } }
             SingletonImageLoader.get(context).let { loader ->
                 loader.memoryCache?.clear()
                 loader.diskCache?.clear()
             }
             apiCache.clearPrivate()
+            measureCache()
             mutableMessage.value = "Cache sementara dibersihkan."
         }
     }
@@ -255,169 +313,323 @@ private fun Context.openSafely(intent: Intent) {
     }
 }
 
+private enum class SettingsSection { Visibility, Theme, Backup, Privacy, Storage }
+
+/** Port `SettingsPage`: kartu izin, lalu kartu lipat; hanya satu yang terbuka. */
 @Composable
 fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewModel()) {
     val context = LocalContext.current
-    val colors = LocalHiqeoColors.current
+    val c = LocalHiqeoColors.current
+    val type = MaterialTheme.typography
     val theme by viewModel.theme.collectAsStateWithLifecycle()
     val wifiOnly by viewModel.wifiOnly.collectAsStateWithLifecycle()
     val visibility by viewModel.statsVisibility.collectAsStateWithLifecycle()
+    val savingVisibility by viewModel.savingVisibility.collectAsStateWithLifecycle()
     val backup by viewModel.backupState.collectAsStateWithLifecycle()
+    val cacheBytes by viewModel.cacheBytes.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     var status by remember { mutableStateOf(context.permissionStatus()) }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
+    val haptic = LocalHapticFeedback.current
+    val toggle = { section: SettingsSection ->
+        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+        open = section.takeIf { open != it }
+    }
     // Status izin dibaca ulang setiap kembali dari setelan sistem.
     LifecycleResumeEffect(Unit) {
         status = context.permissionStatus()
         onPauseOrDispose {}
     }
-    fun yesNo(value: Boolean) = if (value) "Diizinkan" else "Belum diizinkan"
 
-    SnackbarEffect(message)
+    SnackbarEffect(message, viewModel::messageShown)
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         BackTopBar("Pengaturan", onBack)
         Column(
-            Modifier.verticalScroll(rememberScrollState()).hiqeoContentWidth().padding(start = 20.dp, end = 20.dp, bottom = HiqeoSpacing.xl),
-            verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.md),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).hiqeoContentWidth().padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Section("Tampilan") {
-                Text("Tema", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
-                Spacer(Modifier.height(HiqeoSpacing.sm))
-                SegmentedSelector(listOf(ThemeMode.Light, ThemeMode.Dark, ThemeMode.System), theme, viewModel::setTheme, label = { it.label })
-            }
-            Section("Izin & baterai") {
-                StatusRow(R.drawable.ic_lucide_map_pin, "Lokasi presisi", yesNo(status.location), status.location)
-                StatusRow(R.drawable.ic_lucide_bell, "Notifikasi", yesNo(status.notifications), status.notifications)
-                status.activity?.let { StatusRow(R.drawable.ic_lucide_footprints, "Aktivitas fisik", yesNo(it), it) }
-                StatusRow(
-                    R.drawable.ic_lucide_battery,
-                    "Optimasi baterai",
-                    if (status.batteryUnrestricted) "Tidak dibatasi" else "Dibatasi (rekaman bisa terhenti saat layar mati)",
-                    status.batteryUnrestricted,
-                )
-                Spacer(Modifier.height(HiqeoSpacing.sm))
-                HiqeoButtonPair(
-                    "Setelan aplikasi",
-                    { context.openSafely(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))) },
-                    "Optimasi baterai",
-                    { context.openSafely(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) },
-                    rightVariant = HiqeoButtonVariant.Secondary,
-                )
-            }
-            visibility?.let { current ->
-                Section("Siapa yang bisa melihat statistik saya") {
-                    Column(Modifier.selectableGroup()) {
-                        STATS_VISIBILITY.forEach { (value, label) ->
-                            RadioRow(label, selected = current == value) { if (current != value) viewModel.setStatsVisibility(value) }
+            PermissionCard(status)
+            visibility?.let { value ->
+                val current = StatsVisibility.entries.firstOrNull { it.apiValue == value } ?: StatsVisibility.Everyone
+                SettingsAccordion(current.icon, "Visibilitas statistik & riwayat", current.label, open == SettingsSection.Visibility, { toggle(SettingsSection.Visibility) }, busy = savingVisibility) {
+                    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StatsVisibility.entries.forEach { option ->
+                            VisibilityOption(option, option == current, enabled = !savingVisibility) {
+                                if (option != current) viewModel.setStatsVisibility(option.apiValue)
+                                open = null
+                            }
                         }
                     }
                 }
             }
-            Section("Penyimpanan") {
-                SwitchRow("Unduh peta offline hanya lewat Wi-Fi", wifiOnly, viewModel::setWifiOnly)
-                Spacer(Modifier.height(HiqeoSpacing.sm))
-                HiqeoButton(
-                    "Bersihkan cache",
-                    { confirmClear = true },
-                    variant = HiqeoButtonVariant.Secondary,
-                    leading = { Icon(painterResource(R.drawable.ic_lucide_trash_2), contentDescription = null, Modifier.size(18.dp)) },
-                )
+            SettingsAccordion(R.drawable.ic_lucide_palette, "Tema aplikasi", theme.settingsLabel, open == SettingsSection.Theme, { toggle(SettingsSection.Theme) }) {
+                Text("Ketuk untuk beralih antara Alpine Frost dan Obsidian secara langsung.", style = type.bodySmall, color = c.textSecondary)
+                Spacer(Modifier.height(12.dp))
+                ThemeToggle(theme, viewModel::setTheme)
             }
             if (backup.signedIn) {
-                Section("Cadangan cloud") {
-                    if (!backup.activePlus) {
-                        Text(
-                            "Unggah cadangan cloud memerlukan Hiqeo Plus aktif (tanpa masa tenggang).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary,
-                        )
-                    }
-                    SwitchRow("Cadangkan otomatis setelah sinkronisasi", backup.autoBackup, viewModel::setBackupAuto)
-                    SwitchRow("Cadangkan hanya lewat Wi-Fi", backup.wifiOnly, viewModel::setBackupWifiOnly)
-                    backup.lastBackupAt?.let { at ->
-                        Text(
-                            "Terakhir dicadangkan: ${at.atZone(ZoneId.systemDefault()).format(BACKUP_TIME_FORMAT)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary,
-                        )
-                    }
-                    Spacer(Modifier.height(HiqeoSpacing.sm))
-                    HiqeoButton(
-                        if (backup.busy) "Mencadangkan…" else "Cadangkan sekarang",
-                        viewModel::backupNow,
-                        variant = HiqeoButtonVariant.Secondary,
-                        enabled = backup.activePlus,
-                        loading = backup.busy,
-                        leading = { Icon(painterResource(R.drawable.ic_lucide_cloud), contentDescription = null, Modifier.size(18.dp)) },
-                    )
+                val last = backup.lastBackupAt?.let { "Terakhir ${it.atZone(ZoneId.systemDefault()).format(BACKUP_TIME_FORMAT)}" }
+                SettingsAccordion(
+                    R.drawable.ic_lucide_cloud,
+                    "Cadangan cloud",
+                    last ?: if (backup.activePlus) "Belum pernah dicadangkan" else "Butuh Hiqeo Plus aktif",
+                    open == SettingsSection.Backup,
+                    { toggle(SettingsSection.Backup) },
+                ) {
+                    SwitchRow("Cadangkan otomatis", "Setelah riwayat selesai disinkronkan", backup.autoBackup, viewModel::setBackupAuto)
+                    SwitchRow("Hanya lewat Wi-Fi", "Hemat kuota data seluler saat mencadangkan", backup.wifiOnly, viewModel::setBackupWifiOnly)
+                    if (!backup.activePlus) Text("Unggah cadangan butuh Hiqeo Plus aktif, tidak termasuk masa tenggang.", Modifier.padding(top = 8.dp), style = type.bodySmall, color = c.textSecondary)
+                    Spacer(Modifier.height(12.dp))
+                    HiqeoButton(if (backup.busy) "Mencadangkan…" else "Cadangkan sekarang", viewModel::backupNow, variant = HiqeoButtonVariant.Secondary, enabled = backup.activePlus, loading = backup.busy)
                 }
             }
-            TelemetrySurface(Modifier.fillMaxWidth(), framed = true, padding = PaddingValues(6.dp), radius = 22.dp) {
-                MenuRow(R.drawable.ic_lucide_shield_check, "Kebijakan privasi", { CustomTabsIntent.Builder().build().launchUrl(context, PRIVACY_POLICY_URL.toUri()) })
+            SettingsAccordion(R.drawable.ic_lucide_shield_check, "Kebijakan privasi", "Penyimpanan lokal & kendali data", open == SettingsSection.Privacy, { toggle(SettingsSection.Privacy) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Bullet("Jejak pendakian, statistik, dan peta offline tersimpan lokal di HP ini.")
+                    Bullet("Koordinat SOS darurat hanya dibagikan saat kamu menggeser pemicu SOS ke kontak darurat dan pendaki terdekat (radius 5 km).")
+                    Bullet("Keluar, ganti akun, dan hapus data akun tersedia penuh melalui halaman Akun.")
+                }
+                Spacer(Modifier.height(12.dp))
+                HiqeoButton("Buka kebijakan privasi lengkap", { CustomTabsIntent.Builder().build().launchUrl(context, PRIVACY_POLICY_URL.toUri()) }, variant = HiqeoButtonVariant.Secondary)
             }
-            Column(Modifier.fillMaxWidth().padding(top = HiqeoSpacing.lg), horizontalAlignment = Alignment.CenterHorizontally) {
-                HiqeoLogo(size = 32.dp)
-                Spacer(Modifier.height(HiqeoSpacing.sm))
-                Text("Hiqeo ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+            SettingsAccordion(
+                R.drawable.ic_material_cleaning_services,
+                "Penyimpanan & cache",
+                cacheBytes?.let { "Data sementara ${formatMegabytes(it)}" } ?: "Menghitung ukuran cache…",
+                open == SettingsSection.Storage,
+                { toggle(SettingsSection.Storage) },
+            ) {
+                SwitchRow("Unduh hanya lewat Wi-Fi", "Hemat kuota data seluler saat mengunduh paket peta offline", wifiOnly, viewModel::setWifiOnly)
+                OpenCanvasDivider()
+                Text("Yang dihapus hanya berkas sementara dan cache gambar. Riwayat pendakian dan peta offline di HP ini tetap ada.", style = type.bodySmall, color = c.textSecondary)
+                Spacer(Modifier.height(12.dp))
+                HiqeoButton("Bersihkan cache", { confirmClear = true }, variant = HiqeoButtonVariant.Secondary, enabled = cacheBytes != null, loading = cacheBytes == null)
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+                HiqeoLogo(size = 18.dp)
+                Text("Hiqeo v${BuildConfig.VERSION_NAME}", style = type.bodySmall, color = c.textSecondary)
             }
         }
     }
     if (confirmClear) {
-        HiqeoDialog(
-            title = "Bersihkan cache?",
-            message = "Hanya berkas sementara dan cache gambar yang dihapus. Riwayat pendakian dan peta offline di HP ini tetap ada.",
-            confirmLabel = "Bersihkan",
-            onConfirm = {
-                confirmClear = false
-                viewModel.clearCache()
-            },
-            onDismiss = { confirmClear = false },
-            icon = R.drawable.ic_lucide_trash_2,
+        HiqeoAlertDialog("Bersihkan cache?", "Bersihkan", {
+            confirmClear = false
+            viewModel.clearCache()
+        }, { confirmClear = false }) {
+            Text("Hanya berkas sementara dan cache gambar yang dihapus. Riwayat pendakian dan peta offline di HP ini tetap ada.")
+        }
+    }
+}
+
+private val ThemeMode.settingsLabel get() = when (this) {
+    ThemeMode.Light -> "Alpine Frost (Terang)"
+    ThemeMode.Dark -> "Obsidian (Gelap)"
+    ThemeMode.System -> label
+}
+
+/** "0 MB", "< 0,1 MB", "3,4 MB", "128 MB". */
+internal fun formatMegabytes(bytes: Long): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    return when {
+        bytes <= 0 -> "0 MB"
+        mb < 0.1 -> "< 0,1 MB"
+        else -> "${formatDecimal(mb, if (mb >= 10) 0 else 1).removeSuffix(",0")} MB"
+    }
+}
+
+/** Status izin selalu terlihat karena menentukan apakah rekaman bertahan saat layar mati. */
+@Composable
+private fun PermissionCard(status: PermissionStatus) {
+    val context = LocalContext.current
+    val c = LocalHiqeoColors.current
+    val type = MaterialTheme.typography
+    TelemetrySurface(Modifier.fillMaxWidth(), framed = true) {
+        Text("Izin & baterai", Modifier.semantics { heading() }, style = type.titleMedium, color = c.textPrimary)
+        Text("Akses yang dipakai saat merekam pendakian", Modifier.padding(top = 2.dp, bottom = 12.dp), style = type.bodySmall, color = c.textSecondary)
+        // Aplikasi memakai foreground service, jadi "Saat digunakan" sudah cukup untuk merekam dengan layar mati.
+        StatusRow("Lokasi", if (status.location) "Saat digunakan" else MISSING, status.location)
+        StatusRow("Notifikasi", if (status.notifications) "Aktif" else MISSING, status.notifications)
+        status.activity?.let { StatusRow("Sensor aktivitas fisik", if (it) "Aktif" else MISSING, it) }
+        if (!status.location || !status.notifications || status.activity == false) {
+            HiqeoButton(
+                "Buka pengaturan sistem",
+                { context.openSafely(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))) },
+                Modifier.padding(top = 8.dp),
+                variant = HiqeoButtonVariant.Secondary,
+            )
+        }
+        OpenCanvasDivider()
+        StatusRow("Optimasi baterai", if (status.batteryUnrestricted) "Tidak dibatasi" else "Dibatasi sistem", status.batteryUnrestricted)
+        Text(
+            if (status.batteryUnrestricted) "Aplikasi diizinkan berjalan di latar belakang tanpa dibatasi sistem." else "Sistem dapat menghentikan pelacakan saat layar mati jika optimasi baterai aktif.",
+            style = type.bodySmall,
+            color = c.textSecondary,
         )
+        if (!status.batteryUnrestricted) {
+            HiqeoButton(
+                "Atur optimasi baterai",
+                { context.openSafely(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) },
+                Modifier.padding(top = 12.dp),
+                variant = HiqeoButtonVariant.Secondary,
+            )
+        }
     }
 }
 
+private const val MISSING = "Belum diizinkan"
+
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
-    TelemetrySurface(Modifier.fillMaxWidth(), framed = true, radius = 22.dp, padding = PaddingValues(16.dp)) {
-        Text(title, Modifier.padding(bottom = HiqeoSpacing.sm).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-        content()
+private fun StatusRow(label: String, value: String, ok: Boolean) {
+    val c = LocalHiqeoColors.current
+    val type = MaterialTheme.typography
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).semantics(mergeDescendants = true) {}, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), style = type.bodyMedium, color = c.textSecondary)
+        if (!ok) Icon(painterResource(R.drawable.ic_lucide_triangle_alert), contentDescription = null, Modifier.size(14.dp), tint = c.warningText)
+        Text(value, style = type.bodyMedium.copy(fontWeight = FontWeight.Bold), color = if (ok) c.textPrimary else c.warningText)
     }
 }
 
+/** Kartu lipat: ubin ikon 36 dp, judul, nilai saat ini, dan panah yang berputar 180° (260 ms). */
 @Composable
-private fun StatusRow(@DrawableRes icon: Int, label: String, value: String, ok: Boolean) {
-    val colors = LocalHiqeoColors.current
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
-        Icon(painterResource(icon), contentDescription = null, Modifier.size(18.dp), tint = colors.textSecondary)
-        Spacer(Modifier.width(HiqeoSpacing.md))
-        Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyMedium)
-            Text(value, style = MaterialTheme.typography.bodySmall, color = if (ok) colors.successText else colors.warningText)
+private fun SettingsAccordion(
+    @DrawableRes icon: Int,
+    title: String,
+    value: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    busy: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val c = LocalHiqeoColors.current
+    val type = MaterialTheme.typography
+    val ms = if (LocalVisualEffectPolicy.current.reduceMotion) 0 else ACCORDION_MS
+    val turn by animateFloatAsState(if (expanded) 180f else 0f, tween(ms, easing = HiqeoMotion.easeInOutCubic), label = "chevron")
+    TelemetrySurface(Modifier.fillMaxWidth(), framed = true, padding = PaddingValues(0.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClickLabel = if (expanded) "Tutup" else "Buka", role = Role.Button, onClick = onToggle)
+                .semantics { stateDescription = if (expanded) "Terbuka" else "Tertutup" }
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(36.dp).background(c.primary.copy(alpha = 0.10f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                Icon(painterResource(icon), contentDescription = null, Modifier.size(18.dp), tint = c.primary)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = type.titleMedium, color = c.textPrimary)
+                Text(value, Modifier.padding(top = 2.dp), style = type.bodySmall, color = c.textSecondary)
+            }
+            Spacer(Modifier.width(8.dp))
+            if (busy) {
+                CircularProgressIndicator(Modifier.size(16.dp), color = c.primary, strokeWidth = 2.dp)
+            } else {
+                Icon(painterResource(R.drawable.ic_lucide_chevron_down), contentDescription = null, Modifier.size(20.dp).graphicsLayer { rotationZ = turn }, tint = c.textSecondary)
+            }
+        }
+        AnimatedVisibility(
+            expanded,
+            enter = expandVertically(tween(ms, easing = HiqeoMotion.easeInOutCubic)) + fadeIn(tween(ms)),
+            exit = shrinkVertically(tween(ms, easing = HiqeoMotion.easeInOutCubic)) + fadeOut(tween(ms)),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+                OpenCanvasDivider(Modifier.padding(bottom = 12.dp), verticalSpacing = 0.dp)
+                content()
+            }
         }
     }
 }
 
 @Composable
-private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun VisibilityOption(option: StatsVisibility, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val c = LocalHiqeoColors.current
+    val shape = RoundedCornerShape(14.dp)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
-        verticalAlignment = Alignment.CenterVertically,
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (selected) c.primary.copy(alpha = 0.10f) else Color.Transparent)
+            .border(1.2.dp, if (selected) c.primary else c.hairline, shape)
+            .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        Arrangement.spacedBy(10.dp),
+        Alignment.CenterVertically,
     ) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Spacer(Modifier.width(HiqeoSpacing.md))
-        HiqeoSwitch(checked = checked, onCheckedChange = null)
+        Icon(painterResource(option.icon), contentDescription = null, Modifier.size(18.dp), tint = if (selected) c.primary else c.textSecondary)
+        Column(Modifier.weight(1f)) {
+            Text(option.label, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold), color = c.textPrimary)
+            Text(option.description, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall.copy(lineHeight = 1.3.em), color = c.textSecondary)
+        }
+        // Tempat centang selalu dipesan supaya teks tidak bergeser saat pilihan berpindah.
+        Box(Modifier.size(18.dp)) { if (selected) Icon(painterResource(R.drawable.ic_lucide_check), contentDescription = null, tint = c.primary) }
+    }
+}
+
+/** Port saklar tema: pil 52 dp dengan ibu jari `primary` yang bergeser 280 ms. Android menambah pilihan ikut sistem. */
+@Composable
+private fun ThemeToggle(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
+    val c = LocalHiqeoColors.current
+    val options = listOf(
+        Triple(ThemeMode.Light, "Terang", R.drawable.ic_lucide_sun),
+        Triple(ThemeMode.Dark, "Gelap", R.drawable.ic_lucide_moon),
+        Triple(ThemeMode.System, "Sistem", R.drawable.ic_lucide_smartphone),
+    )
+    val spec: FiniteAnimationSpec<Float> = if (LocalVisualEffectPolicy.current.reduceMotion) snap() else tween(280, easing = HiqeoMotion.standard)
+    val position by animateFloatAsState(options.indexOfFirst { it.first == selected }.toFloat(), spec, label = "tema")
+    val pill = CircleShape
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(c.secondary.copy(alpha = 0.35f), pill)
+            .insetBorder(1.dp, c.hairline, pill)
+            .padding(4.dp)
+            .drawBehind {
+                val width = size.width / options.size
+                drawRoundRect(c.primary, Offset(width * position, 0f), Size(width, size.height), CornerRadius(size.height / 2))
+            }
+            .selectableGroup(),
+    ) {
+        options.forEach { (mode, label, icon) ->
+            val ink = if (mode == selected) c.onPrimary else c.textSecondary
+            Row(
+                Modifier.weight(1f).clip(pill).selectable(mode == selected, role = Role.RadioButton) { onSelect(mode) }.heightIn(min = 44.dp).padding(horizontal = 6.dp),
+                Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(icon), contentDescription = null, Modifier.size(16.dp), tint = ink)
+                Text(label, style = hiqeoText(13.0, FontWeight.Bold), color = ink, maxLines = 1)
+            }
+        }
     }
 }
 
 @Composable
-private fun RadioRow(label: String, selected: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = selected, onClick = onClick, role = Role.RadioButton),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = null)
-        Spacer(Modifier.width(HiqeoSpacing.sm))
-        Text(label, style = MaterialTheme.typography.bodyMedium)
+private fun Bullet(text: String) {
+    val c = LocalHiqeoColors.current
+    Row {
+        Box(Modifier.padding(top = 7.dp, end = 8.dp).size(5.dp).background(c.textSecondary, CircleShape))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
     }
 }
+
+@Composable
+private fun SwitchRow(label: String, note: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val c = LocalHiqeoColors.current
+    val type = MaterialTheme.typography
+    Row(
+        Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Switch, onValueChange = onChange).heightIn(min = 48.dp).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = type.bodyMedium.copy(fontWeight = FontWeight.Bold), color = c.textPrimary)
+            Text(note, Modifier.padding(top = 2.dp), style = type.bodySmall, color = c.textSecondary)
+        }
+        Spacer(Modifier.width(12.dp))
+        HiqeoSwitch(checked = checked, onCheckedChange = null)
+    }
+}
+
+private const val ACCORDION_MS = 260

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons check_circle_outline_rounded (Apache 2.0), garis luar dari font yang dibawa Flutter. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,2.016C6.469,2.016,2.016,6.469,2.016,12C2.016,17.531,6.469,21.984,12,21.984C17.531,21.984,21.984,17.531,21.984,12C21.984,6.469,17.531,2.016,12,2.016ZM12,20.016C7.594,20.016,3.984,16.406,3.984,12C3.984,7.594,7.594,3.984,12,3.984C16.406,3.984,20.016,7.594,20.016,12C20.016,16.406,16.406,20.016,12,20.016ZM15.891,8.297L9.984,14.156L8.109,12.281C7.734,11.906,7.078,11.906,6.703,12.281C6.328,12.703,6.328,13.312,6.703,13.688L9.281,16.312C9.703,16.688,10.312,16.688,10.688,16.312L17.297,9.703C17.672,9.328,17.672,8.672,17.297,8.297C16.922,7.922,16.266,7.922,15.891,8.297Z" />
+</vector>

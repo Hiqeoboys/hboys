@@ -20,6 +20,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import id.nama.hiqeo.R
 import id.nama.hiqeo.feature.history.domain.TrailComparisonGroup
@@ -39,7 +40,7 @@ fun SegmentSection(group: TrailComparisonGroup, modifier: Modifier = Modifier) {
     if (group.segments.isEmpty()) return
     val colors = LocalHiqeoColors.current
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-        Text("Segmen jalur", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+        Text("Segmen jalur", Modifier.semantics { heading() }, style = HISTORY_SECTION_TITLE, color = colors.textPrimary)
         if (group.segments.all { it.latest.isEstimatedFromSummary }) {
             Text(
                 "Estimasi dari ringkasan sesi (titik GPS tidak lengkap).",
@@ -61,7 +62,7 @@ fun SegmentSection(group: TrailComparisonGroup, modifier: Modifier = Modifier) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Icon(painterResource(R.drawable.ic_lucide_milestone), contentDescription = null, Modifier.size(16.dp), tint = colors.textSecondary)
                     Spacer(Modifier.width(8.dp))
-                    Text(row.label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    Text(row.label, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), modifier = Modifier.weight(1f))
                     badge?.let {
                         val tone = if (hardest) colors.warningText else colors.successText
                         Text(

@@ -59,7 +59,6 @@ fun Modifier.hiqeoContentWidth(): Modifier =
  * Kerangka tab utama: [HiqeoTabHeader] (bila [title] diisi) lalu isi daftar, dengan inset sistem, tepi 20 dp, ruang navbar di bawah,
  * lebar isi K18, dan tarik-untuk-segarkan bila [onRefresh] diisi.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HiqeoTabColumn(
     title: String?,
@@ -68,6 +67,7 @@ fun HiqeoTabColumn(
     refreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
     state: LazyListState = rememberLazyListState(),
+    itemSpacing: Dp = HiqeoSpacing.md,
     content: LazyListScope.() -> Unit,
 ) {
     val insets = WindowInsets.safeDrawing.asPaddingValues()
@@ -82,7 +82,7 @@ fun HiqeoTabColumn(
                 top = insets.calculateTopPadding(),
                 bottom = insets.calculateBottomPadding() + NavBarReservedHeight,
             ),
-            verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(itemSpacing),
         ) {
             if (title != null) item(key = "tab_header") { HiqeoTabHeader(title, horizontalPadding = 0.dp, trailing = trailing) }
             content()
@@ -91,21 +91,28 @@ fun HiqeoTabColumn(
     if (onRefresh == null) {
         Box(modifier.fillMaxSize()) { list() }
     } else {
-        val pull = rememberPullToRefreshState()
-        PullToRefreshBox(
-            refreshing,
-            onRefresh,
-            modifier.fillMaxSize(),
-            state = pull,
-            indicator = {
-                PullToRefreshDefaults.Indicator(
-                    state = pull,
-                    isRefreshing = refreshing,
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = insets.calculateTopPadding()),
-                    containerColor = LocalHiqeoColors.current.surface,
-                    color = LocalHiqeoColors.current.primary,
-                )
-            },
-        ) { list() }
+        HiqeoPullToRefresh(refreshing, onRefresh, modifier.fillMaxSize(), insets.calculateTopPadding()) { list() }
     }
+}
+
+/** Tarik-untuk-segarkan dengan warna Hiqeo; [indicatorTop] = ruang di atas indikator (inset status bar). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HiqeoPullToRefresh(refreshing: Boolean, onRefresh: () -> Unit, modifier: Modifier = Modifier, indicatorTop: Dp = 0.dp, content: @Composable () -> Unit) {
+    val pull = rememberPullToRefreshState()
+    PullToRefreshBox(
+        refreshing,
+        onRefresh,
+        modifier,
+        state = pull,
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pull,
+                isRefreshing = refreshing,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = indicatorTop),
+                containerColor = LocalHiqeoColors.current.surface,
+                color = LocalHiqeoColors.current.primary,
+            )
+        },
+    ) { content() }
 }

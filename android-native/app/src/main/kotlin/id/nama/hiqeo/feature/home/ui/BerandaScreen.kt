@@ -2,38 +2,71 @@ package id.nama.hiqeo.feature.home.ui
 
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -41,219 +74,431 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import id.nama.hiqeo.R
+import id.nama.hiqeo.feature.auth.showsOfficialBadge
+import id.nama.hiqeo.feature.home.domain.HomeWeatherEntry
+import id.nama.hiqeo.feature.home.domain.SlopeZone
 import id.nama.hiqeo.feature.home.domain.greetingForHour
+import id.nama.hiqeo.feature.home.domain.kartuBarHeights
+import id.nama.hiqeo.feature.home.domain.shortMountainName
+import id.nama.hiqeo.feature.home.domain.shortTrailName
+import id.nama.hiqeo.feature.home.domain.slopeZones
+import id.nama.hiqeo.feature.kartu.domain.KartuData
+import id.nama.hiqeo.feature.plus.ui.GATEWAY_PIKO_OFFSET
+import id.nama.hiqeo.feature.plus.ui.PlusGatewaySheet
+import id.nama.hiqeo.feature.plus.ui.PlusGraceWarningCard
+import id.nama.hiqeo.feature.preparation.domain.SoloHikePlan
+import id.nama.hiqeo.feature.safety.ui.EmergencyContactsSheet
+import id.nama.hiqeo.feature.weather.domain.WeatherCondition
 import id.nama.hiqeo.ui.components.Avatar
 import id.nama.hiqeo.ui.components.DotMatrixText
+import id.nama.hiqeo.ui.components.GlassSheetHost
 import id.nama.hiqeo.ui.components.GradientCard
-import id.nama.hiqeo.ui.components.HiqeoButton
-import id.nama.hiqeo.ui.components.HiqeoButtonVariant
-import id.nama.hiqeo.ui.components.HiqeoIconButton
-import id.nama.hiqeo.ui.components.HiqeoTabColumn
 import id.nama.hiqeo.ui.components.LocalFramedCards
 import id.nama.hiqeo.ui.components.MeshInk
 import id.nama.hiqeo.ui.components.MeshPalette
+import id.nama.hiqeo.ui.components.OfficialBadge
+import id.nama.hiqeo.ui.components.ScaleDownText
 import id.nama.hiqeo.ui.components.TelemetrySurface
+import id.nama.hiqeo.ui.components.hiqeoContentWidth
+import id.nama.hiqeo.ui.glass.LocalVisualEffectPolicy
+import id.nama.hiqeo.ui.nav.NavBarReservedHeight
+import id.nama.hiqeo.ui.theme.FlutterTextMotion
+import id.nama.hiqeo.ui.theme.HiqeoMotion
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
+import id.nama.hiqeo.ui.theme.analytics
+import id.nama.hiqeo.ui.theme.hiqeoText
+import id.nama.hiqeo.ui.theme.tabular
 import java.time.LocalTime
+import kotlin.math.max
+import kotlin.math.min
+import kotlinx.coroutines.delay
 
 /** Tujuan dari Beranda; dipetakan ke rute oleh `HiqeoNavHost`. */
-enum class BerandaLink { Profil, Notifikasi, SiapNaik, Sos, P3k, Kontak, Pencapaian, Riwayat, Plus, Panduan }
+enum class BerandaLink { Profil, Akun, Notifikasi, SiapNaik, Sos, P3k, Pencapaian, Plus, Panduan }
 
-/** Port `BerandaPage` (K12): header sapaan, grid 2×2 telemetri/mesh, Fitur Lainnya, dan Panduan Pemula. Berbingkai. */
+private enum class BerandaSheet { Contacts, WeatherGateway }
+
+/** Port `BerandaPage`: header sapaan, dua baris kartu, Fitur Lainnya, Panduan Pemula, dan Cuaca Rute. Kartu berbingkai. */
 @Composable
-fun BerandaScreen(onOpen: (BerandaLink) -> Unit, onOpenKartu: (String) -> Unit, viewModel: BerandaViewModel = hiltViewModel()) {
+fun BerandaScreen(
+    onOpen: (BerandaLink) -> Unit,
+    onOpenKartu: (String) -> Unit,
+    onOpenWeather: (mountainId: String, trailId: String) -> Unit,
+    viewModel: BerandaViewModel = hiltViewModel(),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val weather by viewModel.weather.collectAsStateWithLifecycle()
+    var sheet by rememberSaveable { mutableStateOf<BerandaSheet?>(null) }
     LifecycleStartEffect(state.user?.id) {
         viewModel.refresh()
         onStopOrDispose {}
     }
+    val close = { sheet = null }
+    fun leave(link: BerandaLink) {
+        close()
+        onOpen(link)
+    }
+    GlassSheetHost(
+        sheet = when (sheet) {
+            null -> null
+            BerandaSheet.Contacts -> {
+                { EmergencyContactsSheet(NAV_BAR_SPACE) }
+            }
+            BerandaSheet.WeatherGateway -> {
+                {
+                    PlusGatewaySheet(
+                        feature = "Cuaca Rute",
+                        signedIn = state.user != null,
+                        onSignIn = { leave(BerandaLink.Akun) },
+                        onOpenPlans = { leave(BerandaLink.Plus) },
+                        onDismiss = close,
+                        bottomInset = NAV_BAR_SPACE,
+                        summary = "Buka prakiraan suhu puncak, peringatan bahaya, dan cuaca tiap pos secara offline dengan Hiqeo Plus.",
+                    )
+                }
+            }
+        },
+        title = if (sheet == BerandaSheet.WeatherGateway) "Cuaca Rute di Hiqeo Plus" else "Kontak darurat",
+        onDismiss = close,
+        panelPadding = if (sheet == BerandaSheet.WeatherGateway) GATEWAY_PIKO_OFFSET else 0.dp,
+    ) {
+        BerandaContent(
+            state = state,
+            weather = weather,
+            onOpen = onOpen,
+            onOpenKartu = onOpenKartu,
+            onContacts = { sheet = BerandaSheet.Contacts },
+            onWeather = { entry ->
+                if (state.access.hasPlus && entry.trailId != null) onOpenWeather(entry.mountainId, entry.trailId) else sheet = BerandaSheet.WeatherGateway
+            },
+            onAdvanceWeather = viewModel::advanceWeather,
+        )
+    }
+}
+
+/** Ruang navbar di dalam sheet, tanpa jarak tambahan 16 dp yang dipakai daftar tab. */
+private val NAV_BAR_SPACE = NavBarReservedHeight - 16.dp
+
+@Composable
+internal fun BerandaContent(
+    state: BerandaState,
+    weather: HomeWeatherEntry?,
+    onOpen: (BerandaLink) -> Unit,
+    onOpenKartu: (String) -> Unit,
+    onContacts: () -> Unit,
+    onWeather: (HomeWeatherEntry) -> Unit,
+    onAdvanceWeather: () -> Unit,
+    featuresExpanded: Boolean = false,
+) {
+    val insets = WindowInsets.safeDrawing.asPaddingValues()
+    val dir = LocalLayoutDirection.current
     CompositionLocalProvider(LocalFramedCards provides true) {
-        HiqeoTabColumn(title = null) {
-            item(key = "header") { Header(state, onOpen) }
-            item(key = "title") {
-                Text(
-                    "Siap Menuju\nPuncak Berikutnya",
-                    Modifier.padding(top = 8.dp, bottom = 8.dp).semantics { heading() },
-                    style = MaterialTheme.typography.displaySmall.copy(fontSize = 27.sp, lineHeight = 1.14.em, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.6).sp),
-                )
+        // Isinya sedikit dan selalu sama, jadi kolom biasa: kartu cuaca dan bar elevasi tidak dibuat ulang saat bergulir.
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(top = insets.calculateTopPadding()) // isi terpotong di bawah status bar, seperti `SafeArea` Flutter
+                .verticalScroll(rememberScrollState())
+                .hiqeoContentWidth()
+                .padding(
+                    start = insets.calculateStartPadding(dir) + 16.dp,
+                    end = insets.calculateEndPadding(dir) + 16.dp,
+                    top = 14.dp,
+                    bottom = insets.calculateBottomPadding() + NavBarReservedHeight,
+                ),
+        ) {
+            Header(state, onOpen)
+            if (state.access.isGrace) PlusGraceWarningCard(state.access, { onOpen(BerandaLink.Plus) }, Modifier.padding(top = 12.dp))
+            Spacer(Modifier.height(20.dp))
+            Text(
+                "Siap Menuju\nPuncak Berikutnya",
+                Modifier.semantics { heading() },
+                style = MaterialTheme.typography.displaySmall.copy(fontSize = 27.sp, lineHeight = 1.14.em, letterSpacing = (-0.6).sp),
+                color = LocalHiqeoColors.current.textPrimary,
+            )
+            Spacer(Modifier.height(20.dp))
+            CardRow {
+                val card = Modifier.weight(1f).fillMaxHeight()
+                NextHikeCard(state.plan, card) { onOpen(BerandaLink.SiapNaik) }
+                MetricMeshCard(MeshPalette.SunburstSummit, R.drawable.ic_lucide_mountain, "Elevasi Maks", state.maxElevationDigits, "MDPL", card)
             }
-            item(key = "row1") {
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    NextHikeCard(Modifier.weight(1f).fillMaxHeight()) { onOpen(BerandaLink.SiapNaik) }
-                    MetricMeshCard(
-                        palette = MeshPalette.SunburstSummit,
-                        icon = R.drawable.ic_lucide_mountain,
-                        label = "Elevasi Maks",
-                        digits = state.maxElevationDigits,
-                        unit = "MDPL",
-                        description = if (state.hasMaxElevation) "Elevasi Maks ${state.maxElevationDigits} mdpl" else "Elevasi Maks belum tercatat",
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                    )
-                }
+            Spacer(Modifier.height(12.dp))
+            CardRow {
+                val card = Modifier.weight(1f).fillMaxHeight()
+                MetricMeshCard(MeshPalette.MintGlacier, R.drawable.ic_lucide_footprints, "Hiking Terakhir", state.lastDistanceDigits, "KILOMETER", card)
+                KartuCard(state.kartu, onOpenKartu, card)
             }
-            item(key = "row2") {
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    MetricMeshCard(
-                        palette = MeshPalette.MintGlacier,
-                        icon = R.drawable.ic_lucide_footprints,
-                        label = "Hiking Terakhir",
-                        digits = state.lastHikeKmDigits,
-                        unit = "KILOMETER",
-                        description = if (state.hasLastHike) "Hiking Terakhir ${state.lastHikeKmDigits} kilometer" else "Hiking Terakhir belum ada riwayat",
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                    )
-                    KartuCard(state.lastSessionId, onOpenKartu, Modifier.weight(1f).fillMaxHeight())
-                }
+            Spacer(Modifier.height(16.dp))
+            FeaturesCard(state.weeklyStreak, onOpen, onContacts, featuresExpanded)
+            Spacer(Modifier.height(16.dp))
+            GuideCard { onOpen(BerandaLink.Panduan) }
+            if (weather != null) {
+                Spacer(Modifier.height(16.dp))
+                RouteWeatherCard(weather, { onWeather(weather) }, onAdvanceWeather)
             }
-            item(key = "features") { FeaturesCard(onOpen) }
-            item(key = "guide") { GuideCard { onOpen(BerandaLink.Panduan) } }
         }
     }
 }
+
+@Composable
+private fun CardRow(content: @Composable RowScope.() -> Unit) =
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp), content = content)
 
 @Composable
 private fun Header(state: BerandaState, onOpen: (BerandaLink) -> Unit) {
     val c = LocalHiqeoColors.current
     val user = state.user
-    val name = user?.fullName?.takeIf { it.isNotBlank() } ?: user?.username?.let { "@$it" } ?: "Pendaki"
-    Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Avatar(user?.avatarUrl, name, 44.dp, onClick = { onOpen(BerandaLink.Profil) })
+    val name = listOf(user?.fullName, user?.username).firstOrNull { !it.isNullOrBlank() }?.trim() ?: "Pendaki"
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Avatar(user?.avatarUrl, name, 44.dp, plusRim = state.access.hasFullSocialAccess, planId = state.access.planId, onClick = { onOpen(BerandaLink.Profil) })
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(greetingForHour(LocalTime.now().hour), style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold), color = c.textSecondary)
+            Text(greetingForHour(LocalTime.now().hour), style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp, lineHeight = 1.45.em, fontWeight = FontWeight.Medium), color = c.textSecondary)
+            Spacer(Modifier.height(1.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     name,
                     Modifier.weight(1f, fill = false),
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold),
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.5.sp, lineHeight = 1.4.em, fontWeight = FontWeight.ExtraBold),
+                    color = c.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (user?.isOfficial == true) {
-                    Spacer(Modifier.width(4.dp))
-                    Icon(painterResource(R.drawable.ic_lucide_badge_check), "Akun resmi", Modifier.size(18.dp), tint = c.primary)
+                if (user?.showsOfficialBadge == true) {
+                    Spacer(Modifier.width(6.dp))
+                    OfficialBadge()
                 }
             }
         }
-        if (user != null) {
-            Spacer(Modifier.width(12.dp))
-            Box {
-                HiqeoIconButton(
-                    R.drawable.ic_lucide_bell,
-                    if (state.hasUnread) "Notifikasi, ada pemberitahuan baru" else "Notifikasi",
-                    onClick = { onOpen(BerandaLink.Notifikasi) },
-                )
-                if (state.hasUnread) Box(Modifier.align(Alignment.TopEnd).padding(10.dp).size(9.dp).background(c.notificationBadge, CircleShape))
+        Spacer(Modifier.width(8.dp))
+        BellButton(state.hasUnread) { onOpen(BerandaLink.Notifikasi) }
+    }
+}
+
+/** Port `_BerandaNotificationButton`: lingkaran 44 dp di area sentuh 48 dp, titik 10 dp dengan tepi warna latar. */
+@Composable
+private fun BellButton(hasUnread: Boolean, onClick: () -> Unit) {
+    val c = LocalHiqeoColors.current
+    Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(44.dp).background(c.glassFillSafe, CircleShape).border(1.dp, c.hairline, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(painterResource(R.drawable.ic_lucide_bell), if (hasUnread) "Notifikasi, ada pemberitahuan baru" else "Notifikasi", Modifier.size(20.dp), tint = c.textPrimary)
+        }
+        if (hasUnread) {
+            Box(Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 2.dp).size(10.dp).background(c.notificationBadge, CircleShape).border(1.5.dp, c.background, CircleShape))
+        }
+    }
+}
+
+@Composable
+private fun ChevronCircle() {
+    val c = LocalHiqeoColors.current
+    Box(Modifier.size(34.dp).border(1.dp, c.hairline.copy(alpha = if (c.isDark) 0.35f else 0.25f), CircleShape), contentAlignment = Alignment.Center) {
+        Icon(painterResource(R.drawable.ic_lucide_chevron_right), null, Modifier.size(16.dp), tint = c.textPrimary)
+    }
+}
+
+/** Port `_NextHikeCard`: rencana dari Siapkan Pendakian, atau ajakan memilih gunung. */
+@Composable
+private fun NextHikeCard(plan: SoloHikePlan?, modifier: Modifier, onClick: () -> Unit) {
+    val c = LocalHiqeoColors.current
+    TelemetrySurface(modifier, onClick = onClick, onClickLabel = "Siapkan pendakian", padding = PaddingValues(15.dp), radius = 26.dp) {
+        Column(Modifier.fillMaxWidth().weight(1f).heightIn(min = 150.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                ChevronCircle()
+                Spacer(Modifier.width(6.dp))
+                Overline("BERIKUTNYA", Modifier.weight(1f), TextAlign.End)
+            }
+            Text(
+                buildAnnotatedString {
+                    if (plan == null) {
+                        append("Atur gunung, jalur, dan perlengkapanmu.")
+                    } else {
+                        withStyle(SpanStyle(color = c.textPrimary, fontWeight = FontWeight.ExtraBold)) { append(shortMountainName(plan.mountainName)) }
+                        val trail = plan.trailName?.let(::shortTrailName).orEmpty()
+                        append(if (trail.isEmpty()) " siap dimulai." else " via $trail siap dimulai.")
+                    }
+                },
+                Modifier.padding(vertical = 14.dp),
+                style = hiqeoText(13.5, height = 1.38),
+                color = c.textSecondary,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            ScaleDownText("Siapkan pendakian", hiqeoText(13.5, FontWeight.Bold, spacing = -0.15), c.textPrimary)
+        }
+    }
+}
+
+/** Kartu mesh angka besar (Elevasi Maks / Hiking Terakhir), tidak bisa diketuk. Pembaca layar membaca satu kalimat utuh. */
+@Composable
+private fun MetricMeshCard(palette: MeshPalette, @DrawableRes icon: Int, label: String, digits: String, unit: String, modifier: Modifier) {
+    val description = if (digits == "-") "$label belum tercatat" else "$label $digits ${unit.lowercase()}"
+    GradientCard(palette, modifier.clearAndSetSemantics { contentDescription = description }, padding = PaddingValues(horizontal = 14.dp, vertical = 18.dp)) {
+        Column(Modifier.fillMaxWidth().weight(1f).heightIn(min = 146.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Icon(painterResource(icon), null, Modifier.size(23.dp), tint = MeshInk.primary)
+            Spacer(Modifier.height(8.dp))
+            Text(label, style = hiqeoText(12.5, FontWeight.Bold), color = MeshInk.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(10.dp))
+            DotMatrixText(digits.replace('.', ','), dot = 2.9.dp, gap = 0.9.dp, letterSpacing = 2.6.dp, color = MeshInk.primary)
+            Spacer(Modifier.height(10.dp))
+            Text(unit, style = hiqeoText(10.5, FontWeight.Bold, spacing = 1.2), color = MeshInk.secondary, maxLines = 1)
+        }
+    }
+}
+
+/** Port `HomeViewKartuCard`: bar elevasi sesi terakhir, judul, dan ringkasan. */
+@Composable
+private fun KartuCard(kartu: KartuData?, onOpenKartu: (String) -> Unit, modifier: Modifier) {
+    val c = LocalHiqeoColors.current
+    val title = when {
+        kartu == null -> "Belum ada kartu"
+        kartu.isJogging -> "Jogging ${kartu.dateText()}"
+        else -> kartu.mountainName?.takeIf { it.isNotBlank() } ?: "Pendakian ${kartu.dateText()}"
+    }
+    val subtitle = when {
+        kartu == null -> "Mulai rekam pendakian"
+        kartu.isJogging -> "${kartu.distanceLabel} · ${kartu.timeLabel}"
+        else -> "${kartu.maxElevationLabel} · ${kartu.timeLabel}"
+    }
+    TelemetrySurface(modifier, onClick = kartu?.let { { onOpenKartu(it.sessionId) } }, onClickLabel = "Lihat kartu", radius = 26.dp) {
+        Column(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Overline("LIHAT KARTU", Modifier.weight(1f))
+                Spacer(Modifier.width(6.dp))
+                ChevronCircle()
+            }
+            ElevationBars(kartu, Modifier.padding(top = 8.dp, bottom = 10.dp).fillMaxWidth().height(46.dp))
+            Column {
+                Text(title, style = hiqeoText(14.0, FontWeight.ExtraBold), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(2.dp))
+                Text(subtitle, style = hiqeoText(11.5), color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
 }
 
-/** K12: rencana Siap Naik belum disimpan native, jadi kartu ini selalu berupa ajakan yang membuka Siap Naik. */
+/** Port `_ElevationSlopeBarsPainter`: 2,2 detik menggambar, 3 detik diam, 0,6 detik memudar, lalu mengulang. */
 @Composable
-private fun NextHikeCard(modifier: Modifier, onClick: () -> Unit) {
+private fun ElevationBars(kartu: KartuData?, modifier: Modifier) {
     val c = LocalHiqeoColors.current
-    TelemetrySurface(modifier, onClick = onClick, onClickLabel = "Siapkan pendakian", padding = PaddingValues(15.dp), radius = 22.dp) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconTile(R.drawable.ic_lucide_compass)
-            Spacer(Modifier.weight(1f))
-            Icon(painterResource(R.drawable.ic_lucide_chevron_right), null, Modifier.size(18.dp), tint = c.textSecondary)
+    val zones = c.analytics
+    val heights = remember(kartu) { kartuBarHeights(kartu?.profile) }
+    val slopes = remember(heights) { slopeZones(heights) }
+    val time = if (kartu == null || LocalVisualEffectPolicy.current.reduceMotion) remember { mutableFloatStateOf(0.55f) } else barClock()
+    Canvas(modifier.clearAndSetSemantics {}) {
+        val spacing = size.width / heights.size
+        val width = min(3.2.dp.toPx(), spacing * 0.42f)
+        val base = size.height - 2.dp.toPx()
+        val usable = base - 4.dp.toPx()
+        fun bar(index: Int, height: Float, color: Color) =
+            drawRoundRect(color, Offset((index + 0.5f) * spacing - width / 2, base - height), Size(width, height), CornerRadius(width / 2))
+        drawLine(c.hairline, Offset(0f, base), Offset(size.width, base), 1.dp.toPx())
+        if (kartu == null) {
+            val muted = (if (c.isDark) Color.White else Color(0xFF111827)).copy(alpha = 0.16f)
+            heights.forEachIndexed { i, h -> bar(i, usable * h.toFloat() * 0.55f, muted) }
+            return@Canvas
         }
-        Spacer(Modifier.height(14.dp))
-        Overline("BERIKUTNYA")
-        Spacer(Modifier.height(4.dp))
-        Text("Atur gunung, jalur, dan perlengkapanmu.", style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp), color = c.textSecondary)
-        Spacer(Modifier.weight(1f).heightIn(min = 14.dp))
-        Text("Siapkan pendakian", style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold), color = c.primary)
-    }
-}
-
-/** Kartu mesh angka besar (Elevasi Maks / Hiking Terakhir). Pembaca layar membaca satu kalimat utuh. */
-@Composable
-private fun MetricMeshCard(palette: MeshPalette, @DrawableRes icon: Int, label: String, digits: String, unit: String, description: String, modifier: Modifier) {
-    GradientCard(palette, modifier.clearAndSetSemantics { contentDescription = description }, radius = 22.dp, padding = PaddingValues(horizontal = 14.dp, vertical = 18.dp)) {
-        Column(Modifier.fillMaxWidth().heightIn(min = 146.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Icon(painterResource(icon), null, Modifier.size(23.dp), tint = MeshInk.primary)
-            Spacer(Modifier.height(8.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Bold), color = MeshInk.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(10.dp))
-            DotMatrixText(digits, dot = 2.9.dp, gap = 0.9.dp, letterSpacing = 2.6.dp, color = MeshInk.primary)
-            Spacer(Modifier.height(10.dp))
-            Text(unit, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp), color = MeshInk.secondary)
+        val t = time.value
+        val drawn = HiqeoMotion.standard.transform((t / BAR_DRAW_END).coerceAtMost(1f)) * heights.size
+        val fade = if (t < BAR_HOLD_END) 1f else 1f - (t - BAR_HOLD_END) / (1f - BAR_HOLD_END)
+        heights.forEachIndexed { i, h ->
+            val reveal = (drawn - i).coerceIn(0f, 1f)
+            if (reveal <= 0.01f) return@Canvas
+            val color = when (slopes[i]) {
+                SlopeZone.Climb -> zones.zoneClimb
+                SlopeZone.Flat -> zones.zoneFlat
+                SlopeZone.Descent -> zones.zoneDescent
+            }
+            bar(i, max(3.dp.toPx(), usable * h.toFloat() * (0.25f + 0.75f * reveal)), color.copy(alpha = 0.94f * reveal * fade.coerceIn(0f, 1f)))
         }
     }
 }
 
 @Composable
-private fun KartuCard(sessionId: String?, onOpenKartu: (String) -> Unit, modifier: Modifier) {
-    val c = LocalHiqeoColors.current
-    TelemetrySurface(
-        modifier,
-        onClick = sessionId?.let { id -> { onOpenKartu(id) } },
-        onClickLabel = "Lihat Kartu",
-        padding = PaddingValues(15.dp),
-        radius = 22.dp,
-    ) {
-        IconTile(R.drawable.ic_lucide_image)
-        Spacer(Modifier.height(14.dp))
-        Overline("KARTU PENDAKIAN")
-        Spacer(Modifier.height(4.dp))
-        Text(
-            if (sessionId != null) "Bagikan ringkasan pendakian terakhirmu." else "Selesaikan pendakian pertama untuk membuat kartu.",
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp),
-            color = c.textSecondary,
-        )
-        Spacer(Modifier.weight(1f).heightIn(min = 14.dp))
-        if (sessionId != null) Text("Lihat Kartu", style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold), color = c.primary)
-    }
-}
+private fun barClock(): State<Float> =
+    rememberInfiniteTransition(label = "kartuBars").animateFloat(0f, 1f, infiniteRepeatable(tween(BAR_CYCLE_MS, easing = LinearEasing)), label = "kartuBarsT")
 
-private data class Feature(val link: BerandaLink, val label: String, @param:DrawableRes val icon: Int)
+private const val BAR_CYCLE_MS = 5_800
+private const val BAR_DRAW_END = 2_200f / BAR_CYCLE_MS
+private const val BAR_HOLD_END = 5_200f / BAR_CYCLE_MS
 
-private val FEATURES = listOf(
-    Feature(BerandaLink.Sos, "SOS", R.drawable.ic_lucide_siren),
-    Feature(BerandaLink.P3k, "P3K", R.drawable.ic_lucide_shield_alert),
-    Feature(BerandaLink.Kontak, "Kontak Darurat", R.drawable.ic_lucide_phone),
-    Feature(BerandaLink.Pencapaian, "Pencapaian", R.drawable.ic_lucide_award),
-    Feature(BerandaLink.Riwayat, "Riwayat", R.drawable.ic_lucide_history),
-    Feature(BerandaLink.Plus, "Hiqeo Plus", R.drawable.ic_lucide_crown),
-)
+private val ExpandEasing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
 
-/** Port `ExpandableFeaturesCard`: tertutup di awal, grid 3 kolom ikon + label. */
+/** Port `ExpandableFeaturesCard`: tertutup di awal, lalu grid dua kolom dan petak SOS selebar kartu. */
 @Composable
-private fun FeaturesCard(onOpen: (BerandaLink) -> Unit) {
+private fun FeaturesCard(weeklyStreak: Int, onOpen: (BerandaLink) -> Unit, onContacts: () -> Unit, initiallyExpanded: Boolean) {
     val c = LocalHiqeoColors.current
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    val rotation by animateFloatAsState(if (expanded) 180f else 0f, label = "featuresChevron")
-    TelemetrySurface(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp), radius = 22.dp) {
+    var expanded by rememberSaveable { mutableStateOf(initiallyExpanded) }
+    val ms = if (LocalVisualEffectPolicy.current.reduceMotion) 0 else EXPAND_MS
+    val rotation by animateFloatAsState(if (expanded) 180f else 0f, tween(ms, easing = HiqeoMotion.easeInOutCubic), label = "featuresChevron")
+    val intoView = remember { BringIntoViewRequester() }
+    LaunchedEffect(expanded) {
+        if (expanded && !initiallyExpanded) {
+            delay(ms.toLong())
+            intoView.bringIntoView()
+        }
+    }
+    TelemetrySurface(Modifier.fillMaxWidth().bringIntoViewRequester(intoView), padding = PaddingValues(0.dp), radius = 26.dp) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clickable(onClickLabel = if (expanded) "Sembunyikan Fitur Lainnya" else "Tampilkan Fitur Lainnya", role = Role.Button) { expanded = !expanded }
+                .heightIn(min = 56.dp)
+                .clickable(onClickLabel = if (expanded) "Sembunyikan fitur lainnya" else "Tampilkan fitur lainnya", role = Role.Button) { expanded = !expanded }
                 .semantics { stateDescription = if (expanded) "Terbuka" else "Tertutup" }
-                .padding(15.dp),
+                .padding(horizontal = 20.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconTile(R.drawable.ic_lucide_layout_grid)
+            Text(
+                "Fitur Lainnya",
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.5.sp, lineHeight = 1.4.em, fontWeight = FontWeight.ExtraBold),
+                color = c.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Spacer(Modifier.width(12.dp))
-            Text("Fitur Lainnya", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold))
-            Icon(painterResource(R.drawable.ic_lucide_chevron_down), null, Modifier.size(20.dp).rotate(rotation), tint = c.textSecondary)
+            Icon(painterResource(R.drawable.ic_lucide_layout_grid), null, Modifier.size(19.dp), tint = c.textSecondary)
+            Spacer(Modifier.width(6.dp))
+            Icon(painterResource(R.drawable.ic_lucide_chevron_down), null, Modifier.size(18.dp).rotate(rotation), tint = c.textSecondary)
         }
-        AnimatedVisibility(expanded) {
-            Column(Modifier.padding(start = 9.dp, end = 9.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                FEATURES.chunked(3).forEach { row ->
-                    Row(Modifier.fillMaxWidth()) {
-                        row.forEach { f -> FeatureTile(f, Modifier.weight(1f)) { onOpen(f.link) } }
-                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+        AnimatedVisibility(
+            expanded,
+            enter = expandVertically(tween(ms, easing = ExpandEasing), expandFrom = Alignment.Top),
+            exit = shrinkVertically(tween(ms, easing = ExpandEasing), shrinkTowards = Alignment.Top),
+        ) {
+            Column(Modifier.padding(start = 16.dp, top = 2.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                FeatureRow {
+                    val tile = Modifier.weight(1f).fillMaxHeight()
+                    FeatureTile(R.drawable.ic_lucide_award, "Pencapaian & Streak", tile, badge = if (weeklyStreak > 0) "$weeklyStreak mgg" else null) { onOpen(BerandaLink.Pencapaian) }
+                    FeatureTile(R.drawable.ic_lucide_crown, "Hiqeo Plus", tile) { onOpen(BerandaLink.Plus) }
+                }
+                FeatureRow {
+                    val tile = Modifier.weight(1f).fillMaxHeight()
+                    FeatureTile(R.drawable.ic_lucide_phone, "Kontak Darurat", tile, onClick = onContacts)
+                    FeatureTile(R.drawable.ic_lucide_shield_alert, "Panduan Keselamatan", tile) { onOpen(BerandaLink.P3k) }
+                }
+                FeatureSurface(Modifier.fillMaxWidth().heightIn(min = 64.dp), { onOpen(BerandaLink.Sos) }) {
+                    Row(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp, vertical = 14.dp), Arrangement.Center, Alignment.CenterVertically) {
+                        Icon(painterResource(R.drawable.ic_lucide_siren), null, Modifier.size(21.dp), tint = c.textPrimary)
+                        Spacer(Modifier.width(10.dp))
+                        Text("SOS Darurat", style = hiqeoText(15.0, FontWeight.ExtraBold, height = 1.2), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -261,49 +506,135 @@ private fun FeaturesCard(onOpen: (BerandaLink) -> Unit) {
     }
 }
 
+private const val EXPAND_MS = 260
+
 @Composable
-private fun FeatureTile(feature: Feature, modifier: Modifier, onClick: () -> Unit) {
+private fun FeatureRow(content: @Composable RowScope.() -> Unit) =
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp), content = content)
+
+@Composable
+private fun FeatureSurface(modifier: Modifier, onClick: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val c = LocalHiqeoColors.current
+    val shape = RoundedCornerShape(18.dp)
     Column(
         modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(shape)
+            .background(if (c.isDark) Color(0xFF1E2534) else Color(0xFFF3F6FA))
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(vertical = 10.dp, horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        IconTile(feature.icon, size = 44)
-        Spacer(Modifier.height(6.dp))
-        Text(feature.label, style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            .border(1.dp, c.hairline, shape),
+        content = content,
+    )
+}
+
+/** Port `FeatureTile`: ikon 21 dp di atas, judul maksimal dua baris di bawah, lencana opsional di kanan atas. */
+@Composable
+private fun FeatureTile(@DrawableRes icon: Int, title: String, modifier: Modifier, badge: String? = null, onClick: () -> Unit) {
+    val c = LocalHiqeoColors.current
+    FeatureSurface(modifier.heightIn(min = 104.dp), onClick) {
+        Column(Modifier.fillMaxWidth().weight(1f).padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Icon(painterResource(icon), null, Modifier.size(21.dp), tint = c.textPrimary)
+                if (badge != null) {
+                    Text(
+                        badge,
+                        Modifier.background(c.hairline, CircleShape).padding(horizontal = 8.dp, vertical = 3.dp),
+                        style = hiqeoText(10.5, FontWeight.Bold).tabular(),
+                        color = c.textPrimary,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Text(title, Modifier.padding(top = 12.dp), style = hiqeoText(14.5, FontWeight.Bold, height = 1.2), color = c.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
+/** Port `BeginnerGuideHomeCard`. */
 @Composable
 private fun GuideCard(onClick: () -> Unit) {
     val c = LocalHiqeoColors.current
-    TelemetrySurface(Modifier.fillMaxWidth(), radius = 22.dp, padding = PaddingValues(18.dp)) {
+    TelemetrySurface(Modifier.fillMaxWidth(), radius = 26.dp, padding = PaddingValues(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Panduan Pemula", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold))
-            IconTile(R.drawable.ic_lucide_compass)
+            Text("Panduan Pemula", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold), color = c.textPrimary)
+            Spacer(Modifier.width(12.dp))
+            Icon(painterResource(R.drawable.ic_lucide_compass), null, Modifier.size(22.dp), tint = c.textPrimary)
         }
         Spacer(Modifier.height(8.dp))
         Text(
             "Bekal dasar naik gunung dengan diagram teknis lapangan: susun carrier, dirikan tenda, hingga etika jalur.",
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp),
+            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 1.4.em),
             color = c.textSecondary,
         )
-        Spacer(Modifier.height(14.dp))
-        HiqeoButton("Buka Panduan Lengkap", onClick, variant = HiqeoButtonVariant.Secondary)
+        Spacer(Modifier.height(16.dp))
+        Box(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(c.primary).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            // `FilledButton.styleFrom(textStyle:)` tanpa keluarga font memakai font sistem, bukan Plus Jakarta Sans.
+            Text("Buka Panduan Lengkap", style = TextStyle(textMotion = FlutterTextMotion, fontSize = 14.sp, fontWeight = FontWeight.Bold), color = c.onPrimary)
+        }
     }
 }
 
+/** Port `HomeRouteWeatherCard`: diam 3 detik, lalu palet dan suhu berpindah 700 ms ke gunung acak berikutnya. */
 @Composable
-private fun Overline(text: String) {
-    Text(text, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp), color = LocalHiqeoColors.current.textSecondary)
+private fun RouteWeatherCard(entry: HomeWeatherEntry, onClick: () -> Unit, onAdvance: () -> Unit) {
+    val reduceMotion = LocalVisualEffectPolicy.current.reduceMotion
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(reduceMotion) {
+        if (reduceMotion) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(WEATHER_HOLD_MS)
+                onAdvance()
+                delay(HiqeoMotion.PALETTE_MS.toLong())
+            }
+        }
+    }
+    val temperature by animateIntAsState(
+        entry.temperatureC,
+        if (reduceMotion) snap() else tween(HiqeoMotion.PALETTE_MS, easing = HiqeoMotion.easeInOutCubic),
+        label = "routeTemperature",
+    )
+    GradientCard(
+        palette = entry.condition.homePalette,
+        modifier = Modifier.fillMaxWidth(),
+        onClick = onClick,
+        onClickLabel = "Buka cuaca rute",
+        padding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+        animatePalette = true,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().clearAndSetSemantics {
+                contentDescription = "Cuaca rute ${entry.label}, ${entry.condition.label}, peluang hujan ${entry.rainPercent} persen, suhu ${entry.temperatureC} derajat Celsius"
+            },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("CUACA RUTE · ${entry.label.uppercase()}", style = hiqeoText(10.5, FontWeight.Bold, spacing = 1.0), color = MeshInk.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(6.dp))
+                Text("${entry.condition.label} · Peluang ${entry.rainPercent}%", style = hiqeoText(14.5, FontWeight.Bold), color = MeshInk.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.width(14.dp))
+            Row {
+                DotMatrixText("$temperature", dot = 3.1.dp, gap = 1.dp, letterSpacing = 3.dp, color = MeshInk.primary)
+                Spacer(Modifier.width(4.dp))
+                Text("°C", Modifier.padding(top = 1.dp), style = hiqeoText(12.5, FontWeight.Bold), color = MeshInk.primary)
+            }
+        }
+    }
 }
 
-@Composable
-private fun IconTile(@DrawableRes icon: Int, size: Int = 38) {
-    val c = LocalHiqeoColors.current
-    Box(Modifier.size(size.dp).background(c.secondary, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-        Icon(painterResource(icon), null, Modifier.size((size * 0.5f).dp), tint = c.textPrimary)
+private const val WEATHER_HOLD_MS = 3_000L
+
+private val WeatherCondition.homePalette: MeshPalette
+    get() = when (this) {
+        WeatherCondition.LightRain, WeatherCondition.Rain, WeatherCondition.HeavyRain -> MeshPalette.AlpineMonsoon
+        WeatherCondition.PartlyCloudy -> MeshPalette.AlpineCloudMist
+        WeatherCondition.Clear -> MeshPalette.AlpineSky
     }
+
+@Composable
+private fun Overline(text: String, modifier: Modifier = Modifier, align: TextAlign = TextAlign.Start) {
+    Text(text, modifier, style = hiqeoText(10.5, FontWeight.Bold, spacing = 1.0), color = LocalHiqeoColors.current.textSecondary, textAlign = align, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }

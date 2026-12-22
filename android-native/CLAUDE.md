@@ -61,7 +61,7 @@ Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation
 
 ### Fase 6B: Cuaca Siap Naik, segmen, backup cloud, Strava
 
-- Cuaca Siap Naik (K7): `RouteWeatherRepository` memanggil langsung Open-Meteo `https://api.open-meteo.com/v1/forecast` lewat `@BareHttpClient` (timeout 12 s, tanpa token). Cache publik `weather_<trailId>` TTL 3 jam. Lapse rate −0,65 °C/100 m, jendela 06:00–17:00, peringatan keselamatan. `WeatherGlanceCard` di `SiapNaikScreen` penuh untuk `hasPlus` (termasuk tenggang), teaser ke Paywall untuk non-Plus.
+- Cuaca Siap Naik (K7): `RouteWeatherRepository` memanggil langsung Open-Meteo `https://api.open-meteo.com/v1/forecast` lewat `@BareHttpClient` (timeout 12 s, tanpa token). Cache publik `weather_<trailId>` TTL 3 jam. Lapse rate −0,65 °C/100 m, jendela 06:00–17:00, peringatan keselamatan. Tampil sebagai ringkasan di `SiapNaikScreen` dan layar penuh `CuacaRute` untuk `hasPlus` (termasuk tenggang); non-Plus mendapat sheet Piko ke Paywall (lihat Paritas Flutter).
 - Segmen (K9): `TrailSegmentComparisonBuilder` port 1:1; `HistoryDetailViewModel` memuat waypoint dari `GpxRepository.loadCached` dan merender `SegmentSection` untuk sesi tersebut.
 - Backup cloud (K8): `SessionBundle` (RDP ε 8 m maks 350 titik, ≤ 65.536 B / 90.000 char base64), `BackupApi` (`GET/PUT /v1/backups/sessions`, PUT `NO_RETRY`), `CloudBackupSyncer`. Unggah pasca-sync hanya bila `isActivePlus` (tanpa tenggang), `backup_auto_<uid>`, dan `backup_wifi_only_<uid>` (default true). 403 `HIQEO_PLUS_REQUIRED` menghentikan unggah sampai status Plus berubah. Pulihkan saat login setelah `HistoryHydrator.hydrate()` melewati sesi yang cocok.
 - Strava (K6): `StravaApi` + `StravaRepository` + `StravaViewModel` + `StravaImportSheet` dari Riwayat. OAuth via Custom Tabs (`GET /v1/strava/oauth/start`, cek `status` saat `ON_RESUME`), daftar 20 aktivitas + impor (tanpa disconnect), impor berkas GPX saja (maks 20 MB, SAX tanpa DOCTYPE/ENTITY, maks 10.000 titik, SHA-256 `external_key`). Status terpisah untuk 403 limit, 503 not configured, 401 not connected.
@@ -78,11 +78,11 @@ Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation
 
 - Gerbang Plus release (7A): `PlusRepository(keepTokenOnFreeAccount = BuildConfig.DEBUG)`. Release mencabut token Ed25519 tersimpan bila akun yang login bukan Plus (seperti `syncAccountPlus` Flutter); token tamu tetap. Debug mempertahankannya agar gerbang klien bisa diuji.
 - Fallback WebGL (7A): `new maplibregl.Map` dibungkus `try/catch` di kedua HTML MapLibre. Bila gagal, bridge mengirim `{type: "webglUnavailable"}` dan layar menampilkan teks fallback (Trail3D ditambah tombol "Peta 2D").
-- Panduan Pemula (7B): `BeginnerGuideData.kt` + `FieldSketch.kt` port 1:1 (3 bab, 9 topik, langkah tenda per jenis × ukuran). `PanduanPemulaRoute(topicId)` merender `BeginnerGuideScreen` (chip bab, kartu topik, `HorizontalPager` langkah, pil overlay tenda). Tidak ada lagi rute stub; `ui/BackTopBar.kt` berisi `BackTopBar`.
+- Panduan Pemula (7B): `BeginnerGuideData.kt` + `FieldSketch.kt` port 1:1 (3 bab, 9 topik, langkah tenda per jenis × ukuran). `PanduanPemulaRoute(topicId)` merender `BeginnerGuideScreen` (chip bab, topik Open Canvas, `IllustratedStepDeck`, pil pilihan tenda). Tidak ada lagi rute stub; `ui/BackTopBar.kt` berisi `BackTopBar`.
 - Aset panduan (7B): 101 sketsa WebP di `assets/guides/` (40 Panduan, 24 `surv_*`, 37 `p3k_*`) dihasilkan `tools/compress-guides.py` (Pillow lokal, lebar maks 960 px, q70; hasil di-commit, tanpa dependensi build). Jalankan ulang skrip lalu `node tools/sync-first-aid.mjs` bila sketsa Flutter berubah. `BeginnerGuideDataTest` menjaga tiap berkas < 150 KB dan tanpa aset yatim. `ui/components/AssetImage` men-decode aset dengan downsample.
 - Unread persisten (7C): penanda baca komunitas disimpan di `AccountPrefs` `chat_read_marks_<userId>` (JSON `encodeReadMarks`), dipangkas ke komunitas yang diikuti, dan dihapus beserta `CommunityRepository.clearForAccountChange()` saat akun keluar/berganti. `readCursor(roomId)` = penanda lokal atau kursor server yang lebih baru.
 - Badge navbar (7C): `NavBarItem.badge` menggambar titik `notificationBadge` di tab Sosial dari `CommunityList.hasAnyUnread` (`ui/ShellViewModel`), disegarkan lewat `LifecycleStartEffect(userId)`. Fitur native; Flutter tidak punya badge navbar.
-- Ruang chat (7C): pil "N pesan belum dibaca" dari `computeUnreadMarker` (port Dart) dengan kursor yang diambil sebelum `markRead`; `markRead` ditunda sampai posisi awal selesai; pil hilang saat mengirim pesan. Token `@username` disorot (`mentionRanges`) dengan aksen `#A7F3D0` gelap / `#115E59` terang (≥ 4,5:1 di kedua bubble).
+- Ruang chat (7C): pil "N pesan belum dibaca" dari `computeUnreadMarker` (port Dart) dengan kursor yang diambil sebelum `markRead`; `markRead` ditunda sampai posisi awal selesai; pil hilang saat mengirim pesan. Token `@username` disorot (`mentionRanges`) dengan warna `mentionOutgoing`/`mentionIncoming` di `ChatRoomColors`.
 
 ### Fase 8: Polish UI (Prism)
 
@@ -90,8 +90,77 @@ Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation
 - Komponen bersama (8B, `ui/components/`): `HiqeoButton`/`HiqeoButtonPair`/`HiqeoIconButton`, `HiqeoTabHeader`/`HiqeoTabColumn`/`hiqeoContentWidth`, `TelemetrySurface` (berbingkai atau Open Canvas) + `OpenCanvasDivider`, `GradientCard` + `MeshPalette` (22 palet) + `MeshInk`, `DotMatrixText`, `HiqeoStateView`, `SegmentedSelector`, `HiqeoChip`, `HiqeoSearchField`, `HiqeoSwitch`, `MenuRow`, `HiqeoSheet`, `HiqeoDialog`, `SnackbarEffect` (satu `HiqeoSnackbarHost` di `HiqeoNavHost`), `HiqeoLogo`, `HiqeoSkeleton`. Layar baru memakai komponen ini, bukan `AlertDialog`/`TextButton`/`OutlinedButton`/`FilterChip` M3.
 - Tab utama (8C): Beranda baru (`BerandaScreen` + `BerandaViewModel` hanya-baca, `greetingForHour`), Profil, Peta, Lacak, dan Sosial memakai `HiqeoTabColumn`; Peringkat jadi bagian daftar Sosial (`leaderboardItems`).
 - Alur inti (8D): Siap Naik, Lacak Live, Detail Gunung, Peta Jalur/3D (`MapTopBar`, `GlassTier.OverMap`), SOS, P3K, Kontak Darurat, overlay SOS sekitar. `SlideToConfirm` memakai `systemGestureExclusion`, ketuk = dialog konfirmasi yang sama dengan TalkBack, dan haptik sekali di ambang 0,85.
-- Layar sekunder (8E): Riwayat, detail riwayat + segmen, Pencapaian, Kartu, Paywall, Akun + onboarding, Pengaturan, Notifikasi, Teman, Profil publik, ruang chat + Info komunitas, Panduan Pemula, Strava, Cuaca. Pesan ViewModel tampil lewat snackbar. Form memakai label terlihat, `KeyboardOptions`, dan inset IME lewat `safeDrawingPadding`/sheet.
+- Layar sekunder (8E): Riwayat, detail riwayat + segmen, Pencapaian, Kartu, Paywall, Akun + onboarding, Pengaturan, Notifikasi, Teman, Profil publik, ruang chat, Panduan Pemula, Strava, Cuaca. Pesan ViewModel tampil lewat snackbar. Form memakai label terlihat, `KeyboardOptions`, dan inset IME lewat `safeDrawingPadding`/sheet.
 - ViewModel tidak diubah selama Fase 8 (K16), kecuali `BerandaViewModel` baru. Tanpa dependensi baru dan tanpa `ui-test` Compose: tes UI berupa fungsi murni (`HiqeoButtonTest`, `MeshPaletteContrastTest`, `DotMatrixGlyphTest`, `LucideIconsTest`, `HiqeoColorSchemeTest`, `GreetingTest`).
+
+### Paritas Flutter: Beranda & sub-halaman
+
+Acuan: screenshot HP pengguna (360 × 800 dp, skala teks 0,9) dan `../app/lib`. Bagian ini mengganti keputusan Fase 8 K2 (mesh), K5 (selector), K6 (switch), dan K12 (isi Beranda).
+
+- Tipografi (`HiqeoTypography.kt`), berlaku di semua layar:
+  - `letterSpacing` yang kosong di Flutter diisi geometri Material 3 (bodyMedium 0,25; bodySmall 0,4; bodyLarge/labelMedium 0,5; titleMedium 0,15; titleSmall/labelLarge 0,1). `TextStyle(fontSize: …)` polos Flutter = `hiqeoText(size)`.
+  - Tinggi baris memakai `em`, sehingga `copy(fontSize = …)` ikut mengubahnya, dan `LineHeightStyle.Trim.None`.
+  - `FlutterTextMotion` (`TextMotion.Animated`) menempatkan glif di posisi pecahan piksel; tanpanya teks menyempit 3-6% di layar 320 dpi. `TextStyle(...)` mentah wajib memakainya.
+- `Modifier.insetBorder` = border `Container` Flutter (ikut mendorong isi). `Modifier.border` hanya untuk padanan `DecoratedBox`.
+- Kaca (`LiquidGlassSurface`): alfa isian mengikuti hasil ukur screenshot (gelap 0,026; terang 0,048), bukan angka di kode Flutter. Jendela dialog dan bottom sheet tidak punya blur, jadi `HiqeoDialog` dan `HiqeoSheet` beralas `surface` pekat.
+- Komponen khas di `ui/components/`: `MeshShader` (AGSL di API 33+, bitmap CPU dengan rumus sama di API 26-32), `Gooey` (selector dan switch), `AvatarBorder`, `SwipeToStartSlider`, `RadialTicks`, `Piko`, `OfficialBadge`, `GlassSheetHost` (sheet di dalam layar agar blur bekerja dan navbar tetap di atasnya), `HiqeoAlertDialog`/`HiqeoOutlinedField`, `insetBorder`/`TwoColumnRow`/`MetricCell` di `TelemetrySurface.kt`; `NavBarMorph` di `ui/nav/`; `HexagonBadge` di `feature/achievements/ui/`; `IllustratedStepDeck` di `feature/guides/ui/StepDeck.kt` (dipakai Panduan Pemula dan P3K).
+- Ikon `Icons.*_rounded` Flutter tersedia sebagai `ic_material_*.xml`.
+- `feature/preparation/`: `PackingList`, `HikingPlanEstimate`, `PreparationStore`, dan `PreparationViewModel` (gunung terpilih, perlengkapan, mulai pendakian, ringkasan cuaca/estimasi). Prakiraan per pos ada di `feature/weather/domain/RouteWeatherPosts.kt`.
+- Rute: `CuacaRute`, `EstimasiRute`, `PaywallRoute(requireFullSocial)`. `P3kDetail` dihapus; topik P3K terbuka di tempat.
+- Belum di-port: editor Kartu Story (Bagikan Streak/Lencana memakai berbagi teks sistem), verifikasi pelajar, dan riwayat langganan.
+
+### Paritas Flutter: Peta & sub-halaman
+
+Berkas ada di `feature/map/ui/`. ViewModel hanya membaca katalog, GPX, cuaca, dan estimasi yang sudah ada; `domain/`, `data/`, dan Room tidak berubah.
+
+- Peta Gunung (`MountainListScreen`): daftar Open Canvas, chip provinsi besar (`HiqeoChip(large = true)`), status Offline/Terkunci/persen/Gagal per baris, pita offline dari `Context.internetAvailability()`.
+- Detail Gunung (`MountainDetailScreen`): hero, pratinjau Mapbox (`TrailPreviewMap`, `textureView = true` agar sudut bulat ikut memotong), baris unduhan, ringkasan Cuaca/Estimasi (`RouteGlanceSheets`; ringkasan terbuka untuk semua, halaman penuh lewat gerbang Plus), dan INFORMASI JALUR (`TrailGuideSection`, logika murni di `TrailGuideText.kt`). Data panduan yang kosong ditulis "Belum ada data", bukan ditebak.
+- Peta Jalur (`TrailMapScreen` + `TrailMapViewModel`): kontrol dan panel memakai `MapGlass` dengan `MapOverlayTheme` (selalu palet gelap, tanpa blur). Satu panel tampil dengan prioritas petunjuk, kompas, HUD, lalu pratinjau. Kamera dan atribusi Mapbox mengikuti tinggi panel.
+- 3D memakai terrain Mapbox di peta yang sama (DEM sudah termasuk paket offline). Rute `PetaJalur3D` (WebView MapLibre) tinggal cadangan saat token Mapbox kosong.
+- Mode turun dari Peta Jalur hidup di `TrailMapViewModel`, tidak direkam, dan berhenti saat layar ditutup. Teks peringatan garis lurus tetap dari `StraightLineGuidanceTexts`.
+- `computeNextPostProgress` mode turun menerima rute `TrackRoute.reversed()` dan tidak membalik jarak pos lagi. Elevasi basecamp pada cuaca per pos diambil dari titik awal GPX.
+- Sheet kaca tema terang memakai isian 0,84 (Flutter 0,60) agar teks sekunder di atas tirai ≥ 4,5:1.
+
+### Paritas Flutter: Tracking & sub-halaman
+
+Tanpa endpoint, tabel, atau dependensi baru; `TrackingController`, `TrackingService`, checkpoint, dan sinkronisasi tidak berubah.
+
+- Hub Lacak (`feature/tracking/ui/LacakHomeScreen.kt`): dua kartu mode, pintasan Analitik dan Rekap (ikon gembok bila tanpa paket penuh), Riwayat. Memilih mode lain saat sesi berjalan hanya memunculkan pesan; sesi tidak diganti.
+- Live (`LiveTrackingScreen.kt`, `LiveGauges.kt`): rute `LacakLive(prepareJogging)`. `prepareJogging = true` membuka layar siap jogging; hub memanggil `controller.reset()` dulu agar hasil sesi sebelumnya tidak menutup layar. Skala gauge murni ada di `domain/TrackingGaugeScale.kt`.
+- Gerbang Analitik dan Rekap: `PlusAccess.hasFullPlanIncludingGrace` (Mahasiswa/Tahunan, termasuk tenggang; Starter tidak). Yang tidak berhak melihat `PlusLockedPage`.
+- Sumber data: sesi selesai yang lolos `isMeaningfulCompletedSession` di HP ini. Titik GPS dimuat hanya untuk sesi dalam rentang/tahun yang tampil. Belum ada penyimpanan data tubuh, jadi langkah dan kalori memakai 170 cm / 65 kg.
+- Analitik Lanjutan (`feature/analytics/`): `HikeAnalytics.build` + `SportScienceReport.build` (port Dart), grafik Canvas di `AnalyticsCharts.kt`. Warna grafik lewat `HiqeoColors.chart` (urutan tetap, lolos uji jarak warna di kedua tema), bukan token `zone*`. Beda dari Flutter: ACWR butuh beban di tiga minggu sebelumnya; tanpa itu rasionya selalu tepat 4 dan memicu peringatan cedera palsu.
+- Rekap Tahunan (`feature/recap/`): hanya angka dan aturan akses yang berasal dari Flutter; tampilannya baru dan tidak mengikuti Flutter. Tahun digambar sebagai punggungan (`render/RecapRidge.kt`), satu puncak per minggu aktif, dipakai layar dan poster. Setiap bab hanya tampil bila datanya ada.
+- Poster 9:16 (`render/RecapPoster.kt`): pratinjau adalah bitmap yang dibagikan lewat `KartuSharer`. "Sembunyikan lokasi" menghapus nama tempat dan bentuk rute. Tes piksel butuh `@GraphicsMode(NATIVE)`.
+- Belum di-port: ekspor video replay 9:16 milik Rekap Flutter (butuh encoder sendiri; Media3 di proyek ini hanya pemutar).
+
+### Paritas Flutter: Sosial & sub-halaman
+
+Tanpa endpoint, tabel, atau dependensi baru. Berkas ada di `feature/social/ui/`.
+
+- Tab Sosial (`SocialScreen.kt`): judul dan `GooeySelector` (Komunitas/Leaderboard, titik unread lewat `dot`) tetap di atas, isi bergulir di bawahnya. Tombol Teman dan Notifikasi tidak ada di sini (Teman dari Profil, Notifikasi dari Beranda). Gerbang Plus lewat sheet Piko di `GlassSheetHost`.
+- Ruang chat: `CommunityChatScreen.kt` (susunan, posisi gulir, sheet, dialog), `ChatRoomChrome.kt` (`ChatRoomColors`, header kaca, dropdown, pil tanggal/unread, toast), `ChatBubbles.kt`, `ChatComposer.kt`, `ChatSheets.kt`, `ChatMedia.kt`. Daftar mengalir di belakang header dan composer; `ChatSlot` (`domain/ChatTimeline.kt`) menentukan klaster, sudut gelembung, dan pemisah hari.
+- Dua sumber blur: `roomHaze` (daftar) untuk header dan composer, `screenHaze` (seluruh ruang) untuk dropdown.
+- Rute `KomunitasInfo` dihapus. Info komunitas adalah sheet tanpa daftar anggota, sama seperti Flutter; anggota tetap dimuat untuk nama, bingkai avatar, dan panel sebutan.
+- Border `LiquidGlassSurface` tidak mendorong isi, jadi padding memakai angka Flutter apa adanya. `Container(border)` Flutter mendorong isi: tambahkan lebar border ke padding.
+- `HiqeoAlertDialog` + `HiqeoOutlinedField` = `AlertDialog` + `TextField` bergaris Flutter. `ReportDialog.onSubmit` mengembalikan `Boolean`; dialog tertutup hanya bila laporan terkirim.
+- Media: `ChatMediaViewer` dan `ChatMediaPreview` digambar di dalam layar chat (bukan `Dialog`) agar kaca header punya blur. Satu ExoPlayer dibuat saat video diputar, bukan per pesan. `TextureView` harus terpasang sebelum rasio video diketahui: tanpa permukaan, ExoPlayer tidak pernah melaporkan ukuran. Pratinjau foto mematikan cache memori Coil karena URI kamera selalu sama.
+- `ChatMediaSharer`: unduh ke `cacheDir/share/` lewat `@BareHttpClient`. "Simpan ke galeri" hanya di API 29+ (tanpa izin penyimpanan).
+- Beda yang disengaja: kamera sistem menggantikan kamera di dalam aplikasi Flutter (tombol kamera membuka sheet foto/video/galeri), status "Mengirim…/Gagal terkirim" + Ulangi/Buang, "Versi offline" menggantikan jumlah anggota di header saat pesan dari cache, dan petunjuk privasi leaderboard.
+
+### Paritas Flutter: Profil & sub-halaman
+
+Tanpa endpoint, tabel, atau dependensi baru.
+
+- Profil (`ProfileScreens.kt`): identitas di tengah, tiga kartu mesh, ritme dan lencana, lalu menu garis tipis. Ringkasan dan ritme dihitung ulang saat akun berganti atau keluar, karena sesi disaring menurut pemiliknya.
+- Akun (`feature/auth/`): `AccountScreen.kt` (susunan), `AccountSheets.kt` (nama, username, sumber foto lewat `GlassSheetHost`), `AccountViewModel.kt`, `BirthDateDialog.kt` (kalender M3 berbahasa Indonesia; kepadatannya dikecilkan supaya tetap berjarak 16 dp di layar 360 dp).
+- Foto profil dan media chat memakai kerangka penampil yang sama (`ui/components/MediaViewer.kt`).
+- Riwayat: daftar di `HistoryScreens.kt` (gambar rute per baris), detail di `HistoryDetailScreen.kt` dan `SessionReportSections.kt`. Hitungannya murni di `history/domain/`: `RouteReplay` (posisi putar ulang menurut jarak, bukan indeks titik) dan `SessionReport` (port `SessionSportScienceReport`).
+- Peta detail riwayat 232 dp dikendalikan native lewat `showHistoryRoute(from, to, withHead)` di `history_map.html`. Rute digambar pada `style.load`, bukan `load`: tanpa sinyal ubin gagal dimuat dan `load` tidak pernah datang. Satu jari menggulir halaman, dua jari menggeser peta.
+- `scaleDownToWidth()` (`DotMatrixText.kt`) melaporkan tinggi intrinsik yang sudah diperkecil; tanpa itu label di bawah angka hilang di dalam baris `IntrinsicSize.Min`.
+- Angka desimal `DotMatrixText` memakai koma. Tepi isi sub-halaman 16 dp (sejajar tombol kembali), tab utama 20 dp.
+- Baris yang memuat `Avatar` berbingkai Plus jangan di-`clip`: bingkainya melebar melewati tepi baris.
+- "Kelola Langganan" membuka halaman langganan Play Store. Belum di-port: verifikasi pelajar dan riwayat langganan.
 
 ### Inventaris endpoint
 
@@ -127,7 +196,7 @@ Room `hiqeo.db` versi **4** (skema diekspor ke `app/schemas/`). Nama tabel/kolom
    - 6B (kode selesai, menunggu uji manual di emulator): cuaca Siap Naik (Open-Meteo), segmen riwayat, backup cloud, Strava.
    - 6C (kode selesai, menunggu uji manual di emulator): Kartu Pendakian (4 preset Canvas 1080×1350, foto latar EXIF-safe, berbagi PNG via FileProvider).
 7. Polish & Panduan Pemula (`docs/fase-7-polish-rencana.md`; kode selesai, menunggu uji manual di emulator): 7A gerbang Plus release + fallback WebGL, 7B Panduan Pemula + kompresi aset panduan, 7C unread persisten + badge navbar + pemisah unread + sorotan sebutan.
-8. Polish UI (`docs/fase-8-ui-rencana.md`; kode selesai, menunggu uji di HP fisik): 8A tema + splash + ikon Lucide, 8B komponen Prism bersama, 8C tab utama + Beranda, 8D alur inti, 8E layar sekunder.
+8. Polish UI (`docs/fase-8-ui-rencana.md`; kode selesai, menunggu uji di HP fisik): 8A tema + splash + ikon Lucide, 8B komponen Prism bersama, 8C tab utama + Beranda, 8D alur inti, 8E layar sekunder. Paritas Flutter: batch Beranda, Peta, Tracking, Sosial, dan Profil beserta sub-halamannya (kode selesai, menunggu uji di HP fisik).
 
 ## Perintah
 

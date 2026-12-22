@@ -1,6 +1,11 @@
 package id.nama.hiqeo.ui.components
 
+import android.os.Build
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -9,6 +14,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
@@ -18,17 +29,22 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import id.nama.hiqeo.ui.glass.LocalVisualEffectPolicy
+import id.nama.hiqeo.ui.theme.HiqeoMotion
 import id.nama.hiqeo.ui.theme.HiqeoShadow
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
-import kotlin.math.PI
-import kotlin.math.max
+import kotlin.math.ceil
 
 /**
  * Palet mesh 4-hue `HiqeoMeshPaletteSpec` (sama di kedua tema). Hanya palet yang dipakai layar yang sudah di-port (K3);
@@ -41,8 +57,10 @@ enum class MeshPalette(c0: Long, c1: Long, c2: Long, c3: Long, glow: Long, secon
     PeachSunrise(0xFFFFF4E6, 0xFFFFCC80, 0xFFFF8A65, 0xFFF48FB1, 0xFFFF8A65, 0xFFF48FB1), // 7. Profil - Km Jarak
     AuroraOrchid(0xFF00D4FF, 0xFFC2D9FF, 0xFFD99BFF, 0xFF7C3AED, 0xFF00D4FF, 0xFF7C3AED), // 8. Profil - Maks mdpl
     AlpenglowRose(0xFFFFF1F2, 0xFFFDA4AF, 0xFFC084FC, 0xFF60A5FA, 0xFFC084FC, 0xFFFDA4AF), // 9. Detail Gunung - Hero
+    GlacierSapphire(0xFFECFEFF, 0xFF67E8F9, 0xFF60A5FA, 0xFFA5B4FC, 0xFF67E8F9, 0xFFA5B4FC), // 12. Profil Pendaki Lain - Gunung Didaki
     CoralBlossom(0xFFFFF7ED, 0xFFFDBA74, 0xFFFB7185, 0xFFF472B6, 0xFFFB7185, 0xFFFDBA74), // 13. Profil Pendaki Lain - Jarak
     EmeraldBreeze(0xFFECFDF5, 0xFF86EFAC, 0xFF2DD4BF, 0xFF60A5FA, 0xFF2DD4BF, 0xFF86EFAC), // 14. Profil Pendaki Lain - Waktu
+    VeridianLagoon(0xFFF0FDFA, 0xFF5EEAD4, 0xFF38BDF8, 0xFFA78BFA, 0xFF5EEAD4, 0xFFA78BFA), // 15. Analitik Lanjutan - Hero
     AmberMeadow(0xFFFFFBEB, 0xFFFCD34D, 0xFFA3E635, 0xFF38BDF8, 0xFFFCD34D, 0xFFA3E635), // 16. Detail Riwayat - Hiking
     LimeFjord(0xFFF7FEE7, 0xFFBEF264, 0xFF34D399, 0xFF22D3EE, 0xFF34D399, 0xFF22D3EE), // 17. Detail Riwayat - Jogging
     ApricotRidge(0xFFFFF5EB, 0xFFFDBA74, 0xFFFBBF24, 0xFFC084FC, 0xFFFBBF24, 0xFFC084FC), // 18. Pilih Mode - Hiking
@@ -56,6 +74,11 @@ enum class MeshPalette(c0: Long, c1: Long, c2: Long, c3: Long, glow: Long, secon
     PlusAnnualViolet(0xFFF5F3FF, 0xFFC4B5FD, 0xFFF0ABFC, 0xFF93C5FD, 0xFFC4B5FD, 0xFFF0ABFC), // 27. Paywall - Tahunan
     PlusUltimaChampagne(0xFFFFFDF2, 0xFFFDE68A, 0xFFFBBF24, 0xFFF472B6, 0xFFFBBF24, 0xFFF472B6), // 28. Paywall - Ultima
     LeaderboardCrown(0xFFFAF3DF, 0xFFE5C158, 0xFFE6B597, 0xFFA8D8C8, 0xFFE5C158, 0xFFE6B597), // 41. Peringkat #1
+    CobaltMist(0xFFE0F2FE, 0xFF7DD3FC, 0xFF818CF8, 0xFF34D399, 0xFF7DD3FC, 0xFF818CF8), // 10. Cuaca rute - Hero
+    TwilightCitrus(0xFFFEF9C3, 0xFFFDE047, 0xFFFB923C, 0xFFE879F9, 0xFFFB923C, 0xFFE879F9), // Estimasi & itinerary - Hero
+    AlpineSky(0xFF87CEFA, 0xFFF4EDE4, 0xFF60A5FA, 0xFF2563EB, 0xFF60A5FA, 0xFF2563EB), // Beranda - Cuaca cerah
+    AlpineCloudMist(0xFFF0F7FF, 0xFFCBD5E1, 0xFF93C5FD, 0xFF818CF8, 0xFF93C5FD, 0xFF818CF8), // Beranda - Cuaca berawan
+    AlpineMonsoon(0xFFE0F7FF, 0xFF7DD3FC, 0xFF60A5FA, 0xFF3B82F6, 0xFF3B82F6, 0xFF7DD3FC), // Beranda - Cuaca hujan
     StreakPrismAurora(0xFFECFDF7, 0xFF5EEAD4, 0xFF93C5FD, 0xFFFDE68A, 0xFF5EEAD4, 0xFFFDE68A), // 42. Pencapaian - Streak
     ;
 
@@ -98,15 +121,39 @@ internal fun orderFourHues(raw: List<Color>): List<Color> {
     return listOf(sorted[0], sorted[1], sorted[3], sorted[2])
 }
 
-/** Empat warna peran painter setelah kalibrasi kontras (dipakai painter dan tes kontras). */
-internal fun meshRoleColors(palette: MeshPalette): List<Color> {
-    val r = orderFourHues(palette.colors)
-    return listOf(r[0], r[1], ensureBrightStop(r[2], 0.24f), ensureBrightStop(r[3], 0.30f))
+/** Warna kartu yang sudah diurutkan per peran; bisa di-lerp untuk transisi palet (`HiqeoResolvedMeshSpec`). */
+internal data class MeshSpec(val roles: List<Color>, val glow: Color, val secondaryGlow: Color)
+
+internal fun MeshPalette.spec() = MeshSpec(orderFourHues(colors), glow, secondaryGlow)
+
+internal fun lerpMesh(a: MeshSpec, b: MeshSpec, t: Float) =
+    MeshSpec(a.roles.zip(b.roles) { x, y -> lerpSrgb(x, y, t) }, lerpSrgb(a.glow, b.glow, t), lerpSrgb(a.secondaryGlow, b.secondaryGlow, t))
+
+/** Empat warna yang masuk ke shader: peran 2 dan 3 dikalibrasi kontras (dipakai painter dan tes kontras). */
+internal fun liftMeshRoles(roles: List<Color>): List<Color> =
+    listOf(roles[0], roles[1], ensureBrightStop(roles[2], 0.24f), ensureBrightStop(roles[3], 0.30f))
+
+/** Transisi palet `HiqeoAnimatedGradientCard`: 700 ms easeInOutCubic, langsung berganti saat reduce motion. */
+@Composable
+private fun animatedMeshSpec(palette: MeshPalette): MeshSpec {
+    val reduce = LocalVisualEffectPolicy.current.reduceMotion
+    val progress = remember { Animatable(1f) }
+    var from by remember { mutableStateOf(palette.spec()) }
+    var to by remember { mutableStateOf(from) }
+    LaunchedEffect(palette) {
+        val next = palette.spec()
+        if (next == to) return@LaunchedEffect
+        from = lerpMesh(from, to, HiqeoMotion.easeInOutCubic.transform(progress.value))
+        to = next
+        progress.snapTo(if (reduce) 1f else 0f)
+        progress.animateTo(1f, tween(HiqeoMotion.PALETTE_MS, easing = LinearEasing))
+    }
+    return lerpMesh(from, to, HiqeoMotion.easeInOutCubic.transform(progress.value))
 }
 
 /**
- * Port `HiqeoGradientCard` dengan painter fallback Flutter (tanpa shader AGSL, tanpa animasi; K2): dasar terang,
- * lima elips radial berbobot, bloom putih, berkas cahaya diagonal, lalu tepi kaca. Isi memakai tinta [MeshInk].
+ * Port `HiqeoGradientCard`: mesh `hiqeo_mesh.frag` (AGSL di API 33+, bitmap CPU dengan rumus sama di bawahnya), tepi
+ * kaca ganda, dan dua glow berwarna. [animatePalette] = `HiqeoAnimatedGradientCard`. Isi memakai tinta [MeshInk].
  */
 @Composable
 fun GradientCard(
@@ -117,64 +164,50 @@ fun GradientCard(
     radius: Dp = 26.dp,
     padding: PaddingValues = PaddingValues(20.dp),
     glowIntensity: Float = 1f,
+    animatePalette: Boolean = false,
+    verticalArrangement: Arrangement.Vertical = Arrangement.Top,
+    horizontalAlignment: Alignment.Horizontal = Alignment.Start,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val dark = LocalHiqeoColors.current.isDark
     val shape = RoundedCornerShape(radius)
     val k = glowIntensity.coerceIn(0f, 1.4f)
+    val spec = if (animatePalette) animatedMeshSpec(palette) else remember(palette) { palette.spec() }
     Column(
         modifier
             .then(
                 if (k > 0f) {
-                    Modifier.dropShadow(shape, HiqeoShadow.meshGlow(palette.glow, dark, k)).dropShadow(shape, HiqeoShadow.meshGlowSecondary(palette.secondaryGlow, dark, k))
+                    Modifier.dropShadow(shape, HiqeoShadow.meshGlow(spec.glow, dark, k)).dropShadow(shape, HiqeoShadow.meshGlowSecondary(spec.secondaryGlow, dark, k))
                 } else Modifier,
             )
             .clip(shape)
             .drawWithCache {
-                val roles = meshRoleColors(palette)
+                val roles = liftMeshRoles(spec.roles)
                 val r = radius.toPx()
-                onDrawBehind { drawMesh(roles, r, dark) }
+                val shader = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) ShaderBrush(meshRuntimeShader(roles, size.width, size.height)) else null
+                val bitmap by lazy(LazyThreadSafetyMode.NONE) { meshBitmap(roles, size.width, size.height).asImageBitmap() }
+                onDrawBehind {
+                    // RuntimeShader tidak didukung kanvas perangkat lunak (tangkapan layar View.draw).
+                    if (shader != null && drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
+                        drawRect(shader)
+                    } else {
+                        drawImage(bitmap, dstSize = IntSize(ceil(size.width).toInt(), ceil(size.height).toInt()), filterQuality = FilterQuality.Low)
+                    }
+                    drawMeshEdges(r, dark)
+                }
             }
             .then(if (onClick != null) Modifier.clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick) else Modifier)
             .padding(padding),
+        verticalArrangement = verticalArrangement,
+        horizontalAlignment = horizontalAlignment,
     ) {
         CompositionLocalProvider(LocalContentColor provides MeshInk.primary) { content() }
     }
 }
 
-private val STOPS_A = floatArrayOf(0f, 0.36f, 0.70f, 1f)
-private val STOPS_B = floatArrayOf(0f, 0.34f, 0.68f, 1f)
-private val STOPS_C = floatArrayOf(0f, 0.40f, 0.75f, 1f)
-private val STOPS_D = floatArrayOf(0f, 0.38f, 0.72f, 1f)
-private val STOPS_RAY = floatArrayOf(0f, 0.35f, 0.72f, 1f)
-
-private fun alphas(c: Color, vararg a: Float) = a.map { c.copy(alpha = it) }
 private fun argb(vararg values: Long) = values.map { Color(it) }
 
-/** `_drawEllipticalBlob`: lingkaran satuan berisi gradien radial, diputar lalu diskalakan menjadi elips. */
-private fun DrawScope.blob(cx: Float, cy: Float, rx: Float, ry: Float, angleRad: Float, stops: FloatArray, colors: List<Color>) {
-    withTransform({
-        translate(size.width * cx, size.height * cy)
-        if (angleRad != 0f) rotate((angleRad * 180f / PI).toFloat(), pivot = Offset.Zero)
-        scale(max(1f, size.width * rx), max(1f, size.height * ry), pivot = Offset.Zero)
-    }) {
-        drawCircle(Brush.radialGradient(*Array(4) { stops[it] to colors[it] }, center = Offset.Zero, radius = 1f), radius = 1f, center = Offset.Zero)
-    }
-}
-
-/** `paintMesh` cabang fallback dengan fase 0 (tanpa drift). [roles] = atas, tengah-kiri, kiri-bawah, kanan-tengah. */
-private fun DrawScope.drawMesh(roles: List<Color>, radius: Float, dark: Boolean) {
-    val (top, midLeft, bottomLeft, centerRight) = roles
-    drawRect(lerpSrgb(Color(0xFFF7F9FF), top, 0.32f))
-    blob(0.68f, 0.78f, 0.62f, 0.48f, -0.44f, STOPS_A, alphas(centerRight, 0.78f, 0.46f, 0.14f, 0f))
-    blob(0.18f, 0.46f, 0.54f, 0.44f, 0.35f, STOPS_A, alphas(midLeft, 0.74f, 0.42f, 0.14f, 0f))
-    blob(0.10f, 0.92f, 0.58f, 0.44f, -0.56f, STOPS_B, alphas(bottomLeft, 0.84f, 0.52f, 0.16f, 0f))
-    blob(0.24f, 0.14f, 0.50f, 0.34f, 0.18f, STOPS_C, alphas(lerpSrgb(top, Color.White, 0.35f), 0.42f, 0.20f, 0.06f, 0f))
-    blob(0.84f, 0.12f, 0.68f, 0.48f, -0.25f, STOPS_D, argb(0xF2FFFFFF, 0xADFFFFFF, 0x3DFFFFFF, 0x00FFFFFF))
-    blob(0.44f, -0.06f, 0.74f, 0.40f, 0f, STOPS_C, argb(0xE0FFFFFF, 0x85FFFFFF, 0x24FFFFFF, 0x00FFFFFF))
-    blob(0.54f, 0.44f, 0.15f, 0.76f, -0.68f, STOPS_RAY, argb(0x4DFFFFFF, 0x2EFFFFFF, 0x0FFFFFFF, 0x00FFFFFF))
-    blob(0.72f, 0.50f, 0.17f, 0.72f, -0.68f, STOPS_RAY, alphas(lerpSrgb(centerRight, Color.White, 0.76f), 0.24f, 0.14f, 0.04f, 0f))
-    blob(0.36f, 0.46f, 0.12f, 0.64f, -0.68f, STOPS_RAY, argb(0x33FFFFFF, 0x1AFFFFFF, 0x08FFFFFF, 0x00FFFFFF))
+private fun DrawScope.drawMeshEdges(radius: Float, dark: Boolean) {
     // Kilau dalam 1,8 dp lalu tepi 1 dp; di Alpine Frost tepinya gelap tipis agar sisi atas putih terpisah dari kanvas.
     val inner = 1.5.dp.toPx()
     drawRoundRect(

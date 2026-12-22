@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons radio_button_off_rounded (Apache 2.0), garis luar dari font yang dibawa Flutter. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,2.016C6.469,2.016,2.016,6.469,2.016,12C2.016,17.531,6.469,21.984,12,21.984C17.531,21.984,21.984,17.531,21.984,12C21.984,6.469,17.531,2.016,12,2.016ZM12,20.016C7.594,20.016,3.984,16.406,3.984,12C3.984,7.594,7.594,3.984,12,3.984C16.406,3.984,20.016,7.594,20.016,12C20.016,16.406,16.406,20.016,12,20.016Z" />
+</vector>

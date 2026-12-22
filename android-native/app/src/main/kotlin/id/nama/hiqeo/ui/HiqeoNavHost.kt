@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -39,10 +40,12 @@ import id.nama.hiqeo.R
 import id.nama.hiqeo.core.push.AppRoute
 import id.nama.hiqeo.core.push.SafetyAlerts
 import id.nama.hiqeo.feature.achievements.ui.AchievementsScreen
+import id.nama.hiqeo.feature.analytics.ui.AnalyticsScreen
 import id.nama.hiqeo.feature.auth.AccountScreen
 import id.nama.hiqeo.feature.auth.AuthUiState
 import id.nama.hiqeo.feature.auth.AuthViewModel
 import id.nama.hiqeo.feature.auth.ProfileOnboardingScreen
+import id.nama.hiqeo.feature.auth.SignInButtons
 import id.nama.hiqeo.feature.guides.ui.BeginnerGuideScreen
 import id.nama.hiqeo.feature.history.ui.HistoryDetailScreen
 import id.nama.hiqeo.feature.history.ui.HistoryListScreen
@@ -58,29 +61,30 @@ import id.nama.hiqeo.feature.map.ui.TrailMapScreen
 import id.nama.hiqeo.feature.notifications.ui.NotificationsScreen
 import id.nama.hiqeo.feature.notifications.ui.NotifikasiRoute
 import id.nama.hiqeo.feature.plus.ui.PaywallScreen
+import id.nama.hiqeo.feature.preparation.ui.EstimasiScreen
+import id.nama.hiqeo.feature.preparation.ui.SiapNaikScreen
 import id.nama.hiqeo.feature.profile.ui.ProfilPublik
 import id.nama.hiqeo.feature.profile.ui.ProfileLink
 import id.nama.hiqeo.feature.profile.ui.ProfileScreen
 import id.nama.hiqeo.feature.profile.ui.PublicProfileScreen
 import id.nama.hiqeo.feature.profile.ui.SettingsScreen
+import id.nama.hiqeo.feature.recap.ui.RecapScreen
 import id.nama.hiqeo.feature.safety.ui.EmergencyContactsScreen
-import id.nama.hiqeo.feature.safety.ui.FirstAidDetailScreen
-import id.nama.hiqeo.feature.safety.ui.FirstAidListScreen
+import id.nama.hiqeo.feature.safety.ui.FirstAidScreen
 import id.nama.hiqeo.feature.safety.ui.NearbySosOverlay
 import id.nama.hiqeo.feature.safety.ui.SosScreen
 import id.nama.hiqeo.feature.social.ui.CommunityChatScreen
-import id.nama.hiqeo.feature.social.ui.CommunityInfoScreen
 import id.nama.hiqeo.feature.social.ui.FriendsScreen
 import id.nama.hiqeo.feature.social.ui.KomunitasChat
-import id.nama.hiqeo.feature.social.ui.KomunitasInfo
 import id.nama.hiqeo.feature.social.ui.SocialScreen
 import id.nama.hiqeo.feature.tracking.ui.LacakHomeScreen
 import id.nama.hiqeo.feature.tracking.ui.LiveTrackingScreen
-import id.nama.hiqeo.feature.tracking.ui.SiapNaikScreen
+import id.nama.hiqeo.feature.weather.ui.CuacaRuteScreen
 import id.nama.hiqeo.ui.background.AppBackground
 import id.nama.hiqeo.ui.background.BackgroundPage
 import id.nama.hiqeo.ui.components.HiqeoSnackbarHost
 import id.nama.hiqeo.ui.components.LocalHiqeoSnackbar
+import id.nama.hiqeo.ui.components.SnackbarEffect
 import id.nama.hiqeo.ui.glass.LocalHazeState
 import id.nama.hiqeo.ui.nav.HiqeoNavBar
 import id.nama.hiqeo.ui.nav.NavBarItem
@@ -106,19 +110,25 @@ import kotlinx.serialization.Serializable
 @Serializable data class PetaJalur(val mountainId: String, val trailId: String)
 @Serializable data class PetaJalur3D(val mountainId: String, val trailId: String)
 @Serializable object SiapNaikRoute
-@Serializable object LacakLive
+@Serializable data class CuacaRute(val mountainId: String, val trailId: String)
+@Serializable data class EstimasiRute(val mountainId: String, val trailId: String)
+
+/** [prepareJogging]: layar siap mulai jogging dari Hub Lacak; false = rekaman yang sudah berjalan. */
+@Serializable data class LacakLive(val prepareJogging: Boolean = false)
+@Serializable object AnalitikRoute
+@Serializable object RekapRoute
 @Serializable object Akun
 @Serializable object LengkapiProfil
 @Serializable object SosRoute
 @Serializable object P3kRoute
-@Serializable data class P3kDetail(val topicId: String)
 @Serializable object KontakDarurat
 @Serializable object RiwayatRoute
 @Serializable object PencapaianRoute
 @Serializable object TemanRoute
 @Serializable object PengaturanRoute
 
-@Serializable object PaywallRoute
+/** [requireFullSocial]: dibuka dari gerbang sosial, jadi paket Starter aktif tetap ditawari paket yang membuka fitur sosial. */
+@Serializable data class PaywallRoute(val requireFullSocial: Boolean = false)
 
 /** `/panduan-pemula?topik=` Flutter: [topicId] membuka dan menggulir ke satu topik. */
 @Serializable data class PanduanPemulaRoute(val topicId: String? = null)
@@ -174,16 +184,26 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
                     enterTransition = { fadeIn(tween(HiqeoMotion.SCREEN_FADE_MS)) },
                     exitTransition = { fadeOut(tween(HiqeoMotion.TAB_FADE_MS)) },
                 ) {
-                    tabGraphs(navController, state)
+                    tabGraphs(navController, state, authViewModel)
                     composable<PetaDetail> {
                         MountainDetailScreen(
                             onBack = navController::popBackStack,
                             onOpenTrail = { m, t -> navController.navigate(PetaJalur(m, t)) },
                             onOpenTrail3D = { m, t -> navController.navigate(PetaJalur3D(m, t)) },
-                            onOpenPaywall = { navController.navigate(PaywallRoute) },
+                            onOpenWeather = { m, t -> navController.navigate(CuacaRute(m, t)) },
+                            onOpenEstimate = { m, t -> navController.navigate(EstimasiRute(m, t)) },
+                            onOpenPaywall = { navController.navigate(PaywallRoute()) },
+                            onSignIn = { navController.navigate(Akun) },
                         )
                     }
-                    composable<PetaJalur> { TrailMapScreen(onBack = navController::popBackStack) }
+                    composable<PetaJalur> {
+                        TrailMapScreen(
+                            onBack = navController::popBackStack,
+                            onSiapNaik = { navController.navigate(SiapNaikRoute) },
+                            onOpenLive = { navController.navigate(LacakLive()) },
+                            onSos = { navController.navigate(SosRoute) },
+                        )
+                    }
                     composable<PetaJalur3D> { backStack ->
                         val route = backStack.toRoute<PetaJalur3D>()
                         Trail3DScreen(
@@ -195,12 +215,33 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
                     composable<SiapNaikRoute> {
                         SiapNaikScreen(
                             onBack = navController::popBackStack,
-                            onStarted = { navController.navigate(LacakLive) { popUpTo<SiapNaikRoute> { inclusive = true } } },
-                            onOpenPaywall = { navController.navigate(PaywallRoute) },
+                            onStarted = { navController.navigate(LacakLive()) { popUpTo<SiapNaikRoute> { inclusive = true } } },
+                            onOpenPaywall = { navController.navigate(PaywallRoute()) },
+                            onSignIn = { navController.navigate(Akun) },
+                            onOpenWeather = { m, t -> navController.navigate(CuacaRute(m, t)) },
+                            onOpenEstimate = { m, t -> navController.navigate(EstimasiRute(m, t)) },
+                            onOpenMountain = { navController.navigate(PetaDetail(it)) },
                         )
                     }
-                    composable<LacakLive> {
-                        LiveTrackingScreen(onBack = navController::popBackStack, onClosed = { navController.popBackStack() }, onSos = { navController.navigate(SosRoute) })
+                    composable<CuacaRute> { CuacaRuteScreen(onBack = navController::popBackStack) }
+                    composable<EstimasiRute> { EstimasiScreen(onBack = navController::popBackStack) }
+                    composable<LacakLive> { backStack ->
+                        LiveTrackingScreen(backStack.toRoute<LacakLive>().prepareJogging, onBack = navController::popBackStack, onClosed = { navController.popBackStack() }, onSos = { navController.navigate(SosRoute) })
+                    }
+                    composable<AnalitikRoute> {
+                        AnalyticsScreen(
+                            onBack = navController::popBackStack,
+                            // Kembali ke Hub Lacak tempat mode dipilih.
+                            onStartActivity = { navController.popBackStack() },
+                            onOpenPlans = { navController.navigate(PaywallRoute(requireFullSocial = true)) },
+                        )
+                    }
+                    composable<RekapRoute> {
+                        RecapScreen(
+                            onBack = navController::popBackStack,
+                            onStartActivity = { navController.popBackStack() },
+                            onOpenPlans = { navController.navigate(PaywallRoute(requireFullSocial = true)) },
+                        )
                     }
                     composable<SosRoute> {
                         SosScreen(
@@ -209,16 +250,13 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
                             onFirstAid = { navController.navigate(P3kRoute) },
                         )
                     }
-                    composable<P3kRoute> { FirstAidListScreen(onBack = navController::popBackStack, onOpen = { navController.navigate(P3kDetail(it)) }) }
-                    composable<P3kDetail> { backStack ->
-                        FirstAidDetailScreen(backStack.toRoute<P3kDetail>().topicId, onBack = navController::popBackStack)
-                    }
+                    composable<P3kRoute> { FirstAidScreen(onBack = navController::popBackStack, onOpenSos = { navController.navigate(SosRoute) }) }
                     composable<KontakDarurat> { EmergencyContactsScreen(onBack = navController::popBackStack) }
                     composable<RiwayatRoute> {
                         HistoryListScreen(
                             onBack = navController::popBackStack,
                             onOpen = { navController.navigate(RiwayatDetail(it)) },
-                            onOpenPaywall = { navController.navigate(PaywallRoute) },
+                            onOpenPaywall = { navController.navigate(PaywallRoute()) },
                         )
                     }
                     composable<RiwayatDetail> {
@@ -234,21 +272,24 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
                     }
                     composable<ProfilPublik> { PublicProfileScreen(onBack = navController::popBackStack) }
                     composable<KomunitasChat> {
-                        CommunityChatScreen(onBack = navController::popBackStack, onOpenInfo = { navController.navigate(KomunitasInfo(it)) })
-                    }
-                    composable<KomunitasInfo> {
-                        CommunityInfoScreen(
+                        CommunityChatScreen(
                             onBack = navController::popBackStack,
-                            // Keluar/hapus: kembali ke daftar komunitas, ruang chat ikut ditutup.
-                            onGone = { navController.popBackStack<KomunitasChat>(inclusive = true) },
                             onOpenProfile = { navController.navigate(ProfilPublik(it)) },
+                            onSignIn = { navController.navigate(Akun) },
+                            onOpenPaywall = { navController.navigate(PaywallRoute(requireFullSocial = true)) },
                         )
                     }
                     composable<NotifikasiRoute> {
                         NotificationsScreen(onBack = navController::popBackStack, onRoute = navController::openRoute)
                     }
                     composable<PengaturanRoute> { SettingsScreen(onBack = navController::popBackStack) }
-                    composable<PaywallRoute> { PaywallScreen(onBack = navController::popBackStack) }
+                    composable<PaywallRoute> { backStack ->
+                        PaywallScreen(
+                            requireFullSocial = backStack.toRoute<PaywallRoute>().requireFullSocial,
+                            onBack = navController::popBackStack,
+                            onSignIn = { navController.navigate(Akun) },
+                        )
+                    }
                     composable<PanduanPemulaRoute> { backStack ->
                         BeginnerGuideScreen(
                             initialTopicId = backStack.toRoute<PanduanPemulaRoute>().topicId,
@@ -258,18 +299,19 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
                         )
                     }
                     composable<Akun> {
-                        AccountScreen(state, authViewModel, onEditProfile = { navController.navigate(LengkapiProfil) }, onBack = { navController.popBackStack() })
+                        AccountScreen(state, authViewModel, onOpenPlus = { navController.navigate(PaywallRoute()) }, onBack = { navController.popBackStack() })
                     }
                     composable<LengkapiProfil> {
                         ProfileOnboardingScreen(state, authViewModel, onDone = { navController.popBackStack() }, onBack = { navController.popBackStack() })
                     }
                 }
             }
+            val navShift = with(LocalDensity.current) { 90.dp.roundToPx() }
             AnimatedVisibility(
                 showNavBar,
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
-                enter = slideInVertically(tween(HiqeoMotion.NAV_HIDE_MS, easing = HiqeoMotion.navHide)) { it * 2 },
-                exit = slideOutVertically(tween(HiqeoMotion.NAV_HIDE_MS, easing = HiqeoMotion.navHide)) { it * 2 },
+                enter = slideInVertically(tween(HiqeoMotion.NAV_HIDE_MS, easing = HiqeoMotion.navHide)) { navShift } + fadeIn(tween(HiqeoMotion.NAV_HIDE_MS, easing = HiqeoMotion.navHide)),
+                exit = slideOutVertically(tween(HiqeoMotion.NAV_HIDE_MS, easing = HiqeoMotion.navHide)) { navShift } + fadeOut(tween(HiqeoMotion.NAV_HIDE_MS, easing = HiqeoMotion.navHide)),
             ) {
                 HiqeoNavBar(
                     tabs.map { tab -> if (tab.graph == GrupGraph) tab.item.copy(badge = socialUnread) else tab.item },
@@ -296,13 +338,13 @@ private fun backgroundPageFor(destination: NavDestination?): BackgroundPage {
         on(GrupGraph::class) -> BackgroundPage.Grup
         on(ProfilGraph::class) -> BackgroundPage.Profil
         on(PengaturanRoute::class, Akun::class, LengkapiProfil::class, SosRoute::class) -> BackgroundPage.Pengaturan
-        on(PaywallRoute::class) -> BackgroundPage.HiqeoPlus
+        on(PaywallRoute::class, CuacaRute::class, EstimasiRute::class, AnalitikRoute::class, RekapRoute::class) -> BackgroundPage.HiqeoPlus
         // Tab Peta native adalah daftar gunung (Flutter: peta penuh), jadi memakai konfigurasi petaDaftar.
         on(PetaGraph::class) -> BackgroundPage.PetaDaftar
         on(
             PetaDetail::class, PetaJalur::class, PetaJalur3D::class, LacakLive::class, RiwayatRoute::class,
-            RiwayatDetail::class, PencapaianRoute::class, TemanRoute::class, P3kRoute::class, P3kDetail::class,
-            PanduanPemulaRoute::class, Kartu::class,
+            RiwayatDetail::class, PencapaianRoute::class, TemanRoute::class, P3kRoute::class,
+            PanduanPemulaRoute::class, Kartu::class, KomunitasChat::class,
         ) -> BackgroundPage.PetaPenuh
         else -> BackgroundPage.Lainnya
     }
@@ -326,25 +368,25 @@ private fun NavHostController.switchTab(graph: Any) {
     }
 }
 
-private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController, state: AuthUiState) {
+private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController, state: AuthUiState, authViewModel: AuthViewModel) {
     navigation<BerandaGraph>(startDestination = BerandaHome) {
         composable<BerandaHome> {
             BerandaScreen(
                 onOpen = { link ->
                     when (link) {
                         BerandaLink.Profil -> if (state.signedIn) nav.switchTab(ProfilGraph) else nav.navigate(Akun)
+                        BerandaLink.Akun -> nav.navigate(Akun)
                         BerandaLink.Notifikasi -> nav.navigate(NotifikasiRoute)
                         BerandaLink.SiapNaik -> nav.navigate(SiapNaikRoute)
                         BerandaLink.Sos -> nav.navigate(SosRoute)
                         BerandaLink.P3k -> nav.navigate(P3kRoute)
-                        BerandaLink.Kontak -> nav.navigate(KontakDarurat)
                         BerandaLink.Pencapaian -> nav.navigate(PencapaianRoute)
-                        BerandaLink.Riwayat -> nav.navigate(RiwayatRoute)
-                        BerandaLink.Plus -> nav.navigate(PaywallRoute)
+                        BerandaLink.Plus -> nav.navigate(PaywallRoute())
                         BerandaLink.Panduan -> nav.navigate(PanduanPemulaRoute())
                     }
                 },
                 onOpenKartu = { nav.navigate(Kartu(it)) },
+                onOpenWeather = { mountainId, trailId -> nav.navigate(CuacaRute(mountainId, trailId)) },
             )
         }
     }
@@ -355,8 +397,12 @@ private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController
         composable<LacakHome> {
             LacakHomeScreen(
                 onHiking = { nav.navigate(SiapNaikRoute) },
-                onOpenLive = { nav.navigate(LacakLive) },
+                onOpenLive = { nav.navigate(LacakLive(it)) },
                 onRiwayat = { nav.navigate(RiwayatRoute) },
+                onAnalytics = { nav.navigate(AnalitikRoute) },
+                onRecap = { nav.navigate(RekapRoute) },
+                onSignIn = { nav.navigate(Akun) },
+                onOpenPaywall = { nav.navigate(PaywallRoute(requireFullSocial = true)) },
             )
         }
     }
@@ -364,10 +410,8 @@ private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController
         composable<GrupHome> {
             SocialScreen(
                 onOpenCommunity = { nav.navigate(KomunitasChat(it)) },
-                onOpenNotifications = { nav.navigate(NotifikasiRoute) },
-                onOpenFriends = { nav.navigate(TemanRoute) },
                 onSignIn = { nav.navigate(Akun) },
-                onOpenPaywall = { nav.navigate(PaywallRoute) },
+                onOpenPaywall = { nav.navigate(PaywallRoute(requireFullSocial = true)) },
                 onOpenProfile = { nav.navigate(ProfilPublik(it)) },
             )
         }
@@ -382,11 +426,15 @@ private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController
                         ProfileLink.Teman -> nav.navigate(TemanRoute)
                         ProfileLink.Pencapaian -> nav.navigate(PencapaianRoute)
                         ProfileLink.Kontak -> nav.navigate(KontakDarurat)
-                        ProfileLink.Plus -> nav.navigate(PaywallRoute)
+                        ProfileLink.Plus -> nav.navigate(PaywallRoute())
                         ProfileLink.Pengaturan -> nav.navigate(PengaturanRoute)
                     }
                 },
                 onOpenKartu = { nav.navigate(Kartu(it)) },
+                signIn = {
+                    SnackbarEffect(state.error, authViewModel::clearError)
+                    SignInButtons(state, authViewModel)
+                },
             )
         }
     }

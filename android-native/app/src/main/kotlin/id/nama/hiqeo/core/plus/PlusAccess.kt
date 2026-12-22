@@ -67,6 +67,9 @@ data class PlusAccess(
     val isGrace: Boolean get() = state == PlusAccessState.Grace
     val hasFullSocialAccess: Boolean get() = state == PlusAccessState.Active && normalizePlanId(planId) in SOCIAL_PLANS
 
+    /** Analitik lanjutan dan Rekap tahunan: paket yang sama dengan sosial, tetapi tetap terbuka selama masa tenggang. */
+    val hasFullPlanIncludingGrace: Boolean get() = hasPlus && normalizePlanId(planId) in SOCIAL_PLANS
+
     companion object {
         val FREE = PlusAccess(PlusAccessState.Free)
     }

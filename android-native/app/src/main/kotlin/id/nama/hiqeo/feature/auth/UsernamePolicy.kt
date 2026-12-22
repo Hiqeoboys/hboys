@@ -1,5 +1,11 @@
 package id.nama.hiqeo.feature.auth
 
+import id.nama.hiqeo.core.network.dto.ProfileDto
+import java.time.Duration
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.format.DateTimeParseException
+
 /**
  * Port 1:1 `app/lib/features/auth/domain/username_policy.dart` untuk umpan balik langsung.
  * Penegakan sebenarnya (regex dan `blocked_terms`) tetap di backend.
@@ -9,6 +15,7 @@ object UsernamePolicy {
     const val MAX_LENGTH = 20
     const val OFFICIAL_ACCOUNT_EMAIL = "hiqeoofficial@gmail.com"
     const val OFFICIAL_USERNAME = "hiqeo"
+    const val COOLDOWN_DAYS = 7
 
     private val allowedChars = Regex("^[a-z0-9_.]+$")
     private val uppercaseChars = Regex("[A-Z]")
@@ -24,6 +31,9 @@ object UsernamePolicy {
 
     fun isOfficialEmail(email: String?): Boolean =
         email != null && email.trim().lowercase() == OFFICIAL_ACCOUNT_EMAIL
+
+    fun isOfficialUsername(username: String?): Boolean =
+        username != null && username.trim().removePrefix("@").lowercase() == OFFICIAL_USERNAME
 
     /** Sama dengan fungsi SQL `public.normalize_username`: leetspeak, buang pemisah, ciutkan huruf berulang. */
     fun normalizeForModeration(input: String): String {
@@ -85,6 +95,22 @@ object UsernamePolicy {
         return UsernameValidation(value, lengthOk, charsOk, edgesOk, noDoubleDot, isReserved, error)
     }
 
+    /**
+     * Sisa hari sebelum username bisa diganti lagi; 0 = boleh sekarang (belum pernah diganti, lewat 7 hari, atau username
+     * lama melanggar aturan sehingga boleh langsung diperbaiki). [changedAt] = `username_changed_at` server.
+     */
+    fun cooldownDaysLeft(username: String?, changedAt: String?, now: Instant = Instant.now()): Int {
+        val changed = try {
+            OffsetDateTime.parse(changedAt ?: return 0).toInstant()
+        } catch (_: DateTimeParseException) {
+            return 0
+        }
+        if (username != null && !validate(username).isValid) return 0
+        val left = Duration.ofDays(COOLDOWN_DAYS.toLong()) - Duration.between(changed, now)
+        if (left.isNegative || left.isZero) return 0
+        return ((left.seconds + 86_399) / 86_400).toInt().coerceIn(1, COOLDOWN_DAYS)
+    }
+
     /** Hanya akun resmi terverifikasi yang boleh memakai nama tampilan "Hiqeo Official". */
     fun validateDisplayName(rawInput: String, userEmail: String? = null): String? {
         val trimmed = rawInput.trim()
@@ -111,3 +137,7 @@ data class UsernameValidation(
 ) {
     val isValid: Boolean get() = lengthOk && charsOk && edgesOk && noDoubleDot && !isReserved
 }
+
+/** Centang biru: akun resmi, admin, atau username resmi Hiqeo. */
+val ProfileDto.showsOfficialBadge: Boolean
+    get() = isOfficial || role.trim().lowercase() == "admin" || UsernamePolicy.isOfficialUsername(username)

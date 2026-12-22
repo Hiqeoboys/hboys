@@ -45,15 +45,16 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import id.nama.hiqeo.R
+import id.nama.hiqeo.feature.history.ui.stravaInk
 import id.nama.hiqeo.feature.tracking.domain.formatDistanceValue
 import id.nama.hiqeo.feature.tracking.domain.formatElevationValue
 import id.nama.hiqeo.feature.tracking.domain.formatTimer
 import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoChip
-import id.nama.hiqeo.ui.components.HiqeoIconButton
 import id.nama.hiqeo.ui.components.HiqeoSheet
 import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
+import id.nama.hiqeo.ui.components.HiqeoTextButton
 import id.nama.hiqeo.ui.components.MenuRow
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
 import id.nama.hiqeo.ui.components.TelemetrySurface
@@ -106,14 +107,16 @@ fun StravaImportSheet(
         onOpenSession(id)
     }
 
-    HiqeoSheet("Impor dari Strava", onDismiss, subtitle = state.quota?.let { q ->
-        if (q.isUnlimited) "Kuota impor: Tanpa batas (Hiqeo Plus)" else "Sisa kuota impor: ${q.remaining ?: 0} dari ${q.limit ?: 3}"
-    }) {
+    HiqeoSheet("Impor Riwayat Strava", onDismiss, subtitle = state.quota?.let { q ->
+        if (q.isUnlimited) "Kuota impor tanpa batas (Hiqeo Plus)" else "Sisa kuota impor: ${q.remaining ?: 0} dari ${q.limit ?: 3}"
+    } ?: "Simpan ke Riwayat dan buat Kartu Pendakian") {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = HiqeoSpacing.md, bottom = HiqeoSpacing.xl),
             verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.md),
         ) {
-            (browserError ?: state.errorMessage)?.let { StatusLine(R.drawable.ic_lucide_circle_alert, it, MaterialTheme.colorScheme.error) }
+            (browserError ?: state.errorMessage)?.let {
+                StatusLine(R.drawable.ic_lucide_circle_alert, it, MaterialTheme.colorScheme.error, action = "Coba lagi", enabled = !state.loading && !state.busy, onAction = viewModel::refresh)
+            }
             state.infoMessage?.let { StatusLine(R.drawable.ic_lucide_circle_check, it, colors.successText) }
 
             state.limitReachedMessage?.let { msg ->
@@ -134,7 +137,6 @@ fun StravaImportSheet(
                     if (state.busy && state.importingActivityId == null) "Mengimpor GPX…" else "Impor berkas GPX (.gpx)",
                     { if (!state.busy) pickGpx.launch(arrayOf("application/gpx+xml", "application/xml", "text/xml", "application/octet-stream", "*/*")) },
                     subtitle = "Maks 20 MB, dari penyimpanan HP",
-                    trailing = { HiqeoIconButton(R.drawable.ic_lucide_refresh_cw, "Segarkan status Strava", { if (!state.loading && !state.busy) viewModel.refresh() }) },
                 )
             }
 
@@ -152,7 +154,14 @@ fun StravaImportSheet(
                     )
                 }
                 state.oauthConnected -> {
-                    state.athleteName?.takeIf { it.isNotBlank() }?.let { StatusLine(R.drawable.ic_lucide_circle_check, "Terhubung sebagai $it", colors.successText) }
+                    StatusLine(
+                        R.drawable.ic_lucide_circle_check,
+                        state.athleteName?.takeIf { it.isNotBlank() }?.let { "Terhubung sebagai $it" } ?: "Strava terhubung",
+                        colors.successText,
+                        action = "Segarkan",
+                        enabled = !state.loading && !state.busy,
+                        onAction = viewModel::refresh,
+                    )
                     if (state.loading && state.activities.isEmpty()) {
                         HiqeoSkeleton(rows = 3, rowHeight = 52.dp)
                     } else if (state.activities.isEmpty()) {
@@ -166,8 +175,8 @@ fun StravaImportSheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.md),
                                 ) {
-                                    Box(Modifier.size(40.dp).background(colors.secondary, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                                        Icon(painterResource(R.drawable.ic_lucide_activity), contentDescription = null, Modifier.size(20.dp), tint = colors.textPrimary)
+                                    Box(Modifier.size(38.dp).background(colors.stravaInk.copy(alpha = 0.14f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                                        Icon(painterResource(R.drawable.ic_lucide_activity), contentDescription = null, Modifier.size(19.dp), tint = colors.stravaInk)
                                     }
                                     Column(Modifier.weight(1f)) {
                                         Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -192,10 +201,13 @@ fun StravaImportSheet(
 }
 
 @Composable
-private fun StatusLine(@DrawableRes icon: Int, text: String, tint: Color) {
-    Row(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.Top) {
-        Icon(painterResource(icon), contentDescription = null, Modifier.size(16.dp), tint = tint)
-        Spacer(Modifier.width(8.dp))
-        Text(text, style = MaterialTheme.typography.bodySmall, color = tint)
+private fun StatusLine(@DrawableRes icon: Int, text: String, tint: Color, action: String? = null, enabled: Boolean = true, onAction: () -> Unit = {}) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+            Icon(painterResource(icon), contentDescription = null, Modifier.size(16.dp), tint = tint)
+            Spacer(Modifier.width(8.dp))
+            Text(text, style = MaterialTheme.typography.bodySmall, color = tint)
+        }
+        if (action != null) HiqeoTextButton(action, onAction, enabled = enabled)
     }
 }

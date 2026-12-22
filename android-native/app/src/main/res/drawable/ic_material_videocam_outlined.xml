@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons videocam_outlined (Apache 2.0), garis luar dari font yang dibawa Flutter. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M15,8.016L15,15.984L5.016,15.984L5.016,8.016L15,8.016ZM15.984,6L3.984,6C3.469,6,3,6.469,3,6.984L3,17.016C3,17.531,3.469,18,3.984,18L15.984,18C16.547,18,17.016,17.531,17.016,17.016L17.016,13.5L21,17.484L21,6.516L17.016,10.5L17.016,6.984C17.016,6.469,16.547,6,15.984,6Z" />
+</vector>

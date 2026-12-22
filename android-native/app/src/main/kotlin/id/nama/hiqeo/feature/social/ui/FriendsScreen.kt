@@ -2,20 +2,21 @@ package id.nama.hiqeo.feature.social.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,9 +29,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -46,20 +50,26 @@ import id.nama.hiqeo.core.network.dto.UserSummaryDto
 import id.nama.hiqeo.core.plus.hasFullPlusSocial
 import id.nama.hiqeo.core.realtime.RealtimeClient
 import id.nama.hiqeo.core.realtime.RealtimeEvent
+import id.nama.hiqeo.feature.plus.ui.PlusNotice
 import id.nama.hiqeo.feature.profile.data.UserDirectory
 import id.nama.hiqeo.feature.social.data.SocialRepository
 import id.nama.hiqeo.ui.BackTopBar
 import id.nama.hiqeo.ui.components.Avatar
-import id.nama.hiqeo.ui.components.HiqeoChip
-import id.nama.hiqeo.ui.components.HiqeoDialog
-import id.nama.hiqeo.ui.components.HiqeoIconButton
+import id.nama.hiqeo.ui.components.HiqeoAlertDialog
+import id.nama.hiqeo.ui.components.HiqeoButtonVariant
+import id.nama.hiqeo.ui.components.HiqeoPillButton
+import id.nama.hiqeo.ui.components.HiqeoPullToRefresh
 import id.nama.hiqeo.ui.components.HiqeoSearchField
 import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
+import id.nama.hiqeo.ui.components.OfficialBadge
 import id.nama.hiqeo.ui.components.SnackbarEffect
+import id.nama.hiqeo.ui.components.TelemetrySurface
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
+import id.nama.hiqeo.ui.theme.hiqeoText
+import id.nama.hiqeo.ui.theme.tabular
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -80,7 +90,14 @@ data class FriendsState(
     val outgoing: List<FriendshipDto> = emptyList(),
     val loading: Boolean = true,
     val message: String? = null,
-)
+    /** Pemuatan terakhir gagal, jadi daftar kosong belum tentu berarti tidak punya teman. */
+    val loadFailed: Boolean = false,
+) {
+    val isEmpty: Boolean get() = accepted.isEmpty() && incoming.isEmpty() && outgoing.isEmpty()
+}
+
+/** Hasil untuk [query]; [users] null bila pencarian gagal. */
+data class FriendSearch(val query: String, val users: List<UserSummaryDto>?)
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 @HiltViewModel
@@ -95,12 +112,21 @@ class FriendsViewModel @Inject constructor(
 
     val query = MutableStateFlow("")
 
-    /** Debounce 500 ms seperti Flutter; galat jaringan berarti daftar kosong. */
-    val results: StateFlow<List<UserSummaryDto>> = query
+    /** Debounce 500 ms seperti Flutter. */
+    val results: StateFlow<FriendSearch> = query
         .debounce(500)
         .distinctUntilChanged()
-        .mapLatest { q -> runCatching { directory.search(q) }.getOrDefault(emptyList()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .mapLatest { q ->
+            FriendSearch(
+                q,
+                try {
+                    directory.search(q)
+                } catch (_: ApiException) {
+                    null
+                },
+            )
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FriendSearch("", emptyList()))
 
     val signedIn: Boolean get() = tokenStore.current()?.user != null
 
@@ -151,12 +177,13 @@ class FriendsViewModel @Inject constructor(
                     message = message,
                 )
             } catch (e: ApiException) {
-                mutable.value.copy(loading = false, message = message ?: if (e.statusCode == 0) "Tidak ada koneksi internet." else e.message)
+                mutable.value.copy(loading = false, loadFailed = true, message = message ?: if (e.statusCode == 0) "Tidak ada koneksi internet." else e.message)
             }
         }
     }
 }
 
+/** Port `FriendsPage`: cari, permintaan masuk dalam kartu, lalu daftar teman Open Canvas. */
 @Composable
 fun FriendsScreen(onBack: () -> Unit, onOpenProfile: (String) -> Unit, viewModel: FriendsViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -166,107 +193,145 @@ fun FriendsScreen(onBack: () -> Unit, onOpenProfile: (String) -> Unit, viewModel
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
     SnackbarEffect(state.message)
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        BackTopBar("Teman", onBack)
+        BackTopBar("Daftar Teman", onBack)
         if (!viewModel.signedIn) {
-            HiqeoStateView(R.drawable.ic_lucide_users, "Masuk untuk berteman", "Masuk akun untuk berteman dengan pendaki lain.", Modifier.padding(20.dp))
+            HiqeoStateView(R.drawable.ic_lucide_users, "Masuk untuk berteman", "Masuk akun untuk berteman dengan pendaki lain.", Modifier.padding(16.dp))
             return@Column
         }
-        LazyColumn(
-            Modifier.hiqeoContentWidth(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = HiqeoSpacing.xl),
-            verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.xs),
-        ) {
-            item(key = "search") {
-                HiqeoSearchField(query, { viewModel.query.value = it.take(33) }, placeholder = "Cari @username", modifier = Modifier.padding(bottom = HiqeoSpacing.sm))
-            }
-            if (query.isNotBlank()) {
-                if (!viewModel.canRequest) {
-                    item(key = "plus") {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(painterResource(R.drawable.ic_lucide_lock), contentDescription = null, Modifier.size(15.dp), tint = colors.textSecondary)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Mengirim permintaan pertemanan butuh Hiqeo Plus.", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+        HiqeoPullToRefresh(state.loading && !state.isEmpty, viewModel::refresh, Modifier.weight(1f)) {
+            LazyColumn(
+                Modifier.fillMaxSize().hiqeoContentWidth(),
+                contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = HiqeoSpacing.xl),
+            ) {
+                item(key = "search") { HiqeoSearchField(query, { viewModel.query.value = it.take(33) }, "Cari @username pendaki…") }
+                if (query.isNotBlank()) searchResults(query, results, state, viewModel, onOpenProfile)
+                if (state.incoming.isNotEmpty()) {
+                    sectionTitle("Permintaan pertemanan (${state.incoming.size})")
+                    items(state.incoming, key = { "in-${it.id}" }) { f -> RequestCard(f, !state.loading, { f.otherId?.let(onOpenProfile) }) { viewModel.respond(f, it) } }
+                }
+                if (state.outgoing.isNotEmpty()) {
+                    sectionTitle("Menunggu jawaban")
+                    items(state.outgoing, key = { "out-${it.id}" }) { f ->
+                        PersonRow(f, { f.otherId?.let(onOpenProfile) }) { HiqeoPillButton("Batalkan", { viewModel.remove(f) }, enabled = !state.loading) }
+                    }
+                }
+                if (state.accepted.isNotEmpty()) {
+                    sectionTitle("Teman (${state.accepted.size})")
+                    items(state.accepted, key = { "friend-${it.id}" }) { f ->
+                        PersonRow(f, { f.otherId?.let(onOpenProfile) }) {
+                            // Ikon 18 dp di tengah area sentuh 48 dp, digeser supaya tepinya sejajar tepi kolom.
+                            Box(
+                                Modifier.offset(x = 15.dp).size(48.dp).clip(CircleShape).clickable(enabled = !state.loading, role = Role.Button) { removing = f.id },
+                                contentAlignment = Alignment.Center,
+                            ) { Icon(painterResource(R.drawable.ic_lucide_trash_2), "Hapus ${f.label}", Modifier.size(18.dp), tint = colors.warningText) }
                         }
                     }
                 }
-                items(results, key = { "search-${it.id}" }) { user ->
-                    PersonRow(user.avatarUrl, user.label, "@${user.username.orEmpty()}", user.hasPlusRim, onOpen = { onOpenProfile(user.id) }) {
-                        if (viewModel.canRequest && !state.loading) HiqeoChip("Tambah", selected = true, onClick = { viewModel.request(user) })
+                if (state.isEmpty && query.isBlank()) {
+                    item(key = "empty") {
+                        when {
+                            state.loading -> HiqeoSkeleton(Modifier.padding(top = 20.dp), rows = 4, rowHeight = 56.dp)
+                            state.loadFailed -> HiqeoStateView(R.drawable.ic_lucide_wifi_off, "Daftar teman belum bisa dimuat", "Periksa koneksi internetmu, lalu coba lagi.", actionLabel = "Coba lagi", onAction = viewModel::refresh, isError = true)
+                            else -> HiqeoStateView(R.drawable.ic_lucide_user_plus, "Belum ada teman", "Cari username pendaki di atas untuk mulai berteman.")
+                        }
                     }
                 }
-            }
-            section("Permintaan masuk", state.incoming) { f ->
-                PersonRow(f.avatarUrl, f.label, null, f.hasPlusRim, onOpen = { f.otherId?.let(onOpenProfile) }) {
-                    if (!state.loading) {
-                        HiqeoChip("Tolak", selected = false, onClick = { viewModel.respond(f, false) })
-                        HiqeoChip("Terima", selected = true, onClick = { viewModel.respond(f, true) })
-                    }
-                }
-            }
-            section("Menunggu jawaban", state.outgoing) { f ->
-                PersonRow(f.avatarUrl, f.label, null, f.hasPlusRim, onOpen = { f.otherId?.let(onOpenProfile) }) {
-                    if (!state.loading) HiqeoChip("Batalkan", selected = false, onClick = { viewModel.remove(f) })
-                }
-            }
-            section("Teman", state.accepted) { f ->
-                PersonRow(f.avatarUrl, f.label, f.username?.let { "@$it" }, f.hasPlusRim, onOpen = { f.otherId?.let(onOpenProfile) }) {
-                    if (!state.loading) HiqeoIconButton(R.drawable.ic_lucide_x, "Hapus ${f.label}", { removing = f.id })
-                }
-            }
-            if (state.loading && state.accepted.isEmpty()) item(key = "loading") { HiqeoSkeleton(rows = 3) }
-            if (!state.loading && state.accepted.isEmpty() && state.incoming.isEmpty() && state.outgoing.isEmpty() && query.isBlank()) {
-                item(key = "empty") { HiqeoStateView(R.drawable.ic_lucide_user_plus, "Belum ada teman", "Cari username untuk mulai berteman.") }
             }
         }
     }
     removing?.let { id ->
         val friendship = state.accepted.firstOrNull { it.id == id }
-        HiqeoDialog(
-            title = "Hapus teman?",
-            message = "${friendship?.label ?: "Teman ini"} akan dihapus dari daftar temanmu.",
+        HiqeoAlertDialog(
+            "Hapus teman?",
             confirmLabel = "Hapus",
             onConfirm = {
                 removing = null
                 friendship?.let(viewModel::remove)
             },
             onDismiss = { removing = null },
-            icon = R.drawable.ic_lucide_users,
-        )
-    }
-}
-
-private fun androidx.compose.foundation.lazy.LazyListScope.section(title: String, rows: List<FriendshipDto>, row: @Composable (FriendshipDto) -> Unit) {
-    if (rows.isEmpty()) return
-    item(key = "title-$title") {
-        Text(title, Modifier.padding(top = HiqeoSpacing.md, bottom = HiqeoSpacing.xs).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-    }
-    items(rows, key = { "$title-${it.id}" }) { row(it) }
-}
-
-/** Baris orang Open Canvas: avatar + nama membuka profil, aksi di kanan. */
-@Composable
-private fun PersonRow(
-    avatarUrl: String?,
-    label: String,
-    subtitle: String?,
-    plusRim: Boolean,
-    onOpen: () -> Unit,
-    actions: @Composable RowScope.() -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm),
-    ) {
-        Row(
-            Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button, onClickLabel = "Buka profil", onClick = onOpen).padding(vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.md),
+            confirmColor = colors.warningText,
         ) {
-            Avatar(avatarUrl, label, 44.dp, plusRim = plusRim)
-            Column {
-                Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = LocalHiqeoColors.current.textSecondary) }
+            Text("${friendship?.label ?: "Teman ini"} akan dihapus dari daftar temanmu.", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+        }
+    }
+}
+
+private fun LazyListScope.searchResults(query: String, results: FriendSearch, state: FriendsState, viewModel: FriendsViewModel, onOpenProfile: (String) -> Unit) {
+    val users = results.users
+    if (!viewModel.canRequest) {
+        item(key = "plus") { PlusNotice("Mengirim permintaan pertemanan butuh Hiqeo Plus.", R.drawable.ic_lucide_lock, Modifier.padding(top = 12.dp)) }
+    }
+    if (results.query != query) {
+        item(key = "searching") { SearchNote("Mencari…") }
+    } else if (users == null) {
+        item(key = "search-error") { SearchNote("Pencarian belum berhasil. Periksa koneksi internetmu.") }
+    } else if (users.isEmpty()) {
+        item(key = "search-empty") { SearchNote("Tidak ada akun dengan awalan \"@${query.trim().removePrefix("@")}\".") }
+    } else {
+        items(users, key = { "search-${it.id}" }) { user ->
+            fun of(list: List<FriendshipDto>) = list.firstOrNull { it.otherId == user.id }
+            PersonRow(user.avatarUrl, user.label, user.username, user.isOfficial, user.hasPlusRim, { onOpenProfile(user.id) }) {
+                val incoming = of(state.incoming)
+                when {
+                    of(state.accepted) != null -> RelationNote("Teman")
+                    of(state.outgoing) != null -> RelationNote("Menunggu")
+                    incoming != null -> HiqeoPillButton("Terima", { viewModel.respond(incoming, true) }, variant = HiqeoButtonVariant.Primary, enabled = !state.loading)
+                    viewModel.canRequest -> HiqeoPillButton("Tambah", { viewModel.request(user) }, variant = HiqeoButtonVariant.Primary, enabled = !state.loading)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchNote(text: String) = Text(
+    text,
+    Modifier.padding(vertical = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
+    style = MaterialTheme.typography.bodyMedium,
+    color = LocalHiqeoColors.current.textSecondary,
+)
+
+@Composable
+private fun RelationNote(text: String) = Text(text, style = hiqeoText(12.5, FontWeight.Bold), color = LocalHiqeoColors.current.textSecondary)
+
+private fun LazyListScope.sectionTitle(title: String) = item(key = title.substringBefore(" (")) {
+    Text(title, Modifier.padding(top = 24.dp, bottom = 8.dp).semantics { heading() }, style = hiqeoText(13.0, FontWeight.Bold).tabular(), color = LocalHiqeoColors.current.textSecondary)
+}
+
+/** Permintaan masuk dibingkai karena menunggu keputusan; tombolnya di bawah nama supaya nama panjang tidak terpotong. */
+@Composable
+private fun RequestCard(f: FriendshipDto, enabled: Boolean, onOpen: () -> Unit, onRespond: (Boolean) -> Unit) {
+    TelemetrySurface(Modifier.fillMaxWidth().padding(bottom = 10.dp), framed = true, radius = 18.dp, padding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+        PersonRow(f, onOpen) {}
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.End)) {
+            HiqeoPillButton("Tolak", { onRespond(false) }, enabled = enabled)
+            HiqeoPillButton("Terima", { onRespond(true) }, variant = HiqeoButtonVariant.Primary, enabled = enabled)
+        }
+    }
+}
+
+@Composable
+private fun PersonRow(f: FriendshipDto, onOpen: () -> Unit, actions: @Composable RowScope.() -> Unit) =
+    PersonRow(f.avatarUrl, f.label, f.username, f.isOfficial, f.hasPlusRim, onOpen, actions)
+
+/** Avatar dan nama membuka profil, aksi di kanan. Nama pengguna dilewati bila sudah menjadi labelnya. */
+@Composable
+private fun PersonRow(avatarUrl: String?, label: String, username: String?, official: Boolean, plusRim: Boolean, onOpen: () -> Unit, actions: @Composable RowScope.() -> Unit) {
+    val c = LocalHiqeoColors.current
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Row(
+            // Tanpa clip: bingkai avatar Plus melebar melewati tepi baris.
+            Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = "Buka profil", onClick = onOpen).padding(vertical = 10.dp),
+            Arrangement.spacedBy(12.dp),
+            Alignment.CenterVertically,
+        ) {
+            Avatar(avatarUrl, label, 42.dp, plusRim = plusRim)
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, Modifier.weight(1f, fill = false), style = hiqeoText(14.5, FontWeight.Bold), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (official) OfficialBadge(Modifier.padding(start = 5.dp), 15.dp)
+                }
+                username?.takeIf { "@$it" != label }?.let { Text("@$it", style = hiqeoText(12.5), color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
         }
         actions()

@@ -33,6 +33,7 @@ data class LeaderboardEntryDto(
     @SerialName("max_elevation_m") val maxElevationM: Double = 0.0,
     @SerialName("is_official") val isOfficial: Boolean = false,
     @SerialName("has_plus_rim") val hasPlusRim: Boolean = false,
+    @SerialName("plus_plan_id") val plusPlanId: String? = null,
 )
 
 @Serializable

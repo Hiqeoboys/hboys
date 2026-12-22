@@ -1,7 +1,10 @@
 package id.nama.hiqeo.feature.social.ui
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -10,13 +13,17 @@ import androidx.navigation.toRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import id.nama.hiqeo.core.auth.TokenStore
+import id.nama.hiqeo.core.media.compressAvatarWebp
 import id.nama.hiqeo.core.media.compressChatPhotoWebp
 import id.nama.hiqeo.core.media.prepareChatVideo
 import id.nama.hiqeo.core.network.ApiException
 import id.nama.hiqeo.core.network.dto.CommunityDto
 import id.nama.hiqeo.core.network.dto.CommunityMemberDto
 import id.nama.hiqeo.core.network.dto.CommunityMessageDto
+import id.nama.hiqeo.core.network.dto.FriendshipDto
 import id.nama.hiqeo.core.network.dto.SendMessageRequest
+import id.nama.hiqeo.core.plus.PlusAccess
+import id.nama.hiqeo.core.plus.PlusRepository
 import id.nama.hiqeo.core.plus.hasFullPlusSocial
 import id.nama.hiqeo.core.plus.requiresPlusSocial
 import id.nama.hiqeo.core.push.SafetyAlerts
@@ -60,11 +67,16 @@ enum class SendStatus { Sent, Sending, Failed }
 
 data class ChatMessage(val dto: CommunityMessageDto, val status: SendStatus = SendStatus.Sent)
 
+/** Pesan melayang di atas ruang chat. */
+data class ChatNotice(val text: String, val isError: Boolean)
+
 data class ChatUiState(
     val community: CommunityDto? = null,
     val messages: List<ChatMessage> = emptyList(),
     val members: List<CommunityMemberDto> = emptyList(),
     val loading: Boolean = true,
+    /** Muat pertama gagal dan belum ada pesan yang bisa ditampilkan. */
+    val loadFailed: Boolean = false,
     val loadingOlder: Boolean = false,
     val reachedStart: Boolean = false,
     val fromCache: Boolean = false,
@@ -72,7 +84,15 @@ data class ChatUiState(
     /** Teks progres media ("Memproses video…", "Mengunggah…"); null bila tidak ada unggahan berjalan. */
     val mediaStatus: String? = null,
     val plusRequired: Boolean = false,
-    val notice: String? = null,
+    val notice: ChatNotice? = null,
+    /** Aksi komunitas (gabung, keluar, simpan, hapus) atau media sedang berjalan. */
+    val busy: Boolean = false,
+    /** Galat aksi komunitas, ditampilkan di dialognya. */
+    val actionError: String? = null,
+    /** Sudah keluar dari komunitas atau komunitasnya dihapus: layar ditutup. */
+    val gone: Boolean = false,
+    /** Relasi pertemanan untuk sheet pengirim; null selama belum dimuat. */
+    val friendships: List<FriendshipDto>? = null,
     /** Pemisah "N pesan belum dibaca" dari kursor baca saat ruang dibuka; hilang setelah mengirim pesan sendiri. */
     val unreadDivider: UnreadMarker? = null,
 )
@@ -91,6 +111,8 @@ class ChatViewModel @Inject constructor(
     private val realtime: RealtimeClient,
     private val alerts: SafetyAlerts,
     private val tokenStore: TokenStore,
+    private val sharer: ChatMediaSharer,
+    plus: PlusRepository,
 ) : ViewModel() {
     val communityId = savedState.toRoute<KomunitasChat>().communityId
 
@@ -100,12 +122,17 @@ class ChatViewModel @Inject constructor(
     val muteLabel: StateFlow<String> = mutes.mutes.map { muteStatusLabel(it[muteKey("community", communityId)]?.until, Instant.now()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
 
+    /** Hanya untuk membedakan masa tenggang; yang boleh mengirim tetap [canSend]. */
+    val access: StateFlow<PlusAccess> = plus.access
+
     private val pendingRequests = HashMap<String, SendMessageRequest>()
     private var lastMarkedId: String? = null
     private var openCursor: ReadMark? = null
     private var dividerResolved = false
 
     val myUserId: String? get() = tokenStore.current()?.user?.id
+
+    val isOwner: Boolean get() = mutable.value.community?.let { it.myRole == "owner" || (it.ownerId != null && it.ownerId == myUserId) } == true
 
     val canSend: Boolean get() = tokenStore.current()?.user?.let { hasFullPlusSocial(it.isPlus, it.plusPlanId, it.plusExpiresAt) } == true
 
@@ -152,15 +179,25 @@ class ChatViewModel @Inject constructor(
                     messages = messages,
                     unreadDivider = if (dividerResolved) s.unreadDivider else unreadMarker(messages),
                     loading = false,
+                    loadFailed = false,
                     fromCache = page.fromCache,
                     reachedStart = s.messages.isEmpty() && page.messages.size < CommunityRepository.PAGE_SIZE,
                 )
             }
             dividerResolved = true
         } catch (e: ApiException) {
-            mutable.update { it.copy(loading = false, notice = if (e.statusCode == 0) "Tidak ada koneksi internet." else e.message) }
+            mutable.update {
+                if (it.messages.isEmpty()) it.copy(loading = false, loadFailed = true) else it.copy(loading = false, notice = errorNotice(e, "Tidak ada koneksi internet."))
+            }
         }
     }
+
+    fun reload() {
+        mutable.update { it.copy(loading = true, loadFailed = false) }
+        viewModelScope.launch { loadLatest() }
+    }
+
+    private fun errorNotice(e: ApiException, offline: String) = ChatNotice(e.message.takeIf { e.statusCode != 0 } ?: offline, isError = true)
 
     private fun unreadMarker(messages: List<ChatMessage>): UnreadMarker? = computeUnreadMarker(
         messages.map { it.dto }.filterNot { it.id.startsWith(LOCAL_ID_PREFIX) },
@@ -181,7 +218,7 @@ class ChatViewModel @Inject constructor(
                 val page = repository.messages(communityId, before = oldest)
                 mutable.update { it.copy(messages = merge(it.messages, page.messages), loadingOlder = false, reachedStart = page.messages.size < CommunityRepository.PAGE_SIZE) }
             } catch (e: ApiException) {
-                mutable.update { it.copy(loadingOlder = false, notice = e.message) }
+                mutable.update { it.copy(loadingOlder = false, notice = errorNotice(e, "Tidak ada koneksi internet.")) }
             }
         }
     }
@@ -220,7 +257,9 @@ class ChatViewModel @Inject constructor(
 
     fun setReply(message: CommunityMessageDto?) = mutable.update { it.copy(replyTo = message) }
 
-    fun dismissNotice() = mutable.update { it.copy(notice = null, plusRequired = false) }
+    fun quoteNotFound() = mutable.update { it.copy(notice = ChatNotice("Pesan asli tidak ditemukan di riwayat saat ini.", isError = false)) }
+
+    fun dismissNotice() = mutable.update { it.copy(notice = null) }
 
     fun sendText(text: String) {
         val body = text.trim().take(4000)
@@ -233,32 +272,39 @@ class ChatViewModel @Inject constructor(
         )
     }
 
-    /** Photo Picker gambar atau video: dibedakan dari MIME content resolver. */
-    fun sendMedia(uri: Uri) {
-        if (context.contentResolver.getType(uri)?.startsWith("video/") == true) sendVideo(uri) else sendImage(uri)
+    fun isVideo(uri: Uri): Boolean = if (uri == photoUri()) false else uri == videoUri() || context.contentResolver.getType(uri)?.startsWith("video/") == true
+
+    /** Kirim media dari pratinjau beserta keterangannya; hasil kamera dihapus setelah diproses. */
+    fun sendMedia(uri: Uri, caption: String) {
+        val text = caption.trim().take(4000).ifEmpty { null }
+        if (isVideo(uri)) sendVideo(uri, text) else sendImage(uri, text)
     }
 
-    fun sendImage(uri: Uri) = uploadMedia {
+    private fun sendImage(uri: Uri, caption: String?) = uploadMedia("Mengunggah foto…", uri, caption) {
         val url = repository.uploadChatImage(communityId, compressChatPhotoWebp(context, uri))
         SendMessageRequest("image", mediaUrl = url, mediaMime = "image/webp")
     }
 
-    /** Berkas tetap di `cacheDir/camera/` (dibagikan FileProvider) supaya hasil rekaman ditemukan walau proses dibuat ulang. */
-    private val captureFile get() = File(context.cacheDir, "camera/chat_capture.mp4")
-
-    fun newCaptureUri(): Uri {
-        captureFile.parentFile?.mkdirs()
-        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", captureFile)
+    /** Berkas tetap di `cacheDir/camera/` (dibagikan FileProvider) supaya hasil kamera ditemukan walau proses dibuat ulang. */
+    private fun captureUri(name: String): Uri {
+        val file = File(context.cacheDir, "camera/$name")
+        file.parentFile?.mkdirs()
+        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }
 
-    fun onVideoCaptured(success: Boolean) {
-        if (success) sendVideo(newCaptureUri(), deleteAfter = true) else captureFile.delete()
+    fun photoUri(): Uri = captureUri("chat_capture.jpg")
+
+    fun videoUri(): Uri = captureUri("chat_capture.mp4")
+
+    /** Pratinjau dibatalkan atau hasil kamera sudah terkirim. Berkas galeri tidak pernah disentuh. */
+    fun discardCapture(uri: Uri) {
+        if (uri == photoUri() || uri == videoUri()) File(context.cacheDir, "camera/${uri.lastPathSegment}").delete()
     }
 
-    fun cameraUnavailable() = mutable.update { it.copy(notice = "Aplikasi kamera tidak ditemukan. Pilih video dari galeri.") }
+    fun cameraUnavailable() = mutable.update { it.copy(notice = ChatNotice("Aplikasi kamera tidak ditemukan. Pilih media dari galeri.", isError = true)) }
 
     /** Port `sendVideoMessage`: kompres (fail-closed), unggah video, thumbnail best effort, lalu pesan `video`. */
-    private fun sendVideo(uri: Uri, deleteAfter: Boolean = false) = uploadMedia(processing = "Memproses video…", onDone = { if (deleteAfter) captureFile.delete() }) {
+    private fun sendVideo(uri: Uri, caption: String?) = uploadMedia("Memproses video…", uri, caption) {
         val video = prepareChatVideo(context, uri)
         try {
             mutable.update { it.copy(mediaStatus = "Mengunggah video…") }
@@ -276,20 +322,24 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    private fun uploadMedia(processing: String = "Mengunggah…", onDone: () -> Unit = {}, build: suspend () -> SendMessageRequest) {
+    private fun uploadMedia(processing: String, source: Uri, caption: String?, build: suspend () -> SendMessageRequest) {
         if (mutable.value.mediaStatus != null) return
-        mutable.update { it.copy(mediaStatus = processing) }
+        // Balasan ditangkap sekarang: bilahnya langsung hilang seperti di Flutter, bukan setelah unggahan selesai.
+        val reply = mutable.value.replyTo
+        val mentions = resolveMentionedUserIds(caption.orEmpty(), mutable.value.members)
+        mutable.update { it.copy(mediaStatus = processing, replyTo = null) }
         viewModelScope.launch {
+            var sent = false
             try {
-                val reply = mutable.value.replyTo
-                enqueue(build().copy(replyToMessageId = reply?.id), reply)
+                enqueue(build().copy(content = caption, replyToMessageId = reply?.id, mentionedUserIds = mentions.ifEmpty { null }), reply)
+                sent = true
             } catch (e: ApiException) {
-                fail(e)
+                if (e.statusCode == 0) mutable.update { it.copy(notice = ChatNotice(UPLOAD_FAILED, isError = true)) } else fail(e)
             } catch (e: IOException) {
-                mutable.update { it.copy(notice = e.message ?: "Media tidak bisa diproses.") }
+                mutable.update { it.copy(notice = ChatNotice(e.message ?: "Media tidak bisa diproses.", isError = true)) }
             } finally {
-                onDone()
-                mutable.update { it.copy(mediaStatus = null) }
+                discardCapture(source)
+                mutable.update { it.copy(mediaStatus = null, replyTo = if (sent) it.replyTo else it.replyTo ?: reply) }
             }
         }
     }
@@ -316,7 +366,7 @@ class ChatViewModel @Inject constructor(
         )
         pendingRequests[local.id] = request
         dividerResolved = true
-        mutable.update { it.copy(messages = it.messages + ChatMessage(local, SendStatus.Sending), replyTo = null, unreadDivider = null) }
+        mutable.update { it.copy(messages = it.messages + ChatMessage(local, SendStatus.Sending), replyTo = it.replyTo?.takeIf { shown -> shown.id != reply?.id }, unreadDivider = null) }
         deliver(local.id)
     }
 
@@ -348,9 +398,8 @@ class ChatViewModel @Inject constructor(
     private fun fail(e: ApiException) = mutable.update {
         when {
             e.requiresPlusSocial -> it.copy(plusRequired = true)
-            e.code == "COMMUNITY_MEMBERSHIP_REQUIRED" -> it.copy(notice = "Gabung komunitas dulu untuk mengirim pesan.")
-            e.statusCode == 0 -> it.copy(notice = "Tidak ada koneksi internet. Pesan belum terkirim.")
-            else -> it.copy(notice = e.message)
+            e.code == "COMMUNITY_MEMBERSHIP_REQUIRED" -> it.copy(notice = ChatNotice("Gabung komunitas dulu untuk mengirim pesan.", isError = true))
+            else -> it.copy(notice = errorNotice(e, "Tidak ada koneksi internet. Pesan belum terkirim."))
         }
     }
 
@@ -359,40 +408,120 @@ class ChatViewModel @Inject constructor(
         return !message.isDeleted && !message.id.startsWith(LOCAL_ID_PREFIX) && (message.senderId == me || mutable.value.community?.ownerId == me)
     }
 
-    fun delete(message: CommunityMessageDto) {
+    fun delete(message: CommunityMessageDto) = perform("Pesan belum bisa dihapus. Periksa sinyal lalu coba lagi.", inDialog = false) {
+        repository.deleteMessage(message.id)
+        markDeleted(message.id)
+    }
+
+    suspend fun report(message: CommunityMessageDto, reason: String, details: String?): Boolean = submitReport {
+        social.report(
+            ReportTarget.CommunityMessage, message.id, reason, details,
+            reportedUserId = message.senderId, communityId = communityId, excerpt = message.content?.takeIf { it.isNotBlank() } ?: "[${message.messageType}]",
+        )
+    }
+
+    suspend fun reportCommunity(reason: String, details: String?): Boolean = submitReport {
+        val community = mutable.value.community
+        social.report(ReportTarget.Community, communityId, reason, details, reportedUserId = community?.ownerId, communityId = communityId, excerpt = community?.name)
+    }
+
+    private suspend fun submitReport(send: suspend () -> Unit): Boolean = try {
+        send()
+        mutable.update { it.copy(notice = ChatNotice("Laporan dikirim ke tim moderasi.", isError = false)) }
+        true
+    } catch (_: ApiException) {
+        false
+    }
+
+    /** Satu aksi pada satu waktu. Galat tampil di dialognya ([inDialog]) atau sebagai pesan melayang. */
+    private fun perform(failure: String, inDialog: Boolean = true, onDone: () -> Unit = {}, block: suspend () -> Unit) {
+        if (mutable.value.busy) return
+        mutable.update { it.copy(busy = true, actionError = null) }
         viewModelScope.launch {
-            try {
-                repository.deleteMessage(message.id)
-                markDeleted(message.id)
+            val error = try {
+                block()
+                null
             } catch (e: ApiException) {
-                mutable.update { it.copy(notice = e.message) }
+                e.message.takeIf { e.statusCode != 0 } ?: failure
+            } catch (e: IOException) {
+                e.message ?: failure
             }
+            mutable.update {
+                it.copy(
+                    busy = false,
+                    community = repository.cached(communityId) ?: it.community,
+                    actionError = error?.takeIf { inDialog },
+                    notice = if (error != null && !inDialog) ChatNotice(error, isError = true) else it.notice,
+                )
+            }
+            if (error == null) onDone()
         }
     }
 
-    fun report(message: CommunityMessageDto, reason: String, details: String?) {
-        viewModelScope.launch {
-            val notice = try {
-                social.report(ReportTarget.CommunityMessage, message.id, reason, details, reportedUserId = message.senderId, communityId = communityId, excerpt = message.content)
-                "Laporan terkirim. Terima kasih."
-            } catch (e: ApiException) {
-                e.message
-            } catch (e: IllegalArgumentException) {
-                e.message
-            }
-            mutable.update { it.copy(notice = notice) }
+    fun clearActionError() = mutable.update { it.copy(actionError = null) }
+
+    fun join(onJoined: () -> Unit) = perform("Belum bisa bergabung ke komunitas. Periksa sinyal lalu coba lagi.", inDialog = false, onDone = onJoined) {
+        repository.join(communityId)
+        try {
+            val members = repository.members(communityId)
+            mutable.update { it.copy(members = members) }
+        } catch (_: ApiException) {
+            // Sudah bergabung; daftar anggota hanya untuk saran sebutan.
         }
     }
 
-    fun join() {
+    fun leave() = perform("Belum bisa keluar dari komunitas. Periksa sinyal lalu coba lagi.") {
+        repository.leave(communityId)
+        mutable.update { it.copy(gone = true) }
+    }
+
+    fun deleteCommunity() = perform("Komunitas belum bisa dihapus. Periksa sinyal lalu coba lagi.") {
+        repository.delete(communityId)
+        mutable.update { it.copy(gone = true) }
+    }
+
+    fun save(name: String, description: String, avatar: Uri?, onSaved: () -> Unit) = perform("Perubahan belum bisa disimpan. Coba lagi.", onDone = onSaved) {
+        val current = mutable.value.community
+        repository.update(
+            communityId,
+            name = name.takeIf { it.isNotBlank() && it.trim() != current?.name },
+            description = description.takeIf { it.trim() != current?.description.orEmpty() },
+            avatarWebp = avatar?.let { compressAvatarWebp(context, it) },
+        )
+    }
+
+    fun loadFriendships() {
+        if (!canSend) return
         viewModelScope.launch {
-            try {
-                repository.join(communityId)
-                mutable.update { it.copy(community = repository.cached(communityId)) }
-                mutable.update { it.copy(members = repository.members(communityId)) }
-            } catch (e: ApiException) {
-                mutable.update { it.copy(notice = e.message) }
+            val friendships = try {
+                social.friendships()
+            } catch (_: ApiException) {
+                null // Status tidak diketahui: tombol tambah teman tetap mati.
             }
+            mutable.update { it.copy(friendships = friendships ?: it.friendships) }
+        }
+    }
+
+    fun addFriend(userId: String, name: String) = perform("Permintaan teman belum terkirim. Periksa sinyal lalu coba lagi.", inDialog = false) {
+        social.requestFriend(userId)
+        mutable.update { it.copy(notice = ChatNotice("Permintaan pertemanan dikirim ke $name.", isError = false)) }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    fun saveMedia(message: CommunityMessageDto) = media("Media belum bisa disimpan ke galeri.") {
+        sharer.saveToGallery(sharer.download(message))
+        mutable.update { it.copy(notice = ChatNotice("Media disimpan ke galeri.", isError = false)) }
+    }
+
+    fun shareMedia(message: CommunityMessageDto, onReady: (Intent) -> Unit) = media("Media belum bisa dibagikan saat ini.") {
+        onReady(sharer.shareIntent(sharer.download(message)))
+    }
+
+    private fun media(failure: String, block: suspend () -> Unit) = perform(failure, inDialog = false) {
+        try {
+            block()
+        } catch (e: IOException) {
+            throw IOException(failure, e) // Rincian teknis unduhan tidak berguna bagi pengguna.
         }
     }
 
@@ -400,5 +529,9 @@ class ChatViewModel @Inject constructor(
 
     fun setMute(choice: MuteChoice) {
         viewModelScope.launch { mutes.setMutedUntil("community", communityId, muteUntil(choice, Instant.now())) }
+    }
+
+    private companion object {
+        const val UPLOAD_FAILED = "Media belum bisa diunggah. Periksa koneksi lalu coba lagi."
     }
 }

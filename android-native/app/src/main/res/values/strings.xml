@@ -6,12 +6,10 @@
     <string name="account_guest_note">Masuk untuk grup, SOS ke kontak darurat, dan cadangan jejak.</string>
     <string name="account_sign_in_google">Masuk dengan Google</string>
     <string name="account_sign_in_apple">Masuk dengan Apple</string>
-    <string name="account_linked">Tertaut: %1$s</string>
     <string name="account_link_google">Tautkan Google</string>
-    <string name="account_edit_profile">Ubah profil</string>
     <string name="account_sign_out">Keluar</string>
     <string name="account_delete">Hapus akun</string>
-    <string name="account_delete_title">Hapus akun?</string>
+    <string name="account_delete_title">Hapus akun permanen?</string>
     <string name="account_delete_body">Profil dan datamu di server dihapus permanen. Data di HP ini tetap ada.</string>
     <string name="account_delete_confirm">Hapus permanen</string>
     <string name="cancel">Batal</string>
@@ -26,27 +24,14 @@
     <string name="back">Kembali</string>
 
 
-    <string name="map_title">Peta</string>
-    <string name="map_search">Cari gunung atau provinsi</string>
+    <string name="map_title">Peta Gunung</string>
+    <string name="map_search">Cari gunung atau provinsi...</string>
     <string name="map_all_provinces">Semua</string>
-    <string name="map_empty">Tidak ada gunung yang cocok.</string>
-    <string name="map_trails">Jalur</string>
-    <string name="map_download">Unduh peta offline</string>
-    <string name="map_cancel_download">Batalkan unduhan</string>
-    <string name="map_delete_download">Hapus peta offline</string>
     <string name="map_open_2d">Peta 2D</string>
-    <string name="map_open_3d">Tampilan 3D</string>
-    <string name="map_estimate">Perkiraan ukuran %1$d MB</string>
-    <string name="map_downloaded">Tersedia offline</string>
     <string name="map_3d_stopped">Peta 3D berhenti. Kembali lalu buka lagi.</string>
     <string name="map_3d_unsupported">Perangkat ini belum mendukung peta 3D (WebGL).</string>
     <string name="map_not_configured">Peta belum dikonfigurasi. Isi MAPBOX_ACCESS_TOKEN di keys.properties.</string>
     <string name="map_gpx_failed">Jalur belum bisa dimuat: %1$s</string>
-    <string name="map_style_outdoors">Standar</string>
-    <string name="map_style_satellite">Satelit</string>
-    <string name="map_heading">Arah hadap %1$d°</string>
-    <string name="map_calibrate">Kalibrasi kompas: gerakkan HP membentuk angka 8</string>
-    <string name="map_guide_status">Status jalur: %1$s</string>
     <string name="tracking_channel_name">Rekaman pendakian</string>
     <string name="tracking_recovery_channel_name">Pemulihan rekaman</string>
     <string name="tracking_recovery_title">Rekaman pendakian terhenti</string>

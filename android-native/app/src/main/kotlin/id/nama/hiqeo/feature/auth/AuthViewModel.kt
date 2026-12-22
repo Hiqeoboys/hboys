@@ -8,6 +8,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import id.nama.hiqeo.core.network.ApiException
 import id.nama.hiqeo.core.network.dto.IdentityDto
 import id.nama.hiqeo.core.network.dto.ProfileDto
+import id.nama.hiqeo.core.network.dto.ProfilePatch
 import java.time.LocalDate
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,9 +70,29 @@ class AuthViewModel @Inject constructor(private val repository: AuthRepository) 
         }
     }
 
+    /** Simpan satu data dari layar Akun; [onSaved] hanya dipanggil bila server menerima. */
+    fun updateProfile(patch: ProfilePatch, onSaved: () -> Unit) = launchBusy {
+        repository.patchProfile(patch)
+        onSaved()
+    }
+
+    fun changeUsername(username: String, onSaved: () -> Unit) = launchBusy {
+        repository.setUsername(username)
+        onSaved()
+    }
+
+    fun clearError() = local.update { it.copy(error = null) }
+
     fun signOut(context: Context) = launchBusy {
         repository.signOut(context)
         local.update { it.copy(identities = emptyList()) }
+    }
+
+    /** Keluar dulu supaya pemilih akun Google muncul lagi; bila dibatalkan, pengguna tetap di mode tamu. */
+    fun switchAccount(activity: Activity) = launchBusy {
+        repository.signOut(activity)
+        local.update { it.copy(identities = emptyList()) }
+        repository.signInWithGoogle(activity)
     }
 
     fun deleteAccount(context: Context) = launchBusy {

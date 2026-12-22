@@ -1,7 +1,7 @@
 package id.nama.hiqeo.feature.achievements.domain
 
 // Port dari IndonesiaRegionResolver.resolve di app/lib/features/map/domain/indonesia_region_resolver.dart, hanya jalur
-// koordinat yang dipakai AchievementEngine (tanpa regionHint/description dan tanpa zona waktu).
+// koordinat yang dipakai AchievementEngine (tanpa regionHint/description). Zona waktu hanya dari koordinat, untuk estimasi pendakian.
 
 private class RegionBox(val south: Double, val west: Double, val north: Double, val east: Double, val label: String) {
     fun contains(lat: Double, lon: Double) = lat >= south && lat <= north && lon >= west && lon <= east
@@ -53,4 +53,14 @@ object IndonesiaRegionResolver {
         if (lat.isFinite() && lon.isFinite()) provinceZones.firstOrNull { it.contains(lat, lon) }?.let { return it.label }
         return "Indonesia"
     }
+
+    /** Port `resolveTimeZone` tanpa nama provinsi: garis bujur, dengan pengecualian Bali barat. */
+    fun timeZoneAt(lat: Double, lon: Double): IndonesiaTimeZone = when {
+        !lon.isFinite() -> IndonesiaTimeZone.Wib
+        lon >= 127.8 -> IndonesiaTimeZone.Wit
+        lon >= 114.6 || (lat.isFinite() && lat < -7.9 && lon >= 114.4) -> IndonesiaTimeZone.Wita
+        else -> IndonesiaTimeZone.Wib
+    }
 }
+
+enum class IndonesiaTimeZone(val label: String, val offsetHours: Int) { Wib("WIB", 7), Wita("WITA", 8), Wit("WIT", 9) }

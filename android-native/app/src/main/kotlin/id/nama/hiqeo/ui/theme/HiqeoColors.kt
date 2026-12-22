@@ -92,4 +92,54 @@ data class HiqeoColors(
     }
 }
 
+/** Port `HiqeoAnalyticsColors` dari app/lib/design/tokens.dart: warna data (elevasi, cuaca), kontras aman per tema. */
+@Immutable
+data class HiqeoAnalyticsColors(
+    val zoneClimb: Color,
+    val zoneFlat: Color,
+    val zoneDescent: Color,
+    val zoneStop: Color,
+    val weatherRain: Color,
+    val weatherSolar: Color,
+    val weatherStorm: Color,
+) {
+    companion object {
+        val Light = HiqeoAnalyticsColors(
+            zoneClimb = Color(0xFF9A4406),
+            zoneFlat = Color(0xFF2B5C9E),
+            zoneDescent = Color(0xFF0F766E),
+            zoneStop = Color(0xFF526074),
+            weatherRain = Color(0xFF0369A1),
+            weatherSolar = Color(0xFF9A4406),
+            weatherStorm = Color(0xFF4338CA),
+        )
+
+        val Dark = HiqeoAnalyticsColors(
+            zoneClimb = Color(0xFFF2A65A),
+            zoneFlat = Color(0xFF7FA8D9),
+            zoneDescent = Color(0xFF56B89A),
+            zoneStop = Color(0xFF9BA6B8),
+            weatherRain = Color(0xFF60BDF5),
+            weatherSolar = Color(0xFFF5BF42),
+            weatherStorm = Color(0xFFA5B4FC),
+        )
+    }
+}
+
+val HiqeoColors.analytics: HiqeoAnalyticsColors get() = if (isDark) HiqeoAnalyticsColors.Dark else HiqeoAnalyticsColors.Light
+
+/**
+ * Warna tanda grafik Analitik dan Rekap, urutan tetap: biru, hijau, oranye, merah anggur. Dipilih per tema dan lolos
+ * uji jarak warna (buta warna dan penglihatan normal) serta kontras ≥ 3:1 terhadap `background`; `zone*` di atas terlalu mirip.
+ */
+val HiqeoColors.chart: List<Color> get() = if (isDark) CHART_DARK else CHART_LIGHT
+private val CHART_LIGHT = listOf(Color(0xFF2563EB), Color(0xFF0E8A5F), Color(0xFFC2620A), Color(0xFFA61B4A))
+private val CHART_DARK = listOf(Color(0xFF5B8DEF), Color(0xFF2FA874), Color(0xFFD98A1F), Color(0xFFE0486B))
+
+/** `HiqeoPrismTheme.accentTeal`. */
+val HiqeoColors.accentTeal: Color get() = if (isDark) Color(0xFF2DD4BF) else Color(0xFF0F766E)
+
+/** `HiqeoPrismTheme.emerald`. */
+val HiqeoColors.emerald: Color get() = if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
+
 val LocalHiqeoColors = staticCompositionLocalOf { HiqeoColors.Light }

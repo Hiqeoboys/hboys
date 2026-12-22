@@ -58,6 +58,9 @@ class PlusOfflineMapGuard @Inject constructor(
     suspend fun evaluateDownload(target: String, occupied: Set<String>): OfflineMapGate =
         apply(evaluateOfflineDownload(hasPlus(), prefs.offlineSlot(scope()), occupied, target))
 
+    /** Peta yang sedang memegang slot gratis, tanpa mengklaim atau melepas slot; null bila tidak ada batas. */
+    suspend fun slotHolder(downloaded: Set<String>): String? = if (hasPlus()) null else prefs.offlineSlot(scope())?.takeIf { it in downloaded }
+
     override suspend fun canDownload(downloadKey: String, occupiedKeys: Set<String>): Boolean =
         evaluateDownload(downloadKey, occupiedKeys).allowed
 

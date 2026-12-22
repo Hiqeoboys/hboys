@@ -6,7 +6,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import id.nama.hiqeo.core.auth.TokenStore
+import id.nama.hiqeo.core.network.ApiException
+import id.nama.hiqeo.core.network.internetAvailability
 import id.nama.hiqeo.core.network.isOnCellularOnly
+import id.nama.hiqeo.core.plus.PlusRepository
 import id.nama.hiqeo.data.AppPreferences
 import id.nama.hiqeo.core.network.dto.TrailGuideDto
 import id.nama.hiqeo.feature.map.data.MountainCatalogRepository
@@ -18,16 +22,32 @@ import id.nama.hiqeo.feature.map.offline.OfflineDownloadState
 import id.nama.hiqeo.feature.map.offline.OfflinePackRepository
 import id.nama.hiqeo.feature.map.offline.OfflinePackRepository.Companion.downloadKeyFor
 import id.nama.hiqeo.feature.map.offline.PlusOfflineMapGuard
+import id.nama.hiqeo.feature.preparation.domain.CarrierLoad
+import id.nama.hiqeo.feature.preparation.domain.HikingPace
+import id.nama.hiqeo.feature.preparation.domain.HikingPlanEstimate
+import id.nama.hiqeo.feature.preparation.domain.routeMetrics
 import id.nama.hiqeo.feature.tracking.application.TrackingController
 import id.nama.hiqeo.feature.trails.data.GpxRepository
 import id.nama.hiqeo.feature.trails.domain.TrackRoute
+import id.nama.hiqeo.feature.weather.data.RouteWeatherRepository
+import id.nama.hiqeo.feature.weather.domain.RouteWeatherForecast
+import java.io.IOException
+import java.time.LocalDate
 import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -36,13 +56,19 @@ data class MountainListUiState(
     val packs: List<MountainPack> = emptyList(),
     val query: String = "",
     val province: String? = null,
+    /** Kunci peta yang memegang slot offline gratis (K4); null berarti tidak ada gunung yang terkunci. */
+    val slotHolder: String? = null,
+    val online: Boolean = true,
+    val refreshing: Boolean = false,
 ) {
     val provinces: List<String> get() = packs.map { it.province }.distinct().sorted()
     val visible: List<MountainPack>
         get() = packs.filter { p ->
             (province == null || p.province == province) &&
-                (query.isBlank() || p.name.contains(query.trim(), ignoreCase = true) || p.province.contains(query.trim(), ignoreCase = true))
+                (query.isBlank() || (listOf(p.name, p.province) + p.pack.trails.map { it.name }).any { it.contains(query.trim(), ignoreCase = true) })
         }
+
+    fun isLocked(pack: MountainPack): Boolean = slotHolder != null && slotHolder != pack.id && pack.pack.trails.none { it.id == slotHolder }
 }
 
 private fun MountainPack.withOfflineStatus(downloaded: Set<String>, states: Map<String, OfflineDownloadState>): MountainPack {
@@ -59,20 +85,35 @@ private fun MountainPack.withOfflineStatus(downloaded: Set<String>, states: Map<
 
 @HiltViewModel
 class MountainListViewModel @Inject constructor(
-    catalog: MountainCatalogRepository,
-    offline: OfflinePackRepository,
+    private val catalog: MountainCatalogRepository,
+    private val offline: OfflinePackRepository,
+    guard: PlusOfflineMapGuard,
+    plus: PlusRepository,
+    @ApplicationContext context: Context,
 ) : ViewModel() {
     private val packs = MutableStateFlow<List<MountainPack>?>(null)
     private val filter = MutableStateFlow("" to (null as String?))
+    private val refreshing = MutableStateFlow(false)
 
-    val state: StateFlow<MountainListUiState> = combine(packs, filter, offline.downloaded, offline.states) { all, (q, prov), done, states ->
-        MountainListUiState(all == null, all.orEmpty().map { it.withOfflineStatus(done, states) }, q, prov)
+    /** Paket gunung dengan status unduhan dan pemegang slot; dihitung ulang saat unduhan atau status Plus berubah. */
+    private val offlinePacks = combine(packs, offline.downloaded, offline.states, plus.access.map { it.hasPlus }.distinctUntilChanged()) { all, done, states, _ ->
+        all?.map { it.withOfflineStatus(done, states) } to guard.slotHolder(done)
+    }
+
+    val state: StateFlow<MountainListUiState> = combine(offlinePacks, filter, context.internetAvailability(), refreshing) { (all, slotHolder), (q, prov), online, refreshing ->
+        MountainListUiState(all == null, all.orEmpty(), q, prov, slotHolder, online, refreshing)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MountainListUiState())
 
     init {
+        refresh()
+    }
+
+    fun refresh() {
         viewModelScope.launch {
+            refreshing.value = packs.value != null
             packs.value = catalog.packs()
             offline.refresh()
+            refreshing.value = false
         }
     }
 
@@ -88,14 +129,38 @@ data class TrailRow(
     val estimateMb: Int,
     val downloaded: Boolean,
     val download: OfflineDownloadState?,
+    /** Slot peta offline gratis dipakai peta lain (K4). */
+    val locked: Boolean = false,
+)
+
+sealed interface WeatherGlance {
+    data object Loading : WeatherGlance
+    data object Unavailable : WeatherGlance
+    data class Ready(val forecast: RouteWeatherForecast) : WeatherGlance
+}
+
+/** Ringkasan jalur terpilih di Detail Gunung. [route] null sampai GPX termuat; estimasi memakai angka katalog dulu. */
+data class TrailInsight(
+    val trailId: String,
+    val route: TrackRoute? = null,
+    val estimate: HikingPlanEstimate,
+    val weather: WeatherGlance = WeatherGlance.Loading,
 )
 
 data class MountainDetailUiState(
     val pack: MountainPack? = null,
     val trails: List<TrailRow> = emptyList(),
     val mapConfigured: Boolean = false,
+    val selected: TrailRow? = null,
+    val insight: TrailInsight? = null,
+    val signedIn: Boolean = false,
+    val hasPlus: Boolean = false,
+    val refreshing: Boolean = false,
 )
 
+private data class OfflineSnapshot(val downloaded: Set<String>, val states: Map<String, OfflineDownloadState>, val slotHolder: String?)
+
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class MountainDetailViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
@@ -105,6 +170,10 @@ class MountainDetailViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val guard: PlusOfflineMapGuard,
     private val tracking: TrackingController,
+    private val gpx: GpxRepository,
+    private val weather: RouteWeatherRepository,
+    plus: PlusRepository,
+    tokenStore: TokenStore,
 ) : ViewModel() {
     private val mountainId: String = checkNotNull(savedStateHandle["mountainId"])
     private val pack = MutableStateFlow<MountainPack?>(null)
@@ -112,16 +181,87 @@ class MountainDetailViewModel @Inject constructor(
     /** Byte per trailId: estimasi lokal, diganti estimasi TileStore bila tersedia. */
     private val estimates = MutableStateFlow<Map<String, Long>>(emptyMap())
 
-    val state: StateFlow<MountainDetailUiState> = combine(pack, guides, estimates, offline.downloaded, offline.states) { p, g, est, done, states ->
+    private val selectedTrailId = MutableStateFlow<String?>(null)
+    private val refreshing = MutableStateFlow(false)
+    /** Naik tiap tarik-segarkan; nilai > 0 melewati cache cuaca 3 jam. */
+    private val reloads = MutableStateFlow(0)
+    private val hasPlus = plus.access.map { it.hasPlus }.distinctUntilChanged()
+
+    private val offlineSnapshot = combine(offline.downloaded, offline.states, hasPlus) { done, states, _ -> OfflineSnapshot(done, states, guard.slotHolder(done)) }
+
+    private val rows = combine(pack, guides, estimates, offlineSnapshot) { p, g, est, snapshot ->
+        p?.pack?.trails.orEmpty().map { t ->
+            val key = downloadKeyFor(mountainId, t.id)
+            TrailRow(
+                t, g[t.id], ((est[t.id] ?: 0L) / (1024 * 1024)).toInt(), key in snapshot.downloaded, snapshot.states[key],
+                locked = snapshot.slotHolder != null && snapshot.slotHolder != key,
+            )
+        }
+    }
+
+    private val insight: Flow<TrailInsight?> = combine(pack, selectedTrailId, reloads) { p, id, reload ->
+        val trails = p?.pack?.trails.orEmpty()
+        (trails.firstOrNull { it.id == id } ?: trails.firstOrNull())?.let { Triple(p, it, reload) }
+    }.transformLatest { target ->
+        val (p, trail, reload) = target ?: return@transformLatest emit(null)
+        if (p == null) return@transformLatest
+        val route = flow {
+            emit(null)
+            emit(loadRoute(trail.id))
+        }
+        val forecast = flow {
+            emit(WeatherGlance.Loading)
+            emit(
+                try {
+                    WeatherGlance.Ready(weather.load(p, trail, forceRefresh = reload > 0).forecast)
+                } catch (_: ApiException) {
+                    WeatherGlance.Unavailable
+                },
+            )
+            refreshing.value = false
+        }
+        emitAll(combine(route, forecast) { r, w -> TrailInsight(trail.id, r, estimateFor(p, trail, r), w) })
+    }
+
+    private val account = combine(tokenStore.session, hasPlus) { session, plus -> (session?.user != null) to plus }
+
+    val state: StateFlow<MountainDetailUiState> = combine(pack, rows, insight.onStart { emit(null) }, account, refreshing) { p, trails, insight, (signedIn, plus), refreshing ->
         MountainDetailUiState(
             pack = p,
-            trails = p?.pack?.trails.orEmpty().map { t ->
-                val key = downloadKeyFor(mountainId, t.id)
-                TrailRow(t, g[t.id], ((est[t.id] ?: 0L) / (1024 * 1024)).toInt(), key in done, states[key])
-            },
+            trails = trails,
             mapConfigured = offline.isConfigured,
+            selected = trails.firstOrNull { it.trail.id == insight?.trailId } ?: trails.firstOrNull(),
+            insight = insight,
+            signedIn = signedIn,
+            hasPlus = plus,
+            refreshing = refreshing,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MountainDetailUiState())
+
+    fun selectTrail(trailId: String) {
+        selectedTrailId.value = trailId
+    }
+
+    fun refresh() {
+        refreshing.value = true
+        reloads.update { it + 1 }
+        viewModelScope.launch {
+            offline.refresh()
+            guides.value = catalog.guides()
+        }
+    }
+
+    /** GPX dari cache lalu server; null bila keduanya gagal, sehingga layar memakai angka katalog. */
+    private suspend fun loadRoute(trailId: String): TrackRoute? = gpx.loadCached(trailId) ?: try {
+        gpx.load(trailId)
+    } catch (_: IOException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+    private fun estimateFor(pack: MountainPack, trail: MapTrail, route: TrackRoute?) =
+        HikingPlanEstimate.calculate(pack.name, routeMetrics(pack, trail, route), LocalDate.now().atTime(6, 0), HikingPace.Normal, CarrierLoad.Sedang)
 
     init {
         viewModelScope.launch {
@@ -204,7 +344,7 @@ sealed interface TrailLoadState {
     data class Failed(val message: String) : TrailLoadState
 }
 
-/** Dipakai layar 2D dan 3D: argumen rute `trailId`. */
+/** Dipakai layar 3D WebView: argumen rute `trailId`. */
 @HiltViewModel
 class TrailViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
@@ -216,13 +356,15 @@ class TrailViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            _state.value = try {
-                TrailLoadState.Loaded(gpx.load(trailId))
-            } catch (e: java.io.IOException) {
-                TrailLoadState.Failed(e.message ?: "GPX tidak tersedia")
-            } catch (e: IllegalArgumentException) {
-                TrailLoadState.Failed(e.message ?: "GPX tidak valid")
-            }
+            _state.value = gpx.loadState(trailId)
         }
     }
+}
+
+internal suspend fun GpxRepository.loadState(trailId: String): TrailLoadState = try {
+    TrailLoadState.Loaded(load(trailId))
+} catch (e: IOException) {
+    TrailLoadState.Failed(e.message ?: "GPX tidak tersedia")
+} catch (e: IllegalArgumentException) {
+    TrailLoadState.Failed(e.message ?: "GPX tidak valid")
 }

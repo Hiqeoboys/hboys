@@ -37,8 +37,8 @@ object HiqeoMetrics {
 }
 
 object HiqeoGlass {
-    val blurRadius = 14.dp
-    const val SATURATION = 1.5f
+    /** Flutter `blurSigma` 14. `RenderEffect` memakai radius, dengan sigma = 0,57735 × radius + 0,5. */
+    val blurRadius = 24.25.dp
     val border = 1.dp
     val shadowBlur = 24.dp
     val shadowOffsetY = 8.dp
@@ -53,10 +53,15 @@ object HiqeoMotion {
     const val NAV_HIDE_MS = 300
     const val NAVBAR_SLIDE_MS = 600
     const val NAVBAR_SLIDE_REDUCED_MS = 150
+    const val PALETTE_MS = 700
     const val BACKGROUND_DRIFT_HALF_PERIOD_MS = 15_000
 
     /** Flutter `Curves.easeOutCubic`. */
     val standard = CubicBezierEasing(0.215f, 0.61f, 0.355f, 1f)
+    /** Flutter `Curves.easeInOutCubic`. */
+    val easeInOutCubic = CubicBezierEasing(0.645f, 0.045f, 0.355f, 1f)
+    /** Flutter `Curves.easeOutBack`. */
+    val easeOutBack = CubicBezierEasing(0.175f, 0.885f, 0.32f, 1.275f)
     /** `Cubic(0.4, 0, 0.2, 1)` untuk sembunyi/tampil navbar. */
     val navHide = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
 }

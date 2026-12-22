@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons cleaning_services_outlined (Apache 2.0), garis luar dari font yang dibawa Flutter. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="nonZero"
+        android:pathData="M15.984,11.016L15,11.016L15,3C15,1.922,14.109,0.984,12.984,0.984L11.016,0.984C9.891,0.984,9,1.922,9,3L9,11.016L8.016,11.016C5.25,11.016,3,13.219,3,15.984L3,23.016L21,23.016L21,15.984C21,13.219,18.75,11.016,15.984,11.016ZM11.016,3L12.984,3L12.984,11.016L11.016,11.016L11.016,3ZM18.984,21L17.016,21L17.016,18C17.016,17.438,16.547,17.016,15.984,17.016C15.469,17.016,15,17.438,15,18L15,21L12.984,21L12.984,18C12.984,17.438,12.562,17.016,12,17.016C11.438,17.016,11.016,17.438,11.016,18L11.016,21L9,21L9,18C9,17.438,8.531,17.016,8.016,17.016C7.453,17.016,6.984,17.438,6.984,18L6.984,21L5.016,21L5.016,15.984C5.016,14.344,6.328,12.984,8.016,12.984L15.984,12.984C17.672,12.984,18.984,14.344,18.984,15.984L18.984,21Z" />
+</vector>

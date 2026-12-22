@@ -1,9 +1,6 @@
 package id.nama.hiqeo.ui.components
 
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,27 +18,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -58,8 +49,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.nama.hiqeo.R
-import id.nama.hiqeo.ui.glass.GlassSurface
-import id.nama.hiqeo.ui.glass.LocalVisualEffectPolicy
+import id.nama.hiqeo.ui.theme.FlutterTextMotion
+import id.nama.hiqeo.ui.theme.HiqeoRadius
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.PlusJakartaSans
 
@@ -95,59 +86,21 @@ fun HiqeoStateView(
     }
 }
 
-/**
- * Pengganti `GooeySelector` (K5): pil kaca dengan indikator `primary` yang bergeser (480 ms; langsung pindah saat
- * reduce motion). Tiap opsi ber-`Role.Tab` + `selected`, tinggi minimal 48 dp, haptik `SegmentTick` saat berganti.
- */
+/** `GooeySelector` di dalam pil berbingkai (tepi luar 4 dp), dipakai untuk memilih satu dari beberapa tampilan. */
 @Composable
 fun <T> SegmentedSelector(options: List<T>, selected: T, onSelect: (T) -> Unit, label: (T) -> String, modifier: Modifier = Modifier) {
-    val c = LocalHiqeoColors.current
-    val haptic = LocalHapticFeedback.current
-    val reduce = LocalVisualEffectPolicy.current.reduceMotion
-    val index = options.indexOf(selected).coerceAtLeast(0)
-    val position by animateFloatAsState(index.toFloat(), tween(if (reduce) 0 else SLIDE_MS), label = "segmentIndicator")
-    GlassSurface(modifier.fillMaxWidth(), shape = CircleShape) {
-        // Indikator digambar di belakang baris agar tingginya selalu sama dengan opsi (label boleh 2 baris).
-        Row(
-            Modifier
-                .padding(4.dp)
-                .fillMaxWidth()
-                .drawBehind {
-                    val w = size.width / options.size.coerceAtLeast(1)
-                    drawRoundRect(c.primary, topLeft = Offset(position * w, 0f), size = Size(w, size.height), cornerRadius = CornerRadius(size.height / 2))
-                }
-                .selectableGroup(),
-        ) {
-                options.forEachIndexed { i, option ->
-                    val active = i == index
-                    val textColor by animateColorAsState(if (active) c.onPrimary else c.textSecondary, tween(if (reduce) 0 else SLIDE_MS), label = "segmentText")
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = SEGMENT_HEIGHT)
-                            .clip(CircleShape)
-                            .selectable(active, role = Role.Tab) {
-                                if (!active) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                    onSelect(option)
-                                }
-                            }
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(label(option), style = MaterialTheme.typography.labelLarge, color = textColor, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                    }
-                }
-        }
+    TelemetrySurface(modifier.fillMaxWidth(), framed = true, radius = HiqeoRadius.pill, padding = PaddingValues(4.dp)) {
+        GooeySelector(options, selected, onSelect, label)
     }
 }
 
 /**
  * Pil filter (`_ChapterChip` Flutter, pengganti `FilterChip`): tinggi visual 34 dp, area sentuh minimal 48 dp,
  * terpilih = `primary`/`onPrimary`, semantik `selected`, tekan skala 0,97, haptik `SegmentTick`. Label tidak dipotong.
+ * [large] = chip provinsi `mountain_list_page`: tinggi visual 44 dp, teks 13,5 sp, dan label nonaktif `textPrimary`.
  */
 @Composable
-fun HiqeoChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun HiqeoChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, large: Boolean = false) {
     val c = LocalHiqeoColors.current
     val haptic = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
@@ -155,31 +108,45 @@ fun HiqeoChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: M
         modifier
             .minimumInteractiveComponentSize()
             .pressFeedback(interaction)
-            .heightIn(min = 34.dp)
+            .heightIn(min = if (large) 44.dp else 34.dp)
             .clip(CircleShape)
             .background(if (selected) c.primary else Color.Transparent)
-            .border(0.9.dp, if (selected) c.primary else c.hairline, CircleShape)
             .selectable(selected, interaction, indication = null, role = Role.Button) {
                 haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                 onClick()
             }
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .insetBorder(if (large) 1.dp else 0.9.dp, if (selected) c.primary else c.hairline, CircleShape)
+            .padding(horizontal = if (large) 16.dp else 14.dp, vertical = 5.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, style = CHIP_TEXT, color = if (selected) c.onPrimary else c.textSecondary)
+        Text(
+            label,
+            style = if (large) CHIP_TEXT.copy(fontSize = 13.5.sp) else CHIP_TEXT,
+            color = if (selected) c.onPrimary else if (large) c.textPrimary else c.textSecondary,
+        )
     }
 }
 
-/** Bilah cari pil berbingkai (`mountain_list_page` Flutter): ikon `search`, teks 14,5 sp, tombol hapus saat terisi. */
+/**
+ * Bilah cari pil berbingkai (`mountain_list_page` Flutter): ikon `search`, teks 14,5 sp, tombol hapus saat terisi.
+ * [compact] = varian `first_aid_guide_page`: tinggi 44 dp, isian putih tipis, dan teks 13,5 sp.
+ */
 @Composable
-fun HiqeoSearchField(value: String, onValueChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier) {
+fun HiqeoSearchField(value: String, onValueChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier, compact: Boolean = false) {
     val c = LocalHiqeoColors.current
     val haptic = LocalHapticFeedback.current
-    TelemetrySurface(modifier.fillMaxWidth(), framed = true, radius = 999.dp, padding = PaddingValues(start = 16.dp, end = if (value.isEmpty()) 16.dp else 0.dp)) {
-        Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+    // 14 dp ditambah border 0,9 dp, seperti `Container` Flutter.
+    val edge = if (compact) 14.9.dp else 16.dp
+    TelemetrySurface(
+        if (compact) modifier.fillMaxWidth().background(Color.White.copy(alpha = if (c.isDark) 0.05f else 0.72f), CircleShape).border(0.9.dp, c.hairline, CircleShape) else modifier.fillMaxWidth(),
+        framed = !compact,
+        radius = 999.dp,
+        padding = PaddingValues(start = edge, end = if (value.isEmpty()) edge else 0.dp),
+    ) {
+        Row(if (compact) Modifier.height(44.dp) else Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(painterResource(R.drawable.ic_lucide_search), contentDescription = null, Modifier.size(18.dp), tint = c.textSecondary)
-            Spacer(Modifier.width(10.dp))
-            val style = TextStyle(fontFamily = PlusJakartaSans, fontSize = 14.5.sp, color = c.textPrimary)
+            Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
+            val style = TextStyle(textMotion = FlutterTextMotion, fontFamily = PlusJakartaSans, fontSize = if (compact) 13.5.sp else 14.5.sp, letterSpacing = 0.5.sp, color = c.textPrimary)
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
@@ -211,27 +178,6 @@ fun HiqeoSearchField(value: String, onValueChange: (String) -> Unit, placeholder
             }
         }
     }
-}
-
-/**
- * `Switch` M3 dengan warna Hiqeo (K6). Menyimpang dari `switchTheme` Flutter (track mati `hairline`, thumb `surface`)
- * karena kombinasi itu hampir tak terlihat di kartu putih: posisi mati memakai track `secondary` + tepi/thumb
- * `textSecondary` (≥ 3:1).
- */
-@Composable
-fun HiqeoSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    val c = LocalHiqeoColors.current
-    Switch(
-        checked, onCheckedChange, modifier, enabled = enabled,
-        colors = SwitchDefaults.colors(
-            checkedThumbColor = c.onPrimary,
-            checkedTrackColor = c.primary,
-            checkedBorderColor = c.primary,
-            uncheckedThumbColor = c.textSecondary,
-            uncheckedTrackColor = c.secondary,
-            uncheckedBorderColor = c.textSecondary,
-        ),
-    )
 }
 
 /**
@@ -272,8 +218,18 @@ fun MenuRow(
     }
 }
 
-private const val SLIDE_MS = 480
-private val SEGMENT_HEIGHT = 48.dp
-private val CHIP_TEXT = TextStyle(fontFamily = PlusJakartaSans, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-private val MENU_TITLE = TextStyle(fontFamily = PlusJakartaSans, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-private val MENU_SUBTITLE = TextStyle(fontFamily = PlusJakartaSans, fontSize = 13.sp, lineHeight = 17.sp)
+private val CHIP_TEXT = TextStyle(textMotion = FlutterTextMotion, fontFamily = PlusJakartaSans, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.25.sp)
+private val MENU_TITLE = TextStyle(textMotion = FlutterTextMotion, fontFamily = PlusJakartaSans, fontSize = 17.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.25.sp)
+private val MENU_SUBTITLE = TextStyle(textMotion = FlutterTextMotion, fontFamily = PlusJakartaSans, fontSize = 13.sp, lineHeight = 17.sp, letterSpacing = 0.25.sp)
+
+/** `FittedBox(scaleDown)`: satu baris yang mengecil bila tidak muat. */
+@Composable
+internal fun ScaleDownText(text: String, style: TextStyle, color: Color) {
+    BasicText(
+        text,
+        style = style.copy(color = color),
+        maxLines = 1,
+        softWrap = false,
+        autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = style.fontSize, stepSize = 0.25.sp),
+    )
+}

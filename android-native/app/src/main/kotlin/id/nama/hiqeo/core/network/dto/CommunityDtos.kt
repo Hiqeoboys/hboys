@@ -58,6 +58,7 @@ data class CommunityMemberDto(
     @SerialName("avatar_url") val avatarUrl: String? = null,
     @SerialName("is_official") val isOfficial: Boolean = false,
     @SerialName("has_plus_rim") val hasPlusRim: Boolean = false,
+    @SerialName("plus_plan_id") val plusPlanId: String? = null,
 ) {
     val label: String
         get() = fullName?.trim()?.takeIf { it.isNotEmpty() } ?: username?.trim()?.removePrefix("@")?.takeIf { it.isNotEmpty() }?.let { "@$it" } ?: "Pendaki"
@@ -88,6 +89,8 @@ data class CommunityMessageDto(
     @SerialName("mentioned_user_ids") val mentionedUserIds: List<String> = emptyList(),
     @SerialName("created_at") val createdAt: String,
     @SerialName("sender_has_plus_rim") val senderHasPlusRim: Boolean = false,
+    @SerialName("sender_is_official") val senderIsOfficial: Boolean = false,
+    @SerialName("sender_plus_plan_id") val senderPlusPlanId: String? = null,
     @SerialName("reply_sender_name") val replySenderName: String? = null,
     @SerialName("reply_content") val replyContent: String? = null,
     @SerialName("reply_is_deleted") val replyIsDeleted: Boolean? = null,

@@ -208,4 +208,15 @@ class PlusAccessTest {
         val accountLifetime = PlusAccess(PlusAccessState.Active, "lifetime", lifetime = true)
         assertEquals(accountLifetime, mergePlusAccess(accountLifetime, PlusAccess(PlusAccessState.Active, "annual")))
     }
+
+    @Test
+    fun paketPenuhTetapTerbukaSaatTenggangTetapiStarterTidak() {
+        fun access(plan: String, state: PlusAccessState) = PlusAccess(state, plan)
+        assertTrue(access("student_annual", PlusAccessState.Active).hasFullPlanIncludingGrace)
+        assertTrue(access("annual", PlusAccessState.Grace).hasFullPlanIncludingGrace)
+        assertFalse(access("annual", PlusAccessState.Grace).hasFullSocialAccess)
+        assertFalse(access("annual", PlusAccessState.Expired).hasFullPlanIncludingGrace)
+        assertFalse(access("starter", PlusAccessState.Active).hasFullPlanIncludingGrace)
+        assertFalse(PlusAccess.FREE.hasFullPlanIncludingGrace)
+    }
 }

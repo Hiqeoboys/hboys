@@ -57,7 +57,7 @@ import id.nama.hiqeo.ui.theme.HiqeoRadius
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 
 /**
- * Port `HiqeoSheet`: `ModalBottomSheet` berlatar `glassFillSafe` dengan gagang 36×4 dp dan judul (+ subjudul).
+ * Port `HiqeoSheet`: `ModalBottomSheet` beralas pekat (jendelanya tidak punya blur, isian kaca membuat teks di belakang tembus) dengan gagang 36×4 dp dan judul (+ subjudul).
  * Isi sheet di bawah judul diurus pemanggil, termasuk `imePadding` bila berisi form.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -73,7 +73,7 @@ fun HiqeoSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         shape = RoundedCornerShape(topStart = HiqeoRadius.hero, topEnd = HiqeoRadius.hero),
-        containerColor = c.glassFillSafe,
+        containerColor = c.surface,
         contentColor = c.textPrimary,
         dragHandle = { Box(Modifier.padding(top = 10.dp).size(36.dp, 4.dp).background(c.textSecondary.copy(alpha = 0.4f), CircleShape)) },
     ) {
@@ -109,7 +109,8 @@ fun HiqeoDialog(
 ) {
     val c = LocalHiqeoColors.current
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(dismissOnBackPress = dismissible, dismissOnClickOutside = dismissible)) {
-        TelemetrySurface(Modifier.fillMaxWidth(), framed = true, radius = HiqeoRadius.hero, padding = PaddingValues(24.dp)) {
+        // Jendela dialog tidak punya blur, jadi alasnya harus pekat (`AlertDialog(backgroundColor: colors.surface)` di Flutter).
+        TelemetrySurface(Modifier.fillMaxWidth().background(c.surface, RoundedCornerShape(HiqeoRadius.hero)), framed = true, radius = HiqeoRadius.hero, padding = PaddingValues(24.dp)) {
             if (icon != null) {
                 Box(Modifier.size(48.dp).background(c.primary.copy(alpha = 0.10f), CircleShape), contentAlignment = Alignment.Center) {
                     Icon(painterResource(icon), contentDescription = null, Modifier.size(24.dp), tint = c.primary)

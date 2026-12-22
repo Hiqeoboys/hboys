@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -22,9 +24,14 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import id.nama.hiqeo.ui.glass.LocalHazeState
 import id.nama.hiqeo.ui.glass.LocalVisualEffectPolicy
+import id.nama.hiqeo.ui.glass.PowerProfile
 import id.nama.hiqeo.ui.theme.HiqeoMotion
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
+import kotlin.math.roundToInt
 
 /**
  * Port `AppBackgroundPage` + `kPageBackgroundConfigs` (app/lib/design/background/app_background.dart).
@@ -55,7 +62,8 @@ private val DOT_RADIUS = 0.85.dp
 @Composable
 fun AppBackground(modifier: Modifier = Modifier, page: BackgroundPage = BackgroundPage.Lainnya, content: @Composable BoxScope.() -> Unit) {
     val colors = LocalHiqeoColors.current
-    val driftActive = page.allowDrift && !LocalVisualEffectPolicy.current.reduceMotion
+    val policy = LocalVisualEffectPolicy.current
+    val driftActive = page.allowDrift && !policy.reduceMotion && policy.powerProfile == PowerProfile.Normal
     val drift = remember { Animatable(0f) }
     LaunchedEffect(driftActive) {
         if (driftActive) {
@@ -64,14 +72,17 @@ fun AppBackground(modifier: Modifier = Modifier, page: BackgroundPage = Backgrou
                 drift.animateTo(0f, tween(HiqeoMotion.BACKGROUND_DRIFT_HALF_PERIOD_MS, easing = EaseInOut))
             }
         } else {
-            drift.animateTo(0f, tween(DRIFT_RESET_MS))
+            drift.animateTo(0f, tween(DRIFT_RESET_MS, easing = HiqeoMotion.standard))
         }
     }
-    val intensity = animateFloatAsState(if (page.showAura) page.intensity else 0f, tween(INTENSITY_MS), label = "auraIntensity")
+    val intensity = animateFloatAsState(if (page.showAura) page.intensity else 0f, tween(INTENSITY_MS, easing = HiqeoMotion.standard), label = "auraIntensity")
+    // Dibulatkan ke 300 langkah per ayunan 15 detik (±20 fps) seperti Flutter, agar aura tidak digambar ulang tiap frame.
+    val driftStep = remember { derivedStateOf { (drift.value * DRIFT_STEPS).roundToInt() / DRIFT_STEPS } }
+    val backdrop = rememberHazeState()
     Box(modifier.fillMaxSize()) {
         // Warna dasar + titik digambar sekali per ukuran/tema; hanya aura yang digambar ulang saat drift.
         Spacer(
-            Modifier.fillMaxSize().drawWithCache {
+            Modifier.fillMaxSize().hazeSource(backdrop).drawWithCache {
                 val step = DOT_SPACING.toPx()
                 val (w, h) = size
                 val points = buildList {
@@ -92,17 +103,18 @@ fun AppBackground(modifier: Modifier = Modifier, page: BackgroundPage = Backgrou
                 }
             },
         )
-        Canvas(Modifier.fillMaxSize()) {
+        Canvas(Modifier.fillMaxSize().hazeSource(backdrop)) {
             val k = intensity.value
             if (k <= 0f) return@Canvas
-            val t = drift.value
+            val t = driftStep.value
             val dx = 0.084f * size.width
             val dy = 0.056f * size.height
             ellipse(Offset(-0.028f * size.width + t * dx, -0.112f * size.height + t * dy), 0.756f, 0.567f, colors.blobTopLeft, 0.88f * k)
             ellipse(Offset(1.082f * size.width + (1 - t) * dx, 1.128f * size.height + (1 - t) * dy), 0.756f, 0.567f, colors.blobBottomRight, 0.90f * k)
             ellipse(Offset(0.668f * size.width, 0.36f * size.height), 0.70f, 0.42f, colors.surface, 0.77f * k)
         }
-        content()
+        // Kaca di dalam konten (tombol bulat, bilah) hanya mem-blur latar; memakai sumber yang memuat dirinya sendiri akan rekursif.
+        CompositionLocalProvider(LocalHazeState provides backdrop) { content() }
     }
 }
 
@@ -112,10 +124,11 @@ private fun DrawScope.ellipse(center: Offset, rxFraction: Float, ryFraction: Flo
     val c = color.copy(alpha = color.alpha * opacity)
     // Lingkaran radius rx diskalakan vertikal menjadi elips rx × ry.
     scale(1f, ry / rx, pivot = center) {
-        drawCircle(Brush.radialGradient(listOf(c, c.copy(alpha = 0f)), center = center, radius = rx), radius = rx, center = center)
+        drawCircle(Brush.radialGradient(0f to c, 0.7f to c.copy(alpha = 0f), center = center, radius = rx), radius = rx, center = center)
     }
 }
 
+private const val DRIFT_STEPS = 300f
 private const val DRIFT_RESET_MS = 600
 private const val INTENSITY_MS = 300
 

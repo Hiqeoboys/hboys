@@ -91,4 +91,17 @@ class UsernamePolicyTest {
         assertEquals("Nama akun maksimal 40 karakter.", UsernamePolicy.validateDisplayName("a".repeat(41)))
         assertNull(UsernamePolicy.validateDisplayName("Rani Pendaki"))
     }
+
+    @Test
+    fun cooldownCountsRemainingDays() {
+        val now = java.time.Instant.parse("2026-05-10T12:00:00Z")
+        fun left(changed: String?, name: String = "raka_pratama") = UsernamePolicy.cooldownDaysLeft(name, changed, now)
+        assertEquals(0, left(null))
+        assertEquals(0, left("bukan tanggal"))
+        assertEquals(7, left("2026-05-10T11:00:00Z"))
+        assertEquals(1, left("2026-05-04T00:00:00Z"))
+        assertEquals(0, left("2026-05-03T12:00:00Z"))
+        // Username lama yang melanggar aturan boleh langsung diperbaiki.
+        assertEquals(0, left("2026-05-10T11:00:00Z", name = "a"))
+    }
 }

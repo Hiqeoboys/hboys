@@ -331,7 +331,8 @@
       }
 
       function getFitPadding() {
-        return isInteractive
+        // Peta sisipan di Detail Riwayat lebih pendek dari jumlah padding layar penuh.
+        return isInteractive && window.innerHeight >= 400
           ? { top: 96, bottom: 168, left: 48, right: 48 }
           : { top: 28, bottom: 28, left: 28, right: 28 };
       }
@@ -565,6 +566,21 @@
         runReplayAnimation();
       };
 
+      // Dipakai native: tampilkan rute dari `from` sampai `to` (0..1), dengan penanda posisi di ujungnya bila `withHead`.
+      window.showHistoryRoute = function (from, to, withHead) {
+        if (!map || destroyed || !map.getSource('routeProgress')) return;
+        cancelAnimationLoop();
+        var end = sampleRouteAtProgress(to);
+        var coords = end.coords;
+        if (from > 0) {
+          var start = sampleRouteAtProgress(from);
+          coords = [start.head].concat(end.coords.slice(start.coords.length - 1));
+        }
+        map.getSource('routeProgress').setData(lineFc(coords));
+        map.getSource('pulseBeacon').setData(withHead ? pointFc(end.head) : emptyLineFc());
+        map.setPaintProperty('route-ghost', 'line-opacity', from > 0 || to < 1 ? 0.55 : 0);
+      };
+
       window.setTheme = function (themeName) {
         isDark = String(themeName).toLowerCase() !== 'light';
         applyThemePalette();
@@ -776,6 +792,13 @@
           );
         }
 
+        // Satu jari menggulir halaman di sekitar peta; peta digeser dan diperbesar dengan dua jari.
+        if (window.innerHeight < 400) {
+          map.dragPan.disable();
+          document.body.style.touchAction = 'pan-y';
+          document.documentElement.style.touchAction = 'pan-y';
+        }
+
         attachGestureUnlockListeners();
 
         map.on('error', function (err) {
@@ -806,7 +829,8 @@
           }
         });
 
-        map.on('load', function () {
+        // Bukan 'load': tanpa sinyal ubin peta gagal dimuat, 'load' tidak pernah datang, dan rute tidak pernah digambar.
+        map.once('style.load', function () {
           if (destroyed || !map) return;
 
           map.addSource('routeGhost', {

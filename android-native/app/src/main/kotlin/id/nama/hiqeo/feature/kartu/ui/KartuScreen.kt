@@ -78,11 +78,11 @@ fun KartuScreen(
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         BackTopBar("Kartu Pendakian", onBack)
         when {
-            state.loading -> HiqeoSkeleton(Modifier.padding(20.dp), rows = 1, rowHeight = 360.dp)
-            state.notFound -> HiqeoStateView(R.drawable.ic_lucide_image, "Sesi tidak ditemukan", "Kartu dibuat dari sesi riwayat yang tersimpan di HP ini.", Modifier.padding(20.dp))
+            state.loading -> HiqeoSkeleton(Modifier.padding(16.dp), rows = 1, rowHeight = 360.dp)
+            state.notFound -> HiqeoStateView(R.drawable.ic_lucide_image, "Sesi tidak ditemukan", "Kartu dibuat dari sesi riwayat yang tersimpan di HP ini.", Modifier.padding(16.dp))
             else -> {
                 Column(
-                    Modifier.weight(1f).verticalScroll(rememberScrollState()).hiqeoContentWidth().padding(horizontal = 20.dp),
+                    Modifier.weight(1f).verticalScroll(rememberScrollState()).hiqeoContentWidth().padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.md),
                 ) {
                     Box(
@@ -142,7 +142,7 @@ fun KartuScreen(
                             }
                         }
                     },
-                    Modifier.hiqeoContentWidth().padding(horizontal = 20.dp, vertical = HiqeoSpacing.md),
+                    Modifier.hiqeoContentWidth().padding(horizontal = 16.dp, vertical = HiqeoSpacing.md),
                     enabled = state.preview != null,
                     loading = state.sharing,
                     leading = { Icon(painterResource(R.drawable.ic_lucide_share_2), contentDescription = null, Modifier.size(18.dp)) },

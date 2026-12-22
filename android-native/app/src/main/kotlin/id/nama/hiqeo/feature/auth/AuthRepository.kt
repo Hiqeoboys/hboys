@@ -88,14 +88,18 @@ class AuthRepository @Inject constructor(
      * (atau ganti username bila sudah ada), lalu PATCH nama dan tanggal lahir.
      */
     suspend fun completeOnboarding(username: String, fullName: String, birthDate: LocalDate?) {
-        val current = session.value?.user
-        when (current?.username) {
+        setUsername(username)
+        val patch = ProfilePatch().fullName(fullName).birthDate(birthDate)
+        update(apiCall(json) { profileApi.patchMe(patch.toJson()) }.profile)
+    }
+
+    /** Langkah username dari [completeOnboarding], juga dipakai tombol Ganti di layar Akun. */
+    suspend fun setUsername(username: String) {
+        when (session.value?.user?.username) {
             null -> update(apiCall(json) { profileApi.register(RegisterRequest(username, identityKeys.publicKeyBase64())) }.profile)
             username -> Unit
             else -> update(apiCall(json) { profileApi.changeUsername(UsernameRequest(username)) }.profile)
         }
-        val patch = ProfilePatch().fullName(fullName).birthDate(birthDate)
-        update(apiCall(json) { profileApi.patchMe(patch.toJson()) }.profile)
     }
 
     suspend fun patchProfile(patch: ProfilePatch) = update(apiCall(json) { profileApi.patchMe(patch.toJson()) }.profile)

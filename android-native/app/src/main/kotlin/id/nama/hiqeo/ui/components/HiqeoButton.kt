@@ -10,18 +10,24 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -33,17 +39,22 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import id.nama.hiqeo.ui.glass.GlassSurface
 import id.nama.hiqeo.ui.glass.GlassTier
+import id.nama.hiqeo.ui.glass.LiquidGlassSurface
 import id.nama.hiqeo.ui.glass.LocalVisualEffectPolicy
 import id.nama.hiqeo.ui.theme.HiqeoColors
 import id.nama.hiqeo.ui.theme.HiqeoMetrics
 import id.nama.hiqeo.ui.theme.HiqeoMotion
+import id.nama.hiqeo.ui.theme.HiqeoRadius
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
+import id.nama.hiqeo.ui.theme.hiqeoText
 
 enum class HiqeoButtonVariant { Primary, Secondary, Inverse }
 
@@ -102,6 +113,7 @@ fun HiqeoButton(
     variant: HiqeoButtonVariant = HiqeoButtonVariant.Primary,
     enabled: Boolean = true,
     loading: Boolean = false,
+    minHeight: Dp = BUTTON_HEIGHT,
     leading: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalHiqeoColors.current
@@ -112,7 +124,7 @@ fun HiqeoButton(
     Box(
         modifier
             .fillMaxWidth()
-            .heightIn(min = BUTTON_HEIGHT)
+            .heightIn(min = minHeight)
             .pressFeedback(interaction, active)
             .clip(CircleShape)
             .background(variant.fill(colors))
@@ -127,10 +139,41 @@ fun HiqeoButton(
             if (loading) {
                 CircularProgressIndicator(Modifier.size(18.dp), color = fg, strokeWidth = 2.dp)
             } else {
-                leading?.invoke()
+                // Ikon tanpa tint eksplisit ikut warna label, seperti `IconTheme` tombol Flutter.
+                leading?.let { CompositionLocalProvider(LocalContentColor provides fg, content = it) }
             }
             Text(label, style = MaterialTheme.typography.titleSmall, color = fg, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
         }
+    }
+}
+
+/** `FilledButton.tonal` kecil Flutter: pil selebar label (minimal 76×44 dp) untuk aksi di dalam baris. */
+@Composable
+fun HiqeoPillButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    variant: HiqeoButtonVariant = HiqeoButtonVariant.Secondary,
+    enabled: Boolean = true,
+    leading: (@Composable () -> Unit)? = null,
+) {
+    val colors = LocalHiqeoColors.current
+    val interaction = remember { MutableInteractionSource() }
+    val fg = variant.foreground(colors)
+    Row(
+        modifier
+            .minimumInteractiveComponentSize()
+            .pressFeedback(interaction, enabled)
+            .defaultMinSize(76.dp, HiqeoMetrics.minTouchTarget)
+            .clip(CircleShape)
+            .background(variant.fill(colors))
+            .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 18.dp),
+        horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        leading?.let { CompositionLocalProvider(LocalContentColor provides fg, content = it) }
+        Text(label, style = hiqeoText(14.0, FontWeight.Bold, height = 1.3, spacing = 0.1), color = fg, maxLines = 1)
     }
 }
 
@@ -164,9 +207,23 @@ fun HiqeoIconButton(
     tier: GlassTier = GlassTier.Panel,
     tint: Color = LocalHiqeoColors.current.textPrimary,
 ) {
-    GlassSurface(modifier.minimumInteractiveComponentSize().size(HiqeoMetrics.minTouchTarget), tier = tier, shape = CircleShape, onClick = onClick) {
+    LiquidGlassSurface(modifier.minimumInteractiveComponentSize().size(HiqeoMetrics.minTouchTarget), HiqeoRadius.pill, overMap = tier == GlassTier.OverMap, onClick = onClick) {
         Icon(painterResource(icon), contentDescription, Modifier.align(Alignment.Center).size(20.dp), tint = tint)
     }
 }
 
 private val BUTTON_HEIGHT = 56.dp
+
+/** `TextButton` Flutter (`textButtonTheme` Hiqeo): teks `textPrimary`, `labelLarge` (atau [style]), tinggi minimal 44 dp. */
+@Composable
+fun HiqeoTextButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    color: Color = LocalHiqeoColors.current.textPrimary,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+    style: TextStyle = MaterialTheme.typography.labelLarge,
+) = TextButton(onClick, modifier.heightIn(min = 44.dp), enabled = enabled, colors = ButtonDefaults.textButtonColors(contentColor = color), contentPadding = contentPadding) {
+    Text(label, style = style)
+}

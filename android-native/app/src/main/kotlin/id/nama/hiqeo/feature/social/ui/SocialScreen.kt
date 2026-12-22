@@ -5,51 +5,70 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import coil3.compose.AsyncImage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import id.nama.hiqeo.R
@@ -58,30 +77,33 @@ import id.nama.hiqeo.core.media.compressAvatarWebp
 import id.nama.hiqeo.core.network.ApiException
 import id.nama.hiqeo.core.plus.hasFullPlusSocial
 import id.nama.hiqeo.core.plus.requiresPlusSocial
-import id.nama.hiqeo.feature.notifications.data.NotificationsRepository
+import id.nama.hiqeo.feature.plus.ui.FULL_PLAN_LABEL
+import id.nama.hiqeo.feature.plus.ui.GATEWAY_PIKO_OFFSET
+import id.nama.hiqeo.feature.plus.ui.PlusGatewaySheet
 import id.nama.hiqeo.feature.social.data.ChatMuteRepository
 import id.nama.hiqeo.feature.social.data.CommunityList
 import id.nama.hiqeo.feature.social.data.CommunityRepository
 import id.nama.hiqeo.feature.social.data.CommunitySummary
-import id.nama.hiqeo.feature.social.domain.MuteEntry
-import id.nama.hiqeo.feature.social.domain.isMuted
-import id.nama.hiqeo.feature.social.domain.muteKey
-import id.nama.hiqeo.ui.components.Avatar
-import id.nama.hiqeo.ui.components.HiqeoButton
-import id.nama.hiqeo.ui.components.HiqeoButtonVariant
-import id.nama.hiqeo.ui.components.HiqeoIconButton
-import id.nama.hiqeo.ui.components.HiqeoSheet
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
+import id.nama.hiqeo.feature.social.domain.COMMUNITY_ACTIVITY_ORDER
+import id.nama.hiqeo.feature.social.domain.parseServerInstant
+import id.nama.hiqeo.feature.social.domain.socialTimeShort
+import id.nama.hiqeo.ui.components.GlassSheetHost
+import id.nama.hiqeo.ui.components.GooeySelector
+import id.nama.hiqeo.ui.components.HiqeoAlertDialog
+import id.nama.hiqeo.ui.components.HiqeoOutlinedField
+import id.nama.hiqeo.ui.components.HiqeoPullToRefresh
 import id.nama.hiqeo.ui.components.HiqeoStateView
-import id.nama.hiqeo.ui.components.HiqeoTabColumn
-import id.nama.hiqeo.ui.components.MenuRow
-import id.nama.hiqeo.ui.components.SegmentedSelector
+import id.nama.hiqeo.ui.components.HiqeoTabHeader
 import id.nama.hiqeo.ui.components.SnackbarEffect
 import id.nama.hiqeo.ui.components.TelemetrySurface
-import id.nama.hiqeo.ui.theme.HiqeoSpacing
+import id.nama.hiqeo.ui.components.hiqeoContentWidth
+import id.nama.hiqeo.ui.components.pressFeedback
+import id.nama.hiqeo.ui.nav.NavBarReservedHeight
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
+import id.nama.hiqeo.ui.theme.hiqeoText
 import java.io.IOException
 import java.time.Instant
+import java.time.ZoneId
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -91,26 +113,28 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-data class SocialUiState(val loading: Boolean = false, val message: String? = null, val creating: Boolean = false)
+data class SocialUiState(val loading: Boolean = false, val message: String? = null, val creating: Boolean = false, val createError: String? = null)
+
+/** Fitur Sosial yang butuh paket penuh dan kalimatnya di sheet Piko. */
+private enum class SocialGate(val feature: String, val summary: String) {
+    Create("Buat Komunitas & Obrolan", "Buat komunitas baru dan kirim pesan di ruang komunitas dengan Hiqeo Plus Mahasiswa atau Tahunan."),
+    Leaderboard("Peringkat Leaderboard", "Masuk ke papan peringkat pendaki bersama pelanggan Hiqeo Plus Mahasiswa atau Tahunan."),
+}
 
 @HiltViewModel
 class SocialViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val communities: CommunityRepository,
-    private val notifications: NotificationsRepository,
     private val mutes: ChatMuteRepository,
     private val tokenStore: TokenStore,
 ) : ViewModel() {
     val list: StateFlow<CommunityList?> = communities.list
-    val muteEntries: StateFlow<Map<String, MuteEntry>> = mutes.mutes
-    val unreadNotifications: StateFlow<Int> = notifications.items.map { items -> items.count { !it.isRead } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
     val signedIn: StateFlow<Boolean> = tokenStore.session.map { it?.user != null }.stateIn(viewModelScope, SharingStarted.Eagerly, tokenStore.current()?.user != null)
 
     private val mutable = MutableStateFlow(SocialUiState())
     val state: StateFlow<SocialUiState> = mutable.asStateFlow()
 
-    /** Hanya untuk menyembunyikan tombol; server tetap memutuskan (403 `HIQEO_PLUS_SOCIAL_REQUIRED`). */
+    /** Hanya untuk memilih tombol atau ajakan Plus; server tetap memutuskan (403 `HIQEO_PLUS_SOCIAL_REQUIRED`). */
     val canCreate: Boolean get() = tokenStore.current()?.user?.let { hasFullPlusSocial(it.isPlus, it.plusPlanId, it.plusExpiresAt) } == true
 
     fun refresh() {
@@ -123,10 +147,6 @@ class SocialViewModel @Inject constructor(
                 if (e.statusCode == 0) "Tidak ada koneksi internet." else e.message
             }
             mutable.value = mutable.value.copy(loading = false, message = message)
-            try {
-                notifications.refresh()
-            } catch (_: ApiException) {
-            }
             mutes.refresh()
         }
     }
@@ -134,29 +154,33 @@ class SocialViewModel @Inject constructor(
     fun create(name: String, description: String, avatar: Uri?, onCreated: (String) -> Unit) {
         if (mutable.value.creating) return
         viewModelScope.launch {
-            mutable.value = mutable.value.copy(creating = true, message = null)
+            mutable.value = mutable.value.copy(creating = true, createError = null)
             val message = try {
                 val bytes = avatar?.let { compressAvatarWebp(context, it) }
                 val created = communities.create(name, description, bytes)
                 onCreated(created.id)
                 null
             } catch (e: ApiException) {
-                if (e.requiresPlusSocial) "Membuat komunitas butuh Hiqeo Plus." else e.message
+                when {
+                    e.requiresPlusSocial -> "Membuat komunitas butuh Hiqeo Plus."
+                    e.statusCode == 0 -> "Komunitas belum bisa dibuat. Periksa koneksi lalu coba lagi."
+                    else -> e.message
+                }
             } catch (e: IOException) {
                 e.message ?: "Foto tidak bisa diproses."
             }
-            mutable.value = mutable.value.copy(creating = false, message = message)
+            mutable.value = mutable.value.copy(creating = false, createError = message)
         }
     }
 
-    fun isRoomMuted(entries: Map<String, MuteEntry>, communityId: String): Boolean = isMuted(entries[muteKey("community", communityId)]?.until, Instant.now())
+    fun clearCreateError() {
+        mutable.value = mutable.value.copy(createError = null)
+    }
 }
 
 @Composable
 fun SocialScreen(
     onOpenCommunity: (String) -> Unit,
-    onOpenNotifications: () -> Unit,
-    onOpenFriends: () -> Unit,
     onSignIn: () -> Unit,
     onOpenPaywall: () -> Unit,
     onOpenProfile: (String) -> Unit,
@@ -165,58 +189,71 @@ fun SocialScreen(
 ) {
     val signedIn by viewModel.signedIn.collectAsStateWithLifecycle()
     val list by viewModel.list.collectAsStateWithLifecycle()
-    val mutes by viewModel.muteEntries.collectAsStateWithLifecycle()
-    val unread by viewModel.unreadNotifications.collectAsStateWithLifecycle()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val lbState by leaderboard.state.collectAsStateWithLifecycle()
-    val colors = LocalHiqeoColors.current
+    val access by leaderboard.access.collectAsStateWithLifecycle()
+    val c = LocalHiqeoColors.current
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var creating by rememberSaveable { mutableStateOf(false) }
+    var gate by rememberSaveable { mutableStateOf<SocialGate?>(null) }
     LifecycleResumeEffect(signedIn, tab) {
         if (tab == 1) leaderboard.load(force = false) else viewModel.refresh()
         onPauseOrDispose {}
     }
-    SnackbarEffect(state.message)
-    HiqeoTabColumn(
-        "Sosial",
-        trailing = {
-            if (signedIn) {
-                Row(horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm)) {
-                    HiqeoIconButton(R.drawable.ic_lucide_users, "Teman", onOpenFriends)
-                    Box {
-                        HiqeoIconButton(R.drawable.ic_lucide_bell, if (unread > 0) "Notifikasi, $unread belum dibaca" else "Notifikasi", onOpenNotifications)
-                        if (unread > 0) Box(Modifier.align(Alignment.TopEnd).padding(10.dp).size(9.dp).background(colors.notificationBadge, CircleShape))
-                    }
-                }
+    // Tanpa daftar, pesannya tampil sebagai layar galat di tempat.
+    SnackbarEffect(state.message.takeIf { list != null })
+    val insets = WindowInsets.safeDrawing.asPaddingValues()
+    GlassSheetHost(
+        sheet = gate?.let { open ->
+            {
+                PlusGatewaySheet(
+                    feature = open.feature,
+                    signedIn = signedIn,
+                    onSignIn = { gate = null; onSignIn() },
+                    onOpenPlans = { gate = null; onOpenPaywall() },
+                    onDismiss = { gate = null },
+                    bottomInset = NavBarReservedHeight - 16.dp,
+                    summary = open.summary,
+                    subtitle = FULL_PLAN_LABEL,
+                )
             }
         },
-        refreshing = if (tab == 1) false else state.loading && list != null,
-        onRefresh = { if (tab == 1) leaderboard.load(force = true) else viewModel.refresh() },
+        title = gate?.let { "${it.feature} di Hiqeo Plus" }.orEmpty(),
+        onDismiss = { gate = null },
+        panelPadding = GATEWAY_PIKO_OFFSET,
     ) {
-        item(key = "selector") { SegmentedSelector(listOf(0, 1), tab, { tab = it }, { if (it == 0) "Komunitas" else "Peringkat" }) }
-        when {
-            tab == 1 -> leaderboardItems(lbState, leaderboard, onSignIn, onOpenPaywall, onOpenProfile)
-            !signedIn -> item(key = "guest") {
-                HiqeoStateView(R.drawable.ic_lucide_users, "Gabung komunitas pendaki", "Masuk akun untuk bergabung dengan komunitas pendaki.", actionLabel = "Masuk", onAction = onSignIn)
-            }
-            else -> {
-                item(key = "create") {
-                    HiqeoButton(
-                        "Buat komunitas",
-                        { creating = true },
-                        variant = HiqeoButtonVariant.Secondary,
-                        enabled = !state.creating,
-                        leading = { Icon(painterResource(R.drawable.ic_lucide_plus), contentDescription = null, Modifier.size(18.dp)) },
-                    )
-                }
-                val current = list
-                if (current == null) {
-                    if (state.loading) item(key = "loading") { HiqeoSkeleton(rows = 4, rowHeight = 60.dp) }
-                } else {
-                    communitySection("Komunitasku", current.mine, mutes, viewModel, onOpenCommunity)
-                    communitySection("Jelajahi", current.others, mutes, viewModel, onOpenCommunity)
-                    if (current.items.isEmpty()) item(key = "empty") {
-                        HiqeoStateView(R.drawable.ic_lucide_message_square, "Belum ada komunitas", "Buat komunitas pertama untuk teman sependakianmu.")
+        // Judul dan pemilih tab tetap di tempat; hanya daftar di bawahnya yang bergulir.
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).hiqeoContentWidth()) {
+            HiqeoTabHeader("Sosial")
+            GooeySelector(
+                options = listOf(0, 1),
+                selected = tab,
+                onSelect = { tab = it },
+                label = { if (it == 0) "Komunitas" else "Leaderboard" },
+                modifier = Modifier
+                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+                    .background(c.surface.copy(alpha = 0.72f), CircleShape)
+                    .border(1.dp, c.hairline.copy(alpha = 0.65f), CircleShape)
+                    .padding(4.dp),
+                gap = 4.dp,
+                textStyle = hiqeoText(13.5, FontWeight.Bold),
+                itemPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                dot = { it == 0 && list?.hasAnyUnread == true },
+            )
+            HiqeoPullToRefresh(
+                refreshing = tab == 0 && state.loading && list != null,
+                onRefresh = { if (tab == 1) leaderboard.load(force = true) else viewModel.refresh() },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            ) {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    state = rememberSaveable(tab, saver = LazyListState.Saver) { LazyListState() },
+                    contentPadding = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = insets.calculateBottomPadding() + NavBarReservedHeight + 24.dp),
+                ) {
+                    if (tab == 1) {
+                        leaderboardItems(lbState, leaderboard, access, onSignIn, onOpenPaywall, onUpgrade = { gate = SocialGate.Leaderboard }, onOpenProfile)
+                    } else {
+                        communityItems(list, state, signedIn, viewModel.canCreate, onSignIn, viewModel::refresh, onCreate = { creating = true }, onUpgrade = { gate = SocialGate.Create }, onOpenCommunity)
                     }
                 }
             }
@@ -224,9 +261,12 @@ fun SocialScreen(
     }
     if (creating) {
         CreateCommunityDialog(
-            canCreate = viewModel.canCreate,
             busy = state.creating,
-            onDismiss = { creating = false },
+            error = state.createError,
+            onDismiss = {
+                creating = false
+                viewModel.clearCreateError()
+            },
             onCreate = { name, description, avatar ->
                 viewModel.create(name, description, avatar) {
                     creating = false
@@ -237,83 +277,195 @@ fun SocialScreen(
     }
 }
 
-private fun LazyListScope.communitySection(
-    title: String,
-    rows: List<CommunitySummary>,
-    mutes: Map<String, MuteEntry>,
-    viewModel: SocialViewModel,
+private fun LazyListScope.communityItems(
+    list: CommunityList?,
+    state: SocialUiState,
+    signedIn: Boolean,
+    canCreate: Boolean,
+    onSignIn: () -> Unit,
+    onRetry: () -> Unit,
+    onCreate: () -> Unit,
+    onUpgrade: () -> Unit,
     onOpen: (String) -> Unit,
 ) {
-    if (rows.isEmpty()) return
-    item(key = "title-$title") { Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = HiqeoSpacing.sm).semantics { heading() }) }
-    items(rows, key = { "$title-${it.community.id}" }) { row ->
-        CommunityRow(row, viewModel.isRoomMuted(mutes, row.community.id), onClick = { onOpen(row.community.id) })
+    if (!signedIn) {
+        item(key = "guest") {
+            HiqeoStateView(R.drawable.ic_lucide_users, "Gabung komunitas pendaki", "Masuk akun untuk bergabung dengan komunitas pendaki.", actionLabel = "Masuk", onAction = onSignIn)
+        }
+        return
+    }
+    item(key = "create") { if (canCreate) CreateButton(onCreate) else UpgradeNote(CREATE_LOCKED, onUpgrade) }
+    when {
+        list == null && state.message != null -> item(key = "error") {
+            HiqeoStateView(R.drawable.ic_lucide_wifi_off, "Komunitas belum bisa dimuat", state.message, actionLabel = "Coba lagi", onAction = onRetry, isError = true)
+        }
+        list == null -> item(key = "loading") { ListSpinner() }
+        list.items.isEmpty() -> item(key = "empty") {
+            HiqeoStateView(
+                R.drawable.ic_lucide_users,
+                "Belum ada komunitas",
+                "Belum ada komunitas pendaki. Jadilah yang pertama membuatnya.",
+                actionLabel = "Buat komunitas".takeIf { canCreate },
+                onAction = onCreate,
+            )
+        }
+        else -> items(list.items.sortedWith(compareBy(COMMUNITY_ACTIVITY_ORDER) { it.community }), key = { it.community.id }) { row -> CommunityRow(row) { onOpen(row.community.id) } }
+    }
+}
+
+/** `CircularProgressIndicator` bawaan Flutter (36 dp) di tengah daftar. */
+@Composable
+internal fun ListSpinner() {
+    Box(Modifier.fillMaxWidth().padding(vertical = 48.dp).semantics { contentDescription = "Memuat" }, contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(Modifier.size(36.dp), color = LocalHiqeoColors.current.primary)
+    }
+}
+
+/** Ajakan paket penuh: teks kecil tanpa bingkai yang membuka sheet Piko. */
+@Composable
+internal fun UpgradeNote(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, radius: Dp = 18.dp, vertical: Dp = 12.dp) {
+    TelemetrySurface(modifier.fillMaxWidth(), onClick = onClick, onClickLabel = "Buka Hiqeo Plus", padding = PaddingValues(horizontal = 14.dp, vertical = vertical), radius = radius) {
+        Text(text, style = hiqeoText(12.5), color = LocalHiqeoColors.current.textSecondary)
     }
 }
 
 @Composable
-private fun CommunityRow(row: CommunitySummary, muted: Boolean, onClick: () -> Unit) {
-    val colors = LocalHiqeoColors.current
-    val c = row.community
-    TelemetrySurface(Modifier.fillMaxWidth(), onClick = onClick, onClickLabel = "Buka ruang ${c.name}", padding = PaddingValues(horizontal = 4.dp, vertical = 10.dp), radius = 18.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.md)) {
-            Avatar(c.avatarUrl, c.name, 48.dp)
+private fun CreateButton(onClick: () -> Unit) {
+    val c = LocalHiqeoColors.current
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        Modifier
+            .padding(bottom = 12.dp)
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .pressFeedback(interaction)
+            .clip(RoundedCornerShape(22.dp))
+            .background(c.primary)
+            .clickable(interaction, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(R.drawable.ic_lucide_plus), contentDescription = null, Modifier.size(18.dp), tint = c.onPrimary)
+        Text("Buat komunitas", style = MaterialTheme.typography.labelLarge, color = c.onPrimary)
+    }
+}
+
+@Composable
+private fun CommunityRow(row: CommunitySummary, onClick: () -> Unit) {
+    val c = LocalHiqeoColors.current
+    val community = row.community
+    val at = parseServerInstant(community.lastMessageAt)
+    val preview = row.snippet?.takeIf { row.isMine && at != null }?.let { "$it · ${socialTimeShort(at!!, Instant.now(), ZoneId.systemDefault())}" }
+    val members = "${community.memberCount} anggota"
+    TelemetrySurface(
+        Modifier.padding(bottom = 10.dp).fillMaxWidth(),
+        onClick = onClick,
+        onClickLabel = "Buka ruang ${community.name}",
+        padding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        radius = 22.dp,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CommunityAvatar(community.avatarUrl, 48.dp, R.drawable.ic_lucide_users, iconSize = 22.dp)
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(c.name, style = MaterialTheme.typography.titleSmall.copy(fontWeight = if (row.hasUnread) FontWeight.ExtraBold else FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(community.name, Modifier.weight(1f), style = hiqeoText(15.0, FontWeight.Bold), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (row.hasUnread) {
+                        Box(Modifier.padding(start = 6.dp).size(10.dp).background(c.primary, CircleShape).semantics { contentDescription = "Ada pesan belum dibaca" })
+                    }
+                }
+                Spacer(Modifier.height(3.dp))
                 Text(
-                    row.snippet ?: c.description?.takeIf { it.isNotBlank() } ?: "${c.memberCount} anggota",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (row.hasUnread) colors.textPrimary else colors.textSecondary,
-                    maxLines = 1,
+                    preview ?: community.description?.trim()?.takeIf { it.isNotEmpty() }?.let { "$it\n$members" } ?: members,
+                    style = hiqeoText(12.5, if (row.hasUnread) FontWeight.SemiBold else FontWeight.Normal),
+                    color = if (row.hasUnread) c.textPrimary else c.textSecondary,
+                    maxLines = if (preview != null) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (muted) Icon(painterResource(R.drawable.ic_lucide_bell), contentDescription = "Dibisukan", Modifier.size(16.dp), tint = colors.textSecondary)
-            if (row.hasUnread) {
-                Box(Modifier.size(10.dp).clip(CircleShape).background(colors.notificationBadge).semantics { contentDescription = "Ada pesan belum dibaca" })
-            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                if (row.isMine) "Buka" else "Lihat",
+                Modifier.background(if (row.isMine) c.hairline else c.primary, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 6.dp),
+                style = hiqeoText(12.5, FontWeight.Bold),
+                color = if (row.isMine) c.textPrimary else c.onPrimary,
+            )
         }
     }
 }
 
+/** Avatar komunitas (`PersistentAvatarImage`): foto https di atas [fill], ikon [icon] bila belum ada foto. */
 @Composable
-private fun CreateCommunityDialog(canCreate: Boolean, busy: Boolean, onDismiss: () -> Unit, onCreate: (String, String, Uri?) -> Unit) {
-    var name by rememberSaveable { mutableStateOf("") }
-    var description by rememberSaveable { mutableStateOf("") }
-    var avatar by rememberSaveable { mutableStateOf<Uri?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { avatar = it } }
-    HiqeoSheet("Buat komunitas", onDismiss, subtitle = if (!canCreate) "Membuat komunitas butuh Hiqeo Plus (paket Pelajar, Tahunan, atau Lifetime)." else null) {
-        Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = HiqeoSpacing.md, bottom = HiqeoSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm),
-        ) {
-            OutlinedTextField(
-                name,
-                { name = it.take(80) },
-                label = { Text("Nama") },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                description,
-                { description = it.take(400) },
-                label = { Text("Deskripsi (opsional)") },
-                supportingText = { Text("${description.length}/400") },
-                shape = RoundedCornerShape(16.dp),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            TelemetrySurface(Modifier.fillMaxWidth(), framed = true, padding = PaddingValues(6.dp), radius = 22.dp) {
-                MenuRow(
-                    R.drawable.ic_lucide_image_plus,
-                    if (avatar == null) "Pilih foto komunitas" else "Foto dipilih",
-                    { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                )
-            }
-            Spacer(Modifier.height(HiqeoSpacing.sm))
-            HiqeoButton(if (busy) "Membuat…" else "Buat", { onCreate(name, description, avatar) }, enabled = canCreate && name.isNotBlank(), loading = busy)
+internal fun CommunityAvatar(
+    url: Any?,
+    size: Dp,
+    @DrawableRes icon: Int,
+    modifier: Modifier = Modifier,
+    iconSize: Dp = 24.dp,
+    fill: Color = LocalHiqeoColors.current.hairline,
+    ink: Color = LocalHiqeoColors.current.textPrimary,
+) {
+    Box(modifier.size(size).clip(CircleShape).background(fill), contentAlignment = Alignment.Center) {
+        Icon(painterResource(icon), contentDescription = null, Modifier.size(iconSize), tint = ink)
+        // Foto pilihan pengguna (`Uri`) hanya dipakai pratinjau dialog; URL server wajib https.
+        url?.takeIf { it is Uri || it.toString().startsWith("https://") }?.let {
+            AsyncImage(it, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
     }
 }
+
+/** Foto profil komunitas yang bisa diganti di dialog buat dan edit. */
+@Composable
+internal fun CommunityPhotoPicker(photo: Any?, size: Dp, @DrawableRes icon: Int, iconSize: Dp, ink: Color, caption: String, enabled: Boolean, onPicked: (Uri) -> Unit) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(onPicked) }
+    Column(
+        Modifier.fillMaxWidth().clickable(remember { MutableInteractionSource() }, indication = null, enabled = enabled, role = Role.Button) {
+            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        CommunityAvatar(photo, size, icon, iconSize = iconSize, ink = ink)
+        Spacer(Modifier.height(6.dp))
+        Text(caption, style = hiqeoText(12.5, FontWeight.SemiBold), color = LocalHiqeoColors.current.primary)
+    }
+}
+
+@Composable
+private fun CreateCommunityDialog(busy: Boolean, error: String?, onDismiss: () -> Unit, onCreate: (String, String, Uri?) -> Unit) {
+    val c = LocalHiqeoColors.current
+    var name by rememberSaveable { mutableStateOf("") }
+    var description by rememberSaveable { mutableStateOf("") }
+    var photo by rememberSaveable { mutableStateOf<Uri?>(null) }
+    HiqeoAlertDialog(
+        title = "Buat komunitas baru",
+        confirmLabel = if (busy) "Membuat…" else "Buat",
+        onConfirm = { if (name.isNotBlank()) onCreate(name, description, photo) },
+        onDismiss = onDismiss,
+        radius = 22.dp,
+        busy = busy,
+    ) {
+        CommunityPhotoPicker(photo, 72.dp, R.drawable.ic_material_add_a_photo, 24.dp, c.textPrimary, "Pilih foto profil komunitas", !busy) { photo = it }
+        Spacer(Modifier.height(14.dp))
+        HiqeoOutlinedField(name, { name = it }, "Nama komunitas", 80, enabled = !busy, capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next)
+        Spacer(Modifier.height(12.dp))
+        HiqeoOutlinedField(description, { description = it }, "Deskripsi singkat", 300, lines = 3, enabled = !busy)
+        if (busy) {
+            Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(16.dp), color = c.primary, strokeWidth = 2.dp)
+                Spacer(Modifier.width(10.dp))
+                Text("Sedang membuat komunitas...", style = hiqeoText(13.0, FontWeight.SemiBold), color = c.textSecondary)
+            }
+        }
+        if (error != null) DialogError(error)
+    }
+}
+
+/** Galat di dalam dialog: snackbar berada di belakang tirai dialog dan tidak terbaca. */
+@Composable
+internal fun DialogError(text: String) {
+    Text(text, Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }, style = hiqeoText(12.0), color = LocalHiqeoColors.current.warningText)
+}
+
+private const val CREATE_LOCKED =
+    "Kamu dapat bergabung dan membaca pesan komunitas. Berlangganan Paket Mahasiswa atau Paket Tahunan untuk membuat komunitas dan mengirim pesan."

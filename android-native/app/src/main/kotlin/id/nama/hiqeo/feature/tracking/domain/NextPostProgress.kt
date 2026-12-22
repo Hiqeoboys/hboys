@@ -15,6 +15,7 @@ data class NextPostProgress(val nextPostName: String, val percent: Int, val frac
 
 private data class Checkpoint(val name: String, val distanceM: Double)
 
+/** Untuk mode turun, [route] adalah `TrackRoute.reversed()`; jarak posnya sudah dihitung dari puncak dan tidak dibalik lagi. */
 fun computeNextPostProgress(route: TrackRoute?, userPosition: LatLng?, isDescentMode: Boolean): NextPostProgress {
     val fallback = if (isDescentMode) "Basecamp" else "Puncak"
     if (route == null || route.points.size < 2) return NextPostProgress(fallback, 0, 0.0)
@@ -41,7 +42,6 @@ private fun orderedCheckpoints(route: TrackRoute, isDescentMode: Boolean, total:
     val list = route.waypoints.mapNotNull { w ->
         val name = w.name.trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
         val d = when {
-            w.distanceFromStartM > 0 && isDescentMode -> (total - w.distanceFromStartM).coerceIn(0.0, total)
             w.distanceFromStartM > 0 -> w.distanceFromStartM.coerceIn(0.0, total)
             else -> projectDistanceAlongRouteM(route.points, w.position)
         }
