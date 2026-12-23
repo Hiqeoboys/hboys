@@ -137,6 +137,10 @@ class KartuViewModel @Inject constructor(
         mutable.value = mutable.value.copy(error = "Tidak ada aplikasi untuk membagikan gambar.")
     }
 
+    fun clearError() {
+        mutable.value = mutable.value.copy(error = null)
+    }
+
     private fun rerender() {
         val snapshot = mutable.value
         val data = snapshot.data ?: return

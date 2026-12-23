@@ -13,6 +13,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -42,13 +44,9 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -82,7 +80,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
-import id.nama.hiqeo.ui.components.insetBorder
 import id.nama.hiqeo.R
 import id.nama.hiqeo.core.format.formatDayMonth
 import id.nama.hiqeo.feature.achievements.data.AchievementSyncer
@@ -96,14 +93,21 @@ import id.nama.hiqeo.feature.achievements.domain.WeeklyHexState
 import id.nama.hiqeo.feature.achievements.domain.WeeklyRhythmSlot
 import id.nama.hiqeo.feature.plus.ui.formatPlusDate
 import id.nama.hiqeo.ui.components.DotMatrixText
+import id.nama.hiqeo.ui.components.GlassSheetHost
+import id.nama.hiqeo.ui.components.GlassSheetPanel
 import id.nama.hiqeo.ui.components.GradientCard
 import id.nama.hiqeo.ui.components.HiqeoIconButton
+import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoTextButton
 import id.nama.hiqeo.ui.components.MeshInk
 import id.nama.hiqeo.ui.components.MeshPalette
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
+import id.nama.hiqeo.ui.components.SheetHandle
+import id.nama.hiqeo.ui.components.SkeletonBlock
+import id.nama.hiqeo.ui.components.SkeletonRow
 import id.nama.hiqeo.ui.components.SnackbarEffect
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
+import id.nama.hiqeo.ui.components.insetBorder
 import id.nama.hiqeo.ui.glass.LocalVisualEffectPolicy
 import id.nama.hiqeo.ui.theme.HiqeoMotion
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
@@ -125,6 +129,10 @@ class AchievementsViewModel @Inject constructor(private val syncer: AchievementS
 
     init {
         viewModelScope.launch { syncer.recompute() }
+    }
+
+    fun messageShown() {
+        mutableMessage.value = null
     }
 
     fun togglePin(badge: EvaluatedBadge) {
@@ -159,7 +167,7 @@ private fun shareText(context: Context, text: String) {
 fun AchievementsScreen(onBack: () -> Unit, viewModel: AchievementsViewModel = hiltViewModel()) {
     val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
-    SnackbarEffect(message)
+    SnackbarEffect(message, viewModel::messageShown)
     AchievementsContent(snapshot, onBack, viewModel::togglePin)
 }
 
@@ -170,76 +178,90 @@ internal fun AchievementsContent(snapshot: AchievementSnapshot?, onBack: () -> U
     var pillar by rememberSaveable { mutableStateOf<BadgePillar?>(null) }
     var status by rememberSaveable { mutableStateOf(StatusFilter.All) }
     var openBadgeId by rememberSaveable { mutableStateOf<String?>(null) }
-    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
-        // Padding Flutter 20/10/20/12 dikurangi 2 dp di sisi tombol karena area sentuhnya 48 dp.
-        Row(Modifier.fillMaxWidth().padding(start = 18.dp, top = 8.dp, end = 20.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            HiqeoIconButton(R.drawable.ic_lucide_chevron_left, stringResource(R.string.back), onBack)
-            Spacer(Modifier.width(10.dp))
-            Text(
-                "Pencapaian & Streak",
-                Modifier.weight(1f).semantics { heading() },
-                style = hiqeoText(21.0, FontWeight.ExtraBold, spacing = -0.4),
-                color = c.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (snapshot == null) {
-            Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
-                CircularProgressIndicator(color = c.primary)
-                Spacer(Modifier.height(12.dp))
-                Text("Menghitung ritme dan lencana lokal…", style = hiqeoText(13.5), color = c.textSecondary)
-            }
-            return@Column
-        }
-        val badges = snapshot.badges.filter {
-            (pillar == null || it.definition.pillar == pillar) && (status == StatusFilter.All || it.isUnlocked == (status == StatusFilter.Unlocked))
-        }
-        LazyColumn(
-            Modifier.fillMaxSize().hiqeoContentWidth(),
-            contentPadding = PaddingValues(start = 20.dp, top = 4.dp, end = 20.dp, bottom = 28.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
-        ) {
-            item(key = "hero") {
-                StreakHero(snapshot.streak) {
-                    shareText(context, "Streak Hiqeo: ${snapshot.streak.weeklyCurrent} minggu beruntun dan ${snapshot.streak.monthlyCurrent} bulan puncak.")
+    val openBadge = snapshot?.badges?.firstOrNull { it.definition.id == openBadgeId }
+    GlassSheetHost(
+        sheet = openBadge?.let { badge ->
+            {
+                BadgeSheet(badge, onTogglePin = { onTogglePin(badge) }) {
+                    openBadgeId = null
+                    shareText(context, "${badge.definition.name} · ${badge.definition.storyCardCaption}")
                 }
             }
-            item(key = "pinned") {
-                OpenCanvasDivider(verticalSpacing = 26.dp)
-                PinnedBadges(snapshot.pinnedBadges) { openBadgeId = it.definition.id }
-                OpenCanvasDivider(verticalSpacing = 26.dp)
+        },
+        title = openBadge?.definition?.name.orEmpty(),
+        onDismiss = { openBadgeId = null },
+    ) {
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
+            // Padding Flutter 20/10/20/12 dikurangi 2 dp di sisi tombol karena area sentuhnya 48 dp.
+            Row(Modifier.fillMaxWidth().padding(start = 18.dp, top = 8.dp, end = 20.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                HiqeoIconButton(R.drawable.ic_lucide_chevron_left, stringResource(R.string.back), onBack)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "Pencapaian & Streak",
+                    Modifier.weight(1f).semantics { heading() },
+                    style = hiqeoText(21.0, FontWeight.ExtraBold, spacing = -0.4),
+                    color = c.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            item(key = "filters") {
-                SectionHeader("Koleksi Lencana", "${snapshot.unlockedCount} / ${snapshot.badges.size}", 13.0, FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-                PillarTabs(pillar) { pillar = it }
-                Spacer(Modifier.height(12.dp))
-                StatusBar(badges.size, status) { status = it }
-                Spacer(Modifier.height(10.dp))
+            if (snapshot == null) {
+                AchievementsSkeleton()
+                return@Column
             }
-            if (badges.isEmpty()) {
-                item(key = "empty") {
-                    Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Tidak ada lencana pada filter ini.", style = hiqeoText(14.5, FontWeight.Bold), color = c.textPrimary)
-                        Spacer(Modifier.height(8.dp))
-                        HiqeoTextButton("Tampilkan semua lencana", {
-                            pillar = null
-                            status = StatusFilter.All
-                        })
+            val badges = snapshot.badges.filter {
+                (pillar == null || it.definition.pillar == pillar) && (status == StatusFilter.All || it.isUnlocked == (status == StatusFilter.Unlocked))
+            }
+            LazyColumn(
+                Modifier.fillMaxSize().hiqeoContentWidth(),
+                contentPadding = PaddingValues(start = 20.dp, top = 4.dp, end = 20.dp, bottom = 28.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
+            ) {
+                item(key = "hero") {
+                    StreakHero(snapshot.streak) {
+                        shareText(context, "Streak Hiqeo: ${snapshot.streak.weeklyCurrent} minggu beruntun dan ${snapshot.streak.monthlyCurrent} bulan puncak.")
                     }
                 }
-            }
-            itemsIndexed(badges, key = { _, it -> it.definition.id }) { i, badge ->
-                if (i > 0) HorizontalDivider(thickness = 0.75.dp, color = c.hairline)
-                BadgeRow(badge) { openBadgeId = badge.definition.id }
+                item(key = "pinned") {
+                    OpenCanvasDivider(verticalSpacing = 26.dp)
+                    PinnedBadges(snapshot.pinnedBadges) { openBadgeId = it.definition.id }
+                    OpenCanvasDivider(verticalSpacing = 26.dp)
+                }
+                item(key = "filters") {
+                    SectionHeader("Koleksi Lencana", "${snapshot.unlockedCount} / ${snapshot.badges.size}", 13.0, FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    PillarTabs(pillar) { pillar = it }
+                    Spacer(Modifier.height(12.dp))
+                    StatusBar(badges.size, status) { status = it }
+                    Spacer(Modifier.height(10.dp))
+                }
+                if (badges.isEmpty()) {
+                    item(key = "empty") {
+                        Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Tidak ada lencana pada filter ini.", style = hiqeoText(14.5, FontWeight.Bold), color = c.textPrimary)
+                            Spacer(Modifier.height(8.dp))
+                            HiqeoTextButton("Tampilkan semua lencana", {
+                                pillar = null
+                                status = StatusFilter.All
+                            })
+                        }
+                    }
+                }
+                itemsIndexed(badges, key = { _, it -> it.definition.id }) { i, badge ->
+                    if (i > 0) HorizontalDivider(thickness = 0.75.dp, color = c.hairline)
+                    BadgeRow(badge) { openBadgeId = badge.definition.id }
+                }
             }
         }
     }
-    snapshot?.badges?.firstOrNull { it.definition.id == openBadgeId }?.let { badge ->
-        BadgeSheet(badge, onTogglePin = { onTogglePin(badge) }, onDismiss = { openBadgeId = null }) {
-            openBadgeId = null
-            shareText(context, "${badge.definition.name} · ${badge.definition.storyCardCaption}")
-        }
+}
+
+/** Mengikuti susunan halaman: hero streak, tiga lencana pilihan, lalu baris koleksi. */
+@Composable
+private fun AchievementsSkeleton() {
+    HiqeoSkeleton(Modifier.hiqeoContentWidth().padding(start = 20.dp, top = 4.dp, end = 20.dp), spacing = 26.dp) {
+        SkeletonBlock(Modifier.fillMaxWidth().height(332.dp), 28.dp)
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceAround) { repeat(MAX_PINNED_BADGES) { SkeletonBlock(Modifier.size(58.dp), 29.dp) } }
+        repeat(3) { SkeletonRow(54.dp) }
     }
 }
 
@@ -301,7 +323,7 @@ private fun StreakHero(streak: DualLayerStreakSummary, onShare: () -> Unit) {
                         Spacer(Modifier.height(4.dp))
                         Text(
                             if (week.isCurrentWeek) "Kini" else "M-${7 - i}",
-                            style = hiqeoText(10.0, if (i == selected) FontWeight.ExtraBold else FontWeight.SemiBold).tabular(),
+                            style = hiqeoText(11.0, if (i == selected) FontWeight.ExtraBold else FontWeight.SemiBold).tabular(),
                             color = if (i == selected) MeshInk.primary else MeshInk.secondary,
                             maxLines = 1,
                         )
@@ -312,7 +334,7 @@ private fun StreakHero(streak: DualLayerStreakSummary, onShare: () -> Unit) {
             Text(weekDescription(weeks[selected]), Modifier.fillMaxWidth(), style = hiqeoText(12.0, FontWeight.SemiBold).tabular(), color = MeshInk.secondary, textAlign = TextAlign.Center)
         }
         Spacer(Modifier.height(18.dp))
-        PillButton("Bagikan Streak", R.drawable.ic_lucide_share_2, MeshInk.primary, Color(0xFFF8FAFC), 46.dp, 13.5, 16.dp, 11.dp, onClick = onShare)
+        PillButton("Bagikan Streak", R.drawable.ic_lucide_share_2, MeshInk.primary, Color(0xFFF8FAFC), 48.dp, 13.5, 16.dp, 11.dp, onClick = onShare)
     }
 }
 
@@ -420,8 +442,8 @@ private fun PillarTabs(selected: BadgePillar?, onSelect: (BadgePillar?) -> Unit)
             Column(
                 Modifier
                     .width(IntrinsicSize.Max)
-                    .widthIn(min = 44.dp)
-                    .heightIn(min = 44.dp)
+                    .widthIn(min = 48.dp)
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
                     .selectable(active, role = Role.Tab) {
                         haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
@@ -457,7 +479,7 @@ private fun StatusBar(count: Int, selected: StatusFilter, onSelect: (StatusFilte
                     .fillMaxWidth()
                     .background((if (c.isDark) Color.White else c.textPrimary).copy(alpha = 0.05f), RoundedCornerShape(9.5.dp))
                     .insetBorder(0.75.dp, c.hairline, RoundedCornerShape(9.5.dp))
-                    .padding(2.5.dp),
+                    .padding(horizontal = 2.5.dp),
             ) {
                 StatusFilter.entries.forEach { filter ->
                     val active = filter == selected
@@ -466,12 +488,14 @@ private fun StatusBar(count: Int, selected: StatusFilter, onSelect: (StatusFilte
                         Modifier
                             .weight(1f)
                             .clip(shape)
-                            .then(if (active) Modifier.background(if (c.isDark) Color(0xFF161B27) else Color.White).border(0.75.dp, c.hairline, shape) else Modifier)
                             .selectable(active, role = Role.RadioButton) {
                                 haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                                 onSelect(filter)
                             }
-                            .heightIn(min = 39.dp)
+                            .heightIn(min = 48.dp)
+                            // Seluruh tinggi bisa diketuk; latar pilihan tetap berjarak 2,5 dp dari tepi.
+                            .padding(vertical = 2.5.dp)
+                            .then(if (active) Modifier.background(if (c.isDark) Color(0xFF161B27) else Color.White, shape).border(0.75.dp, c.hairline, shape) else Modifier)
                             .padding(horizontal = 4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -527,29 +551,25 @@ private fun BadgeRow(badge: EvaluatedBadge, onClick: () -> Unit) {
     }
 }
 
-/** `_showBadgeDetailSheet`: di Flutter juga `showModalBottomSheet` bawaan dengan latar kanvas dan sudut atas 28. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Port isi `_showBadgeDetailSheet`, dipakai di dalam `GlassSheetHost`. */
 @Composable
-private fun BadgeSheet(badge: EvaluatedBadge, onTogglePin: () -> Unit, onDismiss: () -> Unit, onShare: () -> Unit) {
-    val c = LocalHiqeoColors.current
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = c.background,
-        contentColor = c.textPrimary,
-        dragHandle = { Box(Modifier.padding(top = 14.dp).size(38.dp, 4.dp).background(c.textSecondary.copy(alpha = 0.30f), CircleShape)) },
-    ) { BadgeSheetContent(badge, onTogglePin, onShare) }
+private fun BadgeSheet(badge: EvaluatedBadge, onTogglePin: () -> Unit, onShare: () -> Unit) {
+    GlassSheetPanel(Modifier.navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+            SheetHandle(Modifier.align(Alignment.CenterHorizontally))
+            BadgeSheetContent(badge, onTogglePin, onShare)
+        }
+    }
 }
 
 @Composable
-internal fun BadgeSheetContent(badge: EvaluatedBadge, onTogglePin: () -> Unit, onShare: () -> Unit) {
+private fun ColumnScope.BadgeSheetContent(badge: EvaluatedBadge, onTogglePin: () -> Unit, onShare: () -> Unit) {
     val c = LocalHiqeoColors.current
     val haptic = LocalHapticFeedback.current
     val definition = badge.definition
     val tierColor = badgeTierColor(definition.tier, c.isDark)
     val label = hiqeoText(12.0, FontWeight.Bold)
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 24.dp, top = 22.dp, end = 24.dp, bottom = 20.dp)) {
+    Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 24.dp, top = 22.dp, end = 24.dp, bottom = 20.dp)) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             HexagonBadge(badge, 84.dp)
             Spacer(Modifier.height(16.dp))

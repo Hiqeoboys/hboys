@@ -130,6 +130,10 @@ class PaywallViewModel @Inject constructor(
         viewModelScope.launch { mutablePlans.value = plus.plans() }
     }
 
+    fun messageShown() {
+        mutableMessage.value = null
+    }
+
     fun purchase(plan: PlusPlan) = runBilling { subscriptions.purchase(plan.id) }
 
     fun restore() = runBilling { subscriptions.restore() }
@@ -256,7 +260,7 @@ fun PaywallScreen(onBack: () -> Unit, onSignIn: () -> Unit, requireFullSocial: B
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     var askSignIn by rememberSaveable { mutableStateOf(false) }
-    SnackbarEffect(message)
+    SnackbarEffect(message, viewModel::messageShown)
     fun withAccount(action: () -> Unit) = if (viewModel.signedIn) action() else askSignIn = true
     PaywallContent(
         access, plans, busy, requireFullSocial, onBack,

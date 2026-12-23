@@ -73,6 +73,7 @@ import id.nama.hiqeo.core.network.ApiException
 import id.nama.hiqeo.feature.history.data.HistoryHydrator
 import id.nama.hiqeo.feature.plus.ui.formatPlusDate
 import id.nama.hiqeo.feature.profile.domain.isMeaningfulCompletedSession
+import id.nama.hiqeo.feature.strava.ui.STRAVA_SHEET_TITLE
 import id.nama.hiqeo.feature.strava.ui.StravaImportSheet
 import id.nama.hiqeo.feature.tracking.domain.TrackingRepository
 import id.nama.hiqeo.feature.tracking.domain.TrackingSession
@@ -83,6 +84,7 @@ import id.nama.hiqeo.feature.tracking.domain.formatTimer
 import id.nama.hiqeo.feature.tracking.domain.isUsableCoordinate
 import id.nama.hiqeo.feature.trails.domain.TrackPoint
 import id.nama.hiqeo.ui.BackTopBar
+import id.nama.hiqeo.ui.components.GlassSheetHost
 import id.nama.hiqeo.ui.components.HiqeoChip
 import id.nama.hiqeo.ui.components.HiqeoPullToRefresh
 import id.nama.hiqeo.ui.components.HiqeoSkeleton
@@ -165,6 +167,10 @@ class HistoryViewModel @Inject constructor(
 
     suspend fun points(id: String): List<TrackPoint> = repository.points(id)
 
+    fun messageShown() {
+        mutable.value = mutable.value.copy(message = null)
+    }
+
     /** Tarik ulang dari server; sesi lokal tidak pernah dihapus. */
     fun refresh() {
         if (mutable.value.refreshing) return
@@ -193,24 +199,24 @@ fun HistoryListScreen(
     val signedIn by viewModel.signedIn.collectAsStateWithLifecycle()
     var showStravaSheet by rememberSaveable { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf(HistoryFilter.All) }
-    SnackbarEffect(state.message)
-    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        BackTopBar("Riwayat", onBack, trailing = if (signedIn) ({ StravaPill { showStravaSheet = true } }) else null)
-        Row(Modifier.hiqeoContentWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
-            HistoryFilter.entries.forEach { HiqeoChip(it.label, filter == it, { filter = it }, large = true) }
+    SnackbarEffect(state.message, viewModel::messageShown)
+    val closeStrava = { showStravaSheet = false }
+    GlassSheetHost(
+        sheet = if (showStravaSheet) ({ StravaImportSheet(closeStrava, onOpen, onOpenPaywall) }) else null,
+        title = STRAVA_SHEET_TITLE,
+        onDismiss = closeStrava,
+    ) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            BackTopBar("Riwayat", onBack, trailing = if (signedIn) ({ StravaPill { showStravaSheet = true } }) else null)
+            Row(Modifier.hiqeoContentWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
+                HistoryFilter.entries.forEach { HiqeoChip(it.label, filter == it, { filter = it }, large = true) }
+            }
+            if (signedIn) {
+                HiqeoPullToRefresh(state.refreshing, viewModel::refresh, Modifier.weight(1f)) { SessionList(all, filter, onOpen, viewModel::points) }
+            } else {
+                Box(Modifier.weight(1f)) { SessionList(all, filter, onOpen, viewModel::points) }
+            }
         }
-        if (signedIn) {
-            HiqeoPullToRefresh(state.refreshing, viewModel::refresh, Modifier.weight(1f)) { SessionList(all, filter, onOpen, viewModel::points) }
-        } else {
-            Box(Modifier.weight(1f)) { SessionList(all, filter, onOpen, viewModel::points) }
-        }
-    }
-    if (showStravaSheet) {
-        StravaImportSheet(
-            onDismiss = { showStravaSheet = false },
-            onOpenSession = onOpen,
-            onOpenPaywall = onOpenPaywall,
-        )
     }
 }
 
@@ -224,7 +230,7 @@ private fun StravaPill(onClick: () -> Unit) {
             .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
             .insetBorder(1.dp, c.hairline, CircleShape)
-            .heightIn(min = 40.dp)
+            .heightIn(min = 44.dp)
             .padding(horizontal = 12.dp),
         Arrangement.spacedBy(6.dp),
         Alignment.CenterVertically,
@@ -277,7 +283,7 @@ private fun SessionList(all: List<TrackingSession>?, filter: HistoryFilter, onOp
 @Composable
 internal fun ActivityOverline(jogging: Boolean, isStrava: Boolean, date: String) {
     val c = LocalHiqeoColors.current
-    val style = hiqeoText(10.5, FontWeight.ExtraBold, spacing = 1.1)
+    val style = hiqeoText(11.0, FontWeight.ExtraBold, spacing = 0.8)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(if (jogging) "JOGGING" else "PENDAKIAN", style = style, color = if (jogging) c.seriesJogging else c.seriesHiking)
         if (isStrava) Text(" · STRAVA", style = style.copy(letterSpacing = 0.8.sp), color = c.stravaInk)

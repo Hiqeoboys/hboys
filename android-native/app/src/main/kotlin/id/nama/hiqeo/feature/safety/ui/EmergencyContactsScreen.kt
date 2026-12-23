@@ -328,6 +328,7 @@ private fun EmergencyContactsBody(viewModel: EmergencyContactsViewModel, onSignI
             onDismiss = { confirmDelete = null },
             dismissLabel = stringResource(R.string.cancel),
             icon = R.drawable.ic_lucide_trash_2,
+            destructive = true,
         )
     }
 }

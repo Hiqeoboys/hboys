@@ -57,9 +57,9 @@ import id.nama.hiqeo.feature.social.domain.chatFullDate
 import id.nama.hiqeo.feature.social.domain.parseServerInstant
 import id.nama.hiqeo.ui.components.Avatar
 import id.nama.hiqeo.ui.components.GlassSheetPanel
-import id.nama.hiqeo.ui.components.HiqeoAlertDialog
 import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoButtonVariant
+import id.nama.hiqeo.ui.components.HiqeoDialog
 import id.nama.hiqeo.ui.components.HiqeoOutlinedField
 import id.nama.hiqeo.ui.components.OfficialBadge
 import id.nama.hiqeo.ui.components.SheetHandle
@@ -260,12 +260,12 @@ internal fun EditCommunityDialog(community: CommunityDto, busy: Boolean, error: 
     var name by rememberSaveable { mutableStateOf(community.name) }
     var description by rememberSaveable { mutableStateOf(community.description.orEmpty()) }
     var photo by rememberSaveable { mutableStateOf<Uri?>(null) }
-    HiqeoAlertDialog(
+    HiqeoDialog(
         title = "Edit komunitas",
+        message = null,
         confirmLabel = if (busy) "Menyimpan…" else "Simpan",
         onConfirm = { if (name.isNotBlank()) onSave(name, description, photo) },
         onDismiss = onDismiss,
-        radius = 22.dp,
         busy = busy,
     ) {
         CommunityPhotoPicker(photo ?: community.avatarUrl, 76.dp, R.drawable.ic_material_groups, 32.dp, LocalHiqeoColors.current.textSecondary, "Ubah foto profil komunitas", !busy) { photo = it }
@@ -277,11 +277,8 @@ internal fun EditCommunityDialog(community: CommunityDto, busy: Boolean, error: 
     }
 }
 
-/** Dialog konfirmasi berpesan tunggal (keluar, hapus komunitas, hapus pesan). */
+/** Konfirmasi keluar, hapus komunitas, dan hapus pesan. */
 @Composable
-internal fun ChatConfirmDialog(title: String, message: String, confirmLabel: String, color: Color, busy: Boolean, error: String?, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    HiqeoAlertDialog(title, confirmLabel, onConfirm, onDismiss, confirmColor = color, busy = busy) {
-        Text(message)
-        if (error != null) DialogError(error)
-    }
+internal fun ChatConfirmDialog(title: String, message: String, confirmLabel: String, busy: Boolean, error: String?, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    HiqeoDialog(title, message, confirmLabel, onConfirm, onDismiss, destructive = true, busy = busy, content = error?.let { { DialogError(it) } })
 }

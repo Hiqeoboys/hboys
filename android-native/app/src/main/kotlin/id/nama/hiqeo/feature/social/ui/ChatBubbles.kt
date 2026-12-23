@@ -271,7 +271,7 @@ private fun MetaRow(status: SendStatus, time: String, mine: Boolean, color: Colo
                 SendStatus.Failed -> "Gagal terkirim"
                 SendStatus.Sent -> time
             },
-            style = hiqeoText(10.5, FontWeight.Medium),
+            style = hiqeoText(11.0, FontWeight.Medium),
             color = color,
             maxLines = 1,
         )
@@ -426,7 +426,7 @@ private fun MediaChip(modifier: Modifier, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun MediaChipText(text: String) = Text(text, style = hiqeoText(10.5, FontWeight.SemiBold), color = Color.White, maxLines = 1)
+private fun MediaChipText(text: String) = Text(text, style = hiqeoText(11.0, FontWeight.SemiBold), color = Color.White, maxLines = 1)
 
 /** Port `SwipeToReplyWrapper`: tarik ke kanan sampai 64 dp, lewat 44 dp membalas dengan satu haptik ringan. */
 @Composable

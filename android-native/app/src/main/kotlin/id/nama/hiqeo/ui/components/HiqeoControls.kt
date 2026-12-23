@@ -129,7 +129,7 @@ fun HiqeoChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: M
 
 /**
  * Bilah cari pil berbingkai (`mountain_list_page` Flutter): ikon `search`, teks 14,5 sp, tombol hapus saat terisi.
- * [compact] = varian `first_aid_guide_page`: tinggi 44 dp, isian putih tipis, dan teks 13,5 sp.
+ * [compact] = varian `first_aid_guide_page`: isian putih tipis tanpa bingkai kartu dan teks 13,5 sp.
  */
 @Composable
 fun HiqeoSearchField(value: String, onValueChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier, compact: Boolean = false) {
@@ -143,7 +143,7 @@ fun HiqeoSearchField(value: String, onValueChange: (String) -> Unit, placeholder
         radius = 999.dp,
         padding = PaddingValues(start = edge, end = if (value.isEmpty()) edge else 0.dp),
     ) {
-        Row(if (compact) Modifier.height(44.dp) else Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(painterResource(R.drawable.ic_lucide_search), contentDescription = null, Modifier.size(18.dp), tint = c.textSecondary)
             Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
             val style = TextStyle(textMotion = FlutterTextMotion, fontFamily = PlusJakartaSans, fontSize = if (compact) 13.5.sp else 14.5.sp, letterSpacing = 0.5.sp, color = c.textPrimary)

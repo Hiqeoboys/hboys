@@ -6,7 +6,7 @@ Audit ini hanya membaca kode; tidak ada kode aplikasi yang diubah. Pembandingnya
 
 Lokasi berkas relatif terhadap `app/src/main/kotlin/id/nama/hiqeo/`. Nomor baris merujuk ke commit di atas.
 
-**Status 23 Desember 2026:** Batch 1 (Keselamatan) dan Batch 2 (Kesan pertama dan jalan buntu) selesai di kode, menunggu uji di HP fisik. Baris yang terkait di bawah sudah diperbarui.
+**Status 23 Desember 2026:** Batch 1 (Keselamatan), Batch 2 (Kesan pertama dan jalan buntu), dan Batch 3 (Penyeragaman komponen) selesai di kode, menunggu uji di HP fisik. Baris yang terkait di bawah sudah diperbarui.
 
 ## Ringkasan
 
@@ -36,9 +36,9 @@ Status: `Belum Ada UI / Stub`, `Masih Polos`, `Perlu Polish Lanjutan`, `Sudah Ma
 |---|---|---|---|
 | Navigasi dan navbar kaca: `ui/HiqeoNavHost.kt`, `ui/nav/` | Sudah Matang | `KontakDarurat` dan `ProfilPublik` tidak terdaftar di `backgroundPageFor`, jadi latarnya tidak bergerak. Ketukan tab tanpa haptik. | Rendah |
 | Splash dan mulai aplikasi: `MainActivity.kt` | Perlu Polish Lanjutan | Batch 2: izin notifikasi ditawarkan setelah masuk akun, dan sesi aktif membuka Lacak Live satu kali. Bila GPS atau izin lokasi mati saat aplikasi dibuka, pemberitahuannya baru terlihat di tab Lacak. Tema bisa berkedip satu frame bila pilihan pengguna berbeda dari sistem **[cek di HP]**. | Sedang |
-| Snackbar global: `ui/components/HiqeoOverlays.kt:150` | Perlu Polish Lanjutan | Lima layar memanggil `SnackbarEffect` tanpa mengosongkan pesan: Pencapaian, Notifikasi, Paywall, Teman, dan daftar komunitas. Pesan yang sama persis tidak muncul untuk kedua kalinya. | Sedang |
-| Sheet: `HiqeoSheet`, `GlassSheetHost`, `ModalBottomSheet` | Perlu Polish Lanjutan | Tiga gaya hidup berdampingan. `HiqeoSheet` (Strava, Bandingkan segmen) dan `ModalBottomSheet` mentah (Lencana) memakai jendela sendiri: tanpa blur, dan snackbar global tertutup di belakangnya. | Sedang |
-| Dialog: `HiqeoDialog`, `HiqeoAlertDialog` | Perlu Polish Lanjutan | Dua susunan tombol berbeda: bertumpuk dan sebaris. `HiqeoDialog` tidak punya varian destruktif, sehingga "Hapus" tampil seperti tombol utama. | Sedang |
+| Snackbar global: `ui/components/HiqeoOverlays.kt` | Sudah Matang | Batch 3: `SnackbarEffect` mewajibkan callback pengosong, dan pesan dikosongkan tepat saat tampil. | Rendah |
+| Sheet: `GlassSheetHost`, `HiqeoSheet` | Sudah Matang | Batch 3: satu gaya. `HiqeoSheet` kini isi berjudul di dalam `GlassSheetHost`, sehingga snackbar tampil di atas tirainya. **[cek di HP]** | Rendah |
+| Dialog: `HiqeoDialog` | Sudah Matang | Batch 3: satu dialog dengan tombol bertumpuk 52 dp dan varian destruktif. `HiqeoAlertDialog` dihapus. | Rendah |
 | State kosong: `HiqeoStateView`, `PlusEmptyState` | Sudah Matang | Dua komponen untuk kebutuhan yang sama, dengan gaya sedikit berbeda. | Rendah |
 
 ### 1.2 Beranda, Notifikasi, dan Persiapan
@@ -47,11 +47,11 @@ Status: `Belum Ada UI / Stub`, `Masih Polos`, `Perlu Polish Lanjutan`, `Sudah Ma
 |---|---|---|---|
 | Beranda: `feature/home/ui/BerandaScreen.kt` | Sudah Matang | Kartu "LIHAT KARTU" tetap menampilkan panah saat belum ada sesi, tetapi tidak bisa diketuk (baris 380). SOS tersembunyi di "Fitur Lainnya", butuh dua ketukan. Tanpa tarik-untuk-segarkan. | Sedang |
 | Kartu cuaca Beranda | Perlu Polish Lanjutan | Berganti gunung setiap 3 detik (`WEATHER_HOLD_MS`, baris 628) tanpa jeda, jadi ketukan bisa membuka gunung yang salah. Kartu hilang diam-diam bila cuaca tidak tersedia. | Sedang |
-| Notifikasi: `feature/notifications/ui/NotificationsScreen.kt` | Perlu Polish Lanjutan | Spinner satu halaman, bukan `HiqeoSkeleton`. `PullToRefreshBox` mentah dengan warna indikator bawaan (baris 231). Tamu kini punya keadaan sendiri dengan tombol "Masuk" (Batch 2). Item tanpa tujuan tidak memberi respons saat diketuk. | Sedang |
+| Notifikasi: `feature/notifications/ui/NotificationsScreen.kt` | Sudah Matang | Batch 2: tamu mendapat tombol "Masuk". Batch 3: kerangka baris dan `HiqeoPullToRefresh`. Item tanpa tujuan tidak memberi respons saat diketuk. | Rendah |
 | Siap Naik: `feature/preparation/ui/SiapNaikScreen.kt` | Sudah Matang | Header dibuat sendiri (21 sp), bukan `BackTopBar`. `OpenCanvasChip` menggandakan `HiqeoChip`. | Rendah |
 | Sheet Pilih gunung & jalur (`MountainPicker`, baris 745) | Perlu Polish Lanjutan | Daftar puluhan gunung tanpa kolom cari dan tanpa saringan provinsi, padahal keduanya sudah ada di tab Peta. | Sedang |
 | Estimasi: `feature/preparation/ui/EstimasiScreen.kt` | Sudah Matang | Batch 2: kerangka saat memuat dan keadaan "Jalur tidak ditemukan" (K-4). Pemilih jam masih `TimePickerDialog` Material 3, sama seperti Flutter. | Rendah |
-| Cuaca Rute: `feature/weather/ui/CuacaRuteScreen.kt` | Sudah Matang | Label 9,5 sp dan 10,5 sp di kartu mesh dan sumbu grafik. | Rendah |
+| Cuaca Rute: `feature/weather/ui/CuacaRuteScreen.kt` | Sudah Matang | Batch 3: label kartu mesh dan sumbu grafik 11 sp. **[cek di HP]** | Rendah |
 
 ### 1.3 Peta
 
@@ -60,7 +60,7 @@ Status: `Belum Ada UI / Stub`, `Masih Polos`, `Perlu Polish Lanjutan`, `Sudah Ma
 | Layar / komponen | Status | Celah spesifik | Prioritas |
 |---|---|---|---|
 | Daftar gunung: `feature/map/ui/MountainListScreen.kt` | Sudah Matang | Batch 2: judul kosong tidak lagi bisa menyebut "null". | Rendah |
-| Detail Gunung: `MountainDetailScreen.kt` | Sudah Matang | Dialog hapus peta memakai tombol utama, bukan gaya destruktif. Header dibuat sendiri (22 sp). | Rendah |
+| Detail Gunung: `MountainDetailScreen.kt` | Sudah Matang | Batch 3: hapus peta memakai gaya destruktif. Header dibuat sendiri (22 sp). | Rendah |
 | Sheet ringkas Cuaca dan Estimasi: `RouteGlanceSheets.kt` | Sudah Matang | Saat memuat hanya teks "Memuat cuaca...". Data tidak tersedia berupa teks tanpa ikon. | Rendah |
 | Informasi Jalur: `TrailGuideSection.kt` | Sudah Matang | Tidak ada. | Rendah |
 | Pratinjau jalur: `TrailPreviewMap.kt` | Sudah Matang | Batch 2: jalur tetap digambar dengan pil penjelasan saat peta dasar gagal (K-5). **[cek di HP]** | Rendah |
@@ -75,7 +75,7 @@ Status: `Belum Ada UI / Stub`, `Masih Polos`, `Perlu Polish Lanjutan`, `Sudah Ma
 | Hub Lacak: `feature/tracking/ui/LacakHomeScreen.kt` | Sudah Matang | Tidak ada. | Rendah |
 | Lacak Live: `LiveTrackingScreen.kt`, `LiveGauges.kt` | Sudah Matang | Pil SOS kini 6,17:1 dan 48 dp (K-3 selesai). | Rendah |
 | Alur izin rekam: `TrackingPermissions.kt` | Sudah Matang | Batch 2: alasan sebelum dialog sistem, "Buka pengaturan" saat ditolak permanen, dan penjelasan langkah perkiraan. Optimasi baterai masih hanya ada di Pengaturan. | Rendah |
-| Analitik Lanjutan: `feature/analytics/ui/` | Sudah Matang | Sheet Bandingkan memakai `HiqeoSheet`, bukan sheet kaca. | Rendah |
+| Analitik Lanjutan: `feature/analytics/ui/` | Sudah Matang | Batch 3: Bandingkan segmen memakai sheet kaca. | Rendah |
 | Rekap Tahunan: `feature/recap/ui/RecapScreen.kt` | Sudah Matang | Video 9:16 belum di-port (bagian 2). | Rendah |
 
 ### 1.5 Keselamatan
@@ -87,17 +87,17 @@ Status: `Belum Ada UI / Stub`, `Masih Polos`, `Perlu Polish Lanjutan`, `Sudah Ma
 | Slider geser: `SlideToConfirm.kt` | Sudah Matang | Batch 1: tinta mesh, ikon gembok saat nonaktif, dan cincin mengikuti geseran. **[cek di HP]** | Rendah |
 | Overlay SOS sekitar: `NearbySosOverlay.kt` | Sudah Matang | Batch 1: modal dengan baris berikon, jarak, koordinat, Salin, dan "Buka di Maps". Tanpa animasi masuk. **[cek di HP]** | Rendah |
 | Kontak Darurat, layar dan sheet: `EmergencyContactsScreen.kt` | Sudah Matang | Batch 1: seluruh kontrol Hiqeo, keadaan memuat/kosong/tamu/gagal cari, dan pesan lewat snackbar. | Rendah |
-| Panduan Keselamatan (P3K): `FirstAidScreens.kt` | Sudah Matang | Spinner satu halaman (baris 122). Pil SOS 44 dp. | Rendah |
+| Panduan Keselamatan (P3K): `FirstAidScreens.kt` | Sudah Matang | Batch 3: kerangka daftar topik, pil SOS dan chip 48 dp. | Rendah |
 
 ### 1.6 Sosial
 
 | Layar / komponen | Status | Celah spesifik | Prioritas |
 |---|---|---|---|
-| Daftar komunitas: `feature/social/ui/SocialScreen.kt` | Sudah Matang | Spinner, bukan kerangka. Tidak ada pencarian komunitas. Unread hanya titik, tanpa jumlah. | Rendah |
-| Leaderboard: `LeaderboardTab.kt` | Perlu Polish Lanjutan | Tarik-untuk-segarkan tidak menahan indikator, karena `refreshing` hanya berlaku di tab 0 (`SocialScreen.kt:244`). Petunjuk privasi kini punya tombol "Pengaturan" (Batch 2). Peringkat sendiri tidak terlihat bila di luar daftar. Angka metrik tidak `tabular()`. | Sedang |
-| Ruang chat: `CommunityChatScreen.kt`, `ChatRoomChrome.kt`, `ChatBubbles.kt`, `ChatComposer.kt` | Sudah Matang | Ruang kosong hanya teks tanpa ikon. Spinner saat memuat. Label "Komunitas" 9,5 sp. | Rendah |
+| Daftar komunitas: `feature/social/ui/SocialScreen.kt` | Sudah Matang | Batch 3: kerangka daftar. Tidak ada pencarian komunitas. Unread hanya titik, tanpa jumlah. | Rendah |
+| Leaderboard: `LeaderboardTab.kt` | Perlu Polish Lanjutan | Batch 2: petunjuk privasi punya tombol "Pengaturan". Batch 3: indikator tarik mengikuti muat ulang kategori yang tampil. Peringkat sendiri tidak terlihat bila di luar daftar. Angka metrik tidak `tabular()`. | Sedang |
+| Ruang chat: `CommunityChatScreen.kt`, `ChatRoomChrome.kt`, `ChatBubbles.kt`, `ChatComposer.kt` | Sudah Matang | Batch 3: kerangka gelembung dan label "Komunitas" 11 sp. Ruang kosong hanya teks tanpa ikon. | Rendah |
 | Sheet chat, penampil, dan pratinjau media: `ChatSheets.kt`, `ChatMedia.kt` | Sudah Matang | "Menunggu jawabanmu di Teman" tidak membuka Teman. Galat media tanpa tombol coba lagi. | Rendah |
-| Dialog Lapor: `ReportDialog.kt` | Sudah Matang | Baris pilihan setinggi 32 dp (baris 72). | Sedang |
+| Dialog Lapor: `ReportDialog.kt` | Sudah Matang | Batch 3: baris pilihan 48 dp. | Rendah |
 | Teman: `FriendsScreen.kt` | Sudah Matang | Batch 2: tamu mendapat "Masuk", catatan Plus mendapat "Lihat Paket". | Rendah |
 
 ### 1.7 Profil, Akun, dan Pengaturan
@@ -108,7 +108,7 @@ Status: `Belum Ada UI / Stub`, `Masih Polos`, `Perlu Polish Lanjutan`, `Sudah Ma
 | Profil publik (`PublicProfileScreen`) | Perlu Polish Lanjutan | Catatan Plus dan tamu kini punya tombol (Batch 2). "Menunggu jawabanmu di Teman" tidak bisa diketuk. Profil 404 memakai ikon Wi-Fi mati dan "Coba lagi". Tanpa tarik-untuk-segarkan. | Sedang |
 | Lengkapi Profil: `feature/auth/ProfileOnboardingScreen.kt` | Sudah Matang | Batch 2: Piko yang bereaksi, kartu, ikon kolom, cek username langsung, dan Back yang menawarkan pilihan. **[cek di HP]** | Rendah |
 | Akun: `AccountScreen.kt`, `AccountSheets.kt` | Sudah Matang | Tidak ada tanda proses saat keluar, ganti, atau hapus akun; tombol hanya mati. | Rendah |
-| Dialog tanggal lahir: `BirthDateDialog.kt` | Sudah Matang | `DatePicker` Material 3 yang sudah diberi warna. Flutter memakai roda tanggal. | Rendah |
+| Dialog tanggal lahir: `BirthDateDialog.kt` | Sudah Matang | Batch 3: tombol sama dengan `HiqeoDialog`. `DatePicker` Material 3 yang sudah diberi warna; Flutter memakai roda tanggal. | Rendah |
 | Pengaturan: `SettingsScreen.kt` | Sudah Matang | Batch 2: tautan privasi disalin bila HP tanpa peramban, dan catatan cadangan mendapat "Lihat Paket". Bagian visibilitas dan cadangan masih hilang tanpa penjelasan bagi tamu. | Rendah |
 
 ### 1.8 Riwayat, Pencapaian, Kartu, Strava, dan Plus
@@ -116,11 +116,11 @@ Status: `Belum Ada UI / Stub`, `Masih Polos`, `Perlu Polish Lanjutan`, `Sudah Ma
 | Layar / komponen | Status | Celah spesifik | Prioritas |
 |---|---|---|---|
 | Daftar Riwayat: `feature/history/ui/HistoryScreens.kt` | Sudah Matang | Keadaan kosong tanpa tombol "Mulai aktivitas" (baris 253). Tombol Strava hilang bagi tamu tanpa penjelasan. | Rendah |
-| Detail Riwayat: `HistoryDetailScreen.kt`, `SessionReportSections.kt` | Sudah Matang | Sesi tidak ditemukan dan peta gagal tanpa tombol. Label 10 sp. Tidak ada peta layar penuh (bagian 2). | Rendah |
+| Detail Riwayat: `HistoryDetailScreen.kt`, `SessionReportSections.kt` | Sudah Matang | Batch 3: label 11 sp, putar ulang dan pemilih segmen 48 dp. Sesi tidak ditemukan dan peta gagal tanpa tombol. Tidak ada peta layar penuh (bagian 2). | Rendah |
 | Segmen jalur: `SegmentSection.kt` | Perlu Polish Lanjutan | Angka digabung " · " dalam baris teks. Pace dan VAM tidak `tabular()`. `DeltaBar` dari Analitik bisa dipakai. | Rendah |
-| Pencapaian: `feature/achievements/ui/AchievementsScreen.kt` | Perlu Polish Lanjutan | Sheet lencana `ModalBottomSheet` mentah (baris 535). Spinner satu halaman (baris 189). Hasil saringan kosong hanya teks. `PillButton` menggandakan `HiqeoButton`. Bagikan streak dan lencana hanya berupa teks. | Sedang |
+| Pencapaian: `feature/achievements/ui/AchievementsScreen.kt` | Perlu Polish Lanjutan | Batch 3: sheet kaca, kerangka, dan saringan 48 dp. Hasil saringan kosong hanya teks. `PillButton` menggandakan `HiqeoButton`. Bagikan streak dan lencana hanya berupa teks. | Sedang |
 | Editor Kartu: `feature/kartu/ui/KartuScreen.kt` | Perlu Polish Lanjutan | 4 preset (Flutter 20), dipilih lewat chip teks tanpa gambar kecil. Tanpa rasio, editor teks, warna, geser dan zoom, atau simpan ke galeri. Kerangka muat hanya selebar 60% karena `rows = 1`. Tidak ada tanda saat kartu digambar ulang. | Tinggi |
-| Sheet Strava: `feature/strava/ui/StravaImportSheet.kt` | Perlu Polish Lanjutan | Kosong di bawah baris GPX saat status pertama dimuat, karena kerangka hanya tampil setelah `oauthConnected`. Daftar maks 360 dp di dalam kolom yang tidak bergulir, jadi bisa terpotong di layar pendek **[cek di HP]**. Belum terhubung hanya teks. Chip dipakai sebagai tombol "Impor". | Sedang |
+| Sheet Strava: `feature/strava/ui/StravaImportSheet.kt` | Perlu Polish Lanjutan | Kosong di bawah baris GPX saat status pertama dimuat, karena kerangka hanya tampil setelah `oauthConnected`. Batch 3: sheet kaca, dan daftar bergulir bersama isi sheet sehingga tidak terpotong **[cek di HP]**. Belum terhubung hanya teks. Chip dipakai sebagai tombol "Impor". | Sedang |
 | Paywall: `feature/plus/ui/PaywallScreen.kt` | Sudah Matang | Isi Ketentuan dan Privasi masih satu kalimat. Tab paket 44 dp. | Sedang |
 | Halaman terkunci dan pemberitahuan Plus: `PlusWidgets.kt` | Sudah Matang | Batch 2: `PlusNotice` punya slot tombol. | Rendah |
 | Panduan Pemula: `feature/guides/ui/` | Sudah Matang | Tidak ada. | Rendah |
@@ -132,8 +132,8 @@ Status: `Belum Ada UI / Stub`, `Masih Polos`, `Perlu Polish Lanjutan`, `Sudah Ma
 | Padding bawah dan navbar kaca | Aman. Tab utama memakai `NavBarReservedHeight`, sub-halaman memakai `safeDrawingPadding` atau `navigationBars`. |
 | Kontras teks sekunder | Aman: 6,74:1 di tema terang dan 8,00:1 di tema gelap terhadap latar. |
 | Kontras lain | Pil SOS sudah diperbaiki (K-3). `success` sebagai warna isi di tema terang 2,93:1, jadi hanya boleh untuk titik atau ikon yang ditemani teks. |
-| Target sentuh | Sekitar 37 tempat memakai 44 dp (pedoman Android 48 dp). Yang di bawah 44 dp: Lapor 32 dp, chip Pencapaian 39 dp, saringan Riwayat dan kontrol putar ulang 40 dp, tombol konfirmasi `HiqeoAlertDialog` 40 dp. |
-| Teks di bawah 11 sp | Sekitar 24 tempat, terbanyak di Detail Riwayat, Beranda, dan Cuaca. |
+| Target sentuh | Batch 3: semua yang di bawah 44 dp dinaikkan. Kontrol yang digambar 44 dp tetap, karena Compose memperluas area ketuknya ke 48 dp. Kolom minggu di kartu streak lebarnya sekitar 35 dp karena delapan kolom harus muat di 360 dp. |
+| Teks di bawah 11 sp | Batch 3: tidak ada lagi, selain batas bawah teks yang mengecil otomatis (8-9 sp). |
 | Haptik | Belum ada di Kontak Darurat, kategori Leaderboard, dan kontrol peta. |
 | Tarik-untuk-segarkan | Belum ada di Beranda dan Profil publik. Pencapaian dihitung lokal, jadi tidak wajib. |
 | Sisa Material 3 lain | Tidak ditemukan `PrimaryTabRow`, `Switch`, atau `AlertDialog` standar. |
@@ -170,7 +170,7 @@ Tidak perlu di-port:
 4. **Minta izin notifikasi pada saat yang tepat (selesai di Batch 2),** yaitu setelah masuk akun atau saat menambah kontak darurat, dengan satu kalimat alasan.
 5. **Setiap pesan buntu diberi tombol (selesai di Batch 2).** Tamu mendapat "Masuk", gerbang Plus mendapat "Lihat Paket", dan petunjuk privasi mendapat "Buka Pengaturan". Cukup tambahkan slot tombol di `PlusNotice`.
 6. **Peringkat sendiri selalu terlihat** di bawah Leaderboard, termasuk saat di luar daftar. Periksa dulu apakah respons server memuatnya.
-7. **Satu gaya sheet dan satu gaya dialog.** Pilih `GlassSheetHost` dan `HiqeoAlertDialog`, dengan varian destruktif berwarna `warning`.
+7. **Satu gaya sheet dan satu gaya dialog (selesai di Batch 3).** Sheet memakai `GlassSheetHost`. Dialog memakai `HiqeoDialog`, bukan `HiqeoAlertDialog`, karena tombol bertumpuk tidak terpotong oleh label panjang atau huruf besar.
 8. **Data tubuh untuk kalori.** Flutter punya dialognya tetapi tidak pernah membukanya, dan Android selalu menghitung dengan 170 cm / 65 kg. Tambahkan dua kolom di Akun, atau tulis asumsi itu di dekat angka kalori. Teks di Akun dan Lengkapi Profil yang menyebut tanggal lahir dipakai untuk kalori sudah dikoreksi di Batch 2; datanya sendiri belum ada.
 9. **Font "Buka Panduan Lengkap" di Beranda.** Android sengaja meniru kekeliruan font Flutter; sebaiknya memakai Plus Jakarta Sans.
 10. **Pemilih preset Kartu berupa gambar kecil** dari kartu pengguna sendiri, bukan nama preset.
@@ -246,18 +246,37 @@ Ukuran selesai (terpenuhi): tidak ada layar kosong tanpa tombol kembali, dan set
 9. Hentikan aplikasi dari daftar aplikasi terbaru saat merekam, lalu buka lagi: Lacak Live terbuka sekali; pindah tab lalu kembali dari layar mati tidak menarik kembali ke sana.
 10. Tamu: tombol "Masuk" di Teman, Notifikasi, Profil, dan SOS.
 
-### Batch 3: Penyeragaman komponen (Sedang)
+### Batch 3: Penyeragaman komponen (Sedang) — kode selesai, menunggu uji di HP fisik
 
 Berkas: `ui/components/`, lalu pemakainya.
 
-- [ ] Satu gaya sheet: pindahkan Lencana, Strava, dan Bandingkan segmen ke `GlassSheetHost`.
-- [ ] Satu gaya dialog dengan varian destruktif.
-- [ ] `HiqeoSkeleton` menggantikan spinner satu halaman di Pencapaian, Notifikasi, P3K, Sosial, dan chat.
-- [ ] `SnackbarEffect` selalu mengosongkan pesan setelah tampil.
-- [ ] Target sentuh di bawah 44 dp dinaikkan ke 48 dp; teks di bawah 11 sp ditinjau.
-- [ ] `HiqeoPullToRefresh` di Notifikasi dan indikator Leaderboard.
+- [x] Satu gaya sheet: Lencana, Strava, dan Bandingkan segmen pindah ke `GlassSheetHost`.
+- [x] Satu gaya dialog dengan varian destruktif (hapus peta, akun, kontak, teman, pesan; "Akhiri tanpa simpan").
+- [x] `HiqeoSkeleton` menggantikan spinner satu halaman di Pencapaian, Notifikasi, P3K, Sosial, dan chat.
+- [x] `SnackbarEffect` selalu mengosongkan pesan saat tampil.
+- [x] Target sentuh di bawah 44 dp dinaikkan ke 48 dp; teks di bawah 11 sp dinaikkan ke 11 sp.
+- [x] `HiqeoPullToRefresh` di Notifikasi dan indikator Leaderboard.
 
-Ukuran selesai: pencarian `ModalBottomSheet(` hanya menemukan paling banyak satu berkas di `ui/components/`.
+Ditemukan dan diperbaiki selama pengerjaan:
+
+- `GlassSheetHost` tidak bisa ditutup dengan menggeser isi yang bergulir. Kini geseran di ujung atas menurunkan sheet, seperti bottom sheet sistem.
+- Daftar Strava bergulir di dalam kolom yang tidak bergulir. Kini seluruh isi sheet bergulir bersama.
+- Setelah pesan dikosongkan, tab Sosial akan mengulang pesan "Offline" setiap kali dibuka. Kini hanya tarikan pengguna yang memunculkannya lagi.
+- Muat ulang Leaderboard mengganti daftar dengan kerangka. Kini daftar lama tetap tampil di bawah indikator.
+- Ikon bumi 9,5 dp di label "Komunitas" ruang chat dihapus; ruangnya dipakai agar teksnya naik ke 11 sp tanpa melebarkan header.
+
+Ukuran selesai (terpenuhi): `ModalBottomSheet(` tidak ada lagi di `app/src/main`.
+
+**[cek di HP]** untuk Batch 3:
+
+1. Sheet Lencana, Strava, dan Bandingkan segmen: blur, geser turun dari gagang dan dari isi, serta baris terakhir di atas bilah gestur.
+2. Snackbar saat sheet Strava terbuka: tampil di atas tirai.
+3. Dialog hapus peta, akun, kontak, teman, dan pesan: merah terbaca di kedua tema, getar saat dikonfirmasi.
+4. Dialog dengan keyboard terbuka (hapus akun, Lapor, buat komunitas) dan dialog tanggal lahir di layar pendek: tombol tetap terjangkau.
+5. Kerangka di Pencapaian, Notifikasi, P3K, Sosial, dan chat pada jaringan lambat: tidak melompat saat isi datang.
+6. Pesan yang sama dua kali berturut-turut, lalu putar layar: muncul dua kali dan tidak terulang.
+7. Tarik untuk segarkan di Notifikasi dan Leaderboard, termasuk pindah kategori saat memuat.
+8. Teks 11 sp pada skala huruf 0,9 dan 1,3 di Beranda, Detail Riwayat, Cuaca, dan header chat.
 
 ### Batch 4: Polish layar sekunder (Sedang/Rendah)
 

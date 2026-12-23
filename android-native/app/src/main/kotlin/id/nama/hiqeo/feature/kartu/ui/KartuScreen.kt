@@ -74,7 +74,7 @@ fun KartuScreen(
         if (uri != null) viewModel.setBackdrop(uri)
     }
 
-    SnackbarEffect(state.error)
+    SnackbarEffect(state.error, viewModel::clearError)
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         BackTopBar("Kartu Pendakian", onBack)
         when {

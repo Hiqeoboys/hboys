@@ -106,9 +106,9 @@ import id.nama.hiqeo.feature.history.data.CloudBackupSyncer
 import id.nama.hiqeo.feature.plus.ui.PlusNotice
 import id.nama.hiqeo.feature.tracking.service.hasFineLocation
 import id.nama.hiqeo.ui.BackTopBar
-import id.nama.hiqeo.ui.components.HiqeoAlertDialog
 import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoButtonVariant
+import id.nama.hiqeo.ui.components.HiqeoDialog
 import id.nama.hiqeo.ui.components.HiqeoLogo
 import id.nama.hiqeo.ui.components.HiqeoSwitch
 import id.nama.hiqeo.ui.components.LocalHiqeoSnackbar
@@ -432,12 +432,16 @@ fun SettingsScreen(onBack: () -> Unit, onOpenPlans: () -> Unit, viewModel: Setti
         }
     }
     if (confirmClear) {
-        HiqeoAlertDialog("Bersihkan cache?", "Bersihkan", {
-            confirmClear = false
-            viewModel.clearCache()
-        }, { confirmClear = false }) {
-            Text("Hanya berkas sementara dan cache gambar yang dihapus. Riwayat pendakian dan peta offline di HP ini tetap ada.")
-        }
+        HiqeoDialog(
+            "Bersihkan cache?",
+            "Hanya berkas sementara dan cache gambar yang dihapus. Riwayat pendakian dan peta offline di HP ini tetap ada.",
+            "Bersihkan",
+            {
+                confirmClear = false
+                viewModel.clearCache()
+            },
+            { confirmClear = false },
+        )
     }
 }
 

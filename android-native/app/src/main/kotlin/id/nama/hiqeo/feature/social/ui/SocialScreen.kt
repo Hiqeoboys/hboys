@@ -35,7 +35,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -89,11 +88,13 @@ import id.nama.hiqeo.feature.social.domain.parseServerInstant
 import id.nama.hiqeo.feature.social.domain.socialTimeShort
 import id.nama.hiqeo.ui.components.GlassSheetHost
 import id.nama.hiqeo.ui.components.GooeySelector
-import id.nama.hiqeo.ui.components.HiqeoAlertDialog
+import id.nama.hiqeo.ui.components.HiqeoDialog
 import id.nama.hiqeo.ui.components.HiqeoOutlinedField
 import id.nama.hiqeo.ui.components.HiqeoPullToRefresh
+import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.HiqeoTabHeader
+import id.nama.hiqeo.ui.components.SkeletonRow
 import id.nama.hiqeo.ui.components.SnackbarEffect
 import id.nama.hiqeo.ui.components.TelemetrySurface
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
@@ -137,8 +138,14 @@ class SocialViewModel @Inject constructor(
     /** Hanya untuk memilih tombol atau ajakan Plus; server tetap memutuskan (403 `HIQEO_PLUS_SOCIAL_REQUIRED`). */
     val canCreate: Boolean get() = tokenStore.current()?.user?.let { hasFullPlusSocial(it.isPlus, it.plusPlanId, it.plusExpiresAt) } == true
 
-    fun refresh() {
+    fun messageShown() {
+        mutable.value = mutable.value.copy(message = null)
+    }
+
+    /** [manual] false = dimuat ulang karena tab dibuka; kegagalannya hanya diberitahukan selama belum ada daftar. */
+    fun refresh(manual: Boolean = true) {
         if (tokenStore.current()?.user == null || mutable.value.loading) return
+        val silent = !manual && list.value != null
         viewModelScope.launch {
             mutable.value = mutable.value.copy(loading = true)
             val message = try {
@@ -146,7 +153,7 @@ class SocialViewModel @Inject constructor(
             } catch (e: ApiException) {
                 if (e.statusCode == 0) "Tidak ada koneksi internet." else e.message
             }
-            mutable.value = mutable.value.copy(loading = false, message = message)
+            mutable.value = mutable.value.copy(loading = false, message = message.takeUnless { silent })
             mutes.refresh()
         }
     }
@@ -201,11 +208,11 @@ fun SocialScreen(
     var creating by rememberSaveable { mutableStateOf(false) }
     var gate by rememberSaveable { mutableStateOf<SocialGate?>(null) }
     LifecycleResumeEffect(signedIn, tab) {
-        if (tab == 1) leaderboard.load(force = false) else viewModel.refresh()
+        if (tab == 1) leaderboard.load(force = false) else viewModel.refresh(manual = false)
         onPauseOrDispose {}
     }
     // Tanpa daftar, pesannya tampil sebagai layar galat di tempat.
-    SnackbarEffect(state.message.takeIf { list != null })
+    SnackbarEffect(state.message.takeIf { list != null }, viewModel::messageShown)
     val insets = WindowInsets.safeDrawing.asPaddingValues()
     GlassSheetHost(
         sheet = gate?.let { open ->
@@ -245,7 +252,8 @@ fun SocialScreen(
                 dot = { it == 0 && list?.hasAnyUnread == true },
             )
             HiqeoPullToRefresh(
-                refreshing = tab == 0 && state.loading && list != null,
+                // Muat pertama memakai kerangka; mencoba lagi dari layar galat memakai indikator ini.
+                refreshing = if (tab == 1) lbState.refreshing else state.loading && (list != null || state.message != null),
                 onRefresh = { if (tab == 1) leaderboard.load(force = true) else viewModel.refresh() },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) {
@@ -306,7 +314,9 @@ private fun LazyListScope.communityItems(
         list == null && state.message != null -> item(key = "error") {
             HiqeoStateView(R.drawable.ic_lucide_wifi_off, "Komunitas belum bisa dimuat", state.message, actionLabel = "Coba lagi", onAction = onRetry, isError = true)
         }
-        list == null -> item(key = "loading") { ListSpinner() }
+        list == null -> item(key = "loading") {
+            HiqeoSkeleton(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), spacing = 34.dp) { repeat(5) { SkeletonRow(48.dp) } }
+        }
         list.items.isEmpty() -> item(key = "empty") {
             HiqeoStateView(
                 R.drawable.ic_lucide_users,
@@ -317,14 +327,6 @@ private fun LazyListScope.communityItems(
             )
         }
         else -> items(list.items.sortedWith(compareBy(COMMUNITY_ACTIVITY_ORDER) { it.community }), key = { it.community.id }) { row -> CommunityRow(row) { onOpen(row.community.id) } }
-    }
-}
-
-/** `CircularProgressIndicator` bawaan Flutter (36 dp) di tengah daftar. */
-@Composable
-internal fun ListSpinner() {
-    Box(Modifier.fillMaxWidth().padding(vertical = 48.dp).semantics { contentDescription = "Memuat" }, contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(Modifier.size(36.dp), color = LocalHiqeoColors.current.primary)
     }
 }
 
@@ -444,12 +446,12 @@ private fun CreateCommunityDialog(busy: Boolean, error: String?, onDismiss: () -
     var name by rememberSaveable { mutableStateOf("") }
     var description by rememberSaveable { mutableStateOf("") }
     var photo by rememberSaveable { mutableStateOf<Uri?>(null) }
-    HiqeoAlertDialog(
+    HiqeoDialog(
         title = "Buat komunitas baru",
+        message = null,
         confirmLabel = if (busy) "Membuat…" else "Buat",
         onConfirm = { if (name.isNotBlank()) onCreate(name, description, photo) },
         onDismiss = onDismiss,
-        radius = 22.dp,
         busy = busy,
     ) {
         CommunityPhotoPicker(photo, 72.dp, R.drawable.ic_material_add_a_photo, 24.dp, c.textPrimary, "Pilih foto profil komunitas", !busy) { photo = it }
@@ -457,13 +459,6 @@ private fun CreateCommunityDialog(busy: Boolean, error: String?, onDismiss: () -
         HiqeoOutlinedField(name, { name = it }, "Nama komunitas", 80, enabled = !busy, capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next)
         Spacer(Modifier.height(12.dp))
         HiqeoOutlinedField(description, { description = it }, "Deskripsi singkat", 300, lines = 3, enabled = !busy)
-        if (busy) {
-            Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(16.dp), color = c.primary, strokeWidth = 2.dp)
-                Spacer(Modifier.width(10.dp))
-                Text("Sedang membuat komunitas...", style = hiqeoText(13.0, FontWeight.SemiBold), color = c.textSecondary)
-            }
-        }
         if (error != null) DialogError(error)
     }
 }

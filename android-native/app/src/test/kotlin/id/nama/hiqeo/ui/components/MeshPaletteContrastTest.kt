@@ -1,7 +1,9 @@
 package id.nama.hiqeo.ui.components
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import id.nama.hiqeo.ui.theme.HiqeoColors
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -44,6 +46,13 @@ class MeshPaletteContrastTest {
                 assertTrue("${p.name} tinta utama gagal AA pada $hue", contrast(lifted(hue), MeshInk.primary) >= 4.5)
                 assertTrue("${p.name} tinta sekunder gagal AA pada $hue", contrast(lifted(hue), MeshInk.secondary) >= 4.5)
             }
+        }
+    }
+
+    @Test
+    fun tombolDestruktifLolosAADiKeduaTema() {
+        for (c in listOf(HiqeoColors.Light, HiqeoColors.Dark)) for (v in listOf(HiqeoButtonVariant.Destructive, HiqeoButtonVariant.DestructiveQuiet)) {
+            assertTrue("$v gelap=${c.isDark}", contrast(v.fill(c).compositeOver(c.surface), v.foreground(c)) >= 4.5)
         }
     }
 

@@ -25,14 +25,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +73,7 @@ import id.nama.hiqeo.ui.components.GradientCard
 import id.nama.hiqeo.ui.components.HiqeoChip
 import id.nama.hiqeo.ui.components.HiqeoDialog
 import id.nama.hiqeo.ui.components.HiqeoIconButton
+import id.nama.hiqeo.ui.components.HiqeoPullToRefresh
 import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.LocalHiqeoSnackbar
 import id.nama.hiqeo.ui.components.MeshInk
@@ -199,6 +196,7 @@ fun MountainDetailScreen(
             },
             onDismiss = { deleting = null },
             icon = R.drawable.ic_lucide_trash_2,
+            destructive = true,
         )
     }
     DownloadDialogs(viewModel, onOpenPaywall)
@@ -223,6 +221,7 @@ private fun DownloadDialogs(viewModel: MountainDetailViewModel, onOpenPaywall: (
             onDismiss = { viewModel.gatePrompt.value = null },
             dismissLabel = if (gate.removable) "Hapus peta ${gate.blockerName}" else "Tutup",
             onSecondary = if (gate.removable) viewModel::deleteBlocker else null,
+            secondaryDestructive = gate.removable,
             icon = R.drawable.ic_lucide_lock,
         )
     }
@@ -238,7 +237,6 @@ private fun DownloadDialogs(viewModel: MountainDetailViewModel, onOpenPaywall: (
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DetailContent(
     state: MountainDetailUiState,
@@ -255,19 +253,7 @@ private fun DetailContent(
 ) {
     val c = LocalHiqeoColors.current
     val insets = WindowInsets.safeDrawing.asPaddingValues()
-    val pull = rememberPullToRefreshState()
-    PullToRefreshBox(
-        state.refreshing,
-        onRefresh,
-        Modifier.fillMaxSize(),
-        state = pull,
-        indicator = {
-            PullToRefreshDefaults.Indicator(
-                pull, state.refreshing, Modifier.align(Alignment.TopCenter).padding(top = insets.calculateTopPadding()),
-                containerColor = c.surface, color = c.primary,
-            )
-        },
-    ) {
+    HiqeoPullToRefresh(state.refreshing, onRefresh, Modifier.fillMaxSize(), insets.calculateTopPadding()) {
         Column(
             Modifier
                 .fillMaxSize()

@@ -30,7 +30,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -62,8 +61,11 @@ import id.nama.hiqeo.feature.safety.domain.FirstAidTopic
 import id.nama.hiqeo.ui.BackTopBar
 import id.nama.hiqeo.ui.components.HiqeoChip
 import id.nama.hiqeo.ui.components.HiqeoSearchField
+import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
+import id.nama.hiqeo.ui.components.SkeletonBlock
+import id.nama.hiqeo.ui.components.SkeletonLines
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.accentTeal
@@ -112,14 +114,18 @@ internal fun FirstAidContent(guide: FirstAidGuide?, onBack: () -> Unit, onOpenSo
                         .clip(CircleShape)
                         .background(c.warning.copy(alpha = 0.12f))
                         .clickable(onClickLabel = "Buka halaman SOS", role = Role.Button, onClick = onOpenSos)
-                        .sizeIn(minWidth = 56.dp, minHeight = 44.dp)
+                        .sizeIn(minWidth = 56.dp, minHeight = 48.dp)
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) { Text("SOS", style = hiqeoText(14.0, FontWeight.ExtraBold, spacing = 0.5), color = c.warningText) }
             },
         )
         if (guide == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = c.primary) }
+            HiqeoSkeleton(Modifier.hiqeoContentWidth().padding(horizontal = 20.dp, vertical = 4.dp), spacing = 30.dp) {
+                SkeletonBlock(Modifier.fillMaxWidth().height(48.dp), 24.dp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { repeat(3) { SkeletonBlock(Modifier.weight(1f).height(36.dp)) } }
+                repeat(6) { SkeletonLines() }
+            }
             return@Column
         }
         HiqeoSearchField(
@@ -130,7 +136,7 @@ internal fun FirstAidContent(guide: FirstAidGuide?, onBack: () -> Unit, onOpenSo
             compact = true,
         )
         Row(
-            Modifier.fillMaxWidth().height(44.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+            Modifier.fillMaxWidth().height(48.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

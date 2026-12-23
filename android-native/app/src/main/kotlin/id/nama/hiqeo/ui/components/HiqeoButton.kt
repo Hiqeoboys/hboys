@@ -56,13 +56,16 @@ import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.hiqeoText
 
-enum class HiqeoButtonVariant { Primary, Secondary, Inverse }
+/** [Destructive] = aksi yang menghapus data; [DestructiveQuiet] = aksi itu sebagai pilihan kedua. Keduanya tidak ada di Flutter. */
+enum class HiqeoButtonVariant { Primary, Secondary, Inverse, Destructive, DestructiveQuiet }
 
 /** `_fillFor` Flutter. */
 internal fun HiqeoButtonVariant.fill(c: HiqeoColors): Color = when (this) {
     HiqeoButtonVariant.Primary -> c.primary
     HiqeoButtonVariant.Secondary -> c.secondary
     HiqeoButtonVariant.Inverse -> c.onPrimary
+    HiqeoButtonVariant.Destructive -> c.warning
+    HiqeoButtonVariant.DestructiveQuiet -> c.secondary
 }
 
 /** `_foregroundFor` Flutter. */
@@ -70,6 +73,8 @@ internal fun HiqeoButtonVariant.foreground(c: HiqeoColors): Color = when (this) 
     HiqeoButtonVariant.Primary -> c.onPrimary
     HiqeoButtonVariant.Secondary -> c.textPrimary
     HiqeoButtonVariant.Inverse -> c.primary
+    HiqeoButtonVariant.Destructive -> c.onPrimary
+    HiqeoButtonVariant.DestructiveQuiet -> c.warningText
 }
 
 internal const val PRESSED_SCALE = 0.97f
@@ -103,7 +108,7 @@ fun Modifier.pressFeedback(interaction: InteractionSource, enabled: Boolean = tr
 
 /**
  * Port `HiqeoButton`: pil solid tinggi minimal 56 dp selebar induk. Label boleh 2 baris saat teks sistem besar.
- * [loading] menonaktifkan tombol dan mengganti [leading] dengan spinner 18 dp. Haptik konfirmasi hanya untuk Primary.
+ * [loading] menonaktifkan tombol dan mengganti [leading] dengan spinner 18 dp. Haptik konfirmasi hanya untuk Primary dan Destructive.
  */
 @Composable
 fun HiqeoButton(
@@ -129,7 +134,7 @@ fun HiqeoButton(
             .clip(CircleShape)
             .background(variant.fill(colors))
             .clickable(interaction, indication = null, enabled = active, role = Role.Button) {
-                if (variant == HiqeoButtonVariant.Primary) haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                if (variant == HiqeoButtonVariant.Primary || variant == HiqeoButtonVariant.Destructive) haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                 onClick()
             }
             .padding(horizontal = HiqeoSpacing.lg, vertical = HiqeoSpacing.sm),

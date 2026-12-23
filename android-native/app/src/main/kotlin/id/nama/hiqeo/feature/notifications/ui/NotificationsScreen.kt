@@ -28,12 +28,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -71,8 +68,11 @@ import id.nama.hiqeo.feature.notifications.data.NotificationsRepository
 import id.nama.hiqeo.feature.safety.application.SosLocationProvider
 import id.nama.hiqeo.feature.social.domain.parseServerInstant
 import id.nama.hiqeo.ui.BackTopBar
+import id.nama.hiqeo.ui.components.HiqeoPullToRefresh
+import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.HiqeoTextButton
+import id.nama.hiqeo.ui.components.SkeletonRow
 import id.nama.hiqeo.ui.components.SnackbarEffect
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.theme.HiqeoColors
@@ -155,6 +155,14 @@ class NotificationsViewModel @Inject constructor(
         }
     }
 
+    fun messageShown() {
+        mutableMessage.value = null
+    }
+
+    fun loadErrorShown() {
+        mutableLoadError.value = null
+    }
+
     fun markAllRead() {
         viewModelScope.launch { mutableMessage.value = attempt { repository.markAllRead() } }
     }
@@ -221,11 +229,11 @@ fun NotificationsScreen(onBack: () -> Unit, onRoute: (AppRoute) -> Unit, onSignI
     val message by viewModel.message.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()
     val loadError by viewModel.loadError.collectAsStateWithLifecycle()
-    SnackbarEffect(message ?: loadError?.takeIf { items.isNotEmpty() })
+    SnackbarEffect(message, viewModel::messageShown)
+    SnackbarEffect(loadError?.takeIf { items.isNotEmpty() }, viewModel::loadErrorShown)
     NotificationsContent(items, loading, loadError, onBack, viewModel::refresh, viewModel::markAllRead) { viewModel.open(it, onRoute) }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun NotificationsContent(
     items: List<NotificationDto>,
@@ -244,14 +252,12 @@ internal fun NotificationsContent(
             trailing = if (items.any { !it.isRead }) ({ HiqeoTextButton("Baca semua", onMarkAllRead, color = c.primary, contentPadding = PaddingValues(horizontal = 8.dp)) }) else null,
         )
         if (loading && items.isEmpty()) {
-            Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
-                CircularProgressIndicator(color = c.primary)
-                Spacer(Modifier.height(HiqeoSpacing.md))
-                Text("Memuat notifikasi…", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+            HiqeoSkeleton(Modifier.hiqeoContentWidth().padding(start = HiqeoSpacing.lg, top = HiqeoSpacing.sm, end = HiqeoSpacing.lg), spacing = HiqeoSpacing.sm) {
+                repeat(6) { SkeletonRow(42.dp, Modifier.border(1.dp, c.hairline, RoundedCornerShape(20.dp)).padding(14.dp)) }
             }
             return@Column
         }
-        PullToRefreshBox(isRefreshing = loading, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
+        HiqeoPullToRefresh(loading, onRefresh, Modifier.fillMaxSize()) {
             LazyColumn(
                 Modifier.fillMaxSize().hiqeoContentWidth(),
                 contentPadding = PaddingValues(

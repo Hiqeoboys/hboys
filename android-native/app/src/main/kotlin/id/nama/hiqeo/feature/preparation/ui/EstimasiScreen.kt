@@ -319,7 +319,7 @@ private fun DaylightBar(plan: HikingPlanEstimate) {
             Spacer(Modifier.width(8.dp))
             Box(Modifier.size(7.dp, 5.dp).background(color, RoundedCornerShape(2.dp)))
             Spacer(Modifier.width(4.dp))
-            Text(label, style = hiqeoText(10.0, FontWeight.SemiBold), color = MeshInk.secondary)
+            Text(label, style = hiqeoText(11.0, FontWeight.SemiBold), color = MeshInk.secondary)
         }
     }
 }

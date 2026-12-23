@@ -63,12 +63,15 @@ import id.nama.hiqeo.feature.tracking.sync.FlushResult
 import id.nama.hiqeo.feature.tracking.sync.HikeSyncer
 import id.nama.hiqeo.ui.components.Avatar
 import id.nama.hiqeo.ui.components.GradientCard
+import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.HiqeoTextButton
 import id.nama.hiqeo.ui.components.MeshInk
 import id.nama.hiqeo.ui.components.MeshPalette
 import id.nama.hiqeo.ui.components.OfficialBadge
 import id.nama.hiqeo.ui.components.ScaleDownText
+import id.nama.hiqeo.ui.components.SkeletonBlock
+import id.nama.hiqeo.ui.components.SkeletonRow
 import id.nama.hiqeo.ui.components.TelemetrySurface
 import id.nama.hiqeo.ui.components.insetBorder
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
@@ -95,7 +98,12 @@ data class LeaderboardUiState(
     val pendingSync: Int = 0,
     val syncing: Boolean = false,
     val syncFailed: Boolean = false,
-)
+    /** Kategori yang sedang dimuat ulang atas permintaan pengguna; null bila tidak ada. */
+    val reloading: LeaderboardCategory? = null,
+) {
+    /** Indikator tarik: hanya untuk kategori yang sedang tampil. */
+    val refreshing: Boolean get() = reloading == category
+}
 
 @HiltViewModel
 class LeaderboardViewModel @Inject constructor(
@@ -129,18 +137,21 @@ class LeaderboardViewModel @Inject constructor(
 
     fun load(force: Boolean) {
         val category = mutable.value.category
+        if (force && mutable.value.refreshing) return
         viewModelScope.launch {
             if (me == null) {
                 mutable.value = mutable.value.copy(status = LeaderboardStatus.SignedOut)
                 return@launch
             }
+            if (force) mutable.value = mutable.value.copy(reloading = category)
             refreshPending()
             val cached = fresh[category]
             if (!force && cached != null && SystemClock.elapsedRealtime() - cached.second < STALE_MS) {
                 mutable.value = mutable.value.copy(status = LeaderboardStatus.Loaded(cached.first, null))
                 return@launch
             }
-            if (mutable.value.status !is LeaderboardStatus.Loaded) mutable.value = mutable.value.copy(status = LeaderboardStatus.Loading)
+            // Muat ulang mempertahankan isi layar; kerangka hanya untuk muat pertama.
+            if (!force && mutable.value.status !is LeaderboardStatus.Loaded) mutable.value = mutable.value.copy(status = LeaderboardStatus.Loading)
             val status = try {
                 val page = repository.load(category)
                 if (!page.fromCache) fresh[category] = page.entries to SystemClock.elapsedRealtime()
@@ -153,6 +164,7 @@ class LeaderboardViewModel @Inject constructor(
                 }
             }
             if (mutable.value.category == category) mutable.value = mutable.value.copy(status = status)
+            if (force && mutable.value.reloading == category) mutable.value = mutable.value.copy(reloading = null)
         }
     }
 
@@ -233,7 +245,12 @@ internal fun LazyListScope.leaderboardItems(
         Spacer(Modifier.height(14.dp))
     }
     when (val s = state.status) {
-        LeaderboardStatus.Loading -> item(key = "lb_loading") { ListSpinner() }
+        LeaderboardStatus.Loading -> item(key = "lb_loading") {
+            HiqeoSkeleton(spacing = 8.dp) {
+                SkeletonBlock(Modifier.fillMaxWidth().height(64.dp), 20.dp)
+                repeat(5) { SkeletonRow(38.dp, Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) }
+            }
+        }
         LeaderboardStatus.SignedOut -> item(key = "lb_state") {
             HiqeoStateView(R.drawable.ic_lucide_log_in, "Masuk akun diperlukan", "Masuk dengan akunmu untuk melihat dan memperbarui papan peringkat.", actionLabel = "Masuk", onAction = onSignIn)
         }
@@ -324,7 +341,7 @@ private fun TopEntryCard(entry: LeaderboardEntryDto, metric: String, isMe: Boole
             FlowRow(Modifier.weight(1f), Arrangement.spacedBy(5.dp), Arrangement.spacedBy(3.dp), Alignment.CenterVertically) {
                 Text(entry.displayName, style = hiqeoText(14.5, FontWeight.ExtraBold), color = MeshInk.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (entry.isOfficial) OfficialBadge(size = 15.dp)
-                if (isMe) Text("Kamu", Modifier.meshChip(CircleShape, 6.dp, 2.dp), style = hiqeoText(10.0, FontWeight.Bold), color = MeshInk.primary)
+                if (isMe) Text("Kamu", Modifier.meshChip(CircleShape, 6.dp, 2.dp), style = hiqeoText(11.0, FontWeight.Bold), color = MeshInk.primary)
             }
             Spacer(Modifier.width(8.dp))
             Text(

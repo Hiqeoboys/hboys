@@ -4,30 +4,29 @@ import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
@@ -76,61 +75,87 @@ import androidx.compose.ui.util.lerp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import id.nama.hiqeo.ui.theme.HiqeoRadius
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 
 /**
- * Port `AlertDialog` Flutter: panel `surface` 40 dp dari tepi layar, tepi dalam 24 dp, dan aksi rata kanan ("Batal" lalu pil
- * `FilledButton` setinggi 40 dp berwarna [confirmColor]). [busy] mematikan kedua tombol dan ketukan di luar panel.
+ * Satu-satunya dialog Hiqeo: ikon opsional, judul, pesan, isi tambahan, lalu tombol utama di atas tombol kedua. Susunannya
+ * selalu bertumpuk (Flutter: sebaris) karena label seperti "Akhiri tanpa simpan" tidak muat berdampingan di layar 360 dp.
+ *
+ * [destructive] mewarnai tombol utama untuk aksi yang menghapus data; [secondaryDestructive] mewarnai teks tombol kedua bila
+ * justru tombol itu yang berbahaya. Tombol kedua menjalankan [onSecondary] bila diisi, selain itu [onDismiss]; [dismissLabel]
+ * null menyembunyikannya. Back dan ketuk luar selalu [onDismiss], dan mati selama [busy] atau bila [dismissible] false.
  */
 @Composable
-fun HiqeoAlertDialog(
+fun HiqeoDialog(
     title: String,
+    message: String?,
     confirmLabel: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
-    radius: Dp = 28.dp,
+    dismissLabel: String? = "Batal",
+    @DrawableRes icon: Int? = null,
+    destructive: Boolean = false,
     confirmEnabled: Boolean = true,
-    confirmColor: Color = LocalHiqeoColors.current.primary,
     busy: Boolean = false,
-    content: @Composable ColumnScope.() -> Unit,
+    dismissible: Boolean = true,
+    onSecondary: (() -> Unit)? = null,
+    secondaryDestructive: Boolean = false,
+    content: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val c = LocalHiqeoColors.current
-    val dismiss = { if (!busy) onDismiss() }
+    val dismiss = { if (dismissible && !busy) onDismiss() }
     Dialog(dismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect { window?.setDimAmount(BARRIER_ALPHA) }
         Box(
             Modifier
                 .fillMaxSize()
-                .clickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = "Tutup", onClick = dismiss)
+                .clickable(remember { MutableInteractionSource() }, indication = null, enabled = dismissible && !busy, onClickLabel = "Tutup", onClick = dismiss)
                 .safeDrawingPadding()
-                .padding(horizontal = 40.dp, vertical = 24.dp),
+                .padding(24.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().background(c.surface, RoundedCornerShape(radius)).pointerInput(Unit) {}.padding(24.dp)) {
-                Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, color = c.textPrimary)
-                CompositionLocalProvider(LocalContentColor provides c.textPrimary, LocalTextStyle provides MaterialTheme.typography.bodyMedium) {
-                    Column(Modifier.padding(vertical = 16.dp).weight(1f, fill = false).verticalScroll(rememberScrollState()), content = content)
+            // Jendela dialog tidak punya blur, jadi alasnya pekat.
+            val shape = RoundedCornerShape(HiqeoRadius.hero)
+            Column(Modifier.widthIn(max = 480.dp).fillMaxWidth().background(c.surface, shape).border(1.dp, c.hairline, shape).pointerInput(Unit) {}.padding(24.dp)) {
+                // Hanya isi yang bergulir, jadi tombol tetap terlihat di layar pendek dan saat keyboard terbuka.
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    if (icon != null) {
+                        val tint = if (destructive) c.warningText else c.primary
+                        Box(Modifier.size(48.dp).background(tint.copy(alpha = 0.10f), CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(painterResource(icon), contentDescription = null, Modifier.size(24.dp), tint = tint)
+                        }
+                        Spacer(Modifier.height(14.dp))
+                    }
+                    Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, color = c.textPrimary)
+                    if (message != null) Text(message, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
+                    if (content != null) {
+                        CompositionLocalProvider(LocalContentColor provides c.textPrimary, LocalTextStyle provides MaterialTheme.typography.bodyMedium) {
+                            Column(Modifier.padding(top = 16.dp), content = content)
+                        }
+                    }
                 }
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(8.dp, Alignment.End), Alignment.CenterVertically) {
-                    HiqeoTextButton("Batal", dismiss, enabled = !busy)
-                    Button(
-                        onConfirm,
-                        Modifier.weight(1f, fill = false).heightIn(min = 40.dp),
-                        enabled = confirmEnabled && !busy,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = confirmColor,
-                            contentColor = c.onPrimary,
-                            disabledContainerColor = c.textPrimary.copy(alpha = 0.12f),
-                            disabledContentColor = c.textPrimary.copy(alpha = 0.38f),
-                        ),
-                        contentPadding = PaddingValues(horizontal = 24.dp),
-                    ) { Text(confirmLabel, style = MaterialTheme.typography.labelLarge) }
+                Spacer(Modifier.height(20.dp))
+                HiqeoButton(
+                    confirmLabel, onConfirm,
+                    variant = if (destructive) HiqeoButtonVariant.Destructive else HiqeoButtonVariant.Primary,
+                    enabled = confirmEnabled, loading = busy, minHeight = DIALOG_BUTTON_HEIGHT,
+                )
+                if (dismissLabel != null) {
+                    Spacer(Modifier.height(10.dp))
+                    HiqeoButton(
+                        dismissLabel, onSecondary ?: onDismiss,
+                        variant = if (secondaryDestructive) HiqeoButtonVariant.DestructiveQuiet else HiqeoButtonVariant.Secondary,
+                        enabled = !busy, minHeight = DIALOG_BUTTON_HEIGHT,
+                    )
                 }
             }
         }
     }
 }
+
+private val DIALOG_BUTTON_HEIGHT = 52.dp
 
 /**
  * Port `TextField` ber-`OutlineInputBorder` Flutter: garis 1 dp `hairline` r4 (2 dp `primary` saat fokus), label yang naik ke

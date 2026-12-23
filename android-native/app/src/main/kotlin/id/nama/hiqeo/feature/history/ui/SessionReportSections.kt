@@ -212,7 +212,7 @@ internal fun SplitSection(report: SplitReport) {
                 Row {
                     splits.forEach {
                         Column(Modifier.width(slot), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("+${it.gainM.roundToInt()} m", style = hiqeoText(10.5, FontWeight.Bold, height = 1.3, spacing = 0.0).tabular(), color = c.textSecondary, maxLines = 1)
+                            Text("+${it.gainM.roundToInt()} m", style = hiqeoText(11.0, FontWeight.Bold, height = 1.3, spacing = 0.0).tabular(), color = c.textSecondary, maxLines = 1)
                             Text(formatPaceClock(it.pace), style = hiqeoText(12.0, FontWeight.Bold, height = 1.35, spacing = 0.0).tabular(), color = c.textPrimary, maxLines = 1)
                         }
                     }

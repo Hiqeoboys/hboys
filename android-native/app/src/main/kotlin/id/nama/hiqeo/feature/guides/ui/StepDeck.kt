@@ -140,7 +140,7 @@ fun GuideTopicSection(
         ) {
             Column(Modifier.weight(1f)) {
                 if (overline != null) {
-                    Text(overline.uppercase(), style = hiqeoText(10.5, FontWeight.ExtraBold, spacing = 0.7), color = c.textSecondary)
+                    Text(overline.uppercase(), style = hiqeoText(11.0, FontWeight.ExtraBold, spacing = 0.5), color = c.textSecondary)
                     Spacer(Modifier.height(3.dp))
                 }
                 Text(title, style = hiqeoText(15.5, FontWeight.ExtraBold, spacing = -0.15), color = c.textPrimary)
@@ -295,7 +295,7 @@ private fun OverlayPills(overlay: FieldSketchOverlay, modifier: Modifier) {
         Text(
             text,
             Modifier.background(SketchCanvas.copy(alpha = 0.84f), shape).insetBorder(1.dp, tint.copy(alpha = 0.42f), shape).padding(horizontal = 8.dp, vertical = 3.dp),
-            style = hiqeoText(10.5, FontWeight.Bold),
+            style = hiqeoText(11.0, FontWeight.Bold),
             color = tint,
         )
     }

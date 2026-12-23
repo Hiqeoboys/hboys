@@ -358,7 +358,7 @@ private fun MetricMeshCard(palette: MeshPalette, @DrawableRes icon: Int, label: 
             Spacer(Modifier.height(10.dp))
             DotMatrixText(digits.replace('.', ','), dot = 2.9.dp, gap = 0.9.dp, letterSpacing = 2.6.dp, color = MeshInk.primary)
             Spacer(Modifier.height(10.dp))
-            Text(unit, style = hiqeoText(10.5, FontWeight.Bold, spacing = 1.2), color = MeshInk.secondary, maxLines = 1)
+            Text(unit, style = hiqeoText(11.0, FontWeight.Bold, spacing = 0.9), color = MeshInk.secondary, maxLines = 1)
         }
     }
 }
@@ -538,7 +538,7 @@ private fun FeatureTile(@DrawableRes icon: Int, title: String, modifier: Modifie
                     Text(
                         badge,
                         Modifier.background(c.hairline, CircleShape).padding(horizontal = 8.dp, vertical = 3.dp),
-                        style = hiqeoText(10.5, FontWeight.Bold).tabular(),
+                        style = hiqeoText(11.0, FontWeight.Bold).tabular(),
                         color = c.textPrimary,
                         maxLines = 1,
                     )
@@ -611,7 +611,7 @@ private fun RouteWeatherCard(entry: HomeWeatherEntry, onClick: () -> Unit, onAdv
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("CUACA RUTE · ${entry.label.uppercase()}", style = hiqeoText(10.5, FontWeight.Bold, spacing = 1.0), color = MeshInk.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("CUACA RUTE · ${entry.label.uppercase()}", style = hiqeoText(11.0, FontWeight.Bold, spacing = 0.7), color = MeshInk.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(6.dp))
                 Text("${entry.condition.label} · Peluang ${entry.rainPercent}%", style = hiqeoText(14.5, FontWeight.Bold), color = MeshInk.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -636,5 +636,5 @@ private val WeatherCondition.homePalette: MeshPalette
 
 @Composable
 private fun Overline(text: String, modifier: Modifier = Modifier, align: TextAlign = TextAlign.Start) {
-    Text(text, modifier, style = hiqeoText(10.5, FontWeight.Bold, spacing = 1.0), color = LocalHiqeoColors.current.textSecondary, textAlign = align, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(text, modifier, style = hiqeoText(11.0, FontWeight.Bold, spacing = 0.7), color = LocalHiqeoColors.current.textSecondary, textAlign = align, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }

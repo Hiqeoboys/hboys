@@ -9,11 +9,9 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,7 +39,6 @@ import id.nama.hiqeo.feature.analytics.domain.AnalyticsActivity
 import id.nama.hiqeo.feature.analytics.domain.AnalyticsRange
 import id.nama.hiqeo.feature.analytics.domain.EccentricReport
 import id.nama.hiqeo.feature.analytics.domain.FatigueDrift
-import id.nama.hiqeo.feature.analytics.domain.HikeAnalytics
 import id.nama.hiqeo.feature.analytics.domain.JoggingSummary
 import id.nama.hiqeo.feature.analytics.domain.PersonalRecord
 import id.nama.hiqeo.feature.analytics.domain.SlopeKind
@@ -53,6 +50,7 @@ import id.nama.hiqeo.feature.plus.ui.PlusPage
 import id.nama.hiqeo.feature.plus.ui.formatPlusDate
 import id.nama.hiqeo.feature.tracking.domain.TrackingSession
 import id.nama.hiqeo.ui.components.DotMatrixText
+import id.nama.hiqeo.ui.components.GlassSheetHost
 import id.nama.hiqeo.ui.components.GradientCard
 import id.nama.hiqeo.ui.components.HiqeoChip
 import id.nama.hiqeo.ui.components.HiqeoSheet
@@ -84,22 +82,28 @@ fun AnalyticsScreen(onBack: () -> Unit, onStartActivity: () -> Unit, onOpenPlans
         PlusLockedPage(TITLE, "Pantau beban latihan 28 hari, VAM, zona ketinggian, dan daya tahan dari sesi yang tersimpan di HP ini.", onBack, onOpenPlans)
         return
     }
-    PlusPage(TITLE, onBack, subtitle = "Dari sesi selesai di HP ini") {
-        SegmentedSelector(AnalyticsRange.entries, filter.range, viewModel::setRange, { it.label })
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AnalyticsActivity.entries.forEach { HiqeoChip(it.label, filter.activity == it, { viewModel.setActivity(it) }) }
-        }
-        Spacer(Modifier.height(10.dp))
-        when (val state = ui) {
-            AnalyticsUi.Loading, AnalyticsUi.Locked -> HiqeoSkeleton(rows = 5, rowHeight = 120.dp)
-            AnalyticsUi.Failed -> PlusEmptyState("Analitik belum bisa dibuka", "Riwayat aktivitas belum dapat dibaca.", R.drawable.ic_lucide_circle_alert, "Coba lagi", viewModel::retry)
-            is AnalyticsUi.Ready -> ReadyContent(state, onStartActivity, viewModel::openCompare)
+    GlassSheetHost(
+        sheet = compare?.let { open -> { CompareSheet(open, viewModel::chooseRoute, viewModel::chooseSessions) } },
+        title = COMPARE_TITLE,
+        onDismiss = viewModel::closeCompare,
+    ) {
+        PlusPage(TITLE, onBack, subtitle = "Dari sesi selesai di HP ini") {
+            SegmentedSelector(AnalyticsRange.entries, filter.range, viewModel::setRange, { it.label })
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AnalyticsActivity.entries.forEach { HiqeoChip(it.label, filter.activity == it, { viewModel.setActivity(it) }) }
+            }
+            Spacer(Modifier.height(10.dp))
+            when (val state = ui) {
+                AnalyticsUi.Loading, AnalyticsUi.Locked -> HiqeoSkeleton(rows = 5, rowHeight = 120.dp)
+                AnalyticsUi.Failed -> PlusEmptyState("Analitik belum bisa dibuka", "Riwayat aktivitas belum dapat dibaca.", R.drawable.ic_lucide_circle_alert, "Coba lagi", viewModel::retry)
+                is AnalyticsUi.Ready -> ReadyContent(state, onStartActivity, viewModel::openCompare)
+            }
         }
     }
-    compare?.let { CompareSheet(it, viewModel::chooseRoute, viewModel::chooseSessions, viewModel::closeCompare) }
 }
 
 private const val TITLE = "Analitik lanjutan"
+private const val COMPARE_TITLE = "Bandingkan segmen jalur"
 
 @Composable
 private fun ReadyContent(state: AnalyticsUi.Ready, onStartActivity: () -> Unit, onCompare: () -> Unit) {
@@ -135,7 +139,7 @@ private fun ReadyContent(state: AnalyticsUi.Ready, onStartActivity: () -> Unit, 
     RecordsModule(a.records)
     if (!jogging && state.canCompare) {
         ModuleDivider()
-        MenuRow(R.drawable.ic_lucide_arrow_left_right, "Bandingkan segmen jalur", onCompare, subtitle = "Waktu per pos antara dua pendakian")
+        MenuRow(R.drawable.ic_lucide_arrow_left_right, COMPARE_TITLE, onCompare, subtitle = "Waktu per pos antara dua pendakian")
     }
     ModuleDivider()
     Text(
@@ -369,40 +373,38 @@ private fun RecordsModule(records: List<PersonalRecord>) {
 
 /** Lembar "Bandingkan segmen jalur": pilih jalur, lalu dua sesinya lewat chip tanggal; selisih per pos dari garis tengah. */
 @Composable
-private fun CompareSheet(state: CompareUi, onRoute: (String) -> Unit, onSessions: (String, String?) -> Unit, onDismiss: () -> Unit) {
+private fun CompareSheet(state: CompareUi, onRoute: (String) -> Unit, onSessions: (String, String?) -> Unit) {
     val c = LocalHiqeoColors.current
-    HiqeoSheet("Bandingkan segmen jalur", onDismiss, subtitle = state.route.routeTitle) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
-            if (state.routes.size > 1) ChipRow("Jalur") { state.routes.forEach { r -> HiqeoChip(r.routeTitle, r.routeKey == state.route.routeKey, { onRoute(r.routeKey) }) } }
-            ChipRow("Sesi utama") {
-                state.route.sessions.forEach { s -> HiqeoChip(sessionDay(s), s.id == state.primary.id, { onSessions(s.id, if (s.id == state.baseline?.id) state.primary.id else state.baseline?.id) }) }
+    HiqeoSheet(COMPARE_TITLE, state.route.routeTitle) {
+        if (state.routes.size > 1) ChipRow("Jalur") { state.routes.forEach { r -> HiqeoChip(r.routeTitle, r.routeKey == state.route.routeKey, { onRoute(r.routeKey) }) } }
+        ChipRow("Sesi utama") {
+            state.route.sessions.forEach { s -> HiqeoChip(sessionDay(s), s.id == state.primary.id, { onSessions(s.id, if (s.id == state.baseline?.id) state.primary.id else state.baseline?.id) }) }
+        }
+        val baseline = state.baseline
+        if (baseline == null) {
+            Text("Baru ada satu pendakian di jalur ini. Selesaikan satu lagi untuk melihat selisih waktu per pos.", Modifier.padding(top = 12.dp), style = hiqeoText(13.5, height = 1.5), color = c.textSecondary)
+        } else {
+            ChipRow("Dibandingkan dengan") {
+                state.route.sessions.filter { it.id != state.primary.id }.forEach { s -> HiqeoChip(sessionDay(s), s.id == baseline.id, { onSessions(state.primary.id, s.id) }) }
             }
-            val baseline = state.baseline
-            if (baseline == null) {
-                Text("Baru ada satu pendakian di jalur ini. Selesaikan satu lagi untuk melihat selisih waktu per pos.", Modifier.padding(top = 12.dp), style = hiqeoText(13.5, height = 1.5), color = c.textSecondary)
-            } else {
-                ChipRow("Dibandingkan dengan") {
-                    state.route.sessions.filter { it.id != state.primary.id }.forEach { s -> HiqeoChip(sessionDay(s), s.id == baseline.id, { onSessions(state.primary.id, s.id) }) }
-                }
-                state.result.totalDeltaSeconds?.let { total ->
-                    Text(
-                        if (total == 0) "Total waktu sama" else "${formatSpan(abs(total))} lebih ${if (total < 0) "cepat" else "lambat"}",
-                        Modifier.padding(top = 18.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                        style = hiqeoText(22.0, FontWeight.ExtraBold, 1.25, -0.4).tabular(),
-                        color = c.textPrimary,
-                    )
-                    Text("dibanding ${sessionDay(baseline)}, dijumlah dari semua segmen", style = hiqeoText(13.0, height = 1.4), color = c.textSecondary)
-                }
+            state.result.totalDeltaSeconds?.let { total ->
+                Text(
+                    if (total == 0) "Total waktu sama" else "${formatSpan(abs(total))} lebih ${if (total < 0) "cepat" else "lambat"}",
+                    Modifier.padding(top = 18.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    style = hiqeoText(22.0, FontWeight.ExtraBold, 1.25, -0.4).tabular(),
+                    color = c.textPrimary,
+                )
+                Text("dibanding ${sessionDay(baseline)}, dijumlah dari semua segmen", style = hiqeoText(13.0, height = 1.4), color = c.textSecondary)
             }
-            Spacer(Modifier.height(18.dp))
-            val scale = state.result.segments.maxOfOrNull { abs(it.deltaSeconds ?: 0) }?.takeIf { it > 0 } ?: 1
-            state.result.segments.forEachIndexed { i, row ->
-                if (i > 0) OpenCanvasDivider()
-                SegmentRow(row, scale)
-            }
-            if (state.result.segments.any { it.latest.isEstimatedFromSummary || it.previous?.isEstimatedFromSummary == true }) {
-                Text("Sebagian segmen diperkirakan dari ringkasan sesi karena titik GPS tidak lengkap.", Modifier.padding(top = 16.dp), style = hiqeoText(12.0, height = 1.45), color = c.textSecondary)
-            }
+        }
+        Spacer(Modifier.height(18.dp))
+        val scale = state.result.segments.maxOfOrNull { abs(it.deltaSeconds ?: 0) }?.takeIf { it > 0 } ?: 1
+        state.result.segments.forEachIndexed { i, row ->
+            if (i > 0) OpenCanvasDivider()
+            SegmentRow(row, scale)
+        }
+        if (state.result.segments.any { it.latest.isEstimatedFromSummary || it.previous?.isEstimatedFromSummary == true }) {
+            Text("Sebagian segmen diperkirakan dari ringkasan sesi karena titik GPS tidak lengkap.", Modifier.padding(top = 16.dp), style = hiqeoText(12.0, height = 1.45), color = c.textSecondary)
         }
     }
 }

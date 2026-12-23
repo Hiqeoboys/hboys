@@ -33,7 +33,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -417,14 +416,13 @@ private fun ReplayStrip(replay: RouteReplay, state: ReplayState, rows: List<Segm
             val shape = RoundedCornerShape(10.dp)
             Row(
                 Modifier
-                    .minimumInteractiveComponentSize()
                     .clip(shape)
                     .border(1.dp, if (state.playing) accent else c.hairline, shape)
                     .clickable(role = Role.Button) {
                         state.segment = null
                         state.playing = !state.playing
                     }
-                    .heightIn(min = 40.dp)
+                    .heightIn(min = 48.dp)
                     .padding(horizontal = 12.dp),
                 Arrangement.spacedBy(6.dp),
                 Alignment.CenterVertically,
@@ -475,9 +473,9 @@ private fun TelemetryCells(s: TrackingSession, replay: RouteReplay, state: Repla
 private fun RowScope.TelemetryCell(label: String, value: String?, unit: String, scrubbing: Boolean, accent: Color) {
     val c = LocalHiqeoColors.current
     Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
-        Text(label, style = hiqeoText(10.0, FontWeight.Bold, height = 1.35, spacing = 0.7), color = c.textSecondary, maxLines = 1)
+        Text(label, style = hiqeoText(11.0, FontWeight.Bold, height = 1.35, spacing = 0.4), color = c.textSecondary, maxLines = 1)
         ScaleDownText(value ?: "—", hiqeoText(15.0, FontWeight.ExtraBold, height = 1.4, spacing = 0.0).tabular(), if (scrubbing && value != null) accent else c.textPrimary)
-        Text(unit, style = hiqeoText(10.5, FontWeight.Medium, height = 1.3, spacing = 0.1), color = c.textSecondary, maxLines = 1)
+        Text(unit, style = hiqeoText(11.0, FontWeight.Medium, height = 1.3, spacing = 0.1), color = c.textSecondary, maxLines = 1)
     }
 }
 
@@ -489,8 +487,8 @@ private fun RowScope.TelemetryCell(label: String, value: String?, unit: String, 
 private fun ElevationScrubber(profile: List<Float>, ranges: List<ClosedFloatingPointRange<Float>>, rows: List<SegmentDeltaRow>, replay: RouteReplay, state: ReplayState, accent: Color) {
     val c = LocalHiqeoColors.current
     val measurer = rememberTextMeasurer()
-    val gridStyle = hiqeoText(10.0, FontWeight.Medium, height = 1.2, spacing = 0.2).copy(color = c.textSecondary)
-    val tagStyle = hiqeoText(10.5, FontWeight.ExtraBold, height = 1.2, spacing = 0.0).copy(color = accent)
+    val gridStyle = hiqeoText(11.0, FontWeight.Medium, height = 1.2, spacing = 0.1).copy(color = c.textSecondary)
+    val tagStyle = hiqeoText(11.0, FontWeight.ExtraBold, height = 1.2, spacing = 0.0).copy(color = accent)
     val open = reveal(profile)
     val low = profile.min()
     // Rentang minimal 20 m supaya derau GPS di rute datar tidak tampak seperti gunung.
@@ -582,7 +580,7 @@ private fun ElevationScrubber(profile: List<Float>, ranges: List<ClosedFloatingP
         }
     }
     Row(Modifier.fillMaxWidth().padding(top = 6.dp).clearAndSetSemantics {}, Arrangement.SpaceBetween) {
-        val tick = hiqeoText(10.5, FontWeight.Medium, height = 1.3, spacing = 0.2).tabular()
+        val tick = hiqeoText(11.0, FontWeight.Medium, height = 1.3, spacing = 0.1).tabular()
         listOf(0f, 1 / 3f, 2 / 3f).forEach { Text(if (it == 0f) "0" else formatDistanceValue(replay.distanceM(it)), style = tick, color = c.textSecondary) }
         Text("${formatDistanceValue(replay.distanceM(1f))} km", style = tick.copy(fontWeight = FontWeight.Bold), color = c.textSecondary)
     }
@@ -605,7 +603,7 @@ private fun SegmentPills(rows: List<SegmentDeltaRow>, state: ReplayState, accent
                         state.progress = null
                         state.segment = if (selected) null else i
                     }
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = 48.dp)
                     .padding(horizontal = 12.dp),
                 Arrangement.spacedBy(8.dp),
                 Alignment.CenterVertically,

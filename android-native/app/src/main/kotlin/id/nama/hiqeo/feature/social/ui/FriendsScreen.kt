@@ -55,8 +55,8 @@ import id.nama.hiqeo.feature.profile.data.UserDirectory
 import id.nama.hiqeo.feature.social.data.SocialRepository
 import id.nama.hiqeo.ui.BackTopBar
 import id.nama.hiqeo.ui.components.Avatar
-import id.nama.hiqeo.ui.components.HiqeoAlertDialog
 import id.nama.hiqeo.ui.components.HiqeoButtonVariant
+import id.nama.hiqeo.ui.components.HiqeoDialog
 import id.nama.hiqeo.ui.components.HiqeoPillButton
 import id.nama.hiqeo.ui.components.HiqeoPullToRefresh
 import id.nama.hiqeo.ui.components.HiqeoSearchField
@@ -144,6 +144,10 @@ class FriendsViewModel @Inject constructor(
 
     fun refresh() = run { null }
 
+    fun messageShown() {
+        mutable.value = mutable.value.copy(message = null)
+    }
+
     fun request(user: UserSummaryDto) = run {
         val duplicate = social.requestFriend(user.id)
         query.value = ""
@@ -201,7 +205,7 @@ fun FriendsScreen(
     val results by viewModel.results.collectAsStateWithLifecycle()
     val colors = LocalHiqeoColors.current
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
-    SnackbarEffect(state.message)
+    SnackbarEffect(state.message, viewModel::messageShown)
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         BackTopBar("Daftar Teman", onBack)
         if (userId == null) {
@@ -251,18 +255,18 @@ fun FriendsScreen(
     }
     removing?.let { id ->
         val friendship = state.accepted.firstOrNull { it.id == id }
-        HiqeoAlertDialog(
+        HiqeoDialog(
             "Hapus teman?",
+            "${friendship?.label ?: "Teman ini"} akan dihapus dari daftar temanmu.",
             confirmLabel = "Hapus",
             onConfirm = {
                 removing = null
                 friendship?.let(viewModel::remove)
             },
             onDismiss = { removing = null },
-            confirmColor = colors.warningText,
-        ) {
-            Text("${friendship?.label ?: "Teman ini"} akan dihapus dari daftar temanmu.", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
-        }
+            icon = R.drawable.ic_lucide_trash_2,
+            destructive = true,
+        )
     }
 }
 

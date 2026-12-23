@@ -98,6 +98,6 @@ fun MetricCell(label: String, value: String, detail: String? = null) {
     Column {
         Text(label, style = small.copy(fontSize = 11.5.sp), color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(value, Modifier.padding(top = 3.dp), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold).tabular(), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (detail != null) Text(detail, Modifier.padding(top = 2.dp), style = small.copy(fontSize = 10.5.sp).tabular(), color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (detail != null) Text(detail, Modifier.padding(top = 2.dp), style = small.copy(fontSize = 11.sp).tabular(), color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

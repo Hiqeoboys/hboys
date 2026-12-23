@@ -15,6 +15,8 @@ class HiqeoButtonTest {
             assertEquals(c.textPrimary, HiqeoButtonVariant.Secondary.foreground(c))
             assertEquals(c.onPrimary, HiqeoButtonVariant.Inverse.fill(c))
             assertEquals(c.primary, HiqeoButtonVariant.Inverse.foreground(c))
+            assertEquals(c.warning, HiqeoButtonVariant.Destructive.fill(c))
+            assertEquals(c.secondary, HiqeoButtonVariant.DestructiveQuiet.fill(c))
         }
     }
 

@@ -256,14 +256,14 @@ internal fun ChatTitlePill(title: String, subtitle: String, avatarUrl: String?, 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(subtitle, Modifier.weight(1f, fill = false), style = hiqeoText(11.5, height = 1.2).onGlass(), color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.width(6.dp))
-                    Row(
-                        Modifier.background(room.badgeSurface, CircleShape).border(0.7.dp, room.badgeBorder, CircleShape).padding(horizontal = 6.7.dp, vertical = 2.2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(painterResource(R.drawable.ic_material_public), contentDescription = null, Modifier.size(9.5.dp), tint = room.badgeText)
-                        Spacer(Modifier.width(3.dp))
-                        Text("Komunitas", style = hiqeoText(9.5, FontWeight.Bold, height = 1.1, spacing = 0.2).onGlass(), color = room.badgeText, maxLines = 1)
-                    }
+                    // Tanpa ikon bumi 9,5 dp milik Flutter: ruangnya dipakai menaikkan teks dari 9,5 ke 11 sp.
+                    Text(
+                        "Komunitas",
+                        Modifier.background(room.badgeSurface, CircleShape).border(0.7.dp, room.badgeBorder, CircleShape).padding(horizontal = 6.7.dp, vertical = 1.7.dp),
+                        style = hiqeoText(11.0, FontWeight.Bold, height = 1.1, spacing = 0.0).onGlass(),
+                        color = room.badgeText,
+                        maxLines = 1,
+                    )
                 }
             }
         }
@@ -409,8 +409,8 @@ internal fun ChatJumpButton(visible: Boolean, unread: Int, onClick: () -> Unit, 
                     .offset(x = 3.dp, y = (-5).dp)
                     .background(c.primary, CircleShape)
                     .border(1.5.dp, c.background, CircleShape)
-                    .padding(horizontal = 7.5.dp, vertical = 3.5.dp),
-                style = hiqeoText(10.0, FontWeight.ExtraBold),
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                style = hiqeoText(11.0, FontWeight.ExtraBold),
                 color = c.onPrimary,
             )
         }

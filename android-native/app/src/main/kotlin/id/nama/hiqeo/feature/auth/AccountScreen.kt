@@ -68,9 +68,9 @@ import id.nama.hiqeo.feature.plus.ui.planKind
 import id.nama.hiqeo.ui.BackTopBar
 import id.nama.hiqeo.ui.components.Avatar
 import id.nama.hiqeo.ui.components.GlassSheetHost
-import id.nama.hiqeo.ui.components.HiqeoAlertDialog
 import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoButtonVariant
+import id.nama.hiqeo.ui.components.HiqeoDialog
 import id.nama.hiqeo.ui.components.HiqeoLogo
 import id.nama.hiqeo.ui.components.HiqeoOutlinedField
 import id.nama.hiqeo.ui.components.HiqeoPillButton
@@ -172,18 +172,26 @@ fun AccountScreen(state: AuthUiState, viewModel: AuthViewModel, onOpenPlus: () -
         AccountDialog.BirthDate -> BirthDateDialog(state.user?.birthDate?.let(::parseDateOrNull), state.busy, closeDialog) {
             viewModel.updateProfile(ProfilePatch().birthDate(it), closeDialog)
         }
-        AccountDialog.Switch -> HiqeoAlertDialog("Ganti akun?", "Ganti akun", {
-            closeDialog()
-            activity?.let(viewModel::switchAccount)
-        }, closeDialog) {
-            Text("Kamu keluar dari akun ini, lalu memilih akun Google lain. Riwayat pendakian dan kontak darurat yang tersimpan di HP ini tidak akan dihapus.")
-        }
-        AccountDialog.SignOut -> HiqeoAlertDialog("Keluar dari akun?", stringResource(R.string.account_sign_out), {
-            closeDialog()
-            viewModel.signOut(context)
-        }, closeDialog) {
-            Text("Kamu akan kembali ke mode tamu. Riwayat pendakian dan kontak darurat yang tersimpan di HP ini tidak akan dihapus.")
-        }
+        AccountDialog.Switch -> HiqeoDialog(
+            "Ganti akun?",
+            "Kamu keluar dari akun ini, lalu memilih akun Google lain. Riwayat pendakian dan kontak darurat yang tersimpan di HP ini tidak akan dihapus.",
+            "Ganti akun",
+            {
+                closeDialog()
+                activity?.let(viewModel::switchAccount)
+            },
+            closeDialog,
+        )
+        AccountDialog.SignOut -> HiqeoDialog(
+            "Keluar dari akun?",
+            "Kamu akan kembali ke mode tamu. Riwayat pendakian dan kontak darurat yang tersimpan di HP ini tidak akan dihapus.",
+            stringResource(R.string.account_sign_out),
+            {
+                closeDialog()
+                viewModel.signOut(context)
+            },
+            closeDialog,
+        )
         AccountDialog.Delete -> DeleteAccountDialog(closeDialog) {
             closeDialog()
             viewModel.deleteAccount(context)
@@ -339,16 +347,16 @@ private fun LeadingRow(modifier: Modifier, fill: Color, icon: @Composable () -> 
 @Composable
 private fun DeleteAccountDialog(onDismiss: () -> Unit, onDelete: () -> Unit) {
     var typed by rememberSaveable { mutableStateOf("") }
-    HiqeoAlertDialog(
+    HiqeoDialog(
         stringResource(R.string.account_delete_title),
+        stringResource(R.string.account_delete_body),
         stringResource(R.string.account_delete_confirm),
         onDelete,
         onDismiss,
+        icon = R.drawable.ic_lucide_trash_2,
+        destructive = true,
         confirmEnabled = typed.trim() == DELETE_WORD,
-        confirmColor = LocalHiqeoColors.current.warning,
     ) {
-        Text(stringResource(R.string.account_delete_body))
-        Spacer(Modifier.height(16.dp))
         HiqeoOutlinedField(typed, { typed = it }, "Ketik $DELETE_WORD untuk melanjutkan", DELETE_WORD.length, capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Done, radius = 16.dp)
     }
 }

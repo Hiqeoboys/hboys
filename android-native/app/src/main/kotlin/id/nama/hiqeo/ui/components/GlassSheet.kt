@@ -13,14 +13,22 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -34,15 +42,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -83,6 +97,33 @@ fun GlassSheetHost(
             shown = null
         }
     }
+    var panelHeight by remember { mutableIntStateOf(0) }
+    val drag = { dy: Float -> scope.launch { open.snapTo((open.value - dy / panelHeight.coerceAtLeast(1)).coerceIn(0f, 1f)) } }
+    val settle: suspend (Float) -> Unit = { velocity ->
+        if (open.value < 0.5f || velocity > FLING_CLOSE_PX_PER_S) dismiss() else open.animateTo(1f, tween(EXIT_MS, easing = SheetEasing))
+    }
+    // Isi yang bergulir memakan geseran lebih dulu; sisanya di ujung atas menurunkan sheet, seperti bottom sheet sistem.
+    val nested = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || available.y >= 0f || open.value >= 1f) return Offset.Zero
+                drag(available.y)
+                return Offset(0f, available.y)
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || available.y <= 0f) return Offset.Zero
+                drag(available.y)
+                return Offset(0f, available.y)
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (open.value >= 1f) return Velocity.Zero
+                settle(available.y)
+                return available
+            }
+        }
+    }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val maxPanel = maxHeight * maxHeightFraction
         Box(
@@ -97,7 +138,6 @@ fun GlassSheetHost(
                 .drawBehind { drawRect(SCRIM, alpha = open.value.coerceIn(0f, 1f)) }
                 .clickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = "Tutup", onClick = { dismiss() }),
         )
-        var panelHeight by remember { mutableIntStateOf(0) }
         CompositionLocalProvider(LocalHazeState provides haze, LocalGlassScrim provides SCRIM) {
             Box(
                 Modifier
@@ -112,13 +152,8 @@ fun GlassSheetHost(
                         paneTitle = title
                         isTraversalGroup = true
                     }
-                    .draggable(
-                        orientation = Orientation.Vertical,
-                        state = rememberDraggableState { dy -> scope.launch { open.snapTo((open.value - dy / panelHeight.coerceAtLeast(1)).coerceIn(0f, 1f)) } },
-                        onDragStopped = { velocity ->
-                            if (open.value < 0.5f || velocity > FLING_CLOSE_PX_PER_S) dismiss() else open.animateTo(1f, tween(EXIT_MS, easing = SheetEasing))
-                        },
-                    ),
+                    .nestedScroll(nested)
+                    .draggable(rememberDraggableState { drag(it) }, Orientation.Vertical, onDragStopped = { settle(it) }),
             ) { body() }
         }
     }
@@ -128,6 +163,27 @@ fun GlassSheetHost(
 @Composable
 fun GlassSheetPanel(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
     GlassSurface(modifier.fillMaxWidth().pointerInput(Unit) {}, shape = RoundedCornerShape(HiqeoRadius.hero), content = content)
+}
+
+/**
+ * Isi sheet berjudul untuk [GlassSheetHost]: gagang dan judul tetap di tempat, isi di bawahnya bergulir. Panel mengambang
+ * 12 dp dari tepi dan di atas bilah gestur, jadi baris terakhir selalu terjangkau di layar pendek.
+ */
+@Composable
+fun HiqeoSheet(title: String, subtitle: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    GlassSheetPanel(Modifier.navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+            SheetHandle(Modifier.align(Alignment.CenterHorizontally))
+            Column(Modifier.padding(start = 20.dp, top = 14.dp, end = 20.dp, bottom = 10.dp)) {
+                Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+                if (subtitle != null) Text(subtitle, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall, color = LocalHiqeoColors.current.textSecondary)
+            }
+            Column(
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+                content = content,
+            )
+        }
+    }
 }
 
 /** Gagang sheet 36×4 dp. */

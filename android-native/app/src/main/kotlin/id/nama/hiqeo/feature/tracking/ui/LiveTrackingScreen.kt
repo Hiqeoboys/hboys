@@ -263,6 +263,7 @@ private fun StopDialog(state: TrackingUiState, onDismiss: () -> Unit, onStop: ()
             onDismiss = onDismiss,
             dismissLabel = "Akhiri tanpa simpan",
             onSecondary = onDiscard,
+            secondaryDestructive = true,
             icon = R.drawable.ic_lucide_ruler,
         )
         return

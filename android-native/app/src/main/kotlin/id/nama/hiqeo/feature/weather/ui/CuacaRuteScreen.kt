@@ -319,7 +319,7 @@ private fun WeatherHero(summary: RouteWeatherCurrentSummary) {
                     Icon(painterResource(R.drawable.ic_lucide_cloud), null, Modifier.size(16.dp), tint = MeshInk.primary)
                     Spacer(Modifier.height(2.dp))
                     Text("${summary.rainPercent}%", style = type.titleSmall.copy(fontWeight = FontWeight.ExtraBold).tabular(), color = MeshInk.primary)
-                    Text("hujan", style = type.labelSmall.copy(fontSize = 9.5.sp), color = MeshInk.secondary)
+                    Text("hujan", style = type.labelSmall.copy(fontSize = 11.sp), color = MeshInk.secondary)
                 }
             }
         }
@@ -538,7 +538,7 @@ private fun ForecastChart(title: String, hours: List<RouteWeatherHour>) {
         ticks.forEach { i ->
             val label = measurer.measure(
                 hours[i].timeLocal.hour.toString().padStart(2, '0'),
-                hiqeoText(10.5, if (i == index) FontWeight.ExtraBold else FontWeight.Medium, height = 1.2).tabular().copy(color = if (i == index) c.primary else c.textSecondary),
+                hiqeoText(11.0, if (i == index) FontWeight.ExtraBold else FontWeight.Medium, height = 1.2).tabular().copy(color = if (i == index) c.primary else c.textSecondary),
             )
             drawText(label, topLeft = Offset((x(i) - label.size.width / 2f).coerceIn(0f, max(0f, size.width - label.size.width)), bottom + 6.dp.toPx()))
         }
@@ -568,7 +568,7 @@ private fun Legend(color: Color, label: String, width: Dp, height: Dp) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(width, height).background(color, RoundedCornerShape(2.dp)))
         Spacer(Modifier.width(5.dp))
-        Text(label, style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp), color = LocalHiqeoColors.current.textSecondary)
+        Text(label, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp), color = LocalHiqeoColors.current.textSecondary)
     }
 }
 

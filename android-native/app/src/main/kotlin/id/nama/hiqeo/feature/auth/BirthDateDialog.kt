@@ -1,8 +1,8 @@
 package id.nama.hiqeo.feature.auth
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -19,7 +19,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
@@ -27,7 +26,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
-import id.nama.hiqeo.ui.components.HiqeoTextButton
+import id.nama.hiqeo.ui.components.HiqeoButton
+import id.nama.hiqeo.ui.components.HiqeoButtonVariant
 import id.nama.hiqeo.ui.theme.HiqeoRadius
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import java.time.Instant
@@ -77,10 +77,11 @@ internal fun BirthDateDialog(initial: LocalDate?, busy: Boolean, onDismiss: () -
     val fit = ((LocalConfiguration.current.screenWidthDp - 32) / 360f).coerceIn(0.8f, 1f)
     BasicAlertDialog(onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val density = LocalDensity.current
-        CompositionLocalProvider(LocalDensity provides Density(density.density * fit, density.fontScale)) {
-            Column(Modifier.width(360.dp).clip(RoundedCornerShape(HiqeoRadius.hero)).background(c.surface).verticalScroll(rememberScrollState())) {
+        Column(Modifier.width(360.dp * fit).clip(RoundedCornerShape(HiqeoRadius.hero)).background(c.surface).padding(bottom = 24.dp)) {
+            CompositionLocalProvider(LocalDensity provides Density(density.density * fit, density.fontScale)) {
                 DatePicker(
                     state,
+                    Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                     colors = colors,
                     showModeToggle = false,
                     title = { Text("Pilih tanggal lahir", Modifier.padding(start = 24.dp, top = 20.dp, end = 24.dp), style = MaterialTheme.typography.bodySmall, color = c.textSecondary) },
@@ -88,10 +89,11 @@ internal fun BirthDateDialog(initial: LocalDate?, busy: Boolean, onDismiss: () -
                         Text(picked?.format(LONG_DATE) ?: "Belum dipilih", Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp), style = MaterialTheme.typography.headlineSmall, color = c.textPrimary)
                     },
                 )
-                Row(Modifier.align(Alignment.End).padding(end = 12.dp, bottom = 12.dp)) {
-                    HiqeoTextButton("Batal", onDismiss, color = c.textSecondary)
-                    HiqeoTextButton("Simpan", { picked?.let(onPick) }, enabled = picked != null && !busy)
-                }
+            }
+            // Susunan tombol sama dengan `HiqeoDialog`, di luar kepadatan kalender supaya ukurannya utuh.
+            Column(Modifier.padding(start = 24.dp, top = 8.dp, end = 24.dp), Arrangement.spacedBy(10.dp)) {
+                HiqeoButton("Simpan", { picked?.let(onPick) }, enabled = picked != null, loading = busy, minHeight = 52.dp)
+                HiqeoButton("Batal", onDismiss, variant = HiqeoButtonVariant.Secondary, enabled = !busy, minHeight = 52.dp)
             }
         }
     }

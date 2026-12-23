@@ -81,8 +81,10 @@ import id.nama.hiqeo.feature.social.domain.chatTime
 import id.nama.hiqeo.feature.social.domain.dropDuplicateMentions
 import id.nama.hiqeo.feature.social.domain.parseServerInstant
 import id.nama.hiqeo.ui.components.GlassSheetHost
+import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.HiqeoTextButton
+import id.nama.hiqeo.ui.components.SkeletonBlock
 import id.nama.hiqeo.ui.glass.LiquidGlassSurface
 import id.nama.hiqeo.ui.glass.LocalHazeState
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
@@ -528,19 +530,18 @@ private fun BoxScope.ChatSheet(
 
 @Composable
 private fun ChatDialogs(panel: ChatPanel?, roomName: String, target: CommunityMessageDto?, senderName: String?, state: ChatUiState, viewModel: ChatViewModel, close: () -> Unit) {
-    val c = LocalHiqeoColors.current
     when (panel) {
         ChatPanel.Edit -> state.community?.let { EditCommunityDialog(it, state.busy, state.actionError, close) { name, description, photo -> viewModel.save(name, description, photo, close) } }
         ChatPanel.Leave -> ChatConfirmDialog(
             panel.title, "Kamu akan keluar dari \"$roomName\", namun komunitas ini tetap aktif untuk anggota lain.",
-            "Keluar komunitas", c.primary, state.busy, state.actionError, close, viewModel::leave,
+            "Keluar komunitas", state.busy, state.actionError, close, viewModel::leave,
         )
         ChatPanel.DeleteRoom -> ChatConfirmDialog(
             panel.title, "Komunitas \"$roomName\" dan seluruh pesannya akan dihapus secara permanen.",
-            "Hapus", c.warning, state.busy, state.actionError, close, viewModel::deleteCommunity,
+            "Hapus", state.busy, state.actionError, close, viewModel::deleteCommunity,
         )
         ChatPanel.ConfirmDelete -> if (target != null) {
-            ChatConfirmDialog(panel.title, "Pesan ini akan dihapus untuk semua anggota komunitas.", "Hapus", chatRoomColors().destructive, busy = false, error = null, close) {
+            ChatConfirmDialog(panel.title, "Pesan ini akan dihapus untuk semua anggota komunitas.", "Hapus", busy = false, error = null, close) {
                 close()
                 viewModel.delete(target)
             }
@@ -558,9 +559,9 @@ private fun ChatDialogs(panel: ChatPanel?, roomName: String, target: CommunityMe
 @Composable
 private fun EmptyRoom(state: ChatUiState, onRetry: () -> Unit, modifier: Modifier) {
     val c = LocalHiqeoColors.current
+    if (state.loading) return ChatSkeleton(modifier)
     Box(modifier.fillMaxSize().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
         when {
-            state.loading -> CircularProgressIndicator(Modifier.size(36.dp).semantics { contentDescription = "Memuat pesan" }, color = c.primary)
             state.loadFailed -> HiqeoStateView(R.drawable.ic_material_wifi_off, "Pesan belum bisa dimuat", "Periksa koneksi internetmu lalu coba lagi.", actionLabel = "Coba lagi", onAction = onRetry, isError = true)
             else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 ChatDatePill("Hari ini")
@@ -612,3 +613,33 @@ private fun LockedBar(grace: Boolean, modifier: Modifier, onUpgrade: () -> Unit)
 private val BAR_HEIGHT: Dp = 52.dp
 private val REPLY_BAR_SPACE = 64.dp
 private const val HIGHLIGHT_MS = 1_600L
+
+/** Gelembung kosong dari bawah, tempat pesan terbaru akan muncul. */
+@Composable
+private fun ChatSkeleton(modifier: Modifier) {
+    val room = chatRoomColors()
+    Box(modifier.fillMaxSize().padding(horizontal = CHAT_SIDE), contentAlignment = Alignment.BottomCenter) {
+        HiqeoSkeleton(spacing = 11.dp) {
+            SKELETON_BUBBLES.forEach { (mine, width, height) ->
+                if (mine) {
+                    SkeletonBlock(Modifier.align(Alignment.End).fillMaxWidth(width).height(height), color = room.outgoingFill)
+                } else {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        SkeletonBlock(Modifier.padding(horizontal = 7.dp).size(30.dp), 15.dp, room.incomingFill)
+                        Spacer(Modifier.width(8.dp))
+                        SkeletonBlock(Modifier.fillMaxWidth(width).height(height), color = room.incomingFill)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Pesan sendiri atau bukan, porsi lebar, dan tinggi. */
+private val SKELETON_BUBBLES = listOf(
+    Triple(false, 0.62f, 74.dp),
+    Triple(true, 0.46f, 46.dp),
+    Triple(false, 0.74f, 92.dp),
+    Triple(false, 0.5f, 56.dp),
+    Triple(true, 0.68f, 66.dp),
+)

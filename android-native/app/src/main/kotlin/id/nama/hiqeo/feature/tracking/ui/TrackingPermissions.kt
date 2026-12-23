@@ -145,7 +145,7 @@ private fun RecordingPermissionDialog(shown: RecordingDialog, onDismiss: () -> U
         dismissLabel = "Nanti saja",
         icon = R.drawable.ic_lucide_map_pin,
     ) {
-        Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Reason(R.drawable.ic_lucide_map, "Lokasi presisi (wajib)", "Menggambar rute dan menghitung jarak. Hanya dipakai selama merekam atau saat aplikasi terbuka.")
             if (STEPS_PERMISSION != null) Reason(R.drawable.ic_lucide_footprints, "Aktivitas fisik", "Menghitung langkah dari sensor HP.")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Reason(R.drawable.ic_lucide_bell, "Notifikasi", "Menampilkan rekaman yang berjalan saat layar terkunci.")

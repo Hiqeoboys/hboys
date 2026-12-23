@@ -4,9 +4,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
@@ -29,7 +28,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import id.nama.hiqeo.R
 import id.nama.hiqeo.feature.social.data.REPORT_REASONS
-import id.nama.hiqeo.ui.components.HiqeoAlertDialog
+import id.nama.hiqeo.ui.components.HiqeoDialog
 import id.nama.hiqeo.ui.components.HiqeoOutlinedField
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.hiqeoText
@@ -47,8 +46,9 @@ fun ReportDialog(title: String, subtitle: String, onDismiss: () -> Unit, onSubmi
     var details by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    HiqeoAlertDialog(
+    HiqeoDialog(
         title = title,
+        message = subtitle,
         confirmLabel = if (busy) "Mengirim…" else "Kirim laporan",
         onConfirm = {
             busy = true
@@ -61,18 +61,15 @@ fun ReportDialog(title: String, subtitle: String, onDismiss: () -> Unit, onSubmi
         onDismiss = onDismiss,
         busy = busy,
     ) {
-        Text(subtitle, style = hiqeoText(13.5))
-        Spacer(Modifier.height(12.dp))
         Column(Modifier.selectableGroup()) {
             REPORT_REASONS.forEach { option ->
                 val selected = option == reason
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 32.dp)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .selectable(selected, enabled = !busy, role = Role.RadioButton) { reason = option }
-                        .padding(vertical = 6.dp),
+                        .selectable(selected, enabled = !busy, role = Role.RadioButton) { reason = option },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(

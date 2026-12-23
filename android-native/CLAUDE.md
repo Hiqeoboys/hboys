@@ -102,8 +102,8 @@ Acuan: screenshot HP pengguna (360 × 800 dp, skala teks 0,9) dan `../app/lib`. 
   - Tinggi baris memakai `em`, sehingga `copy(fontSize = …)` ikut mengubahnya, dan `LineHeightStyle.Trim.None`.
   - `FlutterTextMotion` (`TextMotion.Animated`) menempatkan glif di posisi pecahan piksel; tanpanya teks menyempit 3-6% di layar 320 dpi. `TextStyle(...)` mentah wajib memakainya.
 - `Modifier.insetBorder` = border `Container` Flutter (ikut mendorong isi). `Modifier.border` hanya untuk padanan `DecoratedBox`.
-- Kaca (`LiquidGlassSurface`): alfa isian mengikuti hasil ukur screenshot (gelap 0,026; terang 0,048), bukan angka di kode Flutter. Jendela dialog dan bottom sheet tidak punya blur, jadi `HiqeoDialog` dan `HiqeoSheet` beralas `surface` pekat.
-- Komponen khas di `ui/components/`: `MeshShader` (AGSL di API 33+, bitmap CPU dengan rumus sama di API 26-32), `Gooey` (selector dan switch), `AvatarBorder`, `SwipeToStartSlider`, `RadialTicks`, `Piko`, `OfficialBadge`, `GlassSheetHost` (sheet di dalam layar agar blur bekerja dan navbar tetap di atasnya), `HiqeoAlertDialog`/`HiqeoOutlinedField`, `insetBorder`/`TwoColumnRow`/`MetricCell` di `TelemetrySurface.kt`; `NavBarMorph` di `ui/nav/`; `HexagonBadge` di `feature/achievements/ui/`; `IllustratedStepDeck` di `feature/guides/ui/StepDeck.kt` (dipakai Panduan Pemula dan P3K).
+- Kaca (`LiquidGlassSurface`): alfa isian mengikuti hasil ukur screenshot (gelap 0,026; terang 0,048), bukan angka di kode Flutter. Jendela dialog tidak punya blur, jadi `HiqeoDialog` beralas `surface` pekat.
+- Komponen khas di `ui/components/`: `MeshShader` (AGSL di API 33+, bitmap CPU dengan rumus sama di API 26-32), `Gooey` (selector dan switch), `AvatarBorder`, `SwipeToStartSlider`, `RadialTicks`, `Piko`, `OfficialBadge`, `GlassSheetHost` (sheet di dalam layar agar blur bekerja dan navbar tetap di atasnya), `HiqeoOutlinedField`, `insetBorder`/`TwoColumnRow`/`MetricCell` di `TelemetrySurface.kt`; `NavBarMorph` di `ui/nav/`; `HexagonBadge` di `feature/achievements/ui/`; `IllustratedStepDeck` di `feature/guides/ui/StepDeck.kt` (dipakai Panduan Pemula dan P3K).
 - Ikon `Icons.*_rounded` Flutter tersedia sebagai `ic_material_*.xml`.
 - `feature/preparation/`: `PackingList`, `HikingPlanEstimate`, `PreparationStore`, dan `PreparationViewModel` (gunung terpilih, perlengkapan, mulai pendakian, ringkasan cuaca/estimasi). Prakiraan per pos ada di `feature/weather/domain/RouteWeatherPosts.kt`.
 - Rute: `CuacaRute`, `EstimasiRute`, `PaywallRoute(requireFullSocial)`. `P3kDetail` dihapus; topik P3K terbuka di tempat.
@@ -143,7 +143,7 @@ Tanpa endpoint, tabel, atau dependensi baru. Berkas ada di `feature/social/ui/`.
 - Dua sumber blur: `roomHaze` (daftar) untuk header dan composer, `screenHaze` (seluruh ruang) untuk dropdown.
 - Rute `KomunitasInfo` dihapus. Info komunitas adalah sheet tanpa daftar anggota, sama seperti Flutter; anggota tetap dimuat untuk nama, bingkai avatar, dan panel sebutan.
 - Border `LiquidGlassSurface` tidak mendorong isi, jadi padding memakai angka Flutter apa adanya. `Container(border)` Flutter mendorong isi: tambahkan lebar border ke padding.
-- `HiqeoAlertDialog` + `HiqeoOutlinedField` = `AlertDialog` + `TextField` bergaris Flutter. `ReportDialog.onSubmit` mengembalikan `Boolean`; dialog tertutup hanya bila laporan terkirim.
+- `HiqeoDialog` + `HiqeoOutlinedField` = `AlertDialog` + `TextField` bergaris Flutter. `ReportDialog.onSubmit` mengembalikan `Boolean`; dialog tertutup hanya bila laporan terkirim.
 - Media: `ChatMediaViewer` dan `ChatMediaPreview` digambar di dalam layar chat (bukan `Dialog`) agar kaca header punya blur. Satu ExoPlayer dibuat saat video diputar, bukan per pesan. `TextureView` harus terpasang sebelum rasio video diketahui: tanpa permukaan, ExoPlayer tidak pernah melaporkan ukuran. Pratinjau foto mematikan cache memori Coil karena URI kamera selalu sama.
 - `ChatMediaSharer`: unduh ke `cacheDir/share/` lewat `@BareHttpClient`. "Simpan ke galeri" hanya di API 29+ (tanpa izin penyimpanan).
 - Beda yang disengaja: kamera sistem menggantikan kamera di dalam aplikasi Flutter (tombol kamera membuka sheet foto/video/galeri), status "Mengirim…/Gagal terkirim" + Ulangi/Buang, "Versi offline" menggantikan jumlah anggota di header saat pesan dari cache, dan petunjuk privasi leaderboard.
@@ -185,6 +185,18 @@ Status dan daftar uji HP ada di `docs/audit-ui-tersisa.md`. Tanpa tabel atau dep
 - `NotificationPrompt` menawarkan notifikasi sekali setelah masuk akun, hanya di tab utama. `MainActivity` tidak lagi meminta izin saat dibuka.
 - `LiveRestore` (`ui/ShellViewModel.kt`) membuka Lacak Live sekali per peluncuran bila sesi masih berjalan, dan hanya dari tab utama.
 - Pesan "butuh Plus" atau "masuk dulu" wajib punya tombol: `PlusNotice(actionLabel, onAction)` atau `HiqeoStateView(actionLabel, onAction)`.
+
+### Penyeragaman komponen (Batch 3 audit UI)
+
+Status dan daftar uji HP ada di `docs/audit-ui-tersisa.md`. Tanpa endpoint, tabel, atau dependensi baru.
+
+- Sheet hanya lewat `GlassSheetHost`; `ModalBottomSheet` tidak dipakai. `HiqeoSheet` adalah isi berjudul di dalamnya: gagang dan judul tetap, isi bergulir. Jangan menaruh daftar bergulir lain di dalamnya.
+- Dialog hanya lewat `HiqeoDialog` (tombol bertumpuk 52 dp, hanya isi yang bergulir). Aksi hapus memakai `destructive = true`; pilihan kedua yang berbahaya memakai `secondaryDestructive = true`.
+- `SnackbarEffect(message, onShown)` mengosongkan pesan tepat saat tampil (`showEach`). Pemuatan otomatis yang gagal jangan mengisi pesan berulang; lihat `SocialViewModel.refresh(manual)`.
+- Kerangka mengikuti susunan isi: `HiqeoSkeleton { … }` dengan `SkeletonBlock`, `SkeletonRow`, dan `SkeletonLines`. `HiqeoSkeleton(rows, rowHeight)` untuk daftar kartu polos.
+- Tarik-untuk-segarkan memakai `HiqeoPullToRefresh`. `LeaderboardUiState.refreshing` hanya menyala untuk muat ulang kategori yang sedang tampil.
+- Teks paling kecil 11 sp; `minFontSize` di bawah itu hanya batas penyusutan otomatis. Baris yang bisa diketuk minimal 48 dp.
+- Tes yang merender layar beranimasi tanpa akhir wajib memakai `ShadowChoreographer.setPaused(true)` + `setFrameDelay`; tanpa itu Looper Robolectric berputar selamanya.
 
 ### Inventaris endpoint
 

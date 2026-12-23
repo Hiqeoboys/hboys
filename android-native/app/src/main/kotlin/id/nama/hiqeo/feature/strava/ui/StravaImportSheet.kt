@@ -14,12 +14,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -63,8 +60,10 @@ import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.tabular
 import kotlinx.coroutines.launch
 
+internal const val STRAVA_SHEET_TITLE = "Impor Riwayat Strava"
+
 /**
- * Lembar impor Strava (K6): kuota impor, OAuth lewat Custom Tabs (cek status ulang saat `ON_RESUME`),
+ * Isi `GlassSheetHost` untuk impor Strava (K6): kuota impor, OAuth lewat Custom Tabs (cek status ulang saat `ON_RESUME`),
  * daftar 20 aktivitas terbaru, dan impor berkas GPX saja. Tanpa disconnect karena backend belum punya endpoint.
  */
 @Composable
@@ -107,11 +106,11 @@ fun StravaImportSheet(
         onOpenSession(id)
     }
 
-    HiqeoSheet("Impor Riwayat Strava", onDismiss, subtitle = state.quota?.let { q ->
+    HiqeoSheet(STRAVA_SHEET_TITLE, subtitle = state.quota?.let { q ->
         if (q.isUnlimited) "Kuota impor tanpa batas (Hiqeo Plus)" else "Sisa kuota impor: ${q.remaining ?: 0} dari ${q.limit ?: 3}"
     } ?: "Simpan ke Riwayat dan buat Kartu Pendakian") {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = HiqeoSpacing.md, bottom = HiqeoSpacing.xl),
+            Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.md),
         ) {
             (browserError ?: state.errorMessage)?.let {
@@ -167,8 +166,9 @@ fun StravaImportSheet(
                     } else if (state.activities.isEmpty()) {
                         HiqeoStateView(R.drawable.ic_lucide_activity, "Belum ada aktivitas", "Belum ada aktivitas Strava terbaru.")
                     } else {
-                        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
-                            itemsIndexed(state.activities, key = { _, it -> it.activityId }) { i, item ->
+                        // Maks 20 baris, jadi ikut bergulir bersama isi sheet lain.
+                        Column {
+                            state.activities.forEachIndexed { i, item ->
                                 if (i > 0) OpenCanvasDivider()
                                 Row(
                                     Modifier.fillMaxWidth().padding(vertical = 8.dp),
