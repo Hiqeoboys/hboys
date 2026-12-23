@@ -1,9 +1,11 @@
 package id.nama.hiqeo.feature.home.domain
 
 import id.nama.hiqeo.feature.kartu.domain.KartuProfilePoint
-import kotlin.random.Random
+import id.nama.hiqeo.feature.map.data.GpxCatalog
+import id.nama.hiqeo.feature.preparation.domain.SoloHikePlan
+import id.nama.hiqeo.feature.weather.domain.WeatherCondition
+import java.io.File
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -40,14 +42,29 @@ class HomeCardsTest {
         assertEquals(0.30, kartuBarHeights(listOf(KartuProfilePoint(0.0, 50.0), KartuProfilePoint(1.0, 50.4))).first(), 1e-9)
     }
 
+    private val assets = File("src/main/assets")
+    private val packs = GpxCatalog.parse(File(assets, GpxCatalog.ASSET_PATH).readText())
+        .buildPacks { path -> File(assets, path).takeIf { it.exists() }?.readText() }
+
     @Test
-    fun deckVisitsEveryMountainWithoutImmediateRepeat() {
-        repeat(200) { seed ->
-            val deck = shuffledDeck(5, Random(seed), avoidFirst = 3)
-            assertEquals(setOf(0, 1, 2, 3, 4), deck.toSet())
-            assertNotEquals(3, deck.first())
-        }
-        assertEquals(listOf(0), shuffledDeck(1, Random(1), avoidFirst = 0))
-        assertTrue(shuffledDeck(0, Random(1)).isEmpty())
+    fun cuacaMendahulukanJalurYangDirencanakan() {
+        val planned = packs.last { it.pack.trails.size > 1 }
+        val trail = planned.pack.trails.last()
+        val pages = homeWeatherPages(packs, SoloHikePlan(planned.id, planned.name, trail.id, trail.name), emptyMap())
+        assertEquals(HOME_WEATHER_PAGES, pages.size)
+        assertEquals(planned.id to trail.id, pages.first().mountainId to pages.first().trailId)
+        assertEquals(1, pages.count { it.mountainId == planned.id })
+        assertEquals(packs.first().id, homeWeatherPages(packs, plan = null, emptyMap()).first().mountainId)
+    }
+
+    @Test
+    fun cuacaMembedakanMemuatDanGagal() {
+        val (loading, failed, ready) = homeWeatherPages(packs, plan = null, emptyMap())
+        val reading = HomeWeatherReading(9, 40, WeatherCondition.entries.first())
+        val pages = homeWeatherPages(packs, plan = null, mapOf(failed.trailId to null, ready.trailId to reading))
+        assertEquals(null to false, pages[0].reading to pages[0].failed)
+        assertEquals(loading.trailId, pages[0].trailId)
+        assertEquals(null to true, pages[1].reading to pages[1].failed)
+        assertEquals(reading to false, pages[2].reading to pages[2].failed)
     }
 }

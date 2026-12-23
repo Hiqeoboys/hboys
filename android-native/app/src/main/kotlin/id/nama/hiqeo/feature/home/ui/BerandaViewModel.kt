@@ -9,11 +9,11 @@ import id.nama.hiqeo.core.network.dto.ProfileDto
 import id.nama.hiqeo.core.plus.PlusAccess
 import id.nama.hiqeo.core.plus.PlusRepository
 import id.nama.hiqeo.feature.achievements.data.AchievementSyncer
-import id.nama.hiqeo.feature.home.domain.HomeWeatherEntry
-import id.nama.hiqeo.feature.home.domain.baselineWeatherEntries
+import id.nama.hiqeo.feature.home.domain.HomeWeatherPage
+import id.nama.hiqeo.feature.home.domain.HomeWeatherReading
 import id.nama.hiqeo.feature.home.domain.homeDistanceDigits
 import id.nama.hiqeo.feature.home.domain.homeMaxElevationDigits
-import id.nama.hiqeo.feature.home.domain.shuffledDeck
+import id.nama.hiqeo.feature.home.domain.homeWeatherPages
 import id.nama.hiqeo.feature.kartu.domain.KartuData
 import id.nama.hiqeo.feature.map.data.MountainCatalogRepository
 import id.nama.hiqeo.feature.map.domain.MountainPack
@@ -25,10 +25,10 @@ import id.nama.hiqeo.feature.tracking.domain.TrackingRepository
 import id.nama.hiqeo.feature.weather.data.RouteWeatherRepository
 import java.time.LocalDateTime
 import javax.inject.Inject
-import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -92,73 +93,79 @@ class BerandaViewModel @Inject constructor(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BerandaState(user = tokenStore.current()?.user))
 
-    private var packs: List<MountainPack> = emptyList()
-    private var entries: List<HomeWeatherEntry> = emptyList()
-    private var deck: List<Int> = emptyList()
-    private var cursor = 0
-    private val hydrated = mutableSetOf<Int>()
-    private var hydration: Job? = null
+    /** Diacak sekali per peluncuran supaya kartu cuaca tidak selalu menampilkan gunung yang sama. */
+    private val packs = MutableStateFlow<List<MountainPack>>(emptyList())
 
-    private val mutableWeather = MutableStateFlow<HomeWeatherEntry?>(null)
+    /** Per jalur; null = gagal dimuat. */
+    private val readings = MutableStateFlow<Map<String, HomeWeatherReading?>>(emptyMap())
+    private var shownTrail: String? = null
 
-    /** Gunung yang sedang tampil di kartu "CUACA RUTE". */
-    val weather: StateFlow<HomeWeatherEntry?> = mutableWeather.asStateFlow()
+    /** Halaman kartu "CUACA RUTE"; kosong hanya selama katalog gunung dibaca. */
+    val weather: StateFlow<List<HomeWeatherPage>> = combine(packs, preparation.plan, readings, ::homeWeatherPages)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val mutableRefreshing = MutableStateFlow(false)
+    val refreshing: StateFlow<Boolean> = mutableRefreshing.asStateFlow()
+    private val mutableMessage = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = mutableMessage.asStateFlow()
 
     init {
-        viewModelScope.launch {
-            packs = catalog.packs()
-            entries = baselineWeatherEntries(packs)
-            deck = shuffledDeck(entries.size, Random)
-            showCurrentWeather()
-        }
+        viewModelScope.launch { packs.value = catalog.packs().shuffled() }
         viewModelScope.launch { plus.refresh() }
     }
 
-    /** Saat Beranda tampil: segarkan titik lonceng dan streak. Galat diabaikan (data terakhir tetap tampil). */
+    /** Saat Beranda tampil: segarkan titik lonceng, streak, dan cuaca. Galat diabaikan (data terakhir tetap tampil). */
     fun refresh() {
-        viewModelScope.launch(Dispatchers.Default) { achievements.recompute() }
-        if (tokenStore.current()?.user == null) return
+        viewModelScope.launch { refreshAll(force = false) }
+    }
+
+    fun pullToRefresh() {
+        if (mutableRefreshing.value) return
+        mutableRefreshing.value = true
         viewModelScope.launch {
+            plus.refresh()
+            if (!refreshAll(force = true)) mutableMessage.value = "Belum bisa menyegarkan. Data terakhir di HP ini tetap tampil."
+            mutableRefreshing.value = false
+        }
+    }
+
+    fun messageShown() {
+        mutableMessage.value = null
+    }
+
+    /** Halaman cuaca yang sedang tampil; hanya halaman itu yang dimuat. Dipakai juga oleh "Coba lagi". */
+    fun showWeather(trailId: String) {
+        shownTrail = trailId
+        viewModelScope.launch { loadWeather(trailId, force = false) }
+    }
+
+    private suspend fun refreshAll(force: Boolean): Boolean = coroutineScope {
+        launch(Dispatchers.Default) { achievements.recompute() }
+        val weather = async { shownTrail?.let { loadWeather(it, force) } ?: true }
+        val inbox = async {
             try {
                 notifications.refresh()
+                true
             } catch (_: ApiException) {
+                false
             }
         }
+        weather.await() && inbox.await()
     }
 
-    /** Pindah ke gunung berikutnya di antrean acak; dipanggil kartu setiap 3 detik selama tampil. */
-    fun advanceWeather() {
-        if (deck.size <= 1) return
-        val previous = deck[cursor]
-        if (cursor + 1 < deck.size) {
-            cursor++
-        } else {
-            deck = shuffledDeck(deck.size, Random, avoidFirst = previous)
-            cursor = 0
-        }
-        showCurrentWeather()
-    }
-
-    private fun showCurrentWeather() {
-        mutableWeather.value = deck.getOrNull(cursor)?.let(entries::get)
-        if (hydration?.isActive != true) hydration = viewModelScope.launch { hydrateAroundCursor() }
-    }
-
-    /** Memuat prakiraan asli untuk gunung ini dan dua berikutnya; gagal memuat menyisakan perkiraan awal. */
-    private suspend fun hydrateAroundCursor() {
-        val window = List(minOf(3, deck.size)) { deck[(cursor + it) % deck.size] }.filter { it !in hydrated }
-        for (index in window) {
-            val pack = packs[index]
-            val trail = pack.pack.trails.firstOrNull() ?: continue
-            val current = try {
-                weatherRepository.load(pack, trail).forecast.currentSummaryAt(LocalDateTime.now())
-            } catch (_: ApiException) {
-                continue
-            }
-            hydrated += index
-            val updated = entries[index].copy(temperatureC = current.summitTemperatureC.roundToInt(), rainPercent = current.rainPercent, condition = current.condition)
-            entries = entries.toMutableList().also { it[index] = updated }
-            if (deck[cursor] == index) mutableWeather.value = updated
+    /** False bila prakiraan baru tidak didapat; angka yang sudah tampil tetap dipakai. */
+    private suspend fun loadWeather(trailId: String, force: Boolean): Boolean {
+        val pack = packs.value.firstOrNull { it.pack.trailById(trailId) != null } ?: return true
+        val trail = pack.pack.trailById(trailId) ?: return true
+        if (readings.value[trailId] == null) readings.update { it - trailId }
+        return try {
+            val result = weatherRepository.load(pack, trail, force)
+            val now = result.forecast.currentSummaryAt(LocalDateTime.now())
+            readings.update { it + (trailId to HomeWeatherReading(now.summitTemperatureC.roundToInt(), now.rainPercent, now.condition)) }
+            !(force && result.fromCache)
+        } catch (_: ApiException) {
+            readings.update { it + (trailId to it[trailId]) }
+            false
         }
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,7 +31,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,6 +53,7 @@ import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -192,7 +196,19 @@ internal fun MediaViewerFrame(
 }
 
 @Composable
-internal fun MediaError(text: String) = Text(text, Modifier.background(Color(0x99000000), CircleShape).padding(horizontal = 16.dp, vertical = 10.dp), style = hiqeoText(12.5, FontWeight.SemiBold), color = Color.White)
+internal fun MediaError(text: String, onRetry: (() -> Unit)? = null) = Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Text(text, Modifier.padding(horizontal = 16.dp).background(Color(0x99000000), CircleShape).padding(horizontal = 16.dp, vertical = 10.dp), style = hiqeoText(12.5, FontWeight.SemiBold), color = Color.White, textAlign = TextAlign.Center)
+    if (onRetry != null) HiqeoPillButton("Coba lagi", onRetry, Modifier.padding(top = 8.dp))
+}
+
+/** Foto penuh layar; gagal dimuat menampilkan pesan dan tombol muat ulang. */
+@Composable
+internal fun ViewerPhoto(url: String, description: String, modifier: Modifier) {
+    var attempt by remember { mutableIntStateOf(0) }
+    var broken by remember(attempt) { mutableStateOf(false) }
+    key(attempt) { AsyncImage(url, description, modifier, contentScale = ContentScale.Fit, onError = { broken = true }) }
+    if (broken) MediaError("Foto belum bisa dimuat. Periksa sinyal lalu coba lagi.") { attempt++ }
+}
 
 /**
  * Port `FullscreenAvatarViewerPage`: foto profil penuh dengan pil nama. Dipasang di jendela dialog supaya juga menutup navbar
@@ -208,7 +224,6 @@ fun AvatarViewer(url: String, name: String, official: Boolean, onDismiss: () -> 
             WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = false
         }
         var chrome by remember { mutableStateOf(true) }
-        var broken by remember { mutableStateOf(false) }
         val appear = remember { Animatable(0f) }
         LaunchedEffect(Unit) { appear.animateTo(1f, tween(240)) }
         CompositionLocalProvider(LocalHiqeoColors provides HiqeoColors.Dark) {
@@ -217,10 +232,7 @@ fun AvatarViewer(url: String, name: String, official: Boolean, onDismiss: () -> 
                     zoomable = true,
                     onClose = onDismiss,
                     onTap = { chrome = !chrome },
-                    media = { zoom ->
-                        AsyncImage(url, "Foto profil $name", zoom.fillMaxSize(), contentScale = ContentScale.Fit, onError = { broken = true })
-                        if (broken) MediaError("Foto belum bisa dimuat. Periksa sinyal lalu coba lagi.")
-                    },
+                    media = { zoom -> ViewerPhoto(url, "Foto profil $name", zoom.fillMaxSize()) },
                     overlay = {
                         AnimatedVisibility(chrome, enter = fadeIn(tween(220)), exit = fadeOut(tween(220))) {
                             Row(Modifier.fillMaxWidth().safeDrawingPadding().padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {

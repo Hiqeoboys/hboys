@@ -89,6 +89,7 @@ import id.nama.hiqeo.feature.social.domain.videoDuration
 import id.nama.hiqeo.feature.social.domain.videoRemainingSeconds
 import id.nama.hiqeo.ui.components.MediaError
 import id.nama.hiqeo.ui.components.MediaViewerFrame
+import id.nama.hiqeo.ui.components.ViewerPhoto
 import id.nama.hiqeo.ui.components.ZoomState
 import id.nama.hiqeo.ui.components.zoomed
 import id.nama.hiqeo.ui.glass.LiquidGlassSurface
@@ -249,11 +250,9 @@ internal fun ChatMediaViewer(
                 // Thumbnail menutup layar hitam sampai bingkai pertama siap.
                 if (player.ratio == null) safeMediaUrl(message.mediaThumbnailUrl)?.let { AsyncImage(it, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
                 ChatPlayerSurface(player, Modifier.fillMaxSize().semantics { contentDescription = "Video dari $senderName" })
-                if (player.failed) MediaError("Video belum bisa diputar. Periksa sinyal lalu coba lagi.")
+                if (player.failed) MediaError("Video belum bisa diputar. Periksa sinyal lalu coba lagi.", player::toggle)
             } else {
-                var broken by remember { mutableStateOf(false) }
-                AsyncImage(url, "Foto dari $senderName", zoom.fillMaxSize(), contentScale = ContentScale.Fit, onError = { broken = true })
-                if (broken) MediaError("Foto belum bisa dimuat. Periksa sinyal lalu coba lagi.")
+                ViewerPhoto(url, "Foto dari $senderName", zoom.fillMaxSize())
             }
         },
         overlay = {

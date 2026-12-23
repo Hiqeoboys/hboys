@@ -52,6 +52,7 @@ import id.nama.hiqeo.R
 import id.nama.hiqeo.core.network.dto.CommunityDto
 import id.nama.hiqeo.core.network.dto.CommunityMemberDto
 import id.nama.hiqeo.core.network.dto.FriendshipDto
+import id.nama.hiqeo.feature.profile.ui.FRIEND_AWAITS_ME
 import id.nama.hiqeo.feature.social.domain.MuteChoice
 import id.nama.hiqeo.feature.social.domain.chatFullDate
 import id.nama.hiqeo.feature.social.domain.parseServerInstant
@@ -200,7 +201,7 @@ internal fun ChatMuteSheet(roomName: String, current: MuteChoice, onPick: (MuteC
 
 /** Sheet pengirim pesan: profil, pertemanan (paket penuh), dan laporan. [friendships] null = status belum diketahui. */
 @Composable
-internal fun ChatSenderSheet(sender: ChatSender, myUserId: String?, friendships: List<FriendshipDto>?, canAddFriend: Boolean, onProfile: () -> Unit, onAddFriend: () -> Unit, onReport: () -> Unit) {
+internal fun ChatSenderSheet(sender: ChatSender, myUserId: String?, friendships: List<FriendshipDto>?, canAddFriend: Boolean, onProfile: () -> Unit, onAddFriend: () -> Unit, onOpenFriends: () -> Unit, onReport: () -> Unit) {
     val c = LocalHiqeoColors.current
     val relation = friendships?.firstOrNull { it.otherId == sender.id || setOf(it.requesterId, it.addresseeId) == setOf(myUserId, sender.id) }
     val isFriend = relation?.status == "accepted"
@@ -223,9 +224,13 @@ internal fun ChatSenderSheet(sender: ChatSender, myUserId: String?, friendships:
                     isFriend -> "Sudah berteman"
                     relation == null -> "Tambahkan teman"
                     relation.requesterId == myUserId -> "Permintaan terkirim"
-                    else -> "Menunggu jawabanmu di Teman"
+                    else -> FRIEND_AWAITS_ME
                 },
-                onAddFriend.takeIf { friendships != null && relation == null },
+                when {
+                    friendships == null || isFriend -> null
+                    relation == null -> onAddFriend
+                    else -> onOpenFriends.takeIf { relation.requesterId != myUserId }
+                },
                 c.textPrimary,
                 tint = if (isFriend) c.textSecondary else c.primary,
             )

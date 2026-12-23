@@ -58,17 +58,8 @@ fun MountainListScreen(onOpen: (String) -> Unit, viewModel: MountainListViewMode
     val state by viewModel.state.collectAsStateWithLifecycle()
     HiqeoTabColumn(stringResource(R.string.map_title), refreshing = state.refreshing, onRefresh = viewModel::refresh, itemSpacing = 0.dp) {
         item(key = "search") { HiqeoSearchField(state.query, viewModel::setQuery, stringResource(R.string.map_search)) }
-        item(key = "provinces") {
-            // Area sentuh chip 48 dp: jarak visual 14 dp ke bilah cari sudah termasuk 2 dp di atas chip.
-            LazyRow(
-                Modifier.padding(top = 12.dp).bleedHorizontally(TAB_EDGE).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = TAB_EDGE),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                item { HiqeoChip(stringResource(R.string.map_all_provinces), state.province == null, { viewModel.setProvince(null) }, large = true) }
-                items(state.provinces) { p -> HiqeoChip(p, state.province == p, { viewModel.setProvince(p) }, large = true) }
-            }
-        }
+        // Area sentuh chip 48 dp: jarak visual 14 dp ke bilah cari sudah termasuk 2 dp di atas chip.
+        item(key = "provinces") { ProvinceChips(state.provinces, state.province, viewModel::setProvince, Modifier.padding(top = 12.dp)) }
         if (!state.online) item(key = "offline") { OfflineBanner(Modifier.padding(top = 12.dp)) }
         when {
             state.loading -> item(key = "loading") { HiqeoSkeleton(Modifier.padding(top = 18.dp), rows = 5, rowHeight = 88.dp) }
@@ -95,6 +86,19 @@ fun MountainListScreen(onOpen: (String) -> Unit, viewModel: MountainListViewMode
                 MountainRow(pack, locked = state.isLocked(pack), onClick = { onOpen(pack.id) })
             }
         }
+    }
+}
+
+/** Chip provinsi menerus ke tepi; induknya harus berjarak [TAB_EDGE] dari tepi. */
+@Composable
+internal fun ProvinceChips(provinces: List<String>, selected: String?, onSelect: (String?) -> Unit, modifier: Modifier = Modifier) {
+    LazyRow(
+        modifier.bleedHorizontally(TAB_EDGE).fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = TAB_EDGE),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item { HiqeoChip(stringResource(R.string.map_all_provinces), selected == null, { onSelect(null) }, large = true) }
+        items(provinces) { p -> HiqeoChip(p, selected == p, { onSelect(p) }, large = true) }
     }
 }
 

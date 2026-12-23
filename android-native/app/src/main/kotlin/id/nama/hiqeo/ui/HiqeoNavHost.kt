@@ -266,6 +266,7 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
                             onBack = navController::popBackStack,
                             onOpen = { navController.navigate(RiwayatDetail(it)) },
                             onOpenPaywall = { navController.navigate(PaywallRoute()) },
+                            onStartActivity = { navController.switchTab(LacakGraph) },
                         )
                     }
                     composable<RiwayatDetail> {
@@ -289,6 +290,7 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
                             onBack = navController::popBackStack,
                             onSignIn = { navController.navigate(Akun) },
                             onOpenPlans = { navController.navigate(PaywallRoute(requireFullSocial = true)) },
+                            onOpenFriends = { navController.navigate(TemanRoute) { launchSingleTop = true } },
                         )
                     }
                     composable<KomunitasChat> {
@@ -297,6 +299,7 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
                             onOpenProfile = { navController.navigate(ProfilPublik(it)) },
                             onSignIn = { navController.navigate(Akun) },
                             onOpenPaywall = { navController.navigate(PaywallRoute(requireFullSocial = true)) },
+                            onOpenFriends = { navController.navigate(TemanRoute) },
                         )
                     }
                     composable<NotifikasiRoute> {
@@ -359,14 +362,14 @@ private fun backgroundPageFor(destination: NavDestination?): BackgroundPage {
         on(LacakGraph::class) -> BackgroundPage.Track
         on(GrupGraph::class) -> BackgroundPage.Grup
         on(ProfilGraph::class) -> BackgroundPage.Profil
-        on(PengaturanRoute::class, Akun::class, LengkapiProfil::class, SosRoute::class) -> BackgroundPage.Pengaturan
+        on(PengaturanRoute::class, Akun::class, LengkapiProfil::class, SosRoute::class, KontakDarurat::class) -> BackgroundPage.Pengaturan
         on(PaywallRoute::class, CuacaRute::class, EstimasiRute::class, AnalitikRoute::class, RekapRoute::class) -> BackgroundPage.HiqeoPlus
         // Tab Peta native adalah daftar gunung (Flutter: peta penuh), jadi memakai konfigurasi petaDaftar.
         on(PetaGraph::class) -> BackgroundPage.PetaDaftar
         on(
             PetaDetail::class, PetaJalur::class, PetaJalur3D::class, LacakLive::class, RiwayatRoute::class,
             RiwayatDetail::class, PencapaianRoute::class, TemanRoute::class, P3kRoute::class,
-            PanduanPemulaRoute::class, Kartu::class, KomunitasChat::class,
+            PanduanPemulaRoute::class, Kartu::class, KomunitasChat::class, ProfilPublik::class,
         ) -> BackgroundPage.PetaPenuh
         else -> BackgroundPage.Lainnya
     }
@@ -400,6 +403,7 @@ private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController
                         BerandaLink.Akun -> nav.navigate(Akun)
                         BerandaLink.Notifikasi -> nav.navigate(NotifikasiRoute)
                         BerandaLink.SiapNaik -> nav.navigate(SiapNaikRoute)
+                        BerandaLink.Lacak -> nav.switchTab(LacakGraph)
                         BerandaLink.Sos -> nav.navigate(SosRoute)
                         BerandaLink.P3k -> nav.navigate(P3kRoute)
                         BerandaLink.Pencapaian -> nav.navigate(PencapaianRoute)
@@ -445,6 +449,7 @@ private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController
                 onOpen = { link ->
                     when (link) {
                         ProfileLink.Akun -> nav.navigate(Akun)
+                        ProfileLink.Lacak -> nav.switchTab(LacakGraph)
                         ProfileLink.Riwayat -> nav.navigate(RiwayatRoute)
                         ProfileLink.Teman -> nav.navigate(TemanRoute)
                         ProfileLink.Pencapaian -> nav.navigate(PencapaianRoute)

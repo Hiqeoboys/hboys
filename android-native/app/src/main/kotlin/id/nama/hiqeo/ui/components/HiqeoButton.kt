@@ -59,6 +59,9 @@ import id.nama.hiqeo.ui.theme.hiqeoText
 /** [Destructive] = aksi yang menghapus data; [DestructiveQuiet] = aksi itu sebagai pilihan kedua. Keduanya tidak ada di Flutter. */
 enum class HiqeoButtonVariant { Primary, Secondary, Inverse, Destructive, DestructiveQuiet }
 
+/** Aksi utama dan aksi hapus bergetar saat diketuk; tombol lain diam. */
+private val HiqeoButtonVariant.confirms get() = this == HiqeoButtonVariant.Primary || this == HiqeoButtonVariant.Destructive
+
 /** `_fillFor` Flutter. */
 internal fun HiqeoButtonVariant.fill(c: HiqeoColors): Color = when (this) {
     HiqeoButtonVariant.Primary -> c.primary
@@ -134,7 +137,7 @@ fun HiqeoButton(
             .clip(CircleShape)
             .background(variant.fill(colors))
             .clickable(interaction, indication = null, enabled = active, role = Role.Button) {
-                if (variant == HiqeoButtonVariant.Primary || variant == HiqeoButtonVariant.Destructive) haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                if (variant.confirms) haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                 onClick()
             }
             .padding(horizontal = HiqeoSpacing.lg, vertical = HiqeoSpacing.sm),
@@ -163,6 +166,7 @@ fun HiqeoPillButton(
     leading: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalHiqeoColors.current
+    val haptic = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val fg = variant.foreground(colors)
     Row(
@@ -172,7 +176,10 @@ fun HiqeoPillButton(
             .defaultMinSize(76.dp, HiqeoMetrics.minTouchTarget)
             .clip(CircleShape)
             .background(variant.fill(colors))
-            .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(interaction, indication = null, enabled = enabled, role = Role.Button) {
+                if (variant.confirms) haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                onClick()
+            }
             .padding(horizontal = 18.dp),
         horizontalArrangement = Arrangement.spacedBy(HiqeoSpacing.sm, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,

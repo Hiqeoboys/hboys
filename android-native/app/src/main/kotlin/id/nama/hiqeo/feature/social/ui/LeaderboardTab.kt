@@ -35,6 +35,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -76,6 +78,7 @@ import id.nama.hiqeo.ui.components.TelemetrySurface
 import id.nama.hiqeo.ui.components.insetBorder
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.hiqeoText
+import id.nama.hiqeo.ui.theme.tabular
 import javax.inject.Inject
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -231,7 +234,7 @@ internal fun LazyListScope.leaderboardItems(
         when {
             viewModel.canJoin -> if (viewModel.hiddenByPrivacy) {
                 Spacer(Modifier.height(10.dp))
-                NoticeRow(R.drawable.ic_lucide_lock, "Kamu belum tampil di peringkat karena statistikmu tidak untuk semua orang.", "Pengaturan", onOpenSettings, quiet = true)
+                NoticeRow(R.drawable.ic_lucide_lock, "Kamu belum tampil di peringkat karena statistikmu tidak untuk semua orang.", "Buka Pengaturan", onOpenSettings, quiet = true)
             }
             access.isGrace -> PlusGraceWarningCard(access, onOpenPaywall, Modifier.padding(top = 10.dp))
             else -> UpgradeNote(
@@ -302,6 +305,7 @@ private fun NoticeRow(@DrawableRes icon: Int, text: String, action: String, onAc
 @Composable
 private fun CategoryTile(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val c = LocalHiqeoColors.current
+    val haptic = LocalHapticFeedback.current
     val shape = RoundedCornerShape(16.dp)
     Box(
         modifier
@@ -309,7 +313,10 @@ private fun CategoryTile(label: String, selected: Boolean, modifier: Modifier, o
             .heightIn(min = 54.dp)
             .clip(shape)
             .background(if (selected) c.primary else c.surface)
-            .selectable(selected, role = Role.Tab, onClick = onClick)
+            .selectable(selected, role = Role.Tab) {
+                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                onClick()
+            }
             .insetBorder(1.dp, if (selected) c.primary else c.hairline, shape)
             .padding(horizontal = 8.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
@@ -347,7 +354,7 @@ private fun TopEntryCard(entry: LeaderboardEntryDto, metric: String, isMe: Boole
             Text(
                 metric,
                 Modifier.weight(1f, fill = false).meshChip(RoundedCornerShape(12.dp), 9.dp, 6.dp),
-                style = hiqeoText(13.5, FontWeight.ExtraBold),
+                style = hiqeoText(13.5, FontWeight.ExtraBold).tabular(),
                 color = MeshInk.primary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -371,7 +378,7 @@ private fun EntryRow(entry: LeaderboardEntryDto, metric: String, isMe: Boolean, 
         radius = 20.dp,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("#${entry.rank}", Modifier.widthIn(min = 28.dp), style = hiqeoText(15.0, FontWeight.ExtraBold), color = if (entry.rank <= 3) c.primary else c.textSecondary)
+            Text("#${entry.rank}", Modifier.widthIn(min = 28.dp), style = hiqeoText(15.0, FontWeight.ExtraBold).tabular(), color = if (entry.rank <= 3) c.primary else c.textSecondary)
             Spacer(Modifier.width(8.dp))
             Avatar(entry.avatarUrl, entry.displayName, 38.dp, plusRim = entry.hasPlusRim, planId = entry.plusPlanId, fill = c.hairline)
             Spacer(Modifier.width(10.dp))
@@ -380,7 +387,7 @@ private fun EntryRow(entry: LeaderboardEntryDto, metric: String, isMe: Boolean, 
                 if (entry.isOfficial) OfficialBadge(Modifier.padding(start = 4.dp), size = 15.dp)
             }
             Spacer(Modifier.width(8.dp))
-            Text(metric, Modifier.weight(1f, fill = false), style = hiqeoText(14.0, FontWeight.Bold), color = c.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(metric, Modifier.weight(1f, fill = false), style = hiqeoText(14.0, FontWeight.Bold).tabular(), color = c.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

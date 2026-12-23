@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,7 +34,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -356,7 +360,7 @@ private fun MediaCard(message: ChatMessage, url: String, maxWidth: Dp, fillWidth
                 MediaChip(Modifier.align(Alignment.TopStart)) {
                     Icon(painterResource(R.drawable.ic_material_videocam), contentDescription = null, Modifier.size(12.dp), tint = Color.White)
                     Spacer(Modifier.width(4.dp))
-                    MediaChipText(videoDuration(it))
+                    MediaChipText(if (player?.failed == true) "Gagal diputar" else videoDuration(it))
                 }
             }
         }
@@ -379,19 +383,15 @@ private fun MediaCard(message: ChatMessage, url: String, maxWidth: Dp, fillWidth
 
 @Composable
 private fun MediaStill(url: String?, description: String, placeholder: Boolean, onRatio: (Float) -> Unit) {
+    var attempt by remember(url) { mutableIntStateOf(0) }
     var loaded by remember(url) { mutableStateOf(false) }
-    var broken by remember(url) { mutableStateOf(false) }
+    var broken by remember(url, attempt) { mutableStateOf(false) }
     if (!loaded && placeholder) {
         Box(Modifier.fillMaxSize().background(if (broken) MEDIA_BACKDROP else Color(0xFF1A2030)), contentAlignment = Alignment.Center) {
-            Icon(
-                painterResource(if (broken) R.drawable.ic_material_broken_image else R.drawable.ic_material_image),
-                if (broken) "Foto gagal dimuat" else null,
-                Modifier.size(if (broken) 24.dp else 28.dp),
-                tint = if (broken) Color.White.copy(alpha = 0.54f) else Color(0x66F2EFE9),
-            )
+            if (!broken) Icon(painterResource(R.drawable.ic_material_image), contentDescription = null, Modifier.size(28.dp), tint = Color(0x66F2EFE9))
         }
     }
-    if (url != null) {
+    if (url != null) key(attempt) {
         AsyncImage(
             url,
             description,
@@ -404,6 +404,16 @@ private fun MediaStill(url: String?, description: String, placeholder: Boolean, 
             },
             onError = { broken = true },
         )
+    }
+    if (broken && placeholder) {
+        Column(
+            Modifier.clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button) { attempt++ }.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+            Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+            Alignment.CenterHorizontally,
+        ) {
+            Icon(painterResource(R.drawable.ic_material_broken_image), "Foto gagal dimuat", Modifier.size(24.dp), tint = Color.White.copy(alpha = 0.8f))
+            Text("Coba lagi", style = hiqeoText(12.5, FontWeight.Bold), color = Color.White)
+        }
     }
 }
 

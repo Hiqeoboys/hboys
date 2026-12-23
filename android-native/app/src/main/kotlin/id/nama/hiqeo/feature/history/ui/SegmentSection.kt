@@ -2,6 +2,7 @@ package id.nama.hiqeo.feature.history.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -24,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import id.nama.hiqeo.R
 import id.nama.hiqeo.feature.history.domain.TrailComparisonGroup
+import id.nama.hiqeo.feature.history.domain.TrailSegmentMetric
 import id.nama.hiqeo.feature.tracking.domain.formatDistanceValue
 import id.nama.hiqeo.feature.tracking.domain.formatElevationValue
 import id.nama.hiqeo.feature.tracking.domain.formatPaceValue
@@ -31,8 +34,8 @@ import id.nama.hiqeo.feature.tracking.domain.formatTimer
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
+import id.nama.hiqeo.ui.theme.hiqeoText
 import id.nama.hiqeo.ui.theme.tabular
-import kotlin.math.roundToInt
 
 /** Rincian segmen jalur untuk satu sesi riwayat (K9: tanpa perbandingan antar sesi). */
 @Composable
@@ -73,16 +76,34 @@ fun SegmentSection(group: TrailComparisonGroup, modifier: Modifier = Modifier) {
                         )
                     }
                 }
-                Text(
-                    "${formatDistanceValue(m.distanceM)} km · ↑${formatElevationValue(m.elevationGainM)} m · ↓${formatElevationValue(m.elevationLossM)} m · ${formatTimer(m.durationSeconds)}",
-                    style = MaterialTheme.typography.bodySmall.tabular(),
-                )
-                val speedParts = buildList {
-                    add("Pace ${formatPaceValue(m.paceSecondsPerKm)} /km")
-                    m.vamMPerHour?.let { add("VAM ${it.roundToInt()} m/jam") }
+                // Kolom sama lebar, jadi angka tiap segmen sejajar dan mudah dibandingkan ke bawah.
+                val columns = if (LocalDensity.current.fontScale > 1.3f) 2 else 3
+                segmentMetrics(m).chunked(columns).forEach { cells ->
+                    Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.spacedBy(12.dp)) {
+                        cells.forEach { (label, value) -> Box(Modifier.weight(1f)) { SegmentMetricCell(label, value) } }
+                        repeat(columns - cells.size) { Spacer(Modifier.weight(1f)) }
+                    }
                 }
-                Text(speedParts.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
             }
         }
     }
+}
+
+@Composable
+private fun SegmentMetricCell(label: String, value: String) {
+    val c = LocalHiqeoColors.current
+    Column {
+        Text(label, style = hiqeoText(11.5, FontWeight.Medium, height = 1.35), color = c.textSecondary)
+        Text(value, Modifier.padding(top = 2.dp), style = hiqeoText(14.0, FontWeight.Bold, height = 1.3).tabular(), color = c.textPrimary)
+    }
+}
+
+/** Angka per segmen; pace dan VAM hanya bila datanya ada. */
+internal fun segmentMetrics(m: TrailSegmentMetric): List<Pair<String, String>> = buildList {
+    add("Jarak" to "${formatDistanceValue(m.distanceM)} km")
+    add("Naik" to "${formatElevationValue(m.elevationGainM)} m")
+    add("Turun" to "${formatElevationValue(m.elevationLossM)} m")
+    add("Durasi" to formatTimer(m.durationSeconds))
+    m.paceSecondsPerKm?.let { add("Pace" to "${formatPaceValue(it)} /km") }
+    m.vamMPerHour?.let { add("VAM" to "${formatElevationValue(it)} m/jam") }
 }

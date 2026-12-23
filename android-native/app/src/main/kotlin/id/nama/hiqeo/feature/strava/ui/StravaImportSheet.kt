@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,13 +48,14 @@ import id.nama.hiqeo.feature.tracking.domain.formatDistanceValue
 import id.nama.hiqeo.feature.tracking.domain.formatElevationValue
 import id.nama.hiqeo.feature.tracking.domain.formatTimer
 import id.nama.hiqeo.ui.components.HiqeoButton
-import id.nama.hiqeo.ui.components.HiqeoChip
+import id.nama.hiqeo.ui.components.HiqeoPillButton
 import id.nama.hiqeo.ui.components.HiqeoSheet
 import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.HiqeoTextButton
 import id.nama.hiqeo.ui.components.MenuRow
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
+import id.nama.hiqeo.ui.components.SkeletonRow
 import id.nama.hiqeo.ui.components.TelemetrySurface
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
@@ -140,11 +142,13 @@ fun StravaImportSheet(
             }
 
             when {
+                // Status Strava belum diketahui; galatnya sudah tampil di baris atas.
+                state.quota == null -> if (state.loading || state.errorMessage == null) HiqeoSkeleton { repeat(3) { SkeletonRow(38.dp) } }
                 state.oauthNotConfiguredMessage != null -> {
-                    Text(state.oauthNotConfiguredMessage!!, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                    HiqeoStateView(R.drawable.ic_material_cloud_off, "Strava belum tersedia", state.oauthNotConfiguredMessage!!)
                 }
                 state.notConnectedMessage != null -> {
-                    Text(state.notConnectedMessage!!, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                    HiqeoStateView(R.drawable.ic_lucide_link, "Strava belum terhubung", state.notConnectedMessage!!)
                     HiqeoButton(
                         "Hubungkan Strava",
                         viewModel::connectOAuth,
@@ -162,7 +166,7 @@ fun StravaImportSheet(
                         onAction = viewModel::refresh,
                     )
                     if (state.loading && state.activities.isEmpty()) {
-                        HiqeoSkeleton(rows = 3, rowHeight = 52.dp)
+                        HiqeoSkeleton { repeat(3) { SkeletonRow(38.dp) } }
                     } else if (state.activities.isEmpty()) {
                         HiqeoStateView(R.drawable.ic_lucide_activity, "Belum ada aktivitas", "Belum ada aktivitas Strava terbaru.")
                     } else {
@@ -187,9 +191,12 @@ fun StravaImportSheet(
                                         )
                                     }
                                     val thisBusy = state.importingActivityId == item.activityId
-                                    if (!state.busy || thisBusy) {
-                                        HiqeoChip(if (thisBusy) "Mengimpor…" else "Impor", selected = thisBusy, onClick = { if (!state.busy) viewModel.importActivity(item.activityId) })
-                                    }
+                                    HiqeoPillButton(
+                                        if (thisBusy) "Mengimpor…" else "Impor",
+                                        { viewModel.importActivity(item.activityId) },
+                                        Modifier.semantics { contentDescription = if (thisBusy) "Mengimpor ${item.name}" else "Impor ${item.name}" },
+                                        enabled = !state.busy,
+                                    )
                                 }
                             }
                         }

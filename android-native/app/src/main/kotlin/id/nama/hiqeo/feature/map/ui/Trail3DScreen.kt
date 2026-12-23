@@ -11,17 +11,24 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -44,24 +51,27 @@ internal fun isAllowedTrail3DNavigation(url: Uri): Boolean =
 @Composable
 fun Trail3DScreen(onBack: () -> Unit, onOpen2D: () -> Unit, viewModel: TrailViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val dark = LocalHiqeoColors.current.isDark
+    val c = LocalHiqeoColors.current
     Box(Modifier.fillMaxSize()) {
         when (val s = state) {
-            TrailLoadState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-            is TrailLoadState.Failed -> MapStateView(R.drawable.ic_lucide_map_pin_off, "Jalur belum bisa dimuat", stringResource(R.string.map_gpx_failed, s.message))
+            TrailLoadState.Loading -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(Modifier.size(32.dp).clearAndSetSemantics {}, color = c.primary, strokeWidth = 3.dp)
+                Text("Memuat jalur…", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
+            }
+            is TrailLoadState.Failed -> MapStateView(R.drawable.ic_lucide_map_pin_off, "Jalur belum bisa dimuat", s.message, "Coba lagi", viewModel::load)
             is TrailLoadState.Loaded -> {
                 var rendererGone by remember { mutableStateOf(false) }
                 var webGlUnavailable by remember { mutableStateOf(false) }
                 if (webGlUnavailable) {
                     MapStateView(R.drawable.ic_lucide_box, "Peta 3D tidak tersedia", stringResource(R.string.map_3d_unsupported), stringResource(R.string.map_open_2d), onOpen2D)
                 } else if (rendererGone) {
-                    MapStateView(R.drawable.ic_lucide_circle_alert, "Peta 3D berhenti", stringResource(R.string.map_3d_stopped))
+                    MapStateView(R.drawable.ic_lucide_circle_alert, "Peta 3D berhenti", stringResource(R.string.map_3d_stopped), "Coba lagi", { rendererGone = false })
                 } else {
                     AndroidView(
                         factory = { context ->
                             Trail3DWebView(
                                 context,
-                                trailInitConfig(s.route, dark, isSatellite = false),
+                                trailInitConfig(s.route, c.isDark, isSatellite = false),
                                 onRendererGone = { rendererGone = true },
                                 onWebGlUnavailable = { webGlUnavailable = true },
                             )

@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,6 +63,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import id.nama.hiqeo.BuildConfig
 import id.nama.hiqeo.R
+import id.nama.hiqeo.core.plus.PLUS_GRACE_DAYS
 import id.nama.hiqeo.core.plus.PlusAccess
 import id.nama.hiqeo.core.plus.PlusAccessState
 import id.nama.hiqeo.core.plus.PlusDevTools
@@ -73,6 +75,7 @@ import id.nama.hiqeo.core.plus.SubscriptionRepository
 import id.nama.hiqeo.core.plus.SubscriptionResult
 import id.nama.hiqeo.core.plus.isLifetimePlan
 import id.nama.hiqeo.core.plus.normalizePlanId
+import id.nama.hiqeo.feature.profile.ui.openPrivacyPolicy
 import id.nama.hiqeo.ui.components.DotMatrixText
 import id.nama.hiqeo.ui.components.GlassSheetHost
 import id.nama.hiqeo.ui.components.GlassSheetPanel
@@ -82,6 +85,7 @@ import id.nama.hiqeo.ui.components.HiqeoButtonPair
 import id.nama.hiqeo.ui.components.HiqeoButtonVariant
 import id.nama.hiqeo.ui.components.HiqeoDialog
 import id.nama.hiqeo.ui.components.HiqeoTextButton
+import id.nama.hiqeo.ui.components.LocalHiqeoSnackbar
 import id.nama.hiqeo.ui.components.MeshInk
 import id.nama.hiqeo.ui.components.MeshPalette
 import id.nama.hiqeo.ui.components.ScaleDownText
@@ -233,10 +237,22 @@ internal fun planBenefits(planId: String?): List<Pair<String, String>> {
     )
 }
 
-private enum class InfoSheet(val title: String, val body: String) {
-    Terms("Syarat layanan", "Penggunaan layanan dan pembelian Hiqeo Plus mengikuti ketentuan aplikasi serta kebijakan toko aplikasi."),
+private enum class InfoSheet(val title: String, vararg val body: String) {
+    Terms(
+        "Syarat layanan",
+        "Merekam aktivitas, SOS, dan panduan darurat tidak membutuhkan langganan. Hiqeo Plus membuka fitur tambahan selama paketmu berlaku.",
+        "Pembelian Hiqeo Plus mengikuti ketentuan aplikasi serta kebijakan Google Play, termasuk untuk pembatalan dan pengembalian dana.",
+        "Setelah paket berakhir ada masa tenggang $PLUS_GRACE_DAYS hari untuk fitur umum. Sesudahnya fitur Plus terkunci kembali, tetapi riwayat dan peta yang sudah diunduh tetap ada di HP ini.",
+        "Cuaca, estimasi waktu, dan petunjuk arah adalah alat bantu, bukan jaminan keselamatan. Ikuti arahan petugas dan kondisi di lapangan.",
+    ),
     // Flutter menulis "terenkripsi"; bundel cadangan sebenarnya hanya gzip+base64, jadi kata itu tidak dibawa.
-    Privacy("Kebijakan privasi", "Data pendakian tersimpan di HP ini. Pelanggan Hiqeo Plus dapat mengaktifkan cadangan cloud otomatis agar riwayat tetap aman saat berganti perangkat."),
+    Privacy(
+        "Kebijakan privasi",
+        "Data pendakian tersimpan di HP ini. Bila kamu masuk akun, ringkasan dan rute sesi yang selesai juga disinkronkan ke akunmu.",
+        "Pelanggan Hiqeo Plus dapat mengaktifkan cadangan cloud otomatis agar riwayat tetap aman saat berganti perangkat.",
+        "Koordinat SOS hanya dibagikan saat kamu mengirim SOS, ke kontak darurat dan pendaki terdekat (radius 5 km).",
+        "Siapa yang boleh melihat statistikmu bisa diatur di Pengaturan.",
+    ),
     Manage("Kelola langganan", "Langganan dikelola melalui Google Play. Tautan halaman langganan sudah disalin jika toko aplikasi tidak terbuka otomatis."),
 }
 
@@ -516,14 +532,23 @@ private fun LegalLinks(enabled: Boolean, onRestore: () -> Unit, onTerms: () -> U
 private fun InfoSheetPanel(sheet: InfoSheet, onDismiss: () -> Unit) {
     val c = LocalHiqeoColors.current
     val type = MaterialTheme.typography
+    val context = LocalContext.current
+    val snackbar = LocalHiqeoSnackbar.current
+    val scope = rememberCoroutineScope()
     GlassSheetPanel(Modifier.navigationBarsPadding().padding(start = HiqeoSpacing.md, end = HiqeoSpacing.md, bottom = HiqeoSpacing.md)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 20.dp)) {
             SheetHandle(Modifier.align(Alignment.CenterHorizontally))
             Spacer(Modifier.height(14.dp))
             Text(sheet.title, Modifier.semantics { heading() }, style = type.headlineSmall, color = c.textPrimary)
             Spacer(Modifier.height(HiqeoSpacing.sm))
-            Text(sheet.body, style = type.bodyMedium, color = c.textSecondary)
-            Spacer(Modifier.height(HiqeoSpacing.md))
+            sheet.body.forEach { Text(it, Modifier.padding(bottom = 10.dp), style = type.bodyMedium, color = c.textSecondary) }
+            Spacer(Modifier.height(6.dp))
+            if (sheet == InfoSheet.Privacy) {
+                HiqeoButton("Buka kebijakan privasi lengkap", {
+                    if (!context.openPrivacyPolicy()) scope.launch { snackbar.showSnackbar("Tidak ada peramban di HP ini. Tautan kebijakan privasi sudah disalin.") }
+                })
+                Spacer(Modifier.height(10.dp))
+            }
             if (sheet == InfoSheet.Manage) {
                 Text("Membatalkan langganan tidak menghapus riwayat, data, peta unduhan, atau ekspor GPX.", style = type.bodySmall, color = c.textSecondary)
                 Spacer(Modifier.height(HiqeoSpacing.lg))

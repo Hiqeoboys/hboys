@@ -26,8 +26,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -73,6 +73,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -90,11 +91,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import id.nama.hiqeo.ui.components.insetBorder
 import id.nama.hiqeo.R
 import id.nama.hiqeo.core.format.groupDigits
 import id.nama.hiqeo.feature.map.domain.MapTrail
 import id.nama.hiqeo.feature.map.domain.MountainPack
+import id.nama.hiqeo.feature.map.ui.ProvinceChips
+import id.nama.hiqeo.feature.map.ui.emptyCatalog
+import id.nama.hiqeo.feature.map.ui.matching
+import id.nama.hiqeo.feature.map.ui.provinces
 import id.nama.hiqeo.feature.plus.ui.GATEWAY_PIKO_OFFSET
 import id.nama.hiqeo.feature.plus.ui.PlusGatewaySheet
 import id.nama.hiqeo.feature.preparation.domain.CAMP_PRESET
@@ -110,6 +114,8 @@ import id.nama.hiqeo.ui.components.GradientCard
 import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoDialog
 import id.nama.hiqeo.ui.components.HiqeoIconButton
+import id.nama.hiqeo.ui.components.HiqeoSearchField
+import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.HiqeoTextButton
 import id.nama.hiqeo.ui.components.LocalHiqeoSnackbar
 import id.nama.hiqeo.ui.components.MeshInk
@@ -119,6 +125,7 @@ import id.nama.hiqeo.ui.components.SheetHandle
 import id.nama.hiqeo.ui.components.SwipeToStartSlider
 import id.nama.hiqeo.ui.components.TwoColumnRow
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
+import id.nama.hiqeo.ui.components.insetBorder
 import id.nama.hiqeo.ui.glass.LocalVisualEffectPolicy
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.hiqeoText
@@ -740,6 +747,9 @@ internal fun CheckCircle(checked: Boolean, compact: Boolean = false) {
 @Composable
 private fun MountainPicker(state: PreparationState, onSelect: (MountainPack, MapTrail) -> Unit, onClear: () -> Unit) {
     val c = LocalHiqeoColors.current
+    var query by rememberSaveable { mutableStateOf("") }
+    var province by rememberSaveable { mutableStateOf<String?>(null) }
+    val visible = remember(state.packs, query, province) { state.packs.matching(query, province) }
     GlassSheetPanel(Modifier.fillMaxHeight(PICKER_HEIGHT)) {
         Column(Modifier.fillMaxSize()) {
             Spacer(Modifier.height(10.dp))
@@ -748,12 +758,29 @@ private fun MountainPicker(state: PreparationState, onSelect: (MountainPack, Map
                 Text("Pilih gunung & jalur", Modifier.weight(1f).semantics { heading() }, style = hiqeoText(18.0, FontWeight.ExtraBold), color = c.textPrimary)
                 if (state.pack != null) HiqeoTextButton("Hapus pilihan", onClear)
             }
+            HiqeoSearchField(query, { query = it }, stringResource(R.string.map_search), Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp), compact = true)
             HorizontalDivider(thickness = 1.dp, color = c.hairline)
             LazyColumn(
                 Modifier.weight(1f),
                 contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 20.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
             ) {
-                itemsIndexed(state.packs, key = { _, pack -> pack.id }) { i, pack ->
+                // Chip ikut bergulir supaya daftar tetap punya ruang saat keyboard terbuka.
+                item(key = "provinces") { ProvinceChips(state.packs.provinces(), province, { province = it }) }
+                if (visible.isEmpty() && state.packs.isNotEmpty()) {
+                    item(key = "empty") {
+                        val searching = query.isNotBlank()
+                        val empty = emptyCatalog(searching, province)
+                        HiqeoStateView(
+                            if (searching) R.drawable.ic_lucide_search else R.drawable.ic_lucide_mountain,
+                            empty.title,
+                            empty.message,
+                            Modifier.padding(top = 12.dp),
+                            actionLabel = empty.action,
+                            onAction = { if (searching) query = "" else province = null },
+                        )
+                    }
+                }
+                itemsIndexed(visible, key = { _, pack -> pack.id }) { i, pack ->
                     if (i > 0) HorizontalDivider(thickness = 0.75.dp, color = c.hairline)
                     MountainEntry(pack, state, onSelect)
                 }

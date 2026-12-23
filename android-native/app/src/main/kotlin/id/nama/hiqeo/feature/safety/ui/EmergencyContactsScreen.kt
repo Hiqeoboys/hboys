@@ -37,7 +37,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -343,6 +345,7 @@ private fun SectionTitle(text: String) {
 @Composable
 private fun IncomingRequestCard(request: IncomingContactRequest, enabled: Boolean, onRespond: (IncomingContactRequest, Boolean) -> Unit) {
     val c = LocalHiqeoColors.current
+    val haptic = LocalHapticFeedback.current
     TelemetrySurface(Modifier.padding(bottom = 8.dp).fillMaxWidth(), framed = true, radius = 18.dp, padding = PaddingValues(14.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Avatar(null, request.label, 42.dp, fill = c.secondary)
@@ -352,7 +355,10 @@ private fun IncomingRequestCard(request: IncomingContactRequest, enabled: Boolea
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.spacedBy(8.dp, Alignment.End)) {
-            HiqeoPillButton("Tolak", { onRespond(request, false) }, enabled = enabled)
+            HiqeoPillButton("Tolak", {
+                haptic.performHapticFeedback(HapticFeedbackType.Reject)
+                onRespond(request, false)
+            }, enabled = enabled)
             HiqeoPillButton("Terima", { onRespond(request, true) }, variant = HiqeoButtonVariant.Primary, enabled = enabled)
         }
     }
@@ -362,6 +368,7 @@ private fun IncomingRequestCard(request: IncomingContactRequest, enabled: Boolea
 @Composable
 private fun ContactRow(name: String, detail: String, consent: String, enabled: Boolean, onDelete: () -> Unit) {
     val c = LocalHiqeoColors.current
+    val haptic = LocalHapticFeedback.current
     Row(Modifier.heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
         Avatar(null, name, 40.dp, fill = c.secondary)
         Spacer(Modifier.width(12.dp))
@@ -376,7 +383,13 @@ private fun ContactRow(name: String, detail: String, consent: String, enabled: B
             else -> Triple("Menunggu", c.textSecondary, c.hairline)
         }
         Text(label, Modifier.background(fill, CircleShape).padding(horizontal = 8.dp, vertical = 3.dp), style = hiqeoText(11.5, FontWeight.Bold), color = ink)
-        Box(Modifier.size(48.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = onDelete), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(48.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button) {
+                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                onDelete()
+            },
+            contentAlignment = Alignment.Center,
+        ) {
             Icon(painterResource(R.drawable.ic_material_delete_outline), "Hapus $name", Modifier.size(20.dp), tint = c.warningText)
         }
     }

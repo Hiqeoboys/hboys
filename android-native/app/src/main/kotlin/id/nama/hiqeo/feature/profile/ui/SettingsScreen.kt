@@ -318,7 +318,7 @@ private fun Context.openSafely(intent: Intent) {
 }
 
 /** false bila HP tidak punya peramban; tautannya sudah disalin ke papan klip. */
-private fun Context.openPrivacyPolicy(): Boolean = try {
+internal fun Context.openPrivacyPolicy(): Boolean = try {
     CustomTabsIntent.Builder().build().launchUrl(this, PRIVACY_POLICY_URL.toUri())
     true
 } catch (_: ActivityNotFoundException) {

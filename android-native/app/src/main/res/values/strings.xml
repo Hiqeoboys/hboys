@@ -21,10 +21,9 @@
     <string name="map_search">Cari gunung atau provinsi...</string>
     <string name="map_all_provinces">Semua</string>
     <string name="map_open_2d">Peta 2D</string>
-    <string name="map_3d_stopped">Peta 3D berhenti. Kembali lalu buka lagi.</string>
+    <string name="map_3d_stopped">Memori HP mungkin sedang penuh. Tutup aplikasi lain, lalu coba lagi.</string>
     <string name="map_3d_unsupported">Perangkat ini belum mendukung peta 3D (WebGL).</string>
     <string name="map_not_configured">Peta belum dikonfigurasi. Isi MAPBOX_ACCESS_TOKEN di keys.properties.</string>
-    <string name="map_gpx_failed">Jalur belum bisa dimuat: %1$s</string>
     <string name="tracking_channel_name">Rekaman pendakian</string>
     <string name="tracking_recovery_channel_name">Pemulihan rekaman</string>
     <string name="tracking_recovery_title">Rekaman pendakian terhenti</string>

@@ -39,8 +39,10 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -162,13 +164,17 @@ fun HiqeoNavBar(items: List<NavBarItem>, selected: Int, onSelect: (Int) -> Unit,
                     }
                 },
             )
+            val haptic = LocalHapticFeedback.current
             Layout(
                 content = {
                     items.forEachIndexed { i, item ->
                         Box(
                             Modifier
                                 .semantics { contentDescription = if (item.badge) "${item.label}, ada pesan belum dibaca" else item.label }
-                                .selectable(selected = i == selected, interactionSource = interactions[i], indication = null, role = Role.Tab, onClick = { onSelect(i) }),
+                                .selectable(selected = i == selected, interactionSource = interactions[i], indication = null, role = Role.Tab) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                    onSelect(i)
+                                },
                         )
                     }
                 },

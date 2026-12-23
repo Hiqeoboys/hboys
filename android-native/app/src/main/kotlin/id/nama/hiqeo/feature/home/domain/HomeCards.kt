@@ -2,13 +2,13 @@ package id.nama.hiqeo.feature.home.domain
 
 import id.nama.hiqeo.feature.kartu.domain.KartuProfilePoint
 import id.nama.hiqeo.feature.map.domain.MountainPack
+import id.nama.hiqeo.feature.preparation.domain.SoloHikePlan
 import id.nama.hiqeo.feature.profile.domain.isMeaningfulCompletedSession
 import id.nama.hiqeo.feature.tracking.domain.TrackingSession
 import id.nama.hiqeo.feature.weather.domain.WeatherCondition
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlin.random.Random
 
 // Logika murni kartu Beranda: port dari beranda_page.dart, last_trip_summary_card.dart, dan home_route_weather_card.dart.
 
@@ -62,37 +62,30 @@ fun slopeZones(heights: List<Double>): List<SlopeZone> = heights.mapIndexed { i,
     }
 }
 
-/** Ringkasan cuaca satu gunung di kartu "CUACA RUTE". */
-data class HomeWeatherEntry(
+/** Angka prakiraan di puncak untuk jam ini. */
+data class HomeWeatherReading(val temperatureC: Int, val rainPercent: Int, val condition: WeatherCondition)
+
+/** Satu halaman kartu "CUACA RUTE". [reading] null = belum ada prakiraan: masih dimuat, atau gagal bila [failed]. */
+data class HomeWeatherPage(
     val mountainId: String,
-    val trailId: String?,
+    val trailId: String,
     val label: String,
-    val temperatureC: Int,
-    val rainPercent: Int,
-    val condition: WeatherCondition,
+    val reading: HomeWeatherReading? = null,
+    val failed: Boolean = false,
 )
 
-private val BASELINE_CONDITIONS = listOf(
-    WeatherCondition.LightRain, WeatherCondition.PartlyCloudy, WeatherCondition.Clear,
-    WeatherCondition.Rain, WeatherCondition.PartlyCloudy, WeatherCondition.Clear,
-)
-private val BASELINE_RAIN = listOf(100, 35, 10, 85, 40, 15)
+const val HOME_WEATHER_PAGES = 5
 
-/** Perkiraan awal dari ketinggian sebelum prakiraan Open-Meteo gunung itu dimuat (sama dengan Flutter). */
-fun baselineWeatherEntries(packs: List<MountainPack>): List<HomeWeatherEntry> = packs.mapIndexed { i, pack ->
-    HomeWeatherEntry(
-        mountainId = pack.id,
-        trailId = pack.pack.trails.firstOrNull()?.id,
-        label = shortMountainName(pack.name),
-        temperatureC = (26.5 - pack.elevationM / 100.0 * 0.52).roundToInt().coerceIn(4, 24),
-        rainPercent = BASELINE_RAIN[i % BASELINE_RAIN.size],
-        condition = BASELINE_CONDITIONS[i % BASELINE_CONDITIONS.size],
-    )
-}
-
-/** Urutan acak tanpa pengulangan; kartu pertama siklus baru tidak sama dengan [avoidFirst], kartu terakhir siklus lama. */
-fun shuffledDeck(size: Int, random: Random, avoidFirst: Int? = null): List<Int> {
-    val deck = (0 until size).toMutableList().apply { shuffle(random) }
-    if (size > 1 && deck[0] == avoidFirst) deck[0] = deck[1].also { deck[1] = deck[0] }
-    return deck
+/**
+ * Gunung dari Siapkan Pendakian di halaman pertama, lalu gunung lain sesuai urutan [packs]. [readings] per jalur: null =
+ * gagal dimuat, tidak ada = belum dimuat. Flutter mengisi kartu dengan angka karangan sebelum prakiraan asli datang;
+ * suhu dan peluang hujan palsu berbahaya untuk keputusan mendaki, jadi di sini halamannya kosong dulu.
+ */
+fun homeWeatherPages(packs: List<MountainPack>, plan: SoloHikePlan?, readings: Map<String, HomeWeatherReading?>): List<HomeWeatherPage> {
+    val planned = packs.firstOrNull { it.id == plan?.mountainId }
+    return (listOfNotNull(planned) + packs.filter { it !== planned }).mapNotNull { pack ->
+        val trail = pack.pack.trails.firstOrNull { it.id == plan?.trailId } ?: pack.pack.trails.firstOrNull() ?: return@mapNotNull null
+        val reading = readings[trail.id]
+        HomeWeatherPage(pack.id, trail.id, shortMountainName(pack.name), reading, failed = reading == null && trail.id in readings)
+    }.take(HOME_WEATHER_PAGES)
 }

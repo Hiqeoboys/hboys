@@ -29,7 +29,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -81,11 +83,15 @@ internal fun MapCircleButton(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val haptic = LocalHapticFeedback.current
     Box(
         modifier
             .size(48.dp)
             .pressFeedback(interaction)
-            .clickable(interaction, indication = null, role = Role.Button, onClick = onClick)
+            .clickable(interaction, indication = null, role = Role.Button) {
+                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                onClick()
+            }
             .semantics {
                 contentDescription = description
                 if (active != null) stateDescription = if (active) "Aktif" else "Tidak aktif"
@@ -113,6 +119,7 @@ internal fun MapPill(
     @DrawableRes icon: Int? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val haptic = LocalHapticFeedback.current
     Row(
         modifier
             .pressFeedback(interaction, enabled)
@@ -120,7 +127,10 @@ internal fun MapPill(
             .clip(CircleShape)
             .background(Color.White.copy(alpha = if (primary) 0.24f else 0.16f))
             .border(1.dp, Color.White.copy(alpha = if (primary) 0.56f else 0.42f), CircleShape)
-            .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(interaction, indication = null, enabled = enabled, role = Role.Button) {
+                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                onClick()
+            }
             .heightIn(min = 48.dp)
             .padding(horizontal = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
@@ -134,10 +144,20 @@ internal fun MapPill(
 /** Pil kaca mengambang di atas peta (sinyal GPS, "Lihat jalur"). */
 @Composable
 internal fun MapFloatingPill(label: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, leading: @Composable () -> Unit) {
+    val haptic = LocalHapticFeedback.current
     MapGlass(modifier, CircleShape) {
         Row(
             Modifier
-                .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+                .then(
+                    if (onClick != null) {
+                        Modifier.clickable(role = Role.Button) {
+                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                            onClick()
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
                 .heightIn(min = if (onClick != null) 44.dp else 36.dp)
                 .padding(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),

@@ -106,6 +106,7 @@ import id.nama.hiqeo.ui.components.DotMatrixText
 import id.nama.hiqeo.ui.components.GradientCard
 import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoIconButton
+import id.nama.hiqeo.ui.components.HiqeoPillButton
 import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.HiqeoTextButton
@@ -180,7 +181,7 @@ fun HistoryDetailScreen(
             return@Column
         }
         if (s == null || detail.replay == null || detail.report == null) {
-            HiqeoStateView(R.drawable.ic_lucide_history, "Sesi tidak ditemukan", "Sesi ini mungkin sudah dihapus dari HP.", Modifier.padding(16.dp))
+            HiqeoStateView(R.drawable.ic_lucide_history, "Sesi tidak ditemukan", "Sesi ini mungkin sudah dihapus dari HP.", Modifier.padding(16.dp), actionLabel = "Kembali", onAction = onBack)
             return@Column
         }
         val c = LocalHiqeoColors.current
@@ -340,7 +341,7 @@ private fun RouteReplaySection(s: TrackingSession, points: List<TrackPoint>, rep
 }
 
 @Composable
-private fun Notice(@DrawableRes icon: Int, text: String, height: Dp) {
+private fun Notice(@DrawableRes icon: Int, text: String, height: Dp, onRetry: (() -> Unit)? = null) {
     val c = LocalHiqeoColors.current
     Column(
         Modifier.fillMaxWidth().height(height).background(c.secondary.copy(alpha = 0.4f), RoundedCornerShape(18.dp)).padding(16.dp),
@@ -349,16 +350,29 @@ private fun Notice(@DrawableRes icon: Int, text: String, height: Dp) {
     ) {
         Icon(painterResource(icon), contentDescription = null, Modifier.size(24.dp), tint = c.textSecondary)
         Text(text, style = MaterialTheme.typography.bodyMedium, color = c.textSecondary, textAlign = TextAlign.Center)
+        if (onRetry != null) HiqeoPillButton("Coba lagi", onRetry)
     }
+}
+
+private enum class MapFailure(val text: String) {
+    Stopped("Peta berhenti. Memori HP mungkin sedang penuh."),
+    Unsupported("Perangkat ini belum mendukung peta rute (WebGL)."),
 }
 
 @Composable
 private fun RouteMap(points: List<TrackPoint>, jogging: Boolean, state: ReplayState, ranges: List<ClosedFloatingPointRange<Float>>, onOffline: (Boolean) -> Unit) {
     val dark = LocalHiqeoColors.current.isDark
-    var failure by remember { mutableStateOf<String?>(null) }
+    var failure by remember { mutableStateOf<MapFailure?>(null) }
     var satellite by rememberSaveable { mutableStateOf(false) }
     var web by remember { mutableStateOf<HistoryMapWebView?>(null) }
-    failure?.let { return Notice(R.drawable.ic_lucide_circle_alert, it, 232.dp) }
+    failure?.let {
+        val retry = {
+            // Peta baru selalu mulai dari gaya topografi.
+            satellite = false
+            failure = null
+        }
+        return Notice(R.drawable.ic_lucide_circle_alert, it.text, 232.dp, retry.takeIf { _ -> it == MapFailure.Stopped })
+    }
     LaunchedEffect(web, ranges) {
         val view = web ?: return@LaunchedEffect
         snapshotFlow { state.progress to state.segment }.conflate().collect { (progress, segment) ->
@@ -377,8 +391,8 @@ private fun RouteMap(points: List<TrackPoint>, jogging: Boolean, state: ReplaySt
                 HistoryMapWebView(
                     context,
                     historyMapPayload(points, dark, jogging),
-                    onRendererGone = { failure = "Peta berhenti. Buka ulang layar ini." },
-                    onWebGlUnavailable = { failure = "Perangkat ini belum mendukung peta rute (WebGL)." },
+                    onRendererGone = { failure = MapFailure.Stopped },
+                    onWebGlUnavailable = { failure = MapFailure.Unsupported },
                     onOffline = onOffline,
                 ).also { web = it }
             },

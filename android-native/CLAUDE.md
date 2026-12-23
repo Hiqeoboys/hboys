@@ -198,6 +198,19 @@ Status dan daftar uji HP ada di `docs/audit-ui-tersisa.md`. Tanpa endpoint, tabe
 - Teks paling kecil 11 sp; `minFontSize` di bawah itu hanya batas penyusutan otomatis. Baris yang bisa diketuk minimal 48 dp.
 - Tes yang merender layar beranimasi tanpa akhir wajib memakai `ShadowChoreographer.setPaused(true)` + `setFrameDelay`; tanpa itu Looper Robolectric berputar selamanya.
 
+### Polish layar sekunder (Batch 4 audit UI)
+
+Status dan daftar uji HP ada di `docs/audit-ui-tersisa.md`. Tanpa endpoint, tabel, atau dependensi baru.
+
+- Kartu cuaca Beranda memakai `homeWeatherPages` (`feature/home/domain/HomeCards.kt`): gunung yang direncanakan dulu, maksimal 5 halaman, digeser manual. Jangan mengisi angka cuaca sebelum prakiraan asli ada.
+- Tombol SOS di header Beranda hanya membuka layar SOS; pengiriman tetap lewat `SlideToConfirm`.
+- Daftar gunung disaring lewat `List<MountainPack>.matching` dan `ProvinceChips`, dipakai tab Peta dan `MountainPicker`.
+- Profil publik membedakan `PublicProfileError.NotFound` dan `Unreachable`. Muat ulang yang gagal mempertahankan profil yang sudah tampil.
+- `FRIEND_AWAITS_ME` adalah satu-satunya teks status pertemanan yang bisa diketuk (membuka Teman), di profil publik dan sheet pengirim chat.
+- Foto layar penuh memakai `ViewerPhoto`, yang sudah punya "Coba lagi".
+- Haptik dipasang di komponen bersama: `HiqeoButton`, `HiqeoPillButton`, `MapCircleButton`, `MapPill`, `MapFloatingPill`, dan navbar. Jangan menambah getaran lagi di pemanggilnya.
+- `GET /v1/leaderboard` tidak mengirim peringkat pemanggil, jadi peringkat sendiri di luar 100 besar tidak bisa ditampilkan tanpa mengubah backend.
+
 ### Inventaris endpoint
 
 - Fase 1–5 (sudah; detail di `docs/arsip-fase-1-5.md`): `/v1/auth/*`, `/v1/profiles/*` (kecuali `batch`/`lookup`), `/v1/catalog/mountains`, `/v1/catalog/gpx/{trailId}`, `/v1/hikes/sync`, `GET /v1/hikes`, `/v1/sos/*`, `/v1/safety/contacts/*`, `/v1/notifications/*`, `/v1/presence/*`, `/v1/friends/*`, `/v1/reports`, `/v1/media/presign`, `/v1/achievements/*`, `/v1/users/{id}/achievements`, `/v1/communities/*`, `GET /v1/ws`, `/v1/mutes`.

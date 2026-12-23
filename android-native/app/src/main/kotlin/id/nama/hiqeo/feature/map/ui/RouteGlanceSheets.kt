@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import id.nama.hiqeo.R
 import id.nama.hiqeo.core.format.formatClock
 import id.nama.hiqeo.core.format.formatDecimal
 import id.nama.hiqeo.core.format.formatDurationShort
@@ -32,8 +33,12 @@ import id.nama.hiqeo.feature.weather.domain.postsForDay
 import id.nama.hiqeo.feature.weather.domain.weatherPosts
 import id.nama.hiqeo.ui.components.GlassSheetPanel
 import id.nama.hiqeo.ui.components.HiqeoButton
+import id.nama.hiqeo.ui.components.HiqeoSkeleton
+import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
 import id.nama.hiqeo.ui.components.SheetHandle
+import id.nama.hiqeo.ui.components.SkeletonBlock
+import id.nama.hiqeo.ui.components.SkeletonLines
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.hiqeoText
 import id.nama.hiqeo.ui.theme.tabular
@@ -66,11 +71,14 @@ internal fun BoxScope.WeatherGlanceSheet(routeName: String, weather: WeatherGlan
     val c = LocalHiqeoColors.current
     GlanceSheet("Cuaca Rute per Pos", routeName, "Buka Prakiraan Lengkap", onOpenFull) {
         when (weather) {
-            WeatherGlance.Loading -> Text("Memuat cuaca...", style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
-            WeatherGlance.Unavailable -> Text(
-                "Data cuaca offline belum tersimpan. Buka Cuaca Rute saat terhubung internet untuk menyimpan prakiraan per pos.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = c.textSecondary,
+            WeatherGlance.Loading -> HiqeoSkeleton {
+                SkeletonBlock(Modifier.fillMaxWidth().height(44.dp), 14.dp)
+                repeat(3) { SkeletonLines() }
+            }
+            WeatherGlance.Unavailable -> HiqeoStateView(
+                R.drawable.ic_material_cloud_off,
+                "Prakiraan belum tersimpan",
+                "Buka prakiraan lengkap saat ada internet. Setelah itu cuaca per pos bisa dilihat tanpa sinyal.",
             )
             is WeatherGlance.Ready -> {
                 val forecast = weather.forecast

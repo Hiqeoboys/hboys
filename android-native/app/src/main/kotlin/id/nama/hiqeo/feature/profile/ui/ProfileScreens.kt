@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
@@ -102,8 +103,10 @@ import id.nama.hiqeo.ui.components.DotMatrixText
 import id.nama.hiqeo.ui.components.GradientCard
 import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoButtonVariant
+import id.nama.hiqeo.ui.components.HiqeoDialog
 import id.nama.hiqeo.ui.components.HiqeoIconButton
 import id.nama.hiqeo.ui.components.HiqeoPillButton
+import id.nama.hiqeo.ui.components.HiqeoPullToRefresh
 import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.HiqeoTabColumn
@@ -125,6 +128,7 @@ import id.nama.hiqeo.ui.theme.tabular
 import java.time.OffsetDateTime
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -158,7 +162,7 @@ class ProfileViewModel @Inject constructor(
     val achievements: StateFlow<AchievementSnapshot?> = achievements.snapshot
     val access: StateFlow<PlusAccess> = plus.access
 
-    /** Buka Kartu sesi selesai terbaru bila ada, atau arahkan ke Riwayat bila belum ada sesi. */
+    /** Buka Kartu sesi selesai terbaru, atau [onEmpty] bila belum ada sesi. */
     fun openKartu(onSession: (String) -> Unit, onEmpty: () -> Unit) {
         viewModelScope.launch {
             val latest = repository.watchSessions().first()
@@ -174,7 +178,7 @@ class ProfileViewModel @Inject constructor(
 }
 
 /** Tujuan menu Profil; dipetakan ke rute oleh `HiqeoNavHost`. */
-enum class ProfileLink { Akun, Riwayat, Teman, Pencapaian, Kontak, Plus, Pengaturan }
+enum class ProfileLink { Akun, Lacak, Riwayat, Teman, Pencapaian, Kontak, Plus, Pengaturan }
 
 /** Port `ProfilPage`: identitas di tengah, tiga kartu mesh, ritme dan lencana, lalu menu Open Canvas. [signIn] = tombol masuk untuk tamu. */
 @Composable
@@ -189,6 +193,7 @@ fun ProfileScreen(
     val achievements by viewModel.achievements.collectAsStateWithLifecycle()
     val access by viewModel.access.collectAsStateWithLifecycle()
     var viewing by rememberSaveable { mutableStateOf(false) }
+    var noKartu by rememberSaveable { mutableStateOf(false) }
     val name = user?.fullName?.takeIf { it.isNotBlank() } ?: user?.username?.let { "@$it" } ?: "Pendaki"
     HiqeoTabColumn(
         "Profil",
@@ -197,7 +202,7 @@ fun ProfileScreen(
     ) {
         item(key = "identity") {
             if (user == null) {
-                GuestIdentity(onSignIn = { onOpen(ProfileLink.Akun) })
+                GuestIdentity()
             } else {
                 Identity(
                     url = user.avatarUrl,
@@ -211,6 +216,7 @@ fun ProfileScreen(
                 ) { if (access.hasPlus) PlanBadge(access.planId) }
             }
         }
+        if (user == null) item(key = "guest") { GuestInvite(signIn) }
         item(key = "stats") {
             MeshStats(
                 Modifier.padding(top = 20.dp),
@@ -231,13 +237,25 @@ fun ProfileScreen(
                 ProfileMenuRow(R.drawable.ic_lucide_history, "Riwayat", "Catatan & detail") { onOpen(ProfileLink.Riwayat) }
                 if (user != null) ProfileMenuRow(R.drawable.ic_lucide_users, "Daftar Teman", "Teman dan permintaan pertemanan") { onOpen(ProfileLink.Teman) }
                 ProfileMenuRow(R.drawable.ic_lucide_image, "Kartu Pendakian", "Bagikan ringkasan pendakian terakhir") {
-                    viewModel.openKartu(onSession = onOpenKartu, onEmpty = { onOpen(ProfileLink.Riwayat) })
+                    viewModel.openKartu(onSession = onOpenKartu, onEmpty = { noKartu = true })
                 }
                 ProfileMenuRow(R.drawable.ic_lucide_phone, "Kontak Darurat", "Orang yang dihubungi saat SOS") { onOpen(ProfileLink.Kontak) }
                 OpenCanvasDivider(verticalSpacing = 0.dp)
             }
         }
-        if (user == null) item(key = "guest") { GuestInvite(signIn) }
+    }
+    if (noKartu) {
+        HiqeoDialog(
+            "Belum ada Kartu Pendakian",
+            "Kartu dibuat dari pendakian atau jogging yang sudah selesai. Rekam satu aktivitas dulu, lalu kartunya bisa dibuka dan dibagikan dari sini.",
+            confirmLabel = "Mulai aktivitas",
+            onConfirm = {
+                noKartu = false
+                onOpen(ProfileLink.Lacak)
+            },
+            onDismiss = { noKartu = false },
+            dismissLabel = "Nanti saja",
+        )
     }
     if (viewing) user?.avatarUrl?.let { AvatarViewer(it, name, user.showsOfficialBadge) { viewing = false } }
 }
@@ -290,7 +308,7 @@ private fun PlanBadge(planId: String?) {
 }
 
 @Composable
-private fun GuestIdentity(onSignIn: () -> Unit) {
+private fun GuestIdentity() {
     val c = LocalHiqeoColors.current
     val type = MaterialTheme.typography
     Column(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -301,17 +319,15 @@ private fun GuestIdentity(onSignIn: () -> Unit) {
         Text("Pendaki tamu", Modifier.semantics { heading() }, style = type.headlineSmall, color = c.textPrimary)
         Spacer(Modifier.height(4.dp))
         Text("Data pendakian tersimpan di HP ini", style = type.bodyMedium, color = c.textSecondary)
-        Spacer(Modifier.height(8.dp))
-        HiqeoPillButton("Masuk", onSignIn, variant = HiqeoButtonVariant.Primary, leading = { Icon(painterResource(R.drawable.ic_lucide_log_in), contentDescription = null, Modifier.size(16.dp)) })
     }
 }
 
-/** Ajakan masuk untuk tamu, di bawah menu. */
+/** Ajakan masuk untuk tamu, tepat di bawah identitas. Flutter menaruhnya di bawah semua menu, jadi baru terlihat setelah digulir. */
 @Composable
 private fun GuestInvite(signIn: @Composable () -> Unit) {
     val c = LocalHiqeoColors.current
     val type = MaterialTheme.typography
-    Column(Modifier.padding(top = 28.dp)) {
+    TelemetrySurface(Modifier.fillMaxWidth().padding(top = 20.dp), framed = true, radius = 24.dp, padding = PaddingValues(18.dp)) {
         Text("Masuk untuk membuka", Modifier.semantics { heading() }, style = type.titleMedium, color = c.textPrimary)
         Spacer(Modifier.height(12.dp))
         listOf("Komunitas pendaki & leaderboard", "Pencadangan riwayat pendakian", "Undang teman lewat username").forEach { benefit ->
@@ -322,13 +338,6 @@ private fun GuestInvite(signIn: @Composable () -> Unit) {
         }
         Spacer(Modifier.height(6.dp))
         signIn()
-        Text(
-            "Jejak pendakianmu tersimpan di perangkat ini dan dicadangkan aman saat kamu masuk.",
-            Modifier.fillMaxWidth().padding(top = 16.dp),
-            style = type.bodySmall,
-            color = c.textSecondary,
-            textAlign = TextAlign.Center,
-        )
     }
 }
 
@@ -439,15 +448,22 @@ private fun PinnedBadges(badges: List<EvaluatedBadge>, size: Dp) {
     }
 }
 
+/** [NotFound]: akunnya tidak ada, jadi mencoba lagi tidak berguna. */
+enum class PublicProfileError { NotFound, Unreachable }
+
 data class PublicProfileState(
     val profile: PublicProfileDto? = null,
     /** Null bila pemiliknya menyembunyikan pencapaian atau datanya belum bisa dimuat. */
     val achievements: UserAchievementsDto? = null,
-    val error: String? = null,
+    val error: PublicProfileError? = null,
     val notice: String? = null,
+    val refreshing: Boolean = false,
     /** Teks status pertemanan dari `GET /v1/friends` (cache privat); null bila belum berteman atau tidak diketahui. */
     val friendStatus: String? = null,
 )
+
+/** Status yang bisa diketuk: permintaannya dijawab di layar Teman. */
+internal const val FRIEND_AWAITS_ME = "Menunggu jawabanmu di Teman"
 
 /** Daftar teman hanya memuat `accepted` dan `pending`. */
 internal fun friendStatusLabel(friendships: List<FriendshipDto>, me: String, other: String): String? {
@@ -455,7 +471,7 @@ internal fun friendStatusLabel(friendships: List<FriendshipDto>, me: String, oth
     return when {
         f.status == "accepted" -> "Sudah berteman"
         f.status == "pending" && f.requesterId == me -> "Permintaan pertemanan terkirim"
-        f.status == "pending" -> "Menunggu jawabanmu di Teman"
+        f.status == "pending" -> FRIEND_AWAITS_ME
         else -> null
     }
 }
@@ -482,20 +498,38 @@ class PublicProfileViewModel @Inject constructor(
         load()
     }
 
+    private var loading: Job? = null
+
+    /** Muat ulang mempertahankan profil yang sudah tampil; kerangka hanya untuk muat pertama. */
     fun load() {
-        mutable.value = PublicProfileState()
-        viewModelScope.launch {
+        if (loading?.isActive == true) return
+        val shown = mutable.value.takeIf { it.profile != null }
+        mutable.value = shown?.copy(refreshing = true) ?: PublicProfileState()
+        loading = viewModelScope.launch {
             mutable.value = try {
                 val profile = directory.publicProfile(userId)
                 val achievements = try {
                     apiCall(json) { achievementApi.userAchievements(userId) }.takeIf { it.canView }
                 } catch (_: ApiException) {
-                    null
+                    shown?.achievements
                 }
                 PublicProfileState(profile, achievements, friendStatus = friendStatus())
             } catch (e: ApiException) {
-                PublicProfileState(error = if (e.statusCode == 404) "Profil tidak ditemukan." else "Belum bisa memuat profil pendaki. Periksa sinyal lalu coba lagi.")
+                when {
+                    e.statusCode == 404 -> PublicProfileState(error = PublicProfileError.NotFound)
+                    shown != null -> mutable.value.copy(refreshing = false, notice = "Profil belum bisa disegarkan. Periksa sinyal lalu coba lagi.")
+                    else -> PublicProfileState(error = PublicProfileError.Unreachable)
+                }
             }
+        }
+    }
+
+    /** Permintaan pertemanan bisa sudah dijawab di layar Teman sebelum kembali ke sini. */
+    fun refreshFriendStatus() {
+        if (mutable.value.profile == null) return
+        viewModelScope.launch {
+            val status = friendStatus()
+            mutable.value = mutable.value.copy(friendStatus = status)
         }
     }
 
@@ -504,7 +538,7 @@ class PublicProfileViewModel @Inject constructor(
         return try {
             friendStatusLabel(social.friendships(), myId, userId)
         } catch (_: ApiException) {
-            null
+            mutable.value.friendStatus
         }
     }
 
@@ -543,9 +577,13 @@ class PublicProfileViewModel @Inject constructor(
 
 /** Port `OtherUserProfilePage`. */
 @Composable
-fun PublicProfileScreen(onBack: () -> Unit, onSignIn: () -> Unit, onOpenPlans: () -> Unit, viewModel: PublicProfileViewModel = hiltViewModel()) {
+fun PublicProfileScreen(onBack: () -> Unit, onSignIn: () -> Unit, onOpenPlans: () -> Unit, onOpenFriends: () -> Unit, viewModel: PublicProfileViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     SnackbarEffect(state.notice, viewModel::noticeShown)
+    LifecycleStartEffect(Unit) {
+        viewModel.refreshFriendStatus()
+        onStopOrDispose {}
+    }
     PublicProfileContent(
         state,
         relation = when {
@@ -560,6 +598,7 @@ fun PublicProfileScreen(onBack: () -> Unit, onSignIn: () -> Unit, onOpenPlans: (
         onReport = viewModel::report,
         onSignIn = onSignIn,
         onOpenPlans = onOpenPlans,
+        onOpenFriends = onOpenFriends,
     )
 }
 
@@ -576,6 +615,7 @@ internal fun PublicProfileContent(
     onReport: suspend (String, String?) -> Boolean,
     onSignIn: () -> Unit,
     onOpenPlans: () -> Unit,
+    onOpenFriends: () -> Unit,
 ) {
     val c = LocalHiqeoColors.current
     var viewing by rememberSaveable { mutableStateOf(false) }
@@ -583,53 +623,56 @@ internal fun PublicProfileContent(
     val p = state.profile
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         BackTopBar("Profil pendaki", onBack)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).hiqeoContentWidth().padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 28.dp)) {
-            if (p == null) {
-                if (state.error == null) {
-                    HiqeoSkeleton(rows = 4, rowHeight = 96.dp)
-                } else {
-                    HiqeoStateView(R.drawable.ic_lucide_wifi_off, "Profil belum bisa dimuat", state.error, actionLabel = "Coba lagi", onAction = onRetry, isError = true)
+        if (p == null) {
+            val area = Modifier.hiqeoContentWidth().padding(horizontal = 16.dp, vertical = 12.dp)
+            when (state.error) {
+                null -> HiqeoSkeleton(area, rows = 4, rowHeight = 96.dp)
+                PublicProfileError.NotFound -> HiqeoStateView(R.drawable.ic_lucide_user, "Profil tidak ditemukan", "Akun ini mungkin sudah dihapus pemiliknya.", area, actionLabel = "Kembali", onAction = onBack)
+                PublicProfileError.Unreachable -> HiqeoStateView(R.drawable.ic_lucide_wifi_off, "Profil belum bisa dimuat", "Periksa sinyal lalu coba lagi.", area, actionLabel = "Coba lagi", onAction = onRetry, isError = true)
+            }
+            return@Column
+        }
+        HiqeoPullToRefresh(state.refreshing, onRetry, Modifier.weight(1f)) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).hiqeoContentWidth().padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 28.dp)) {
+                Identity(p.avatarUrl, p.label, p.username?.let { "@$it" }, p.isOfficial, p.hasPlusRim, null, 92.dp, { viewing = true }) {
+                    if (p.hasPlusRim) PlanBadge(null)
                 }
-                return@Column
-            }
-            Identity(p.avatarUrl, p.label, p.username?.let { "@$it" }, p.isOfficial, p.hasPlusRim, null, 92.dp, { viewing = true }) {
-                if (p.hasPlusRim) PlanBadge(null)
-            }
-            if (relation != Relation.None) FriendAction(state.friendStatus, relation, onAddFriend, onSignIn, onOpenPlans)
-            if (p.canViewStats) {
-                val (time, timeUnit) = profileTime(p.totalMovingSeconds)
-                MeshStats(
-                    Modifier.padding(top = 24.dp),
-                    MeshStat(MeshPalette.GlacierSapphire, "${p.mountainsClimbed}", "Gunung didaki", "puncak"),
-                    MeshStat(MeshPalette.CoralBlossom, formatDistanceValue(p.totalDistanceM), "Total jarak", "km"),
-                    MeshStat(MeshPalette.EmeraldBreeze, time, "Total waktu", timeUnit),
-                )
-            } else {
-                PrivateNotice(friendsOnly = p.statsVisibility == "friends")
-            }
-            state.achievements?.let {
-                OpenCanvasDivider(Modifier.padding(top = 10.dp), verticalSpacing = 32.dp)
-                PublicAchievements(it)
-            }
-            if (p.canViewStats) {
-                OpenCanvasDivider(verticalSpacing = 32.dp)
-                SectionTitle("Riwayat Aktivitas")
-                if (p.recentHikes.isEmpty()) {
-                    Row(Modifier.padding(vertical = 14.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                        Icon(painterResource(R.drawable.ic_lucide_footprints), contentDescription = null, Modifier.size(18.dp), tint = c.textSecondary)
-                        Text("Belum ada riwayat aktivitas", style = hiqeoText(13.5), color = c.textSecondary)
+                if (relation != Relation.None) FriendAction(state.friendStatus, relation, onAddFriend, onSignIn, onOpenPlans, onOpenFriends)
+                if (p.canViewStats) {
+                    val (time, timeUnit) = profileTime(p.totalMovingSeconds)
+                    MeshStats(
+                        Modifier.padding(top = 24.dp),
+                        MeshStat(MeshPalette.GlacierSapphire, "${p.mountainsClimbed}", "Gunung didaki", "puncak"),
+                        MeshStat(MeshPalette.CoralBlossom, formatDistanceValue(p.totalDistanceM), "Total jarak", "km"),
+                        MeshStat(MeshPalette.EmeraldBreeze, time, "Total waktu", timeUnit),
+                    )
+                } else {
+                    PrivateNotice(friendsOnly = p.statsVisibility == "friends")
+                }
+                state.achievements?.let {
+                    OpenCanvasDivider(Modifier.padding(top = 10.dp), verticalSpacing = 32.dp)
+                    PublicAchievements(it)
+                }
+                if (p.canViewStats) {
+                    OpenCanvasDivider(verticalSpacing = 32.dp)
+                    SectionTitle("Riwayat Aktivitas")
+                    if (p.recentHikes.isEmpty()) {
+                        Row(Modifier.padding(vertical = 14.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                            Icon(painterResource(R.drawable.ic_lucide_footprints), contentDescription = null, Modifier.size(18.dp), tint = c.textSecondary)
+                            Text("Belum ada riwayat aktivitas", style = hiqeoText(13.5), color = c.textSecondary)
+                        }
+                    }
+                    p.recentHikes.forEachIndexed { i, hike ->
+                        if (i > 0) OpenCanvasDivider(verticalSpacing = 0.dp)
+                        RecentHikeRow(hike)
                     }
                 }
-                p.recentHikes.forEachIndexed { i, hike ->
-                    if (i > 0) OpenCanvasDivider(verticalSpacing = 0.dp)
-                    RecentHikeRow(hike)
+                if (relation != Relation.None && relation != Relation.Guest) {
+                    Spacer(Modifier.height(24.dp))
+                    HiqeoButton("Laporkan akun", { reporting = true }, variant = HiqeoButtonVariant.Secondary, leading = {
+                        Icon(painterResource(R.drawable.ic_lucide_triangle_alert), contentDescription = null, Modifier.size(18.dp), tint = c.warningText)
+                    })
                 }
-            }
-            if (relation != Relation.None && relation != Relation.Guest) {
-                Spacer(Modifier.height(24.dp))
-                HiqeoButton("Laporkan akun", { reporting = true }, variant = HiqeoButtonVariant.Secondary, leading = {
-                    Icon(painterResource(R.drawable.ic_lucide_triangle_alert), contentDescription = null, Modifier.size(18.dp), tint = c.warningText)
-                })
             }
         }
     }
@@ -650,10 +693,13 @@ private fun SectionTitle(text: String) =
 
 /** Status pertemanan, tombol tambah, atau syaratnya (masuk akun, Plus) dengan jalan keluarnya; tepat di bawah identitas supaya aksi utamanya langsung terlihat. */
 @Composable
-private fun ColumnScope.FriendAction(status: String?, relation: Relation, onAdd: () -> Unit, onSignIn: () -> Unit, onOpenPlans: () -> Unit) {
+private fun ColumnScope.FriendAction(status: String?, relation: Relation, onAdd: () -> Unit, onSignIn: () -> Unit, onOpenPlans: () -> Unit, onOpenFriends: () -> Unit) {
     val c = LocalHiqeoColors.current
     val modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp)
     when {
+        status == FRIEND_AWAITS_ME -> HiqeoPillButton(status, onOpenFriends, modifier, leading = {
+            Icon(painterResource(R.drawable.ic_lucide_users), contentDescription = null, Modifier.size(16.dp))
+        })
         status != null -> Text(status, modifier, style = MaterialTheme.typography.labelLarge, color = c.successText)
         relation == Relation.CanAdd -> HiqeoPillButton("Tambah teman", onAdd, modifier, HiqeoButtonVariant.Primary, leading = {
             Icon(painterResource(R.drawable.ic_lucide_user_plus), contentDescription = null, Modifier.size(16.dp))

@@ -192,6 +192,7 @@ fun HistoryListScreen(
     onBack: () -> Unit,
     onOpen: (String) -> Unit,
     onOpenPaywall: () -> Unit,
+    onStartActivity: () -> Unit,
     viewModel: HistoryViewModel = hiltViewModel(),
 ) {
     val all by viewModel.sessions.collectAsStateWithLifecycle()
@@ -212,9 +213,9 @@ fun HistoryListScreen(
                 HistoryFilter.entries.forEach { HiqeoChip(it.label, filter == it, { filter = it }, large = true) }
             }
             if (signedIn) {
-                HiqeoPullToRefresh(state.refreshing, viewModel::refresh, Modifier.weight(1f)) { SessionList(all, filter, onOpen, viewModel::points) }
+                HiqeoPullToRefresh(state.refreshing, viewModel::refresh, Modifier.weight(1f)) { SessionList(all, filter, onOpen, onStartActivity, viewModel::points) }
             } else {
-                Box(Modifier.weight(1f)) { SessionList(all, filter, onOpen, viewModel::points) }
+                Box(Modifier.weight(1f)) { SessionList(all, filter, onOpen, onStartActivity, viewModel::points) }
             }
         }
     }
@@ -244,7 +245,7 @@ private fun StravaPill(onClick: () -> Unit) {
 internal val HiqeoColors.stravaInk: Color get() = if (isDark) Color(0xFFFF8A5B) else Color(0xFFC23800)
 
 @Composable
-private fun SessionList(all: List<TrackingSession>?, filter: HistoryFilter, onOpen: (String) -> Unit, points: suspend (String) -> List<TrackPoint>) {
+private fun SessionList(all: List<TrackingSession>?, filter: HistoryFilter, onOpen: (String) -> Unit, onStartActivity: () -> Unit, points: suspend (String) -> List<TrackPoint>) {
     val sessions = when (filter) {
         HistoryFilter.All -> all
         HistoryFilter.Hiking -> all?.filter { !it.isJogging }
@@ -260,6 +261,8 @@ private fun SessionList(all: List<TrackingSession>?, filter: HistoryFilter, onOp
                     if (jogging) R.drawable.ic_lucide_footprints else R.drawable.ic_lucide_mountain,
                     if (jogging) "Belum ada riwayat jogging" else "Belum ada riwayat aktivitas",
                     "Semua sesi selesai tersimpan langsung di HP ini tanpa butuh internet.",
+                    actionLabel = "Mulai aktivitas",
+                    onAction = onStartActivity,
                 )
             }
         } else {

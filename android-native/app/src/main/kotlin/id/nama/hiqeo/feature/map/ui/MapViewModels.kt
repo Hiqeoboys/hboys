@@ -61,14 +61,18 @@ data class MountainListUiState(
     val online: Boolean = true,
     val refreshing: Boolean = false,
 ) {
-    val provinces: List<String> get() = packs.map { it.province }.distinct().sorted()
-    val visible: List<MountainPack>
-        get() = packs.filter { p ->
-            (province == null || p.province == province) &&
-                (query.isBlank() || (listOf(p.name, p.province) + p.pack.trails.map { it.name }).any { it.contains(query.trim(), ignoreCase = true) })
-        }
+    val provinces: List<String> get() = packs.provinces()
+    val visible: List<MountainPack> get() = packs.matching(query, province)
 
     fun isLocked(pack: MountainPack): Boolean = slotHolder != null && slotHolder != pack.id && pack.pack.trails.none { it.id == slotHolder }
+}
+
+internal fun List<MountainPack>.provinces(): List<String> = map { it.province }.distinct().sorted()
+
+/** Saringan tab Peta dan sheet "Pilih gunung & jalur": nama gunung, provinsi, atau nama jalur. */
+internal fun List<MountainPack>.matching(query: String, province: String?): List<MountainPack> = filter { p ->
+    (province == null || p.province == province) &&
+        (query.isBlank() || (listOf(p.name, p.province) + p.pack.trails.map { it.name }).any { it.contains(query.trim(), ignoreCase = true) })
 }
 
 private fun MountainPack.withOfflineStatus(downloaded: Set<String>, states: Map<String, OfflineDownloadState>): MountainPack {
@@ -355,9 +359,12 @@ class TrailViewModel @Inject constructor(
     val state: StateFlow<TrailLoadState> = _state.asStateFlow()
 
     init {
-        viewModelScope.launch {
-            _state.value = gpx.loadState(trailId)
-        }
+        load()
+    }
+
+    fun load() {
+        _state.value = TrailLoadState.Loading
+        viewModelScope.launch { _state.value = gpx.loadState(trailId) }
     }
 }
 

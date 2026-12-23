@@ -48,6 +48,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -96,9 +97,11 @@ import id.nama.hiqeo.ui.components.DotMatrixText
 import id.nama.hiqeo.ui.components.GlassSheetHost
 import id.nama.hiqeo.ui.components.GlassSheetPanel
 import id.nama.hiqeo.ui.components.GradientCard
+import id.nama.hiqeo.ui.components.HiqeoButton
+import id.nama.hiqeo.ui.components.HiqeoButtonVariant
 import id.nama.hiqeo.ui.components.HiqeoIconButton
 import id.nama.hiqeo.ui.components.HiqeoSkeleton
-import id.nama.hiqeo.ui.components.HiqeoTextButton
+import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.MeshInk
 import id.nama.hiqeo.ui.components.MeshPalette
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
@@ -109,6 +112,7 @@ import id.nama.hiqeo.ui.components.SnackbarEffect
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.components.insetBorder
 import id.nama.hiqeo.ui.glass.LocalVisualEffectPolicy
+import id.nama.hiqeo.ui.theme.HiqeoColors
 import id.nama.hiqeo.ui.theme.HiqeoMotion
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.accentTeal
@@ -236,14 +240,16 @@ internal fun AchievementsContent(snapshot: AchievementSnapshot?, onBack: () -> U
                 }
                 if (badges.isEmpty()) {
                     item(key = "empty") {
-                        Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Tidak ada lencana pada filter ini.", style = hiqeoText(14.5, FontWeight.Bold), color = c.textPrimary)
-                            Spacer(Modifier.height(8.dp))
-                            HiqeoTextButton("Tampilkan semua lencana", {
+                        HiqeoStateView(
+                            R.drawable.ic_lucide_award,
+                            "Tidak ada lencana di saringan ini",
+                            "Ganti kategori atau status untuk melihat lencana lain.",
+                            actionLabel = "Tampilkan semua lencana",
+                            onAction = {
                                 pillar = null
                                 status = StatusFilter.All
-                            })
-                        }
+                            },
+                        )
                     }
                 }
                 itemsIndexed(badges, key = { _, it -> it.definition.id }) { i, badge ->
@@ -334,7 +340,10 @@ private fun StreakHero(streak: DualLayerStreakSummary, onShare: () -> Unit) {
             Text(weekDescription(weeks[selected]), Modifier.fillMaxWidth(), style = hiqeoText(12.0, FontWeight.SemiBold).tabular(), color = MeshInk.secondary, textAlign = TextAlign.Center)
         }
         Spacer(Modifier.height(18.dp))
-        PillButton("Bagikan Streak", R.drawable.ic_lucide_share_2, MeshInk.primary, Color(0xFFF8FAFC), 48.dp, 13.5, 16.dp, 11.dp, onClick = onShare)
+        // Kartu mesh selalu terang, jadi tombolnya memakai palet terang di kedua tema.
+        CompositionLocalProvider(LocalHiqeoColors provides HiqeoColors.Light) {
+            HiqeoButton("Bagikan Streak", onShare, minHeight = 48.dp, leading = { Icon(painterResource(R.drawable.ic_lucide_share_2), contentDescription = null, Modifier.size(16.dp)) })
+        }
     }
 }
 
@@ -356,38 +365,6 @@ private fun Counter(value: Int, title: String, subtitle: String, modifier: Modif
         Text(title, style = hiqeoText(13.0, FontWeight.ExtraBold), color = MeshInk.primary, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(2.dp))
         Text(subtitle, style = hiqeoText(11.5, FontWeight.SemiBold).tabular(), color = MeshInk.secondary, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-/** Tombol pil berikon di hero dan sheet lencana; [border] null = terisi penuh. */
-@Composable
-private fun PillButton(
-    label: String,
-    @DrawableRes icon: Int,
-    fill: Color,
-    ink: Color,
-    minHeight: Dp,
-    fontSize: Double,
-    iconSize: Dp,
-    verticalPadding: Dp,
-    border: Color? = null,
-    onClick: () -> Unit,
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(CircleShape)
-            .background(fill)
-            .then(if (border != null) Modifier.border(1.dp, border, CircleShape) else Modifier)
-            .clickable(role = Role.Button, onClick = onClick)
-            .heightIn(min = minHeight)
-            .padding(horizontal = 18.dp, vertical = verticalPadding),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(painterResource(icon), null, Modifier.size(iconSize), tint = ink)
-        Spacer(Modifier.width(8.dp))
-        Text(label, style = hiqeoText(fontSize, FontWeight.Bold), color = ink)
     }
 }
 
@@ -588,16 +565,18 @@ private fun ColumnScope.BadgeSheetContent(badge: EvaluatedBadge, onTogglePin: ()
             val status = listOfNotNull("Terbuka", badge.unlockedAtUtc?.let(::formatPlusDate), badge.mountainName?.trim()?.ifEmpty { null })
             Text(status.joinToString(" · "), style = hiqeoText(14.0, FontWeight.Bold).tabular(), color = c.textPrimary)
             Spacer(Modifier.height(24.dp))
-            PillButton(
+            HiqeoButton(
                 if (badge.isPinned) "Lepas dari Profil" else "Sematkan ke Profil",
-                if (badge.isPinned) R.drawable.ic_lucide_pin_off else R.drawable.ic_lucide_pin,
-                Color.Transparent, c.textPrimary, 48.dp, 14.0, 17.dp, 12.dp, border = c.hairline,
-            ) {
-                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                onTogglePin()
-            }
+                {
+                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    onTogglePin()
+                },
+                variant = HiqeoButtonVariant.Secondary,
+                minHeight = 48.dp,
+                leading = { Icon(painterResource(if (badge.isPinned) R.drawable.ic_lucide_pin_off else R.drawable.ic_lucide_pin), contentDescription = null, Modifier.size(17.dp)) },
+            )
             Spacer(Modifier.height(10.dp))
-            PillButton("Bagikan Lencana", R.drawable.ic_lucide_share_2, c.primary, c.onPrimary, 48.dp, 14.0, 17.dp, 12.dp, onClick = onShare)
+            HiqeoButton("Bagikan Lencana", onShare, minHeight = 48.dp, leading = { Icon(painterResource(R.drawable.ic_lucide_share_2), contentDescription = null, Modifier.size(17.dp)) })
         } else {
             ProgressBar(badge.progressRatio, 6.dp, tierColor)
             Spacer(Modifier.height(8.dp))

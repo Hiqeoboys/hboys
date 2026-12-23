@@ -67,11 +67,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -149,7 +147,6 @@ private fun TrailMap(onBack: () -> Unit, onSiapNaik: () -> Unit, onOpenLive: () 
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val colors = LocalHiqeoColors.current
-    val haptics = LocalHapticFeedback.current
     val snackbar = LocalHiqeoSnackbar.current
     val scope = rememberCoroutineScope()
     val reduceMotion = LocalVisualEffectPolicy.current.reduceMotion
@@ -385,10 +382,7 @@ private fun TrailMap(onBack: () -> Unit, onSiapNaik: () -> Unit, onOpenLive: () 
                         MapIconButton(
                             if (menuOpen) R.drawable.ic_lucide_x else R.drawable.ic_lucide_menu,
                             if (menuOpen) "Tutup kontrol peta" else "Buka kontrol peta",
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-                                menuOpen = !menuOpen
-                            },
+                            onClick = { menuOpen = !menuOpen },
                             active = menuOpen,
                         )
                         AnimatedVisibility(

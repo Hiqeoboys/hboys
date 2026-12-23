@@ -164,6 +164,7 @@ fun CommunityChatScreen(
     onOpenProfile: (String) -> Unit,
     onSignIn: () -> Unit,
     onOpenPaywall: () -> Unit,
+    onOpenFriends: () -> Unit,
     viewModel: ChatViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -295,7 +296,7 @@ fun CommunityChatScreen(
         GlassSheetHost(
             sheet = panel?.takeIf { it.isSheet && community != null }?.let { shown ->
                 {
-                    ChatSheet(shown, state, target?.let(sender), viewModel, onSignIn, onOpenPaywall, onOpenProfile, open, closePanel, targetId) { source ->
+                    ChatSheet(shown, state, target?.let(sender), viewModel, onSignIn, onOpenPaywall, onOpenProfile, onOpenFriends, open, closePanel, targetId) { source ->
                         when (source) {
                             MediaSource.Photo -> openCamera { photoCamera.launch(viewModel.photoUri()) }
                             MediaSource.Video -> openCamera { videoCamera.launch(viewModel.videoUri()) }
@@ -369,7 +370,7 @@ fun CommunityChatScreen(
                             }
                         }
                     }
-                    if (newestFirst.isEmpty()) EmptyRoom(state, viewModel::reload, Modifier.padding(top = statusBar + CHAT_LIST_TOP, bottom = listBottom))
+                    if (newestFirst.isEmpty()) EmptyRoom(state, canChat, viewModel::reload, Modifier.padding(top = statusBar + CHAT_LIST_TOP, bottom = listBottom))
                     CompositionLocalProvider(LocalHazeState provides roomHaze) {
                         ChatHeaderBar(onBack, "Menu komunitas", { menu = true }, Modifier.align(Alignment.TopCenter).padding(top = statusBar)) {
                             ChatTitlePill(
@@ -490,6 +491,7 @@ private fun BoxScope.ChatSheet(
     onSignIn: () -> Unit,
     onOpenPaywall: () -> Unit,
     onOpenProfile: (String) -> Unit,
+    onOpenFriends: () -> Unit,
     open: (ChatPanel, String?) -> Unit,
     close: () -> Unit,
     targetId: String?,
@@ -520,6 +522,7 @@ private fun BoxScope.ChatSheet(
                 canAddFriend = viewModel.canSend,
                 onProfile = { close(); onOpenProfile(sender.id) },
                 onAddFriend = { close(); viewModel.addFriend(sender.id, sender.name) },
+                onOpenFriends = { close(); onOpenFriends() },
                 onReport = { open(ChatPanel.ReportMessage, targetId) },
             )
         }
@@ -557,17 +560,16 @@ private fun ChatDialogs(panel: ChatPanel?, roomName: String, target: CommunityMe
 
 /** Isi ruang tanpa pesan: memuat, gagal, atau belum ada percakapan. */
 @Composable
-private fun EmptyRoom(state: ChatUiState, onRetry: () -> Unit, modifier: Modifier) {
-    val c = LocalHiqeoColors.current
+private fun EmptyRoom(state: ChatUiState, canChat: Boolean, onRetry: () -> Unit, modifier: Modifier) {
     if (state.loading) return ChatSkeleton(modifier)
     Box(modifier.fillMaxSize().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
         when {
             state.loadFailed -> HiqeoStateView(R.drawable.ic_material_wifi_off, "Pesan belum bisa dimuat", "Periksa koneksi internetmu lalu coba lagi.", actionLabel = "Coba lagi", onAction = onRetry, isError = true)
-            else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                ChatDatePill("Hari ini")
-                Spacer(Modifier.height(16.dp))
-                Text("Belum ada pesan di komunitas ini.", style = hiqeoText(13.5), color = c.textSecondary, textAlign = TextAlign.Center)
-            }
+            else -> HiqeoStateView(
+                R.drawable.ic_lucide_message_square,
+                "Belum ada pesan",
+                if (canChat) "Tulis pesan pertama untuk memulai obrolan di komunitas ini." else "Obrolan anggota komunitas akan tampil di sini.",
+            )
         }
     }
 }
