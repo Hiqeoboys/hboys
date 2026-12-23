@@ -97,7 +97,7 @@ class KartuStyleTest {
         for (preset in KartuPreset.entries.filter { it.inkOn == InkOn.Backdrop }) for (solid in listOf(white, night, 0xFFD8EE1B.toInt(), 0xFFC84E1A.toInt())) {
             val (ink, accent) = KartuStyle(preset, background = solid).colors(hasPhoto = false)
             assertTrue("$preset teks", ratio(ink, solid) >= 4.0)
-            assertTrue("$preset aksen", ratio(accent, solid) >= 1.6)
+            assertTrue("$preset aksen", ratio(accent, solid) >= 2.0)
         }
         // Warna polos diabaikan saat ada foto; kertas matte menentukan tintanya sendiri.
         assertEquals(KartuPreset.VerticalIndex.ink, KartuStyle(KartuPreset.VerticalIndex, background = white).colors(hasPhoto = true).first)

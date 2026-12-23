@@ -69,7 +69,7 @@ Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation
 ### Fase 6C: Kartu Pendakian (Share Card)
 
 - Domain & branding (`feature/kartu/domain/ShareCardTier.kt`, `KartuData.kt`): port `resolveShareCardAccountTier` (`Anon`, `Free`, `Starter`, `Student`, `Annual` dari `PlusAccess` + status login) dan `PresetBrandingPolicy` (`SignatureAlways`, `StarterAndFree`, `FreeOnly`, `None`). `KartuData.fromSession` merangkum tanggal, gunung, jarak, durasi, elevasi, dan rute ternormalisasi 0..1 (aman saat titik kosong).
-- Render `Canvas`/`Bitmap` tunggal (K15, `feature/kartu/render/KartuRenderer.kt` + `presets/*.kt`): 4 preset mencakup keempat kebijakan logo (`VerticalIndex` = `SignatureAlways`, `RouteSilhouette` = `StarterAndFree`, `GiantMetric` = `FreeOnly`, `MattePrint` = `None`). Seluruh jalur (pratinjau, ekspor PNG, dan tes Robolectric) merender `Bitmap` `1080×1350` yang sama via `android.graphics.Canvas` dengan polyline Canvas (tanpa Mapbox Static).
+- Render `Canvas`/`Bitmap` tunggal (K15, `feature/kartu/render/KartuRenderer.kt` + `presets/*.kt`): pratinjau, thumbnail, ekspor PNG, dan tes memakai jalur `android.graphics.Canvas` yang sama dengan polyline Canvas (tanpa Mapbox Static). Preset, rasio, dan editor: lihat "Kartu dan berbagi (Batch 5 audit UI)".
 - Foto latar opsional via Photo Picker (`PickVisualMedia`, tanpa izin media): `decodeBackdropBitmap` menerapkan `inSampleSize` aman (`computeBackdropSampleSize`) sesuai dimensi target + rotasi `androidx.exifinterface.media.ExifInterface` agar foto besar tidak memicu OOM.
 - Berbagi PNG (`KartuSharer`): menulis `cacheDir/share/kartu_<sessionId>.png` (nama file disanitasi, berkas lama di `share/` dihapus setiap ekspor), dibagikan lewat `FileProvider` (`${applicationId}.fileprovider`, `<cache-path name="share" path="share/" />` di `res/xml/file_paths.xml`) dengan `Intent.ACTION_SEND` (`image/png`, `EXTRA_STREAM`, `FLAG_GRANT_READ_URI_PERMISSION`) via `Intent.createChooser`.
 - Navigasi: `StubRoute.Kartu` diganti rute `Kartu(sessionId)` dari `HistoryDetailScreen` ("Buat Kartu Bagikan"); menu "Kartu Pendakian" di Profil membuka sesi selesai terbaru bila ada atau mengarahkan ke `RiwayatRoute` bila belum ada sesi.
@@ -107,7 +107,7 @@ Acuan: screenshot HP pengguna (360 × 800 dp, skala teks 0,9) dan `../app/lib`. 
 - Ikon `Icons.*_rounded` Flutter tersedia sebagai `ic_material_*.xml`.
 - `feature/preparation/`: `PackingList`, `HikingPlanEstimate`, `PreparationStore`, dan `PreparationViewModel` (gunung terpilih, perlengkapan, mulai pendakian, ringkasan cuaca/estimasi). Prakiraan per pos ada di `feature/weather/domain/RouteWeatherPosts.kt`.
 - Rute: `CuacaRute`, `EstimasiRute`, `PaywallRoute(requireFullSocial)`. `P3kDetail` dihapus; topik P3K terbuka di tempat.
-- Belum di-port: editor Kartu Story (Bagikan Streak/Lencana memakai berbagi teks sistem), verifikasi pelajar, dan riwayat langganan.
+- Belum di-port: verifikasi pelajar dan riwayat langganan.
 
 ### Paritas Flutter: Peta & sub-halaman
 
@@ -145,7 +145,7 @@ Tanpa endpoint, tabel, atau dependensi baru. Berkas ada di `feature/social/ui/`.
 - Border `LiquidGlassSurface` tidak mendorong isi, jadi padding memakai angka Flutter apa adanya. `Container(border)` Flutter mendorong isi: tambahkan lebar border ke padding.
 - `HiqeoDialog` + `HiqeoOutlinedField` = `AlertDialog` + `TextField` bergaris Flutter. `ReportDialog.onSubmit` mengembalikan `Boolean`; dialog tertutup hanya bila laporan terkirim.
 - Media: `ChatMediaViewer` dan `ChatMediaPreview` digambar di dalam layar chat (bukan `Dialog`) agar kaca header punya blur. Satu ExoPlayer dibuat saat video diputar, bukan per pesan. `TextureView` harus terpasang sebelum rasio video diketahui: tanpa permukaan, ExoPlayer tidak pernah melaporkan ukuran. Pratinjau foto mematikan cache memori Coil karena URI kamera selalu sama.
-- `ChatMediaSharer`: unduh ke `cacheDir/share/` lewat `@BareHttpClient`. "Simpan ke galeri" hanya di API 29+ (tanpa izin penyimpanan).
+- `ChatMediaSharer`: unduh ke `cacheDir/share/` lewat `@BareHttpClient`. "Simpan ke galeri" hanya di API 29+ (tanpa izin penyimpanan), lewat `core/media/GallerySaver.kt` yang dipakai bersama editor kartu.
 - Beda yang disengaja: kamera sistem menggantikan kamera di dalam aplikasi Flutter (tombol kamera membuka sheet foto/video/galeri), status "Mengirim…/Gagal terkirim" + Ulangi/Buang, "Versi offline" menggantikan jumlah anggota di header saat pesan dari cache, dan petunjuk privasi leaderboard.
 
 ### Paritas Flutter: Profil & sub-halaman
@@ -211,6 +211,19 @@ Status dan daftar uji HP ada di `docs/audit-ui-tersisa.md`. Tanpa endpoint, tabe
 - Haptik dipasang di komponen bersama: `HiqeoButton`, `HiqeoPillButton`, `MapCircleButton`, `MapPill`, `MapFloatingPill`, dan navbar. Jangan menambah getaran lagi di pemanggilnya.
 - `GET /v1/leaderboard` tidak mengirim peringkat pemanggil, jadi peringkat sendiri di luar 100 besar tidak bisa ditampilkan tanpa mengubah backend.
 
+### Kartu dan berbagi (Batch 5 audit UI)
+
+Status, preset yang ditunda, dan daftar uji HP ada di `docs/audit-ui-tersisa.md`. Tanpa endpoint, tabel, dependensi, atau izin baru.
+
+- Satu rute `Kartu(sessionId, badgeId)`: sesi, lencana, atau streak bila keduanya null. Ketiganya adalah `KartuSubject` dan memakai editor serta mesin gambar yang sama.
+- Kartu selalu dua lapis: foto di bawah, sisanya di atas. `render(drawPhoto = false)` menghasilkan lapis atas untuk pratinjau; posisi foto (`PhotoFrame`) digambar GPU, jadi preset tidak boleh menggambar sesuatu di bawah foto. Area foto yang bukan seluruh kartu didaftarkan di `photoWindow`.
+- Preset adalah ekstensi `CardCanvas` dengan ukuran pecahan `u` (sisi pendek), `w`, dan `h`, sehingga berlaku di semua rasio. Teks terkecil 0,03 × `u`. Preset baru: entri `KartuPreset`, satu fungsi gambar, dan satu baris di `drawHike`.
+- Data yang tidak ada dikosongkan, tidak dikarang: tanpa titik GPS tidak ada rute, tanpa ketinggian tidak ada profil. Pengecualian hanya lubang siluet gunung di `PeakWindow`, yang tanpa data menjadi hiasan tanpa angka.
+- `KartuStyle`: null berarti bawaan preset, teks kosong berarti tanpa teks. Warna pilihan pengguna tidak diubah; hanya warna bawaan yang menyesuaikan latar. Ganti preset melepas warna teks dan aksen.
+- Thumbnail (288 px) hanya digambar saat alat Preset terbuka, satu per satu, dan lapis besar digambar serial lewat `collectLatest`. Jangan menggambar ukuran penuh untuk daftar.
+- Simpan: `MediaStore` di API 29+, pemilih dokumen sistem (`CreateDocument`) di API 26-28. `WRITE_EXTERNAL_STORAGE` tidak dipakai.
+- Layar editor selalu gelap di kedua tema dan memakai `LightStatusBarIcons` (`ui/components/StatusBarIcons.kt`).
+
 ### Inventaris endpoint
 
 - Fase 1–5 (sudah; detail di `docs/arsip-fase-1-5.md`): `/v1/auth/*`, `/v1/profiles/*` (kecuali `batch`/`lookup`), `/v1/catalog/mountains`, `/v1/catalog/gpx/{trailId}`, `/v1/hikes/sync`, `GET /v1/hikes`, `/v1/sos/*`, `/v1/safety/contacts/*`, `/v1/notifications/*`, `/v1/presence/*`, `/v1/friends/*`, `/v1/reports`, `/v1/media/presign`, `/v1/achievements/*`, `/v1/users/{id}/achievements`, `/v1/communities/*`, `GET /v1/ws`, `/v1/mutes`.
@@ -244,7 +257,7 @@ Room `hiqeo.db` versi **4** (skema diekspor ke `app/schemas/`). Nama tabel/kolom
 6. Plus & sisanya (`docs/fase-6-rencana.md`, K16):
    - 6A (kode selesai, menunggu uji manual di emulator): inti Plus (mock billing + Ed25519 + Paywall), guard peta offline, rim avatar, leaderboard, status berteman.
    - 6B (kode selesai, menunggu uji manual di emulator): cuaca Siap Naik (Open-Meteo), segmen riwayat, backup cloud, Strava.
-   - 6C (kode selesai, menunggu uji manual di emulator): Kartu Pendakian (4 preset Canvas 1080×1350, foto latar EXIF-safe, berbagi PNG via FileProvider).
+   - 6C (kode selesai, menunggu uji manual di emulator): Kartu Pendakian (Canvas, foto latar EXIF-safe, berbagi PNG via FileProvider); diperluas di Batch 5 audit UI.
 7. Polish & Panduan Pemula (`docs/fase-7-polish-rencana.md`; kode selesai, menunggu uji manual di emulator): 7A gerbang Plus release + fallback WebGL, 7B Panduan Pemula + kompresi aset panduan, 7C unread persisten + badge navbar + pemisah unread + sorotan sebutan.
 8. Polish UI (`docs/fase-8-ui-rencana.md`; kode selesai, menunggu uji di HP fisik): 8A tema + splash + ikon Lucide, 8B komponen Prism bersama, 8C tab utama + Beranda, 8D alur inti, 8E layar sekunder. Paritas Flutter: batch Beranda, Peta, Tracking, Sosial, dan Profil beserta sub-halamannya (kode selesai, menunggu uji di HP fisik).
 

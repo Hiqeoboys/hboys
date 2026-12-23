@@ -276,7 +276,7 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
                         )
                     }
                     composable<Kartu> { KartuScreen(onBack = navController::popBackStack) }
-                    composable<PencapaianRoute> { AchievementsScreen(onBack = navController::popBackStack) }
+                    composable<PencapaianRoute> { AchievementsScreen(onBack = navController::popBackStack, onOpenCard = { navController.navigate(Kartu(badgeId = it)) }) }
                     composable<TemanRoute> {
                         FriendsScreen(
                             onBack = navController::popBackStack,

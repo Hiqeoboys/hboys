@@ -17,8 +17,10 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.FontRes
 import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
+import androidx.core.graphics.withTranslation
 import id.nama.hiqeo.R
 import id.nama.hiqeo.feature.kartu.domain.KartuData
+import id.nama.hiqeo.feature.kartu.domain.KartuProfilePoint
 import id.nama.hiqeo.feature.kartu.domain.KartuStyle
 import id.nama.hiqeo.feature.kartu.domain.KartuSubject
 import id.nama.hiqeo.feature.kartu.domain.NormalizedPoint
@@ -98,8 +100,10 @@ internal class CardCanvas(
     ): Float {
         val paint = paint(size, color, font, spacing, italic, shadow)
         val natural = paint.measureText(value)
-        if (natural > maxWidth) paint.textSize *= (maxWidth / natural).coerceAtLeast(minScale)
-        val shown = TextUtils.ellipsize(value, paint, maxWidth + 1f, TextUtils.TruncateAt.END).toString()
+        val fit = maxWidth / natural
+        if (fit < 1f) paint.textSize *= fit.coerceAtLeast(minScale)
+        // Dipotong hanya bila pengecilan tidak cukup; pembulatan ukuran huruf tidak boleh memunculkan elipsis.
+        val shown = if (fit >= minScale) value else TextUtils.ellipsize(value, paint, maxWidth, TextUtils.TruncateAt.END).toString()
         paint.textAlign = align
         canvas.drawText(shown, x, baseline, paint)
         return paint.measureText(shown)
@@ -107,7 +111,7 @@ internal class CardCanvas(
 
     /**
      * Teks berbaris-baris mulai [top]; mengecil sampai [minScale] agar muat dalam [maxLines] tanpa memotong kata.
-     * [bottom] = true berarti [top] adalah tepi bawah blok. Mengembalikan tinggi blok.
+     * [bottom] = true berarti [top] adalah tepi bawah blok. [draw] = false hanya mengukur. Mengembalikan tinggi blok.
      */
     fun block(
         value: String,
@@ -124,6 +128,7 @@ internal class CardCanvas(
         shadow: Boolean = true,
         minScale: Float = 0.45f,
         bottom: Boolean = false,
+        draw: Boolean = true,
     ): Float {
         if (value.isEmpty()) return 0f
         val paint = paint(size, color, font, spacing, shadow = shadow)
@@ -136,10 +141,9 @@ internal class CardCanvas(
             paint.textSize *= 0.93f
             built = layout()
         }
-        canvas.save()
-        canvas.translate(if (align == Paint.Align.CENTER) x - built.width / 2f else if (align == Paint.Align.RIGHT) x - built.width else x, if (bottom) top - built.height else top)
-        built.draw(canvas)
-        canvas.restore()
+        if (!draw) return built.height.toFloat()
+        val left = if (align == Paint.Align.CENTER) x - built.width / 2f else if (align == Paint.Align.RIGHT) x - built.width else x
+        canvas.withTranslation(left, if (bottom) top - built.height else top) { built.draw(this) }
         return built.height.toFloat()
     }
 
@@ -243,6 +247,20 @@ internal class CardCanvas(
         dot(points.last().x, points.last().y, width * 1.6f, end)
         dot(points.last().x, points.last().y, width * 0.6f, if (luminance(end) > 0.42) 0xFF0E131B.toInt() else 0xFFF8FAFC.toInt())
         return points
+    }
+
+    /** Profil ketinggian asli memenuhi [area]; mengembalikan posisi puncaknya, atau null bila tidak ada data ketinggian. */
+    fun elevation(profile: List<KartuProfilePoint>, area: RectF, color: Int): Pair<Float, Float>? {
+        if (profile.size < 2) return null
+        val low = profile.minOf { it.altitudeM }
+        val span = (profile.maxOf { it.altitudeM } - low).coerceAtLeast(1.0)
+        val points = profile.map { area.left + it.fraction.coerceIn(0.0, 1.0).toFloat() * area.width() to area.bottom - area.height() * (0.08f + 0.84f * ((it.altitudeM - low) / span).toFloat()) }
+        val ridge = Path().apply { points.forEachIndexed { i, (x, y) -> if (i == 0) moveTo(x, y) else lineTo(x, y) } }
+        val body = Path(ridge).apply { lineTo(points.last().first, area.bottom); lineTo(points.first().first, area.bottom); close() }
+        val shader = LinearGradient(0f, area.top, 0f, area.bottom, color.alpha(0.84f), color.alpha(0.3f), Shader.TileMode.CLAMP)
+        canvas.drawPath(body, Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply { this.shader = shader })
+        canvas.drawPath(ridge, stroke(color, u * 0.0045f))
+        return points.minBy { it.second }
     }
 
     /** Angka matriks titik 5×7 berpusat di [centerX]; mengembalikan tingginya. */

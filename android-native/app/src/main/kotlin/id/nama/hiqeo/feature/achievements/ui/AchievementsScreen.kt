@@ -1,7 +1,5 @@
 package id.nama.hiqeo.feature.achievements.ui
 
-import android.content.Context
-import android.content.Intent
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
@@ -61,7 +59,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -159,26 +156,20 @@ internal fun weekDescription(slot: WeeklyRhythmSlot): String {
 }
 
 /**
- * Pengganti Kartu Story Flutter (`StoryCardEditorPage` belum di-port): lembar berbagi sistem dengan teks.
- * shortcut: hanya teks, ganti dengan gambar saat editor Kartu Story di-port.
+ * Port `AchievementsPage`: streak dua lapis, lencana pilihan, dan koleksi lencana di Open Canvas. [onOpenCard] membuka editor
+ * kartu untuk lencana dengan id itu, atau untuk streak bila null.
  */
-private fun shareText(context: Context, text: String) {
-    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Bagikan"))
-}
-
-/** Port `AchievementsPage`: streak dua lapis, lencana pilihan, dan koleksi lencana di Open Canvas. */
 @Composable
-fun AchievementsScreen(onBack: () -> Unit, viewModel: AchievementsViewModel = hiltViewModel()) {
+fun AchievementsScreen(onBack: () -> Unit, onOpenCard: (badgeId: String?) -> Unit, viewModel: AchievementsViewModel = hiltViewModel()) {
     val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     SnackbarEffect(message, viewModel::messageShown)
-    AchievementsContent(snapshot, onBack, viewModel::togglePin)
+    AchievementsContent(snapshot, onBack, onOpenCard, viewModel::togglePin)
 }
 
 @Composable
-internal fun AchievementsContent(snapshot: AchievementSnapshot?, onBack: () -> Unit, onTogglePin: (EvaluatedBadge) -> Unit) {
+internal fun AchievementsContent(snapshot: AchievementSnapshot?, onBack: () -> Unit, onOpenCard: (badgeId: String?) -> Unit, onTogglePin: (EvaluatedBadge) -> Unit) {
     val c = LocalHiqeoColors.current
-    val context = LocalContext.current
     var pillar by rememberSaveable { mutableStateOf<BadgePillar?>(null) }
     var status by rememberSaveable { mutableStateOf(StatusFilter.All) }
     var openBadgeId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -188,7 +179,7 @@ internal fun AchievementsContent(snapshot: AchievementSnapshot?, onBack: () -> U
             {
                 BadgeSheet(badge, onTogglePin = { onTogglePin(badge) }) {
                     openBadgeId = null
-                    shareText(context, "${badge.definition.name} · ${badge.definition.storyCardCaption}")
+                    onOpenCard(badge.definition.id)
                 }
             }
         },
@@ -221,9 +212,7 @@ internal fun AchievementsContent(snapshot: AchievementSnapshot?, onBack: () -> U
                 contentPadding = PaddingValues(start = 20.dp, top = 4.dp, end = 20.dp, bottom = 28.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
             ) {
                 item(key = "hero") {
-                    StreakHero(snapshot.streak) {
-                        shareText(context, "Streak Hiqeo: ${snapshot.streak.weeklyCurrent} minggu beruntun dan ${snapshot.streak.monthlyCurrent} bulan puncak.")
-                    }
+                    StreakHero(snapshot.streak) { onOpenCard(null) }
                 }
                 item(key = "pinned") {
                     OpenCanvasDivider(verticalSpacing = 26.dp)

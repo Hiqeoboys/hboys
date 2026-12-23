@@ -7,6 +7,9 @@ import android.graphics.Color
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import androidx.test.core.app.ApplicationProvider
+import id.nama.hiqeo.feature.achievements.domain.BadgeTier
+import id.nama.hiqeo.feature.achievements.domain.DualLayerStreakSummary
+import id.nama.hiqeo.feature.achievements.domain.HIQEO_BADGE_BY_ID
 import id.nama.hiqeo.feature.kartu.domain.HIKE_PRESETS
 import id.nama.hiqeo.feature.kartu.domain.KartuData
 import id.nama.hiqeo.feature.kartu.domain.KartuPreset
@@ -17,6 +20,7 @@ import id.nama.hiqeo.feature.kartu.domain.KartuSubject
 import id.nama.hiqeo.feature.kartu.domain.NormalizedPoint
 import id.nama.hiqeo.feature.kartu.domain.PhotoFrame
 import id.nama.hiqeo.feature.kartu.domain.ShareCardAccountTier
+import id.nama.hiqeo.feature.kartu.render.presets.pointAlong
 import java.io.File
 import java.io.FileOutputStream
 import java.time.Instant
@@ -91,6 +95,27 @@ class KartuRendererTest {
             val pixels = IntArray(overlay.width * overlay.height).also { overlay.getPixels(it, 0, overlay.width, 0, 0, overlay.width, overlay.height) }
             assertTrue("$preset tidak menyisakan area foto", pixels.count { Color.alpha(it) < 250 } > window.width() * window.height() * 0.15f)
         }
+    }
+
+    @Test
+    fun kartuLencanaDanStreakMengikutiDatanya() {
+        fun card(subject: KartuSubject, ratio: KartuRatio) = KartuRenderer.render(context, subject, KartuStyle(subject.presets.single(), ratio), ShareCardAccountTier.Free, scale = SMALL)
+        val now = Instant.parse("2026-12-21T05:00:00Z")
+        val badges = BadgeTier.entries.map { tier -> KartuSubject.Badge(HIQEO_BADGE_BY_ID.values.first { it.tier == tier }) }
+        val streaks = listOf(0, 7, 128).map { KartuSubject.Streak(DualLayerStreakSummary.empty(now).copy(weeklyCurrent = it, monthlyCurrent = it / 4)) }
+        for (ratio in KartuRatio.entries) for (group in listOf(badges, streaks)) {
+            val cards = group.map { card(it, ratio) }
+            for (i in cards.indices) for (j in 0 until i) assertFalse("${group[i]} = ${group[j]}", cards[i].sameAs(cards[j]))
+        }
+    }
+
+    @Test
+    fun puncakDitempatkanMenurutPanjangRuteBukanIndeksTitik() {
+        val route = listOf(NormalizedPoint(0f, 0f), NormalizedPoint(1f, 0f), NormalizedPoint(2f, 0f), NormalizedPoint(10f, 0f))
+        assertEquals(5f, pointAlong(route, 0.5f).x, 0.001f)
+        assertEquals(0f, pointAlong(route, 0f).x, 0.001f)
+        assertEquals(10f, pointAlong(route, 1f).x, 0.001f)
+        assertEquals("titik kembar tidak membagi nol", 1f, pointAlong(listOf(route[1], route[1]), 0.5f).x, 0.001f)
     }
 
     @Test

@@ -27,7 +27,7 @@ data class BadgeDefinition(
     val name: String,
     val tier: BadgeTier,
     val requirementText: String,
-    /** Hanya tampil di Kartu Story 9:16 (Fase 6), bukan di detail. */
+    /** Keterangan bawaan Kartu Lencana, bukan bagian dari detail. */
     val storyCardCaption: String,
 )
 

@@ -11,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.net.Uri
 import androidx.core.graphics.createBitmap
+import androidx.core.graphics.withClip
 import androidx.exifinterface.media.ExifInterface
 import id.nama.hiqeo.core.media.exifMatrix
 import id.nama.hiqeo.core.media.sampleSizeFor
@@ -20,11 +21,21 @@ import id.nama.hiqeo.feature.kartu.domain.KartuStyle
 import id.nama.hiqeo.feature.kartu.domain.KartuSubject
 import id.nama.hiqeo.feature.kartu.domain.ShareCardAccountTier
 import id.nama.hiqeo.feature.kartu.render.presets.drawBadgeCard
+import id.nama.hiqeo.feature.kartu.render.presets.drawCockpitHud
+import id.nama.hiqeo.feature.kartu.render.presets.drawEditorialStem
+import id.nama.hiqeo.feature.kartu.render.presets.drawElevationTable
 import id.nama.hiqeo.feature.kartu.render.presets.drawGiantMetric
+import id.nama.hiqeo.feature.kartu.render.presets.drawHeroNumeral
+import id.nama.hiqeo.feature.kartu.render.presets.drawKineticDash
 import id.nama.hiqeo.feature.kartu.render.presets.drawMattePrint
+import id.nama.hiqeo.feature.kartu.render.presets.drawModularDeck
+import id.nama.hiqeo.feature.kartu.render.presets.drawPeakWindow
+import id.nama.hiqeo.feature.kartu.render.presets.drawRouteReceipt
 import id.nama.hiqeo.feature.kartu.render.presets.drawRouteSilhouette
+import id.nama.hiqeo.feature.kartu.render.presets.drawSlicedBands
 import id.nama.hiqeo.feature.kartu.render.presets.drawStreakCard
 import id.nama.hiqeo.feature.kartu.render.presets.drawVerticalIndex
+import id.nama.hiqeo.feature.kartu.render.presets.drawWaypointLine
 import id.nama.hiqeo.feature.kartu.render.presets.matteWindow
 import java.io.IOException
 import kotlin.math.max
@@ -74,6 +85,16 @@ private fun CardCanvas.drawHike(data: KartuData) = when (style.preset) {
     KartuPreset.VerticalIndex -> drawVerticalIndex(data)
     KartuPreset.GiantMetric -> drawGiantMetric(data)
     KartuPreset.MattePrint -> drawMattePrint(data)
+    KartuPreset.PeakWindow -> drawPeakWindow(data)
+    KartuPreset.EditorialStem -> drawEditorialStem(data)
+    KartuPreset.HeroNumeral -> drawHeroNumeral(data)
+    KartuPreset.ModularDeck -> drawModularDeck(data)
+    KartuPreset.CockpitHud -> drawCockpitHud(data)
+    KartuPreset.WaypointLine -> drawWaypointLine(data)
+    KartuPreset.ElevationTable -> drawElevationTable(data)
+    KartuPreset.KineticDash -> drawKineticDash(data)
+    KartuPreset.RouteReceipt -> drawRouteReceipt(data)
+    KartuPreset.SlicedBands -> drawSlicedBands(data)
     KartuPreset.Badge, KartuPreset.Streak -> error("${style.preset} bukan preset sesi")
 }
 
@@ -81,7 +102,7 @@ private fun CardCanvas.drawHike(data: KartuData) = when (style.preset) {
 internal fun photoWindow(preset: KartuPreset, w: Float, h: Float): RectF = if (preset == KartuPreset.MattePrint) matteWindow(w, h) else RectF(0f, 0f, w, h)
 
 /** Foto tampil hitam-putih di preset ini. */
-internal val KartuPreset.monochrome: Boolean get() = false
+internal val KartuPreset.monochrome: Boolean get() = this == KartuPreset.ElevationTable || this == KartuPreset.KineticDash
 
 private fun Canvas.drawPhoto(photo: Bitmap, style: KartuStyle, w: Float, h: Float) {
     val window = photoWindow(style.preset, w, h)
@@ -89,10 +110,9 @@ private fun Canvas.drawPhoto(photo: Bitmap, style: KartuStyle, w: Float, h: Floa
     val scale = window.width() / crop.width
     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     if (style.preset.monochrome) paint.colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
-    save()
-    clipRect(window)
-    drawBitmap(photo, Matrix().apply { setScale(scale, scale); postTranslate(window.left - crop.left * scale, window.top - crop.top * scale) }, paint)
-    restore()
+    withClip(window) {
+        drawBitmap(photo, Matrix().apply { setScale(scale, scale); postTranslate(window.left - crop.left * scale, window.top - crop.top * scale) }, paint)
+    }
 }
 
 internal fun isAxisSwapped(orientation: Int): Boolean = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||

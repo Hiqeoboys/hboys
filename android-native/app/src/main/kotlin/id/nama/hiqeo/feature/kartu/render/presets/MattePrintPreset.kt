@@ -2,6 +2,7 @@ package id.nama.hiqeo.feature.kartu.render.presets
 
 import android.graphics.Paint
 import android.graphics.RectF
+import androidx.core.graphics.withSave
 import id.nama.hiqeo.feature.kartu.domain.KartuData
 import id.nama.hiqeo.feature.kartu.domain.readableInkOn
 import id.nama.hiqeo.feature.kartu.render.CardCanvas
@@ -19,10 +20,10 @@ internal fun matteWindow(w: Float, h: Float): RectF {
 /** Cetakan foto bersudut tajam di atas kertas matte; warna aksen adalah warna kertasnya. */
 internal fun CardCanvas.drawMattePrint(data: KartuData) {
     val window = matteWindow(w, h)
-    canvas.save()
-    canvas.clipOutRect(window)
-    canvas.drawColor(accent)
-    canvas.restore()
+    canvas.withSave {
+        clipOutRect(window)
+        drawColor(accent)
+    }
     if (!hasPhoto) {
         backdrop(window)
         // Tanpa foto, jendela diisi rute agar kartu tidak kosong.

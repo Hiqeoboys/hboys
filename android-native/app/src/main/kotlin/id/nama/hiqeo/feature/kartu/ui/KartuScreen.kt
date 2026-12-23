@@ -8,6 +8,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -249,7 +250,9 @@ private fun CardPreview(state: KartuUiState, onEdit: ((KartuStyle) -> KartuStyle
                     }
                 }
                 drawImage(layer.image, dstSize = IntSize(size.width.toInt(), size.height.toInt()))
-            },
+            }
+            // Kartu gelap menyatu dengan latar editor; garis ini hanya ada di pratinjau.
+            .border(1.dp, LocalHiqeoColors.current.hairline),
     )
     BusyDot(state.rendering || state.photoLoading, if (state.photoLoading) "Memuat foto" else "Menggambar ulang kartu", Modifier.align(Alignment.TopEnd))
 }

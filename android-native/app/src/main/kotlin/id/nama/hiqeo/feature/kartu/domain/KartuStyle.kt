@@ -124,7 +124,7 @@ data class KartuStyle(
             preset.inkOn == InkOn.Backdrop && solid != null -> readableInkOn(solid)
             else -> preset.ink
         }
-        val hidden = this.accent == null && preset.inkOn == InkOn.Backdrop && solid != null && contrast(accent, solid) < 1.6
+        val hidden = this.accent == null && preset.inkOn == InkOn.Backdrop && solid != null && contrast(accent, solid) < 2.0
         return ink to if (hidden) ink else accent
     }
 }

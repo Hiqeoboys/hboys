@@ -6,7 +6,7 @@ Audit ini hanya membaca kode; tidak ada kode aplikasi yang diubah. Pembandingnya
 
 Lokasi berkas relatif terhadap `app/src/main/kotlin/id/nama/hiqeo/`. Nomor baris merujuk ke commit di atas.
 
-**Status 23 Desember 2026:** Batch 1 (Keselamatan), Batch 2 (Kesan pertama dan jalan buntu), Batch 3 (Penyeragaman komponen), dan Batch 4 (Polish layar sekunder) selesai di kode, menunggu uji di HP fisik. Baris yang terkait di bawah sudah diperbarui.
+**Status 23 Desember 2026:** Batch 1 (Keselamatan), Batch 2 (Kesan pertama dan jalan buntu), Batch 3 (Penyeragaman komponen), Batch 4 (Polish layar sekunder), dan Batch 5 (Kartu dan berbagi) selesai di kode, menunggu uji di HP fisik. Baris yang terkait di bawah sudah diperbarui.
 
 ## Ringkasan
 
@@ -118,8 +118,8 @@ Status: `Belum Ada UI / Stub`, `Masih Polos`, `Perlu Polish Lanjutan`, `Sudah Ma
 | Daftar Riwayat: `feature/history/ui/HistoryScreens.kt` | Sudah Matang | Batch 4: "Mulai aktivitas" saat kosong. Tombol Strava hilang bagi tamu tanpa penjelasan. | Rendah |
 | Detail Riwayat: `HistoryDetailScreen.kt`, `SessionReportSections.kt` | Sudah Matang | Batch 3: label 11 sp, putar ulang dan pemilih segmen 48 dp. Batch 4: "Kembali" saat sesi tidak ditemukan dan "Coba lagi" saat peta berhenti. Tidak ada peta layar penuh (bagian 2). | Rendah |
 | Segmen jalur: `SegmentSection.kt` | Sudah Matang | Batch 4: tiap angka punya label dan kolom sendiri, `tabular()`. `DeltaBar` tidak dipakai karena bagian ini tidak punya sesi pembanding (K9). | Rendah |
-| Pencapaian: `feature/achievements/ui/AchievementsScreen.kt` | Sudah Matang | Batch 3: sheet kaca, kerangka, dan saringan 48 dp. Batch 4: `HiqeoButton` dan `HiqeoStateView`. Bagikan streak dan lencana masih berupa teks (Batch 5). | Rendah |
-| Editor Kartu: `feature/kartu/ui/KartuScreen.kt` | Perlu Polish Lanjutan | 4 preset (Flutter 20), dipilih lewat chip teks tanpa gambar kecil. Tanpa rasio, editor teks, warna, geser dan zoom, atau simpan ke galeri. Kerangka muat hanya selebar 60% karena `rows = 1`. Tidak ada tanda saat kartu digambar ulang. | Tinggi |
+| Pencapaian: `feature/achievements/ui/AchievementsScreen.kt` | Sudah Matang | Batch 3: sheet kaca, kerangka, dan saringan 48 dp. Batch 4: `HiqeoButton` dan `HiqeoStateView`. Batch 5: "Bagikan Streak" dan "Bagikan Lencana" membuka editor kartu. | Rendah |
+| Editor Kartu: `feature/kartu/ui/KartuScreen.kt`, `KartuTools.kt` | Sudah Matang | Batch 5: 14 preset bergambar kecil dari kartu pengguna, 7 rasio, teks, warna, geser dan zoom foto, simpan ke galeri, serta kartu Streak dan Lencana. Enam preset dan latar video ditunda (lihat Batch 5). **[cek di HP]** | Rendah |
 | Sheet Strava: `feature/strava/ui/StravaImportSheet.kt` | Sudah Matang | Batch 3: sheet kaca, dan daftar bergulir bersama isi sheet sehingga tidak terpotong **[cek di HP]**. Batch 4: kerangka sejak muat pertama, keadaan "Strava belum terhubung", dan tombol "Impor". | Rendah |
 | Paywall: `feature/plus/ui/PaywallScreen.kt` | Sudah Matang | Batch 4: isi Syarat dan Privasi lengkap, dan Privasi membuka halaman web. Belum ada halaman web untuk Syarat. Paket Pelajar tampil tanpa verifikasi. Tab paket 44 dp. | Sedang |
 | Halaman terkunci dan pemberitahuan Plus: `PlusWidgets.kt` | Sudah Matang | Batch 2: `PlusNotice` punya slot tombol. | Rendah |
@@ -147,8 +147,7 @@ Ini pekerjaan fitur, bukan polish.
 | Verifikasi pelajar | `plus/presentation/student_verification_page.dart` | Tidak ada. Paket Pelajar tampil di Paywall tanpa jalur verifikasi. |
 | Kelola langganan | `plus/presentation/manage_subscription_page.dart` | Tombol membuka Play Store. Sakelar cadangan cloud sudah ada di Pengaturan. Status paket, tanggal berlaku, dan masa tenggang belum punya halaman. |
 | Riwayat langganan | `plus/presentation/widgets/plus_subscription_history_card.dart` | Tidak ada. |
-| Editor Kartu Streak dan Lencana | `achievements/presentation/story_card_editor_page.dart` | Diganti berbagi teks. |
-| 16 preset kartu, rasio, teks, warna, geser/zoom, latar video, simpan ke galeri | `kartu/presentation/` | 4 preset dan latar foto saja. |
+| 6 preset kartu dan latar video | `kartu/presentation/` | 14 dari 20 preset ada, dengan latar foto, gradien, atau warna polos. Alasannya ada di Batch 5. |
 | Video putar ulang Rekap 9:16 | `plus/application/annual_recap_video_exporter.dart` | Tidak ada; butuh encoder. |
 | Peta riwayat layar penuh | `history/presentation/history_fullscreen_map_page.dart` | Tidak ada. Dipakai juga di profil publik Flutter. |
 | Panduan baterai dari layar rekam | `onboarding/permission_onboarding_page.dart` | Izin sudah dijelaskan di alur rekam (Batch 2). Optimasi baterai hanya ada di Pengaturan. |
@@ -173,7 +172,7 @@ Tidak perlu di-port:
 7. **Satu gaya sheet dan satu gaya dialog (selesai di Batch 3).** Sheet memakai `GlassSheetHost`. Dialog memakai `HiqeoDialog`, bukan `HiqeoAlertDialog`, karena tombol bertumpuk tidak terpotong oleh label panjang atau huruf besar.
 8. **Data tubuh untuk kalori.** Flutter punya dialognya tetapi tidak pernah membukanya, dan Android selalu menghitung dengan 170 cm / 65 kg. Tambahkan dua kolom di Akun, atau tulis asumsi itu di dekat angka kalori. Teks di Akun dan Lengkapi Profil yang menyebut tanggal lahir dipakai untuk kalori sudah dikoreksi di Batch 2; datanya sendiri belum ada.
 9. **Font "Buka Panduan Lengkap" di Beranda (selesai di Batch 4).** Android tadinya meniru kekeliruan font Flutter; kini memakai Plus Jakarta Sans.
-10. **Pemilih preset Kartu berupa gambar kecil** dari kartu pengguna sendiri, bukan nama preset.
+10. **Pemilih preset Kartu berupa gambar kecil (selesai di Batch 5)** dari kartu pengguna sendiri, bukan nama preset.
 
 ## 4. Usulan batch pengerjaan
 
@@ -321,12 +320,61 @@ Ukuran selesai (terpenuhi): tidak ada lagi keadaan gagal atau kosong tanpa jalan
 11. Paywall: Privasi membuka halaman web, dan isi Syarat bisa digulir.
 12. Latar Kontak Darurat dan Profil publik saat berpindah layar.
 
-### Batch 5: Kartu dan berbagi (Tinggi, pekerjaan besar)
+### Batch 5: Kartu dan berbagi (Tinggi) — kode selesai, menunggu uji di HP fisik
 
-- [ ] Pemilih preset bergambar, rasio, simpan ke galeri.
-- [ ] Editor teks, warna, geser, dan zoom.
-- [ ] Preset tambahan secara bertahap; pilih dulu yang paling dipakai.
-- [ ] Kartu Streak dan Lencana dengan mesin gambar yang sama.
+Berkas: `feature/kartu/` (`KartuStyle.kt`, `KartuData.kt`, `ShareCardTier.kt`, `CardCanvas.kt`, `KartuRenderer.kt`, `presets/`, `KartuScreen.kt`, `KartuTools.kt`, `KartuViewModel.kt`, `KartuSharer.kt`), `core/media/GallerySaver.kt`, `StatusBarIcons.kt`, `AchievementsScreen.kt`, `ChatMedia.kt`, `ChatMediaSharer.kt`.
+
+5A, mesin dan editor:
+
+- [x] Pemilih preset bergambar, rasio, simpan ke galeri.
+- [x] Editor teks, warna, geser, dan zoom.
+- [x] Kerangka muat selebar layar dan tanda saat kartu digambar ulang.
+
+5B, isi:
+
+- [x] Sepuluh preset tambahan: Jendela puncak, Editorial, Angka hero, Panel modul, Kokpit, Titik kontrol, Tabel elevasi, Kinetik, Struk, Pita metrik.
+- [x] Kartu Streak dan Lencana dengan mesin gambar yang sama.
+
+Keputusan:
+
+- **Dua lapis.** Foto di bawah, semua yang lain di atasnya. Pratinjau menggeser foto langsung di GPU tanpa menggambar ulang teks, dan hasilnya sama dengan berkas ekspor.
+- **Simpan ke galeri.** API 29 ke atas memakai `MediaStore` ke `Pictures/Hiqeo` tanpa izin. API 26 sampai 28 memakai pemilih dokumen sistem (`CreateDocument`), bukan `WRITE_EXTERNAL_STORAGE` dengan `maxSdkVersion="28"`, sehingga tidak ada izin baru di manifest dan tidak ada keadaan "izin ditolak".
+- **Tata letak editor diubah dari Flutter.** Flutter menumpuk empat baris kontrol di bawah kartu, sehingga kartunya kecil. Di sini satu panel terbuka pada satu waktu, dan pilihan alat serta tombol Simpan dan Bagikan berada di zona ibu jari. Saat mengetik, keduanya disembunyikan supaya kartu tetap terlihat.
+- **Zoom punya penggeser** selain cubitan, untuk pemakaian satu tangan dan TalkBack.
+- **Judul bawaan adalah nama gunung atau jalur**, bukan kata umum seperti "TRAIL" di Flutter.
+- **Thumbnail** bersisi terpanjang 288 px, digambar satu per satu dari salinan foto 480 px, dan hanya saat alat Preset terbuka.
+
+Ditemukan dan diperbaiki selama pengerjaan:
+
+- Flutter mengarang profil ketinggian dan bentuk rute saat sesi tidak punya titik GPS. Di sini bagian itu dikosongkan.
+- Di Flutter, menarik foto melewati tepi menyimpan jarak berlebih, sehingga arah balik terasa macet. Di sini posisi disimpan setelah dibatasi.
+- Ekspor lanskap Flutter hanya 1080 × 608. Di sini sisi pendek selalu 1080 px.
+- Titik puncak di preset Titik kontrol ditempatkan menurut panjang rute, bukan urutan titik GPS.
+- Penyimpanan media chat dan kartu kini memakai satu fungsi (`saveToGallery`).
+
+Tidak dikerjakan, beserta alasannya:
+
+- Preset `SpikyTrend`, `SplitAxisStats`, `MicroEditorial`, dan `HairlineLog`: susunan teks dan angkanya mirip preset yang sudah ada.
+- Preset `SmokedPanel` dan `PaceDualWave`: kurva "pace" di Flutter diturunkan dari ketinggian, bukan data kecepatan. Porting berarti menampilkan data yang salah.
+- Latar video: butuh encoder sendiri, sama seperti video Rekap 9:16.
+- Latar transparan: di Flutter hanya dipakai di dalam ekspor video, tidak bisa dipilih pengguna.
+- Matriks 12 × 10 warna, menggeser tulisan, dan mengingat preset terakhir.
+
+Ukuran selesai (terpenuhi di kode): kartu bisa diatur, disimpan, dan dibagikan tanpa keluar dari satu layar, dan tidak ada lagi berbagi teks polos di Pencapaian.
+
+**[cek di HP]** untuk Batch 5:
+
+1. Geser dan cubit foto kamera 12 MP ke atas di semua rasio: halus, tidak keluar kanvas, dan posisi di berkas hasil sama dengan pratinjau.
+2. Gulir 14 preset dengan foto terpasang, lalu ganti foto beberapa kali: tidak tersendat dan aplikasi tidak ditutup sistem.
+3. Simpan di Android 10 ke atas: kartu muncul di galeri, folder `Pictures/Hiqeo`. Simpan di Android 8 atau 9: pemilih berkas terbuka dan hasilnya terlihat di galeri.
+4. Bagikan ke WhatsApp dan Instagram Story: gambar tajam dan tidak terpotong pada rasio 9:16.
+5. Panel Teks dengan keyboard terbuka di layar 360 dp: kartu dan kolom yang diketik sama-sama terlihat, dan Back menutup keyboard dulu.
+6. Editor dalam posisi lanskap dan pada skala huruf 0,9 dan 1,3.
+7. Tema terang: ikon status bar terang di editor, lalu kembali gelap setelah keluar.
+8. TalkBack: penggeser zoom, nama warna, dan pilihan preset terbaca.
+9. Bagikan Streak dan Bagikan Lencana dari Pencapaian: editor terbuka, dan Back kembali ke Pencapaian.
+10. Getaran di pilihan alat, preset, rasio, dan warna: terasa sekali per ketukan.
+11. Tanda gambar ulang di sudut kartu: hanya muncul bila prosesnya terasa lama.
 
 ### Batch 6: Fitur Plus dan Riwayat (fitur baru)
 
