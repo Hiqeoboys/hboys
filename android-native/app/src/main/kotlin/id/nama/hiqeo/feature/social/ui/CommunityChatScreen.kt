@@ -69,6 +69,7 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import id.nama.hiqeo.R
 import id.nama.hiqeo.core.media.CHAT_VIDEO_MAX_SECONDS
+import id.nama.hiqeo.core.media.canSaveToGallery
 import id.nama.hiqeo.core.network.dto.CommunityMemberDto
 import id.nama.hiqeo.core.network.dto.CommunityMessageDto
 import id.nama.hiqeo.feature.plus.ui.FULL_PLAN_LABEL

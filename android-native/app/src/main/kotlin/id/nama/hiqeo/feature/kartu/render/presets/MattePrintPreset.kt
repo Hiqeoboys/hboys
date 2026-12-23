@@ -1,64 +1,38 @@
 package id.nama.hiqeo.feature.kartu.render.presets
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import id.nama.hiqeo.feature.kartu.domain.KartuData
-import id.nama.hiqeo.feature.kartu.render.KARTU_HEIGHT
-import id.nama.hiqeo.feature.kartu.render.KARTU_WIDTH
-import id.nama.hiqeo.feature.kartu.render.argb
-import id.nama.hiqeo.feature.kartu.render.drawBackdropCover
-import id.nama.hiqeo.feature.kartu.render.drawRoutePolyline
-import id.nama.hiqeo.feature.kartu.render.drawVerticalScrim
-import id.nama.hiqeo.feature.kartu.render.fitSingleLine
-import id.nama.hiqeo.feature.kartu.render.textPaint
+import id.nama.hiqeo.feature.kartu.domain.readableInkOn
+import id.nama.hiqeo.feature.kartu.render.CardCanvas
+import id.nama.hiqeo.feature.kartu.render.CardFont
+import id.nama.hiqeo.feature.kartu.render.alpha
+import kotlin.math.min
 
-private const val MATTE_PAPER = 0xFFF1EFE8.toInt()
-private const val MATTE_INK = 0xFF0C1B33.toInt()
+/** Jendela foto preset matte, dipakai juga oleh pratinjau untuk membatasi gestur. */
+internal fun matteWindow(w: Float, h: Float): RectF {
+    val u = min(w, h)
+    val side = u * 0.088f
+    return RectF(side, u * 0.2f, w - side, h - u * 0.26f)
+}
 
-/** Preset 4 (None): bingkai matte tajam 0 derajat tanpa logo Hiqeo di semua tier. */
-internal fun drawMattePrintPreset(canvas: Canvas, data: KartuData, backdrop: Bitmap?) {
-    canvas.drawColor(MATTE_PAPER)
-
-    val viewport = RectF(64f, 64f, KARTU_WIDTH - 64f, 1020f)
-    canvas.drawRect(viewport, Paint().apply { color = 0xFF101926.toInt() })
-    if (backdrop != null) {
-        canvas.save()
-        canvas.clipRect(viewport)
-        drawBackdropCover(canvas, backdrop, viewport)
-        drawVerticalScrim(canvas, viewport, argb(70, 0x0B121D), argb(40, 0x0B121D), argb(150, 0x0B121D))
-        canvas.restore()
-    } else {
-        drawVerticalScrim(canvas, viewport, 0xFF1A283B.toInt(), 0xFF101926.toInt(), 0xFF0B111B.toInt())
+/** Cetakan foto bersudut tajam di atas kertas matte; warna aksen adalah warna kertasnya. */
+internal fun CardCanvas.drawMattePrint(data: KartuData) {
+    val window = matteWindow(w, h)
+    canvas.save()
+    canvas.clipOutRect(window)
+    canvas.drawColor(accent)
+    canvas.restore()
+    if (!hasPhoto) {
+        backdrop(window)
+        // Tanpa foto, jendela diisi rute agar kartu tidak kosong.
+        val inset = min(window.width(), window.height()) * 0.16f
+        route(data.route, RectF(window.left + inset, window.top + inset, window.right - inset, window.bottom - inset), u * 0.012f, readableInkOn(solid ?: style.preset.backdrop[1]), 0xFFF97316.toInt())
     }
-
-    if (data.hasRoute) {
-        drawRoutePolyline(
-            canvas = canvas,
-            data = data,
-            box = RectF(viewport.left + 72f, viewport.top + 84f, viewport.right - 72f, viewport.bottom - 84f),
-            strokeColor = Color.WHITE,
-            strokeWidth = 9f,
-            glowColor = argb(65, Color.WHITE),
-            padding = 28f,
-        )
-    }
-
-    val titlePaint = textPaint(MATTE_INK, 54f, bold = true)
-    val datePaint = textPaint(argb(175, MATTE_INK), 26f, align = Paint.Align.RIGHT, letterSpacing = 0.14f, monospace = true)
-    canvas.drawText(data.dateLabel(), KARTU_WIDTH - 64f, 1120f, datePaint)
-    val maxTitleW = (KARTU_WIDTH - 128f) - datePaint.measureText(data.dateLabel()) - 28f
-    canvas.drawText(fitSingleLine(data.mountainTitle.uppercase(), titlePaint, maxTitleW), 64f, 1126f, titlePaint)
-
-    val rulePaint = Paint().apply {
-        color = argb(55, MATTE_INK)
-        strokeWidth = 2f
-    }
-    canvas.drawLine(64f, 1164f, KARTU_WIDTH - 64f, 1164f, rulePaint)
-
-    val metricsPaint = textPaint(argb(215, MATTE_INK), 30f, bold = true, letterSpacing = 0.08f, monospace = true)
-    val summary = "${data.distanceLabel}  ·  ${data.timeLabel}  ·  ${data.gainLabel}  ·  ${data.maxElevationLabel}"
-    canvas.drawText(fitSingleLine(summary, metricsPaint, KARTU_WIDTH - 128f), 64f, 1236f, metricsPaint)
+    val width = window.width()
+    text(title.uppercase(), w / 2, window.top - u * 0.036f, u * 0.092f, width, font = CardFont.Heavy, align = Paint.Align.CENTER, shadow = false, minScale = 0.4f)
+    text(subtitle.uppercase(), w / 2, window.bottom + u * 0.104f, u * 0.092f, width, font = CardFont.Heavy, align = Paint.Align.CENTER, shadow = false, minScale = 0.4f)
+    val base = window.bottom + u * 0.18f
+    val date = text(data.dateLabel(), window.right, base, u * 0.032f, width * 0.4f, ink.alpha(0.72f), align = Paint.Align.RIGHT, spacing = 0.03f, shadow = false)
+    text("${data.distanceLabel}  ·  ${data.gainLabel}  ·  ${data.timeLabel}", window.left, base, u * 0.032f, width - date - u * 0.03f, ink.alpha(0.82f), spacing = 0.03f, shadow = false)
 }

@@ -1,81 +1,57 @@
 package id.nama.hiqeo.feature.kartu.render.presets
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import id.nama.hiqeo.R
 import id.nama.hiqeo.feature.kartu.domain.KartuData
-import id.nama.hiqeo.feature.kartu.render.KARTU_HEIGHT
-import id.nama.hiqeo.feature.kartu.render.KARTU_WIDTH
-import id.nama.hiqeo.feature.kartu.render.argb
-import id.nama.hiqeo.feature.kartu.render.drawBackdropCover
-import id.nama.hiqeo.feature.kartu.render.drawBrandMark
-import id.nama.hiqeo.feature.kartu.render.drawRoutePolyline
-import id.nama.hiqeo.feature.kartu.render.drawVerticalScrim
-import id.nama.hiqeo.feature.kartu.render.fitSingleLine
-import id.nama.hiqeo.feature.kartu.render.textPaint
+import id.nama.hiqeo.feature.kartu.domain.readableInkOn
+import id.nama.hiqeo.feature.kartu.render.CardCanvas
+import id.nama.hiqeo.feature.kartu.render.CardFont
+import id.nama.hiqeo.feature.kartu.render.alpha
 
-/** Preset 1 (SignatureAlways): indeks editorial vertikal dengan garis datum & blok metrik bawah. */
-internal fun drawVerticalIndexPreset(canvas: Canvas, data: KartuData, backdrop: Bitmap?, showBrand: Boolean) {
-    val full = RectF(0f, 0f, KARTU_WIDTH.toFloat(), KARTU_HEIGHT.toFloat())
-    canvas.drawColor(0xFF0E1520.toInt())
-    if (backdrop != null) {
-        drawBackdropCover(canvas, backdrop, full)
-        drawVerticalScrim(canvas, full, argb(175, 0x0A101A), argb(115, 0x0A101A), argb(225, 0x070B12))
-    } else {
-        drawVerticalScrim(canvas, full, 0xFF152236.toInt(), 0xFF0E1520.toInt(), 0xFF080D15.toInt())
+/** Judul serif di tengah, lalu indeks dua kolom di sepanjang garis tegak. */
+internal fun CardCanvas.drawVerticalIndex(data: KartuData) {
+    if (!hasPhoto) backdrop()
+    scrim(0.42f, 0.34f, 0.56f)
+    val edge = u * 0.09f
+    val center = w / 2
+    var y = edge * 0.9f
+    y += block(title, center, y, u * 0.098f, w - 2 * edge, 2, font = CardFont.Serif, align = Paint.Align.CENTER, lineHeight = 0.96f)
+    y += u * 0.018f
+    y += block(subtitle, center, y, u * 0.034f, w - 2 * edge, 2, ink.alpha(0.88f), CardFont.Medium, Paint.Align.CENTER)
+
+    val bottom = h - edge * 0.9f
+    brand(center, bottom, Paint.Align.CENTER)
+    val top = y + u * 0.05f
+    val floor = bottom - u * 0.09f
+    val column = if (landscape) w * 0.28f else edge + (w - 2 * edge) * 0.22f
+    line(column, top, column, floor, ink.alpha(0.72f), u * 0.0028f)
+
+    val rows = listOf(
+        Triple(R.drawable.ic_lucide_route, "JARAK & WAKTU", "${data.distanceLabel}  ·  ${data.timeLabel}"),
+        Triple(R.drawable.ic_lucide_mountain, "ELEVASI", "Tanjakan ${data.gainLabel}  ·  Maks ${data.maxElevationShortLabel}"),
+        Triple(R.drawable.ic_lucide_gauge, "RITME", "Pace rata ${data.averagePaceLabel}  ·  ${data.dateText()}"),
+        Triple(R.drawable.ic_lucide_activity, "INTENSITAS", ""),
+    ).take(((floor - top) / (u * 0.128f)).toInt().coerceIn(2, 4)) // Kartu pendek kehilangan baris terakhir, bukan menumpuk.
+    val pitch = (floor - top) / rows.size
+    val icon = u * 0.06f
+    val left = column + u * 0.038f
+    rows.forEachIndexed { i, (glyph, tag, value) ->
+        val rowTop = top + pitch * i + (pitch - u * 0.115f) / 2
+        icon(glyph, column - u * 0.055f - icon, rowTop + u * 0.002f, icon, ink)
+        val size = u * 0.03f
+        val tagWidth = paint(size, ink, CardFont.Heavy, 0.06f).measureText(tag) + u * 0.036f
+        fill(RectF(left, rowTop, left + tagWidth, rowTop + size * 1.6f), accent)
+        text(tag, left + u * 0.018f, rowTop + size * 1.16f, size, tagWidth, readableInkOn(accent), CardFont.Heavy, spacing = 0.06f, shadow = false)
+        if (value.isNotEmpty()) {
+            text(value, left, rowTop + u * 0.1f, u * 0.039f, w - edge * 0.6f - left)
+        } else {
+            val square = u * 0.036f
+            repeat(5) { n ->
+                val x = left + n * square * 1.4f
+                val box = RectF(x, rowTop + u * 0.066f, x + square, rowTop + u * 0.066f + square)
+                if (n < data.effortScore) fill(box, accent) else outline(box, ink.alpha(0.8f), u * 0.0035f)
+            }
+        }
     }
-
-    val hairline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = argb(85, Color.WHITE)
-        strokeWidth = 2f
-    }
-    canvas.drawLine(80f, 76f, 80f, KARTU_HEIGHT - 76f, hairline)
-    canvas.drawLine(80f, 152f, KARTU_WIDTH - 76f, 152f, hairline)
-    canvas.drawLine(80f, 1020f, KARTU_WIDTH - 76f, 1020f, hairline)
-
-    val labelPaint = textPaint(argb(190, Color.WHITE), 24f, bold = false, letterSpacing = 0.16f, monospace = true)
-    canvas.drawText("01 / CATATAN LINTASAN", 112f, 122f, labelPaint)
-    if (showBrand) {
-        drawBrandMark(canvas, KARTU_WIDTH - 76f, 122f, Color.WHITE, Paint.Align.RIGHT)
-    }
-
-    val datePaint = textPaint(argb(180, Color.WHITE), 26f, letterSpacing = 0.14f, monospace = true)
-    canvas.drawText(data.dateLabel(), 112f, 224f, datePaint)
-
-    val titlePaint = textPaint(Color.WHITE, 72f, bold = true)
-    canvas.drawText(fitSingleLine(data.mountainTitle, titlePaint, KARTU_WIDTH - 192f), 112f, 314f, titlePaint)
-
-    val routeBox = RectF(112f, 390f, KARTU_WIDTH - 80f, 960f)
-    if (data.hasRoute) {
-        drawRoutePolyline(
-            canvas = canvas,
-            data = data,
-            box = routeBox,
-            strokeColor = Color.WHITE,
-            strokeWidth = 8f,
-            glowColor = argb(65, 0x38BDF8),
-            padding = 36f,
-        )
-    } else {
-        canvas.drawLine(112f, 675f, KARTU_WIDTH - 80f, 675f, hairline)
-    }
-
-    val statLabel = textPaint(argb(165, Color.WHITE), 22f, letterSpacing = 0.15f, monospace = true)
-    val statValue = textPaint(Color.WHITE, 54f, bold = true)
-    val colWidth = (KARTU_WIDTH - 192f) / 3f
-    val stats = listOf(
-        "JARAK" to data.distanceLabel,
-        "DURASI" to data.timeLabel,
-        "TANJAKAN" to data.gainLabel,
-    )
-    stats.forEachIndexed { idx, (label, value) ->
-        val x = 112f + idx * colWidth
-        canvas.drawText(label, x, 1088f, statLabel)
-        canvas.drawText(fitSingleLine(value, statValue, colWidth - 16f), x, 1158f, statValue)
-    }
-
-    val footerText = "PUNCAK ${data.maxElevationLabel}  ·  PACE ${data.averagePaceLabel}"
-    canvas.drawText(fitSingleLine(footerText, labelPaint, KARTU_WIDTH - 192f), 112f, 1246f, labelPaint)
 }

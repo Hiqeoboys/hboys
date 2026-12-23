@@ -1,76 +1,59 @@
 package id.nama.hiqeo.feature.kartu.render.presets
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import id.nama.hiqeo.R
 import id.nama.hiqeo.feature.kartu.domain.KartuData
-import id.nama.hiqeo.feature.kartu.render.KARTU_HEIGHT
-import id.nama.hiqeo.feature.kartu.render.KARTU_WIDTH
-import id.nama.hiqeo.feature.kartu.render.argb
-import id.nama.hiqeo.feature.kartu.render.drawBackdropCover
-import id.nama.hiqeo.feature.kartu.render.drawBrandMark
-import id.nama.hiqeo.feature.kartu.render.drawRoutePolyline
-import id.nama.hiqeo.feature.kartu.render.drawVerticalScrim
-import id.nama.hiqeo.feature.kartu.render.fitSingleLine
-import id.nama.hiqeo.feature.kartu.render.textPaint
+import id.nama.hiqeo.feature.kartu.domain.readableInkOn
+import id.nama.hiqeo.feature.kartu.render.CardCanvas
+import id.nama.hiqeo.feature.kartu.render.CardFont
+import id.nama.hiqeo.feature.kartu.render.alpha
+import kotlin.math.max
 
-/** Preset 3 (FreeOnly): angka jarak raksasa dengan bilah metrik tajam di bagian bawah. */
-internal fun drawGiantMetricPreset(canvas: Canvas, data: KartuData, backdrop: Bitmap?, showBrand: Boolean) {
-    val full = RectF(0f, 0f, KARTU_WIDTH.toFloat(), KARTU_HEIGHT.toFloat())
-    canvas.drawColor(0xFF101318.toInt())
-    if (backdrop != null) {
-        drawBackdropCover(canvas, backdrop, full)
-        drawVerticalScrim(canvas, full, argb(165, 0x0B0E14), argb(120, 0x0B0E14), argb(235, 0x080A0F))
-    } else {
-        drawVerticalScrim(canvas, full, 0xFF1B202A.toInt(), 0xFF101318.toInt(), 0xFF0A0C10.toInt())
-    }
+/** Kepala bertipografi campuran, tiga kapsul metrik, dan angka jarak raksasa yang tembus pandang. */
+internal fun CardCanvas.drawGiantMetric(data: KartuData) {
+    if (!hasPhoto) backdrop()
+    scrim(0.36f, 0.14f, 0.34f)
+    val edge = u * 0.07f
+    val center = w / 2
+    var y = edge
+    y += block(title, center, y, u * 0.072f, w - 2 * edge, 2, align = Paint.Align.CENTER)
+    y += u * 0.052f
+    text(subtitle, center, y, u * 0.046f, w - 2 * edge, ink.alpha(0.92f), CardFont.Medium, Paint.Align.CENTER, italic = true)
+    y += u * 0.058f
+    text("${data.dateText()}  ·  ${data.averagePaceLabel}", center, y, u * 0.034f, w - 2 * edge, ink.alpha(0.88f), CardFont.Medium, Paint.Align.CENTER)
 
-    val topMeta = textPaint(argb(200, 0xECECE6), 24f, letterSpacing = 0.16f, monospace = true)
-    canvas.drawText(data.dateLabel(), 76f, 114f, topMeta)
-    if (showBrand) {
-        drawBrandMark(canvas, KARTU_WIDTH - 76f, 114f, Color.WHITE, Paint.Align.RIGHT)
-    }
-
-    val titlePaint = textPaint(Color.WHITE, 52f, bold = true)
-    canvas.drawText(fitSingleLine(data.mountainTitle, titlePaint, KARTU_WIDTH - 152f), 76f, 192f, titlePaint)
-
-    if (data.hasRoute) {
-        drawRoutePolyline(
-            canvas = canvas,
-            data = data,
-            box = RectF(KARTU_WIDTH - 360f, 240f, KARTU_WIDTH - 76f, 520f),
-            strokeColor = 0xFFECECE6.toInt(),
-            strokeWidth = 6f,
-            padding = 18f,
-        )
-    }
-
-    val heroPaint = textPaint(Color.WHITE, 236f, bold = true)
-    val digits = fitSingleLine(data.distanceKmDigits, heroPaint, KARTU_WIDTH - 152f)
-    canvas.drawText(digits, 72f, 845f, heroPaint)
-
-    val unitPaint = textPaint(0xFFECECE6.toInt(), 42f, bold = true, letterSpacing = 0.2f, monospace = true)
-    canvas.drawText("KILOMETER", 78f, 916f, unitPaint)
-
-    val divider = Paint().apply {
-        color = argb(110, Color.WHITE)
-        strokeWidth = 2f
-    }
-    canvas.drawLine(76f, 1020f, KARTU_WIDTH - 76f, 1020f, divider)
-
-    val labelPaint = textPaint(argb(170, Color.WHITE), 22f, letterSpacing = 0.14f, monospace = true)
-    val valuePaint = textPaint(Color.WHITE, 48f, bold = true)
-    val cols = listOf(
-        "DURASI" to data.timeLabel,
-        "TANJAKAN" to data.gainLabel,
-        (if (data.isJogging) "PACE" else "PUNCAK") to (if (data.isJogging) data.averagePaceLabel else data.maxElevationLabel),
+    val metrics = listOf(
+        Triple(R.drawable.ic_lucide_footprints, "Jarak", data.distanceLabel),
+        Triple(R.drawable.ic_lucide_timer, "Durasi", data.timeLabel),
+        Triple(R.drawable.ic_lucide_trending_up, "Tanjakan", data.gainLabel),
     )
-    val colW = (KARTU_WIDTH - 152f) / 3f
-    cols.forEachIndexed { idx, (label, value) ->
-        val x = 76f + idx * colW
-        canvas.drawText(label, x, 1096f, labelPaint)
-        canvas.drawText(fitSingleLine(value, valuePaint, colW - 16f), x, 1166f, valuePaint)
+    val size = u * 0.037f
+    val pad = u * 0.03f
+    val measure = paint(size, ink, CardFont.Bold)
+    val width = metrics.maxOf { measure.measureText("${it.second}  ${it.third}") } + size * 1.2f + pad * 2.6f
+    val height = u * 0.082f
+    val gap = u * 0.02f
+    y += u * 0.05f
+    val fill = accent.alpha(0.9f)
+    val onFill = readableInkOn(accent)
+    metrics.forEachIndexed { i, (glyph, label, value) ->
+        val left = if (landscape) center - (width * 3 + gap * 2) / 2 + i * (width + gap) else center - width / 2
+        val top = if (landscape) y else y + i * (height + gap)
+        fill(RectF(left, top, left + width, top + height), fill)
+        icon(glyph, left + pad, top + (height - size * 1.2f) / 2, size * 1.2f, onFill)
+        val base = top + height / 2 + size * 0.36f
+        text(label, left + pad * 1.6f + size * 1.2f, base, size, width, onFill.alpha(0.72f), CardFont.Medium, shadow = false)
+        text(value, left + width - pad, base, size, width, onFill, align = Paint.Align.RIGHT, shadow = false)
     }
+    y += if (landscape) height else height * 3 + gap * 2
+
+    val bottom = h - edge
+    brand(center, bottom, Paint.Align.CENTER)
+    val floor = if (showBrand) bottom - u * 0.08f else bottom
+    // Angka mengisi sisa ruang di bawah kapsul.
+    val hero = "${data.distanceKmDigits} KM"
+    val giant = paint(u * 0.4f, ink, CardFont.Heavy, -0.04f)
+    val fit = minOf(1f, (w - 2 * edge) / giant.measureText(hero), max(0.1f, (floor - y - u * 0.04f) / (u * 0.4f * 0.74f)))
+    text(hero, center, y + (floor - y + u * 0.4f * fit * 0.72f) / 2, u * 0.4f * fit, w, ink.alpha(0.46f), CardFont.Heavy, Paint.Align.CENTER, -0.04f, shadow = false)
 }

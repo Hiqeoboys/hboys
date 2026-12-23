@@ -4,26 +4,28 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.LinearGradient
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Shader
-import android.graphics.Typeface
 import android.net.Uri
+import androidx.core.graphics.createBitmap
 import androidx.exifinterface.media.ExifInterface
 import id.nama.hiqeo.core.media.exifMatrix
 import id.nama.hiqeo.core.media.sampleSizeFor
 import id.nama.hiqeo.feature.kartu.domain.KartuData
 import id.nama.hiqeo.feature.kartu.domain.KartuPreset
+import id.nama.hiqeo.feature.kartu.domain.KartuStyle
+import id.nama.hiqeo.feature.kartu.domain.KartuSubject
 import id.nama.hiqeo.feature.kartu.domain.ShareCardAccountTier
-import id.nama.hiqeo.feature.kartu.domain.shouldShowHiqeoBranding
-import id.nama.hiqeo.feature.kartu.render.presets.drawGiantMetricPreset
-import id.nama.hiqeo.feature.kartu.render.presets.drawMattePrintPreset
-import id.nama.hiqeo.feature.kartu.render.presets.drawRouteSilhouettePreset
-import id.nama.hiqeo.feature.kartu.render.presets.drawVerticalIndexPreset
+import id.nama.hiqeo.feature.kartu.render.presets.drawBadgeCard
+import id.nama.hiqeo.feature.kartu.render.presets.drawGiantMetric
+import id.nama.hiqeo.feature.kartu.render.presets.drawMattePrint
+import id.nama.hiqeo.feature.kartu.render.presets.drawRouteSilhouette
+import id.nama.hiqeo.feature.kartu.render.presets.drawStreakCard
+import id.nama.hiqeo.feature.kartu.render.presets.drawVerticalIndex
+import id.nama.hiqeo.feature.kartu.render.presets.matteWindow
 import java.io.IOException
 import kotlin.math.max
 import kotlin.math.min
@@ -31,30 +33,66 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-const val KARTU_WIDTH = 1080
-const val KARTU_HEIGHT = 1350
+/** Sasaran decode foto latar: cukup tajam untuk semua rasio saat diperbesar, kira-kira 14 MB di memori. */
+private const val PHOTO_TARGET = 1440
 
 /**
- * Jalur render Canvas/Bitmap tunggal (K15): dipakai bersama oleh pratinjau, ekspor PNG, dan tes Robolectric.
+ * Jalur render Canvas/Bitmap tunggal (K15) untuk pratinjau, thumbnail, ekspor PNG, dan tes. Kartu selalu tersusun dari dua
+ * lapis: foto di bawah, lalu semua yang lain di atasnya. Karena itu pratinjau bisa menggeser foto sendiri tanpa menggambar
+ * ulang teksnya, dan hasilnya tetap sama dengan berkas ekspor.
  */
 object KartuRenderer {
+    /** [scale] < 1 untuk thumbnail. [drawPhoto] = false menghasilkan lapis atas saja, dengan area foto transparan. */
     fun render(
-        data: KartuData,
-        preset: KartuPreset,
+        context: Context,
+        subject: KartuSubject,
+        style: KartuStyle,
         tier: ShareCardAccountTier,
-        backdrop: Bitmap? = null,
+        photo: Bitmap? = null,
+        scale: Float = 1f,
+        drawPhoto: Boolean = true,
     ): Bitmap {
-        val bitmap = Bitmap.createBitmap(KARTU_WIDTH, KARTU_HEIGHT, Bitmap.Config.ARGB_8888)
+        val (width, height) = style.ratio.size(photo?.let { it.width.toFloat() / it.height })
+        val bitmap = createBitmap((width * scale).roundToInt(), (height * scale).roundToInt())
         val canvas = Canvas(bitmap)
-        val showBrand = shouldShowHiqeoBranding(preset, tier)
-        when (preset) {
-            KartuPreset.VerticalIndex -> drawVerticalIndexPreset(canvas, data, backdrop, showBrand)
-            KartuPreset.RouteSilhouette -> drawRouteSilhouettePreset(canvas, data, backdrop, showBrand)
-            KartuPreset.GiantMetric -> drawGiantMetricPreset(canvas, data, backdrop, showBrand)
-            KartuPreset.MattePrint -> drawMattePrintPreset(canvas, data, backdrop)
+        canvas.scale(scale, scale)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (photo != null && drawPhoto) canvas.drawPhoto(photo, style, w, h)
+        val card = CardCanvas(context, canvas, w, h, style, subject, tier, hasPhoto = photo != null)
+        when (subject) {
+            is KartuSubject.Hike -> card.drawHike(subject.data)
+            is KartuSubject.Badge -> card.drawBadgeCard(subject.badge)
+            is KartuSubject.Streak -> card.drawStreakCard(subject.summary)
         }
         return bitmap
     }
+}
+
+private fun CardCanvas.drawHike(data: KartuData) = when (style.preset) {
+    KartuPreset.RouteSilhouette -> drawRouteSilhouette(data)
+    KartuPreset.VerticalIndex -> drawVerticalIndex(data)
+    KartuPreset.GiantMetric -> drawGiantMetric(data)
+    KartuPreset.MattePrint -> drawMattePrint(data)
+    KartuPreset.Badge, KartuPreset.Streak -> error("${style.preset} bukan preset sesi")
+}
+
+/** Area kartu yang diisi foto, dalam satuan [w] × [h]. */
+internal fun photoWindow(preset: KartuPreset, w: Float, h: Float): RectF = if (preset == KartuPreset.MattePrint) matteWindow(w, h) else RectF(0f, 0f, w, h)
+
+/** Foto tampil hitam-putih di preset ini. */
+internal val KartuPreset.monochrome: Boolean get() = false
+
+private fun Canvas.drawPhoto(photo: Bitmap, style: KartuStyle, w: Float, h: Float) {
+    val window = photoWindow(style.preset, w, h)
+    val crop = style.frame.crop(photo.width.toFloat(), photo.height.toFloat(), window.width(), window.height())
+    val scale = window.width() / crop.width
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    if (style.preset.monochrome) paint.colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+    save()
+    clipRect(window)
+    drawBitmap(photo, Matrix().apply { setScale(scale, scale); postTranslate(window.left - crop.left * scale, window.top - crop.top * scale) }, paint)
+    restore()
 }
 
 internal fun isAxisSwapped(orientation: Int): Boolean = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
@@ -66,8 +104,8 @@ internal fun isAxisSwapped(orientation: Int): Boolean = orientation == ExifInter
 internal fun computeBackdropSampleSize(
     srcWidth: Int,
     srcHeight: Int,
-    targetWidth: Int = KARTU_WIDTH,
-    targetHeight: Int = KARTU_HEIGHT,
+    targetWidth: Int = PHOTO_TARGET,
+    targetHeight: Int = PHOTO_TARGET,
     orientation: Int = ExifInterface.ORIENTATION_NORMAL,
 ): Int {
     if (srcWidth <= 0 || srcHeight <= 0) return 1
@@ -86,8 +124,8 @@ internal fun computeBackdropSampleSize(
 suspend fun decodeBackdropBitmap(
     context: Context,
     uri: Uri,
-    targetWidth: Int = KARTU_WIDTH,
-    targetHeight: Int = KARTU_HEIGHT,
+    targetWidth: Int = PHOTO_TARGET,
+    targetHeight: Int = PHOTO_TARGET,
 ): Bitmap = withContext(Dispatchers.Default) {
     val resolver = context.contentResolver
     fun open() = resolver.openInputStream(uri) ?: throw IOException("Foto latar tidak bisa dibuka.")
@@ -117,109 +155,3 @@ suspend fun decodeBackdropBitmap(
     }
     transformed
 }
-
-internal fun drawBackdropCover(canvas: Canvas, backdrop: Bitmap, dest: RectF) {
-    val srcW = backdrop.width.toFloat()
-    val srcH = backdrop.height.toFloat()
-    if (srcW <= 0f || srcH <= 0f || dest.width() <= 0f || dest.height() <= 0f) return
-    val targetRatio = dest.width() / dest.height()
-    val srcRatio = srcW / srcH
-    val srcRect = if (srcRatio > targetRatio) {
-        val cropW = (srcH * targetRatio).roundToInt().coerceIn(1, backdrop.width)
-        val left = (backdrop.width - cropW) / 2
-        Rect(left, 0, left + cropW, backdrop.height)
-    } else {
-        val cropH = (srcW / targetRatio).roundToInt().coerceIn(1, backdrop.height)
-        val top = (backdrop.height - cropH) / 2
-        Rect(0, top, backdrop.width, top + cropH)
-    }
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    canvas.drawBitmap(backdrop, srcRect, dest, paint)
-}
-
-internal fun drawVerticalScrim(canvas: Canvas, rect: RectF, topColor: Int, midColor: Int, bottomColor: Int) {
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        shader = LinearGradient(
-            rect.left,
-            rect.top,
-            rect.left,
-            rect.bottom,
-            intArrayOf(topColor, midColor, bottomColor),
-            floatArrayOf(0f, 0.48f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-    }
-    canvas.drawRect(rect, paint)
-}
-
-internal fun drawRoutePolyline(
-    canvas: Canvas,
-    data: KartuData,
-    box: RectF,
-    strokeColor: Int,
-    strokeWidth: Float = 8f,
-    glowColor: Int? = null,
-    padding: Float = 24f,
-) {
-    val pts = KartuData.fitRouteToRect(data.route, box.left, box.top, box.width(), box.height(), padding)
-    if (pts.size < 2) return
-    val path = Path().apply {
-        moveTo(pts[0].x, pts[0].y)
-        for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
-    }
-    if (glowColor != null) {
-        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            color = glowColor
-            this.strokeWidth = strokeWidth * 2.4f
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-        canvas.drawPath(path, glowPaint)
-    }
-    val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        color = strokeColor
-        this.strokeWidth = strokeWidth
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
-    canvas.drawPath(path, linePaint)
-
-    val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = strokeColor
-    }
-    canvas.drawCircle(pts.first().x, pts.first().y, strokeWidth * 0.95f, dotPaint)
-    canvas.drawCircle(pts.last().x, pts.last().y, strokeWidth * 1.15f, dotPaint)
-}
-
-internal fun textPaint(
-    color: Int,
-    sizePx: Float,
-    bold: Boolean = false,
-    align: Paint.Align = Paint.Align.LEFT,
-    letterSpacing: Float = 0f,
-    monospace: Boolean = false,
-): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    this.color = color
-    textSize = sizePx
-    textAlign = align
-    this.letterSpacing = letterSpacing
-    typeface = Typeface.create(if (monospace) Typeface.MONOSPACE else Typeface.SANS_SERIF, if (bold) Typeface.BOLD else Typeface.NORMAL)
-}
-
-internal fun drawBrandMark(canvas: Canvas, x: Float, y: Float, color: Int, align: Paint.Align = Paint.Align.RIGHT) {
-    val paint = textPaint(color, sizePx = 28f, bold = true, align = align, letterSpacing = 0.24f)
-    canvas.drawText("HIQEO", x, y, paint)
-}
-
-internal fun fitSingleLine(text: String, paint: Paint, maxWidth: Float): String {
-    if (text.isEmpty() || paint.measureText(text) <= maxWidth) return text
-    val ellipsis = "…"
-    val available = (maxWidth - paint.measureText(ellipsis)).coerceAtLeast(0f)
-    val count = paint.breakText(text, true, available, null)
-    return if (count <= 0) ellipsis else text.substring(0, count).trimEnd() + ellipsis
-}
-
-internal fun argb(alpha: Int, rgb: Int): Int = Color.argb(alpha, Color.red(rgb), Color.green(rgb), Color.blue(rgb))

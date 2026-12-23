@@ -1,10 +1,8 @@
 package id.nama.hiqeo.feature.social.ui
 
 import android.net.Uri
-import android.os.Build
 import android.view.TextureView
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -71,7 +69,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -87,6 +84,7 @@ import id.nama.hiqeo.R
 import id.nama.hiqeo.core.network.dto.CommunityMessageDto
 import id.nama.hiqeo.feature.social.domain.videoDuration
 import id.nama.hiqeo.feature.social.domain.videoRemainingSeconds
+import id.nama.hiqeo.ui.components.LightStatusBarIcons
 import id.nama.hiqeo.ui.components.MediaError
 import id.nama.hiqeo.ui.components.MediaViewerFrame
 import id.nama.hiqeo.ui.components.ViewerPhoto
@@ -422,20 +420,5 @@ private fun clock(ms: Long): String {
     val s = ms / 1000
     return "%02d:%02d".format(s / 60, s % 60)
 }
-
-/** Ikon status bar terang di atas media gelap; dikembalikan saat layar ditutup. */
-@Composable
-private fun LightStatusBarIcons() {
-    val window = LocalActivity.current?.window ?: return
-    DisposableEffect(window) {
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
-        val previous = controller.isAppearanceLightStatusBars
-        controller.isAppearanceLightStatusBars = false
-        onDispose { controller.isAppearanceLightStatusBars = previous }
-    }
-}
-
-/** Simpan ke galeri tanpa izin penyimpanan hanya tersedia mulai API 29. */
-internal val canSaveToGallery: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 
 private const val CHROME_MS = 220

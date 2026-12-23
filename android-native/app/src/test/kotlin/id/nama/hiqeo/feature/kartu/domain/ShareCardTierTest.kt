@@ -57,9 +57,9 @@ class ShareCardTierTest {
     }
 
     @Test
-    fun empatPresetMencakupSemuaKebijakanBranding() {
-        assertEquals(4, KartuPreset.entries.size)
-        val policies = KartuPreset.entries.map { it.brandingPolicy }.toSet()
+    fun presetSesiMencakupSemuaKebijakanBranding() {
+        assertEquals(KartuPreset.entries.size - 2, HIKE_PRESETS.size)
+        val policies = HIKE_PRESETS.map { it.brandingPolicy }.toSet()
         assertEquals(PresetBrandingPolicy.entries.toSet(), policies)
     }
 
@@ -67,6 +67,7 @@ class ShareCardTierTest {
     fun shouldShowHiqeoBrandingKonsistenDiSemuaTier() {
         fun countShown(tier: ShareCardAccountTier): Int =
             KartuPreset.entries.count { shouldShowHiqeoBranding(it, tier) }
+        fun countOf(vararg policies: PresetBrandingPolicy) = KartuPreset.entries.count { it.brandingPolicy in policies }
 
         val anon = countShown(ShareCardAccountTier.Anon)
         val free = countShown(ShareCardAccountTier.Free)
@@ -74,10 +75,10 @@ class ShareCardTierTest {
         val student = countShown(ShareCardAccountTier.Student)
         val annual = countShown(ShareCardAccountTier.Annual)
 
-        assertEquals(3, anon)
+        assertEquals(KartuPreset.entries.size - countOf(PresetBrandingPolicy.None), anon)
         assertEquals(anon, free)
-        assertEquals(2, starter)
-        assertEquals(1, student)
+        assertEquals(countOf(PresetBrandingPolicy.SignatureAlways, PresetBrandingPolicy.StarterAndFree), starter)
+        assertEquals(countOf(PresetBrandingPolicy.SignatureAlways), student)
         assertEquals(student, annual)
 
         for (preset in KartuPreset.entries) {

@@ -34,6 +34,8 @@ data class KartuData(
     val activityType: String = TrackingSession.ACTIVITY_HIKING,
     val route: List<NormalizedPoint> = emptyList(),
     val profile: List<KartuProfilePoint> = emptyList(),
+    val steps: Int? = null,
+    val caloriesKcal: Double? = null,
 ) {
     val isJogging: Boolean get() = activityType == TrackingSession.ACTIVITY_JOGGING
     val hasRoute: Boolean get() = route.size >= 2
@@ -78,6 +80,39 @@ data class KartuData(
             if (ele == null || !ele.isFinite() || ele <= 0) return "–"
             return "${groupThousands(ele.roundToInt())} mdpl"
         }
+
+    val maxElevationShortLabel: String get() = maxElevationM?.takeIf { it.isFinite() && it > 0 }?.let { "${groupThousands(it.roundToInt())} m" } ?: "–"
+
+    val minElevationLabel: String
+        get() = profile.filter { it.altitudeM > 0 }.minOfOrNull { it.altitudeM }?.let { "${groupThousands(it.roundToInt())} m" } ?: "–"
+
+    /** Null bila sesi tidak mencatat langkah. */
+    val stepsLabel: String? get() = steps?.takeIf { it > 0 }?.let(::groupThousands)
+
+    /** Null bila sesi tidak mencatat kalori. */
+    val caloriesLabel: String? get() = caloriesKcal?.takeIf { it.isFinite() && it >= 1 }?.let { "${groupThousands(it.roundToInt())} kkal" }
+
+    /** Intensitas 1..5 dari jarak dan tanjakan (ambang Flutter `effortScore1To5`). */
+    val effortScore: Int
+        get() {
+            val score = (distanceM / 1000.0).coerceIn(0.0, 200.0) / 4.0 + elevationGainM.coerceIn(0.0, 5000.0) / 350.0
+            return when {
+                score >= 5.5 -> 5
+                score >= 4.0 -> 4
+                score >= 2.5 -> 3
+                score >= 1.2 -> 2
+                else -> 1
+            }
+        }
+
+    /** Profil ketinggian [count] titik setinggi 0,14..1. Kosong bila tidak ada data; Flutter mengarang profil, di sini tidak. */
+    fun elevationBuckets(count: Int): List<Float> {
+        if (profile.size < 2) return emptyList()
+        val raw = List(count) { i -> profile.minBy { abs(it.fraction - i.toDouble() / (count - 1)) }.altitudeM }
+        val low = raw.min()
+        val span = raw.max() - low
+        return raw.map { if (span < 1.0) 0.4f else (0.14 + (it - low) / span * 0.86).toFloat() }
+    }
 
     val averagePaceLabel: String
         get() {
@@ -133,6 +168,8 @@ data class KartuData(
                 activityType = session.activityType,
                 route = route,
                 profile = profile,
+                steps = session.steps,
+                caloriesKcal = session.caloriesKcal,
             )
         }
 

@@ -1,15 +1,13 @@
 package id.nama.hiqeo.feature.social.ui
 
 import android.content.ClipData
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
 import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
+import id.nama.hiqeo.core.media.saveToGallery
 import id.nama.hiqeo.core.network.BareHttpClient
 import id.nama.hiqeo.core.network.dto.CommunityMessageDto
 import id.nama.hiqeo.feature.kartu.ui.KartuSharer
@@ -65,31 +63,8 @@ class ChatMediaSharer @Inject constructor(
 
     /** MediaStore API 29+ menulis milik aplikasi sendiri tanpa izin penyimpanan. */
     @RequiresApi(Build.VERSION_CODES.Q)
-    suspend fun saveToGallery(media: DownloadedMedia) = withContext(Dispatchers.IO) {
-        val collection = if (media.isVideo) {
-            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        } else {
-            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        }
-        val folder = if (media.isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, media.file.name.replaceFirst("hiqeo", "Hiqeo"))
-            put(MediaStore.MediaColumns.MIME_TYPE, media.mime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/Hiqeo")
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-        val resolver = context.contentResolver
-        val uri = resolver.insert(collection, values) ?: throw IOException("Galeri menolak berkas baru.")
-        var saved = false
-        try {
-            val out = resolver.openOutputStream(uri) ?: throw IOException("Galeri tidak bisa ditulis.")
-            out.use { target -> media.file.inputStream().use { it.copyTo(target) } }
-            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-            saved = true
-        } finally {
-            // Tanpa ini entri setengah jadi tertinggal di galeri.
-            if (!saved) resolver.delete(uri, null, null)
-        }
+    suspend fun saveToGallery(media: DownloadedMedia) = saveToGallery(context, media.file.name.replaceFirst("hiqeo", "Hiqeo"), media.mime) { out ->
+        media.file.inputStream().use { it.copyTo(out) }
     }
 
     fun shareIntent(media: DownloadedMedia): Intent {

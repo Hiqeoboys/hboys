@@ -5,11 +5,15 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
+import id.nama.hiqeo.core.media.saveToGallery
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -41,13 +45,23 @@ class KartuSharer internal constructor(
             if (child.isFile) child.delete()
         }
         val outFile = File(dir, "kartu_${sanitizeSessionId(sessionId)}.png")
-        FileOutputStream(outFile).use { out ->
-            if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
-                throw IOException("Gagal menulis PNG kartu.")
-            }
-        }
+        FileOutputStream(outFile).use { bitmap.writePng(it) }
         val uri = uriForFile(context, "${context.packageName}.fileprovider", outFile)
         ExportedKartu(outFile, uri)
+    }
+
+    /** Ke `Pictures/Hiqeo`, tanpa izin penyimpanan. */
+    @RequiresApi(Build.VERSION_CODES.Q)
+    suspend fun saveToGallery(bitmap: Bitmap, name: String) = saveToGallery(context, name, "image/png") { bitmap.writePng(it) }
+
+    /** API 26-28: ke berkas yang dipilih pengguna lewat pemilih dokumen sistem, jadi tetap tanpa izin penyimpanan. */
+    suspend fun saveToDocument(bitmap: Bitmap, target: Uri) = withContext(Dispatchers.IO) {
+        val out = context.contentResolver.openOutputStream(target) ?: throw IOException("Berkas tujuan tidak bisa ditulis.")
+        out.use { bitmap.writePng(it) }
+    }
+
+    private fun Bitmap.writePng(out: OutputStream) {
+        if (!compress(Bitmap.CompressFormat.PNG, 100, out)) throw IOException("Gagal menulis PNG kartu.")
     }
 
     fun createShareIntent(uri: Uri, chooserTitle: String = "Bagikan Kartu Pendakian"): Intent {
