@@ -195,6 +195,7 @@ internal fun LazyListScope.leaderboardItems(
     onOpenPaywall: () -> Unit,
     onUpgrade: () -> Unit,
     onOpenProfile: (String) -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val retry = { viewModel.load(force = true) }
     if (state.pendingSync > 0) {
@@ -217,12 +218,8 @@ internal fun LazyListScope.leaderboardItems(
     item(key = "lb_join") {
         when {
             viewModel.canJoin -> if (viewModel.hiddenByPrivacy) {
-                Text(
-                    "Kamu belum tampil di peringkat karena statistikmu tidak untuk semua orang. Ubah di Pengaturan.",
-                    Modifier.padding(start = 14.dp, top = 10.dp, end = 14.dp),
-                    style = hiqeoText(12.5),
-                    color = LocalHiqeoColors.current.textSecondary,
-                )
+                Spacer(Modifier.height(10.dp))
+                NoticeRow(R.drawable.ic_lucide_lock, "Kamu belum tampil di peringkat karena statistikmu tidak untuk semua orang.", "Pengaturan", onOpenSettings, quiet = true)
             }
             access.isGrace -> PlusGraceWarningCard(access, onOpenPaywall, Modifier.padding(top = 10.dp))
             else -> UpgradeNote(

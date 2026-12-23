@@ -73,14 +73,21 @@ fun MountainListScreen(onOpen: (String) -> Unit, viewModel: MountainListViewMode
         when {
             state.loading -> item(key = "loading") { HiqeoSkeleton(Modifier.padding(top = 18.dp), rows = 5, rowHeight = 88.dp) }
             state.visible.isEmpty() -> item(key = "empty") {
-                val query = state.query.trim()
+                val searching = state.query.isNotBlank()
+                val empty = emptyCatalog(searching, state.province)
                 HiqeoStateView(
-                    if (query.isNotEmpty()) R.drawable.ic_lucide_search else R.drawable.ic_lucide_mountain,
-                    if (query.isNotEmpty()) "Tidak ada gunung yang cocok" else "Belum ada gunung di ${state.province}",
-                    if (query.isNotEmpty()) "Coba nama gunung, jalur, atau provinsi lain." else "Pilih provinsi lain untuk melihat daftar gunungnya.",
+                    if (searching) R.drawable.ic_lucide_search else R.drawable.ic_lucide_mountain,
+                    empty.title,
+                    empty.message,
                     Modifier.padding(top = 28.dp),
-                    actionLabel = if (query.isNotEmpty()) "Hapus pencarian" else "Tampilkan semua",
-                    onAction = { if (query.isNotEmpty()) viewModel.setQuery("") else viewModel.setProvince(null) },
+                    actionLabel = empty.action,
+                    onAction = {
+                        when {
+                            searching -> viewModel.setQuery("")
+                            state.province != null -> viewModel.setProvince(null)
+                            else -> viewModel.refresh()
+                        }
+                    },
                 )
             }
             else -> itemsIndexed(state.visible, key = { _, it -> it.id }) { i, pack ->
@@ -89,6 +96,15 @@ fun MountainListScreen(onOpen: (String) -> Unit, viewModel: MountainListViewMode
             }
         }
     }
+}
+
+internal class EmptyCatalog(val title: String, val message: String, val action: String)
+
+/** Teks daftar kosong menurut saringan yang aktif; tanpa saringan berarti katalognya sendiri yang kosong. */
+internal fun emptyCatalog(searching: Boolean, province: String?): EmptyCatalog = when {
+    searching -> EmptyCatalog("Tidak ada gunung yang cocok", "Coba nama gunung, jalur, atau provinsi lain.", "Hapus pencarian")
+    province != null -> EmptyCatalog("Belum ada gunung di $province", "Pilih provinsi lain untuk melihat daftar gunungnya.", "Tampilkan semua")
+    else -> EmptyCatalog("Daftar gunung belum termuat", "Muat ulang daftarnya, atau tutup lalu buka lagi aplikasinya.", "Muat ulang")
 }
 
 /** Tepi isi [HiqeoTabColumn]. */

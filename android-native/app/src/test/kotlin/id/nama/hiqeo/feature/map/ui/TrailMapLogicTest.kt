@@ -51,4 +51,17 @@ class TrailMapLogicTest {
         assertEquals("120 m · Belok kanan 90°", guidanceSummary(GuidanceState.StraightLine(90.0, 120.0, 0.0, LatLng(0.0, 0.0)), 0.0))
         assertEquals("120 m · Timur", guidanceSummary(GuidanceState.StraightLine(90.0, 120.0, 0.0, LatLng(0.0, 0.0)), null))
     }
+
+    @Test
+    fun petaGagalDimuatDijelaskanSesuaiSebabnya() {
+        fun issue(style: Boolean = false, tiles: Boolean = false, online: Boolean = false, saved: Boolean = false) = mapIssue(style, tiles, online, saved)
+        assertNull(issue())
+        assertEquals(MapIssue.NotSaved, issue(style = true))
+        assertEquals(MapIssue.NotSaved, issue(tiles = true))
+        assertEquals(MapIssue.LoadFailed, issue(style = true, online = true))
+        assertEquals(MapIssue.LoadFailed, issue(style = true, saved = true))
+        // Ubin di luar paket offline, atau ubin yang masih diulang Mapbox saat online, tidak mengganggu pengguna.
+        assertNull(issue(tiles = true, saved = true))
+        assertNull(issue(tiles = true, online = true))
+    }
 }

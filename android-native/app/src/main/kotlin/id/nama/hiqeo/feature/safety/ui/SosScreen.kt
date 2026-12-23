@@ -100,7 +100,7 @@ import kotlin.math.roundToInt
 private val SosUiState.delivery: SosDelivery get() = sosDelivery(outcome, phase == SosPhase.Sending)
 
 @Composable
-fun SosScreen(onBack: () -> Unit, onContacts: () -> Unit, onFirstAid: () -> Unit, viewModel: SosViewModel = hiltViewModel()) {
+fun SosScreen(onBack: () -> Unit, onContacts: () -> Unit, onFirstAid: () -> Unit, onSignIn: () -> Unit, viewModel: SosViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val contacts by viewModel.contacts.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -174,6 +174,7 @@ fun SosScreen(onBack: () -> Unit, onContacts: () -> Unit, onFirstAid: () -> Unit
                 } else {
                     MenuRow(R.drawable.ic_lucide_users, "Kelola kontak darurat", onContacts)
                 }
+                if (!state.signedIn) MenuRow(R.drawable.ic_lucide_log_in, "Masuk akun", onSignIn, subtitle = "Supaya SOS terkirim ke pendaki sekitar dan kontak darurat")
                 MenuRow(R.drawable.ic_lucide_briefcase_medical, "Panduan P3K", onFirstAid)
             }
         }

@@ -269,6 +269,25 @@ internal val WaypointKind.color: Color
         WaypointKind.Summit, WaypointKind.TrailEnd -> TrailColors.summit
     }
 
+/** Penjelasan saat peta dasar tidak tampil. Garis jalur, SOS, dan panel lain tetap bisa dipakai. */
+@Composable
+internal fun MapIssueCard(issue: MapIssue, onRetry: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
+    MapGlass(modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }, RoundedCornerShape(18.dp)) {
+        Row(Modifier.padding(start = 14.dp, top = 12.dp, end = 4.dp, bottom = 12.dp)) {
+            Icon(painterResource(R.drawable.ic_lucide_wifi_off), contentDescription = null, Modifier.padding(top = 1.dp).size(17.dp), tint = Color.White)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(issue.title, style = hiqeoText(14.5, FontWeight.Bold, height = 1.35))
+                Spacer(Modifier.height(3.dp))
+                Text(issue.message, style = hiqeoText(12.5, FontWeight.Medium, height = 1.4), color = Color.White.copy(alpha = 0.78f))
+                Spacer(Modifier.height(10.dp))
+                MapPill("Coba lagi", onRetry, icon = R.drawable.ic_lucide_refresh_cw)
+            }
+            PanelIconButton(R.drawable.ic_lucide_x, "Tutup pesan peta", onClose, Modifier.align(Alignment.Top))
+        }
+    }
+}
+
 @Composable
 internal fun WaypointCard(item: WaypointItem, onClose: () -> Unit, modifier: Modifier = Modifier) {
     MapGlass(modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }, RoundedCornerShape(18.dp)) {

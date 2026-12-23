@@ -79,6 +79,8 @@ import id.nama.hiqeo.ui.components.DotMatrixText
 import id.nama.hiqeo.ui.components.GooeySelector
 import id.nama.hiqeo.ui.components.GradientCard
 import id.nama.hiqeo.ui.components.HiqeoButton
+import id.nama.hiqeo.ui.components.HiqeoSkeleton
+import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.HiqeoTextButton
 import id.nama.hiqeo.ui.components.MeshInk
 import id.nama.hiqeo.ui.components.MeshPalette
@@ -99,9 +101,24 @@ import kotlin.math.roundToInt
 /** Port `RouteEstimatePage`: kecepatan, beban, dan jam mulai mengubah durasi, logistik, dan waktu tiap pos. */
 @Composable
 fun EstimasiScreen(onBack: () -> Unit, viewModel: EstimateViewModel = hiltViewModel()) {
-    val route by viewModel.route.collectAsStateWithLifecycle()
-    route?.let { EstimasiContent(it, onBack) }
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    when (val s = state) {
+        is EstimateState.Loaded -> EstimasiContent(s.route, onBack)
+        EstimateState.Loading -> PlusPage(ESTIMATE_TITLE, onBack) { HiqeoSkeleton(rows = 5, rowHeight = 88.dp) }
+        // Katalog ikut di dalam aplikasi, jadi "coba lagi" tidak akan mengubah hasilnya.
+        EstimateState.NotFound -> PlusPage(ESTIMATE_TITLE, onBack) {
+            HiqeoStateView(
+                R.drawable.ic_lucide_map_pin_off,
+                "Jalur tidak ditemukan",
+                "Gunung atau jalur ini tidak ada di katalog. Pilih jalur lain dari tab Peta atau Siap Naik.",
+                actionLabel = "Kembali",
+                onAction = onBack,
+            )
+        }
+    }
 }
+
+private const val ESTIMATE_TITLE = "Estimasi & itinerary"
 
 @Composable
 internal fun EstimasiContent(route: EstimateRoute, onBack: () -> Unit, today: LocalDate = remember { LocalDate.now() }) {
@@ -115,7 +132,7 @@ internal fun EstimasiContent(route: EstimateRoute, onBack: () -> Unit, today: Lo
     val earlier = remember(plan) { HikingPlanEstimate.recommendedEarlierStart(plan, ::at) }
 
     PlusPage(
-        title = "Estimasi & itinerary",
+        title = ESTIMATE_TITLE,
         onBack = onBack,
         subtitle = route.name,
         bottomBar = {

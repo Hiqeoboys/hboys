@@ -20,6 +20,13 @@ class AppPreferences(private val store: DataStore<Preferences>) {
 
     suspend fun isWifiOnlyDownload(): Boolean = wifiOnlyDownload.first()
 
+    /** Tawaran notifikasi setelah masuk akun sudah pernah tampil. */
+    val notificationOffered: Flow<Boolean> = store.data.map { it[NOTIFICATION_OFFERED] ?: false }
+
+    suspend fun setNotificationOffered() {
+        store.edit { it[NOTIFICATION_OFFERED] = true }
+    }
+
     suspend fun setThemeMode(mode: ThemeMode) {
         store.edit { it[THEME] = mode.name }
     }
@@ -31,5 +38,6 @@ class AppPreferences(private val store: DataStore<Preferences>) {
     private companion object {
         val THEME = stringPreferencesKey("theme_mode")
         val WIFI_ONLY = booleanPreferencesKey("hiqeo_wifi_only_download")
+        val NOTIFICATION_OFFERED = booleanPreferencesKey("notification_offered")
     }
 }

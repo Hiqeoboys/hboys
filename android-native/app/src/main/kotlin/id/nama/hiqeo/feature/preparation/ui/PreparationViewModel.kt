@@ -187,17 +187,30 @@ data class EstimateRoute(val mountainName: String, val trailName: String, val me
     val name: String get() = "$mountainName · $trailName"
 }
 
+sealed interface EstimateState {
+    data object Loading : EstimateState
+
+    /** Gunung atau jalur tidak ada di katalog aplikasi, misalnya tautan lama. */
+    data object NotFound : EstimateState
+
+    data class Loaded(val route: EstimateRoute) : EstimateState
+}
+
 /** Argumen rute `mountainId` dan `trailId`. Angka katalog tampil dulu, lalu diganti angka GPX bila tersedia. */
 @HiltViewModel
 class EstimateViewModel @Inject constructor(savedStateHandle: SavedStateHandle, catalog: MountainCatalogRepository, gpx: GpxRepository) : ViewModel() {
-    private val mutableRoute = MutableStateFlow<EstimateRoute?>(null)
-    val route: StateFlow<EstimateRoute?> = mutableRoute.asStateFlow()
+    private val mutableState = MutableStateFlow<EstimateState>(EstimateState.Loading)
+    val state: StateFlow<EstimateState> = mutableState.asStateFlow()
 
     init {
         viewModelScope.launch {
-            val pack = catalog.packs().firstOrNull { it.id == savedStateHandle.get<String>("mountainId") } ?: return@launch
-            val trail = pack.pack.trailById(savedStateHandle.get<String>("trailId").orEmpty()) ?: return@launch
-            mutableRoute.value = EstimateRoute(pack.name, trail.name, routeMetrics(pack, trail))
+            val pack = catalog.pack(savedStateHandle.get<String>("mountainId").orEmpty())
+            val trail = pack?.pack?.trailById(savedStateHandle.get<String>("trailId").orEmpty())
+            if (pack == null || trail == null) {
+                mutableState.value = EstimateState.NotFound
+                return@launch
+            }
+            mutableState.value = EstimateState.Loaded(EstimateRoute(pack.name, trail.name, routeMetrics(pack, trail)))
             val track = gpx.loadCached(trail.id) ?: try {
                 gpx.load(trail.id)
             } catch (_: IOException) {
@@ -205,7 +218,7 @@ class EstimateViewModel @Inject constructor(savedStateHandle: SavedStateHandle, 
             } catch (_: IllegalArgumentException) {
                 null // GPX rusak: angka katalog tetap dipakai
             }
-            if (track != null) mutableRoute.value = EstimateRoute(pack.name, trail.name, routeMetrics(pack, trail, track))
+            if (track != null) mutableState.value = EstimateState.Loaded(EstimateRoute(pack.name, trail.name, routeMetrics(pack, trail, track)))
         }
     }
 }

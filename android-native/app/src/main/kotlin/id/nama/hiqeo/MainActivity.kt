@@ -1,18 +1,12 @@
 package id.nama.hiqeo
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import id.nama.hiqeo.core.push.AppRoute
 import id.nama.hiqeo.core.push.PushTokenRegistrar
 import id.nama.hiqeo.core.push.SafetyAlerts
 import id.nama.hiqeo.core.push.SafetyNotifications
 import id.nama.hiqeo.core.push.SosAlert
-import id.nama.hiqeo.feature.safety.isPushConfigured
 import kotlinx.serialization.json.Json
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -33,6 +27,7 @@ import kotlinx.coroutines.launch
 import id.nama.hiqeo.feature.auth.AuthViewModel
 import id.nama.hiqeo.feature.auth.oauthCodeFrom
 import id.nama.hiqeo.ui.HiqeoNavHost
+import id.nama.hiqeo.ui.ShellViewModel
 import id.nama.hiqeo.ui.theme.HiqeoTheme
 import id.nama.hiqeo.data.AppPreferences
 import id.nama.hiqeo.data.ThemeMode
@@ -43,6 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val authViewModel: AuthViewModel by viewModels()
+    private val shell: ShellViewModel by viewModels()
 
     @Inject lateinit var trackingController: TrackingController
 
@@ -54,18 +50,13 @@ class MainActivity : ComponentActivity() {
 
     @Inject lateinit var appPreferences: AppPreferences
 
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
-
     override fun onCreate(savedInstanceState: Bundle?) {
         // Manifest memakai Theme.Hiqeo.Launch untuk splash; ganti ke tema jendela biasa sebelum jendela dibuat.
         setTheme(R.style.Theme_Hiqeo)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         // Saat activity dibuat ulang, intent lama masih membawa kode OAuth yang sudah terpakai.
-        if (savedInstanceState == null) {
-            handleDeepLink(intent)
-            requestNotificationPermissionIfNeeded()
-        }
+        if (savedInstanceState == null) handleDeepLink(intent)
         setContent {
             val theme by appPreferences.themeMode.collectAsStateWithLifecycle(ThemeMode.System)
             val dark = when (theme) {
@@ -81,12 +72,13 @@ class MainActivity : ComponentActivity() {
                 )
                 onDispose {}
             }
-            HiqeoTheme(dark = dark) { HiqeoNavHost(authViewModel, alerts) }
+            HiqeoTheme(dark = dark) { HiqeoNavHost(authViewModel, alerts, shell) }
         }
         // Sesi aktif yang tertinggal (proses dibunuh OS) dilanjutkan saat aplikasi terlihat, tempat FGS lokasi boleh dimulai.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 trackingController.recoverIfNeeded(hasFineLocation(this@MainActivity) && isLocationEnabled(this@MainActivity), gpxRepository::load)
+                shell.liveRestore.onRecovered(trackingController.state.value)
                 // Supaya server bisa memilih perangkat ini sebagai penerima SOS sekitar (dibatasi tiap 10 menit).
                 pushRegistrar.syncDeviceLocation()
             }
@@ -101,13 +93,6 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         alerts.appInForeground = false
         super.onPause()
-    }
-
-    /** Penerima SOS sekitar butuh notifikasi; diminta sekali per peluncuran, Android sendiri berhenti bertanya setelah ditolak dua kali. */
-    private fun requestNotificationPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !isPushConfigured(this)) return
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
-        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -151,7 +151,7 @@ class SocialViewModel @Inject constructor(
         }
     }
 
-    fun create(name: String, description: String, avatar: Uri?, onCreated: (String) -> Unit) {
+    fun create(name: String, description: String, avatar: Uri?, onNeedsPlus: () -> Unit, onCreated: (String) -> Unit) {
         if (mutable.value.creating) return
         viewModelScope.launch {
             mutable.value = mutable.value.copy(creating = true, createError = null)
@@ -162,7 +162,10 @@ class SocialViewModel @Inject constructor(
                 null
             } catch (e: ApiException) {
                 when {
-                    e.requiresPlusSocial -> "Membuat komunitas butuh Hiqeo Plus."
+                    e.requiresPlusSocial -> {
+                        onNeedsPlus()
+                        null
+                    }
                     e.statusCode == 0 -> "Komunitas belum bisa dibuat. Periksa koneksi lalu coba lagi."
                     else -> e.message
                 }
@@ -184,6 +187,7 @@ fun SocialScreen(
     onSignIn: () -> Unit,
     onOpenPaywall: () -> Unit,
     onOpenProfile: (String) -> Unit,
+    onOpenSettings: () -> Unit,
     viewModel: SocialViewModel = hiltViewModel(),
     leaderboard: LeaderboardViewModel = hiltViewModel(),
 ) {
@@ -251,7 +255,7 @@ fun SocialScreen(
                     contentPadding = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = insets.calculateBottomPadding() + NavBarReservedHeight + 24.dp),
                 ) {
                     if (tab == 1) {
-                        leaderboardItems(lbState, leaderboard, access, onSignIn, onOpenPaywall, onUpgrade = { gate = SocialGate.Leaderboard }, onOpenProfile)
+                        leaderboardItems(lbState, leaderboard, access, onSignIn, onOpenPaywall, onUpgrade = { gate = SocialGate.Leaderboard }, onOpenProfile, onOpenSettings)
                     } else {
                         communityItems(list, state, signedIn, viewModel.canCreate, onSignIn, viewModel::refresh, onCreate = { creating = true }, onUpgrade = { gate = SocialGate.Create }, onOpenCommunity)
                     }
@@ -268,7 +272,10 @@ fun SocialScreen(
                 viewModel.clearCreateError()
             },
             onCreate = { name, description, avatar ->
-                viewModel.create(name, description, avatar) {
+                viewModel.create(name, description, avatar, onNeedsPlus = {
+                    creating = false
+                    gate = SocialGate.Create
+                }) {
                     creating = false
                     onOpenCommunity(it)
                 }

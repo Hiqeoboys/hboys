@@ -305,7 +305,7 @@ private fun DetailContent(
             }
             if (selected != null && state.mapConfigured && selected.trail.points.size >= 2) {
                 PreviewHeader(selected.trail.name) { onOpenTrail(selected.trail.id) }
-                TrailPreviewMap(selected.trail.points, selected.trail.name, onOpen = { onOpenTrail(selected.trail.id) })
+                TrailPreviewMap(selected.trail.points, selected.trail.name, saved = pack.isDownloaded || selected.downloaded, onOpen = { onOpenTrail(selected.trail.id) })
                 OpenCanvasDivider(verticalSpacing = 24.dp)
             }
             if (!state.mapConfigured) {

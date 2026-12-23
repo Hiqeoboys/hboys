@@ -29,4 +29,14 @@ class MountainListUiStateTest {
         assertTrue(state.isLocked(packs.last()))
         assertFalse(state.copy(slotHolder = null).isLocked(packs.last()))
     }
+
+    @Test
+    fun judulKosongTidakPernahMenyebutNull() {
+        for (searching in listOf(true, false)) for (province in listOf(null, "Jawa Barat")) {
+            val empty = emptyCatalog(searching, province)
+            assertFalse("null" in empty.title + empty.message + empty.action)
+        }
+        assertEquals("Belum ada gunung di Jawa Barat", emptyCatalog(searching = false, province = "Jawa Barat").title)
+        assertEquals("Muat ulang", emptyCatalog(searching = false, province = null).action)
+    }
 }

@@ -197,7 +197,7 @@ fun ProfileScreen(
     ) {
         item(key = "identity") {
             if (user == null) {
-                GuestIdentity()
+                GuestIdentity(onSignIn = { onOpen(ProfileLink.Akun) })
             } else {
                 Identity(
                     url = user.avatarUrl,
@@ -290,7 +290,7 @@ private fun PlanBadge(planId: String?) {
 }
 
 @Composable
-private fun GuestIdentity() {
+private fun GuestIdentity(onSignIn: () -> Unit) {
     val c = LocalHiqeoColors.current
     val type = MaterialTheme.typography
     Column(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -301,6 +301,8 @@ private fun GuestIdentity() {
         Text("Pendaki tamu", Modifier.semantics { heading() }, style = type.headlineSmall, color = c.textPrimary)
         Spacer(Modifier.height(4.dp))
         Text("Data pendakian tersimpan di HP ini", style = type.bodyMedium, color = c.textSecondary)
+        Spacer(Modifier.height(8.dp))
+        HiqeoPillButton("Masuk", onSignIn, variant = HiqeoButtonVariant.Primary, leading = { Icon(painterResource(R.drawable.ic_lucide_log_in), contentDescription = null, Modifier.size(16.dp)) })
     }
 }
 
@@ -541,13 +543,14 @@ class PublicProfileViewModel @Inject constructor(
 
 /** Port `OtherUserProfilePage`. */
 @Composable
-fun PublicProfileScreen(onBack: () -> Unit, viewModel: PublicProfileViewModel = hiltViewModel()) {
+fun PublicProfileScreen(onBack: () -> Unit, onSignIn: () -> Unit, onOpenPlans: () -> Unit, viewModel: PublicProfileViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     SnackbarEffect(state.notice, viewModel::noticeShown)
     PublicProfileContent(
         state,
         relation = when {
-            !viewModel.signedIn || viewModel.isSelf -> Relation.None
+            !viewModel.signedIn -> Relation.Guest
+            viewModel.isSelf -> Relation.None
             viewModel.canAddFriend -> Relation.CanAdd
             else -> Relation.NeedsPlus
         },
@@ -555,11 +558,13 @@ fun PublicProfileScreen(onBack: () -> Unit, viewModel: PublicProfileViewModel = 
         onRetry = viewModel::load,
         onAddFriend = viewModel::addFriend,
         onReport = viewModel::report,
+        onSignIn = onSignIn,
+        onOpenPlans = onOpenPlans,
     )
 }
 
-/** Hubungan pembuka profil dengan pemiliknya: tamu dan diri sendiri tidak melihat aksi teman maupun lapor. */
-internal enum class Relation { None, CanAdd, NeedsPlus }
+/** Hubungan pembuka profil dengan pemiliknya: diri sendiri tidak melihat aksi teman, tamu tidak bisa melapor. */
+internal enum class Relation { None, Guest, CanAdd, NeedsPlus }
 
 @Composable
 internal fun PublicProfileContent(
@@ -569,6 +574,8 @@ internal fun PublicProfileContent(
     onRetry: () -> Unit,
     onAddFriend: () -> Unit,
     onReport: suspend (String, String?) -> Boolean,
+    onSignIn: () -> Unit,
+    onOpenPlans: () -> Unit,
 ) {
     val c = LocalHiqeoColors.current
     var viewing by rememberSaveable { mutableStateOf(false) }
@@ -588,7 +595,7 @@ internal fun PublicProfileContent(
             Identity(p.avatarUrl, p.label, p.username?.let { "@$it" }, p.isOfficial, p.hasPlusRim, null, 92.dp, { viewing = true }) {
                 if (p.hasPlusRim) PlanBadge(null)
             }
-            if (relation != Relation.None) FriendAction(state.friendStatus, relation, onAddFriend)
+            if (relation != Relation.None) FriendAction(state.friendStatus, relation, onAddFriend, onSignIn, onOpenPlans)
             if (p.canViewStats) {
                 val (time, timeUnit) = profileTime(p.totalMovingSeconds)
                 MeshStats(
@@ -618,7 +625,7 @@ internal fun PublicProfileContent(
                     RecentHikeRow(hike)
                 }
             }
-            if (relation != Relation.None) {
+            if (relation != Relation.None && relation != Relation.Guest) {
                 Spacer(Modifier.height(24.dp))
                 HiqeoButton("Laporkan akun", { reporting = true }, variant = HiqeoButtonVariant.Secondary, leading = {
                     Icon(painterResource(R.drawable.ic_lucide_triangle_alert), contentDescription = null, Modifier.size(18.dp), tint = c.warningText)
@@ -641,9 +648,9 @@ internal fun PublicProfileContent(
 private fun SectionTitle(text: String) =
     Text(text, Modifier.semantics { heading() }, style = hiqeoText(16.0, FontWeight.ExtraBold, spacing = -0.2), color = LocalHiqeoColors.current.textPrimary)
 
-/** Status pertemanan, tombol tambah, atau syarat Plus; tepat di bawah identitas supaya aksi utamanya langsung terlihat. */
+/** Status pertemanan, tombol tambah, atau syaratnya (masuk akun, Plus) dengan jalan keluarnya; tepat di bawah identitas supaya aksi utamanya langsung terlihat. */
 @Composable
-private fun ColumnScope.FriendAction(status: String?, relation: Relation, onAdd: () -> Unit) {
+private fun ColumnScope.FriendAction(status: String?, relation: Relation, onAdd: () -> Unit, onSignIn: () -> Unit, onOpenPlans: () -> Unit) {
     val c = LocalHiqeoColors.current
     val modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp)
     when {
@@ -651,9 +658,13 @@ private fun ColumnScope.FriendAction(status: String?, relation: Relation, onAdd:
         relation == Relation.CanAdd -> HiqeoPillButton("Tambah teman", onAdd, modifier, HiqeoButtonVariant.Primary, leading = {
             Icon(painterResource(R.drawable.ic_lucide_user_plus), contentDescription = null, Modifier.size(16.dp))
         })
-        else -> Row(modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-            Icon(painterResource(R.drawable.ic_lucide_lock), contentDescription = null, Modifier.size(15.dp), tint = c.textSecondary)
-            Text("Menambah teman butuh Hiqeo Plus.", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+        else -> Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+            val guest = relation == Relation.Guest
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_lucide_lock), contentDescription = null, Modifier.size(15.dp), tint = c.textSecondary)
+                Text(if (guest) "Masuk akun untuk menambah teman." else "Menambah teman butuh Hiqeo Plus.", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+            }
+            HiqeoPillButton(if (guest) "Masuk" else "Lihat Paket", if (guest) onSignIn else onOpenPlans, Modifier.padding(top = 4.dp))
         }
     }
 }

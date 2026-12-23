@@ -10,7 +10,10 @@ import com.mapbox.geojson.LineString
 import com.mapbox.geojson.Point
 import com.mapbox.maps.CameraOptions
 import com.mapbox.maps.EdgeInsets
+import com.mapbox.maps.GlyphsRasterizationMode
+import com.mapbox.maps.GlyphsRasterizationOptions
 import com.mapbox.maps.MapInitOptions
+import com.mapbox.maps.MapOptions
 import com.mapbox.maps.MapView
 import com.mapbox.maps.Style
 import com.mapbox.maps.extension.style.expressions.generated.Expression.Companion.get
@@ -49,18 +52,53 @@ internal object TrailColors {
     val casing = Color(0xFF080B12)
 }
 
-/** Kompas dan bilah skala bawaan dimatikan: layar memakai tombol kaca Hiqeo. Gaya dimuat lewat [loadTrailStyle]. */
+/**
+ * Kompas dan bilah skala bawaan dimatikan: layar memakai tombol kaca Hiqeo. Gaya dimuat lewat [loadTrailStyle].
+ *
+ * Huruf label digambar HP, bukan diunduh: satu ubin menunggu semua hurufnya, jadi tanpa sinyal titik pos ikut hilang.
+ */
 internal fun trailMapView(context: Context, textureView: Boolean = false): MapView =
-    MapView(context, MapInitOptions(context, textureView = textureView, styleUri = null)).apply {
+    MapView(context, MapInitOptions(context, localLabels(context), textureView = textureView, styleUri = null)).apply {
         compass.updateSettings { enabled = false }
         scalebar.updateSettings { enabled = false }
     }
+
+private fun localLabels(context: Context): MapOptions =
+    MapInitOptions.getDefaultMapOptions(context).toBuilder()
+        .glyphsRasterizationOptions(
+            GlyphsRasterizationOptions.Builder().rasterizationMode(GlyphsRasterizationMode.ALL_GLYPHS_RASTERIZED_LOCALLY).fontFamily("sans-serif-condensed-medium").build(),
+        )
+        .build()
 
 internal fun MapView.loadTrailStyle(satellite: Boolean, onLoaded: (Style) -> Unit) {
     mapboxMap.loadStyle(if (satellite) Style.SATELLITE_STREETS else Style.OUTDOORS) { style ->
         style.hideBaseLabels()
         onLoaded(style)
     }
+}
+
+/**
+ * Bidang polos saat gaya Mapbox tidak bisa dimuat (tanpa sinyal dan tanpa paket offline), supaya garis jalur, pos, dan
+ * posisi pengguna tetap bisa digambar. Alamat `glyphs` hanya syarat lapisan label; hurufnya digambar HP.
+ */
+internal fun MapView.loadBlankStyle(onLoaded: (Style) -> Unit) = mapboxMap.loadStyle(BLANK_STYLE, onLoaded)
+
+private const val BLANK_STYLE = """{"version":8,"glyphs":"mapbox://fonts/mapbox/{fontstack}/{range}.pbf","sources":{},"layers":[{"id":"land","type":"background","paint":{"background-color":"#DDE3EA"}}]}"""
+
+/** Masalah peta dasar yang perlu dijelaskan ke pengguna. */
+internal enum class MapIssue(val title: String, val message: String) {
+    NotSaved("Peta dasar belum tersimpan", "Garis jalur dan posisimu tetap tampil. Unduh petanya saat ada internet."),
+    LoadFailed("Peta dasar gagal dimuat", "Garis jalur dan posisimu tetap tampil. Periksa internet, lalu coba lagi."),
+}
+
+/**
+ * [styleFailed]: seluruh peta dasar tidak ada. [tilesFailed]: sebagian ubin tidak ada; saat online Mapbox mengulang
+ * sendiri, dan dengan paket offline itu berarti wilayah di luar paket, jadi keduanya tidak perlu pesan.
+ */
+internal fun mapIssue(styleFailed: Boolean, tilesFailed: Boolean, online: Boolean, saved: Boolean): MapIssue? = when {
+    !online && !saved && (styleFailed || tilesFailed) -> MapIssue.NotSaved
+    styleFailed -> MapIssue.LoadFailed
+    else -> null
 }
 
 /** Port `hideMapboxDefaultPoiAndLabelLayers`: label dasar disembunyikan agar nama pos tidak bersaing. */

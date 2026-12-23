@@ -242,7 +242,7 @@ private fun ColumnScope.AccountDetails(
         onAction = { onSheet(AccountSheet.Username) },
     ) { ValueText(username?.let { "@$it" } ?: "Belum ada username") }
     val birthDate = formatBirthDate(user.birthDate)
-    AccountField("Tanggal lahir", if (birthDate == null) "Atur" else "Ganti", "Hanya untuk menghitung kalori, tidak ditampilkan ke pendaki lain.", enabled = !state.busy, onAction = onBirthDate) {
+    AccountField("Tanggal lahir", if (birthDate == null) "Atur" else "Ganti", "Tidak ditampilkan ke pendaki lain.", enabled = !state.busy, onAction = onBirthDate) {
         ValueText(birthDate ?: "Belum diatur")
     }
     OpenCanvasDivider(verticalSpacing = 32.dp)

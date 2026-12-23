@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -82,8 +83,12 @@ import java.time.Instant
 import java.time.ZoneId
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonPrimitive
@@ -128,8 +133,11 @@ class NotificationsViewModel @Inject constructor(
     private val mutableLoadError = MutableStateFlow<String?>(null)
     val loadError: StateFlow<String?> = mutableLoadError.asStateFlow()
 
+    val userId: StateFlow<String?> = tokenStore.session.map { it?.user?.id }.stateIn(viewModelScope, SharingStarted.Eagerly, tokenStore.current()?.user?.id)
+
     init {
-        refresh()
+        // Juga berjalan saat tamu kembali dari halaman masuk.
+        viewModelScope.launch { userId.filterNotNull().collect { refresh() } }
     }
 
     private suspend fun attempt(block: suspend () -> Unit): String? = try {
@@ -193,7 +201,22 @@ internal fun relativeTime(at: Instant, now: Instant, zone: ZoneId): String {
 
 /** Port `NotificationsPage`: kartu per notifikasi dengan warna kategori; tarik ke bawah untuk memuat ulang. */
 @Composable
-fun NotificationsScreen(onBack: () -> Unit, onRoute: (AppRoute) -> Unit, viewModel: NotificationsViewModel = hiltViewModel()) {
+fun NotificationsScreen(onBack: () -> Unit, onRoute: (AppRoute) -> Unit, onSignIn: () -> Unit, viewModel: NotificationsViewModel = hiltViewModel()) {
+    val userId by viewModel.userId.collectAsStateWithLifecycle()
+    if (userId == null) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            BackTopBar("Notifikasi", onBack)
+            HiqeoStateView(
+                R.drawable.ic_material_notifications_none,
+                "Masuk untuk melihat notifikasi",
+                "Permintaan teman, kontak darurat, dan info SOS dikirim ke akunmu.",
+                Modifier.padding(HiqeoSpacing.lg),
+                actionLabel = "Masuk",
+                onAction = onSignIn,
+            )
+        }
+        return
+    }
     val items by viewModel.items.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()

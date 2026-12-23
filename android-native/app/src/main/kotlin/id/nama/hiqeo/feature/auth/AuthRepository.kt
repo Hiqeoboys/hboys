@@ -22,6 +22,7 @@ import id.nama.hiqeo.core.network.dto.ProfileDto
 import id.nama.hiqeo.core.network.dto.ProfilePatch
 import id.nama.hiqeo.core.network.dto.RegisterRequest
 import id.nama.hiqeo.core.network.dto.TokenPairResponse
+import id.nama.hiqeo.core.network.dto.UsernameAvailabilityDto
 import id.nama.hiqeo.core.network.dto.UsernameRequest
 import id.nama.hiqeo.core.push.PushTokenRegistrar
 import id.nama.hiqeo.core.realtime.RealtimeClient
@@ -101,6 +102,8 @@ class AuthRepository @Inject constructor(
             else -> update(apiCall(json) { profileApi.changeUsername(UsernameRequest(username)) }.profile)
         }
     }
+
+    suspend fun usernameAvailability(username: String): UsernameAvailabilityDto = apiCall(json) { profileApi.usernameAvailability(username) }
 
     suspend fun patchProfile(patch: ProfilePatch) = update(apiCall(json) { profileApi.patchMe(patch.toJson()) }.profile)
 

@@ -106,6 +106,7 @@ fun HiqeoDialog(
     confirmEnabled: Boolean = true,
     dismissible: Boolean = true,
     onSecondary: (() -> Unit)? = null,
+    content: (@Composable () -> Unit)? = null,
 ) {
     val c = LocalHiqeoColors.current
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(dismissOnBackPress = dismissible, dismissOnClickOutside = dismissible)) {
@@ -120,6 +121,7 @@ fun HiqeoDialog(
             Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(8.dp))
             Text(message, style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
+            content?.invoke()
             Spacer(Modifier.height(20.dp))
             HiqeoButton(confirmLabel, onConfirm, enabled = confirmEnabled)
             if (dismissLabel != null) {

@@ -14,15 +14,8 @@
     <string name="account_delete_confirm">Hapus permanen</string>
     <string name="cancel">Batal</string>
 
-    <string name="onboarding_title">Lengkapi profil</string>
-    <string name="onboarding_username">Username</string>
-    <string name="onboarding_full_name">Nama</string>
-    <string name="onboarding_birth_date">Tanggal lahir</string>
-    <string name="onboarding_pick_date">Pilih tanggal</string>
-    <string name="onboarding_save">Simpan</string>
     <string name="ok">OK</string>
     <string name="back">Kembali</string>
-
 
     <string name="map_title">Peta Gunung</string>
     <string name="map_search">Cari gunung atau provinsi...</string>

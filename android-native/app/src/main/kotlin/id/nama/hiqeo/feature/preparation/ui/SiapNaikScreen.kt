@@ -102,7 +102,6 @@ import id.nama.hiqeo.feature.preparation.domain.PackingItem
 import id.nama.hiqeo.feature.preparation.domain.PackingList
 import id.nama.hiqeo.feature.preparation.domain.TEKTOK_PRESET
 import id.nama.hiqeo.feature.preparation.domain.routeRecommendedPreset
-import id.nama.hiqeo.feature.tracking.ui.readinessMessage
 import id.nama.hiqeo.feature.tracking.ui.rememberTrackingPermissionRequest
 import id.nama.hiqeo.ui.components.DotMatrixText
 import id.nama.hiqeo.ui.components.GlassSheetHost
@@ -157,10 +156,7 @@ fun SiapNaikScreen(
     var scrollToTop by remember { mutableStateOf(0) }
 
     LaunchedEffect(recording) { if (recording) onStarted() }
-    val requestStart = rememberTrackingPermissionRequest { readiness ->
-        val message = readinessMessage(readiness)
-        if (message == null) viewModel.startHiking() else scope.launch { snackbar.showSnackbar(message) }
-    }
+    val requestStart = rememberTrackingPermissionRequest(viewModel::startHiking)
 
     fun start() {
         val pack = state.pack

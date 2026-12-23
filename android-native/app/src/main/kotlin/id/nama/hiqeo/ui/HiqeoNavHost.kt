@@ -20,7 +20,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination
@@ -144,7 +143,7 @@ private val tabs = listOf(
 )
 
 @Composable
-fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: ShellViewModel = hiltViewModel()) {
+fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: ShellViewModel) {
     val navController = rememberNavController()
     val socialUnread by shell.socialUnread.collectAsStateWithLifecycle()
     val userId by shell.userId.collectAsStateWithLifecycle()
@@ -174,6 +173,15 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
             navController.openRoute(it)
         }
     }
+
+    // Hanya dari tab utama: rute notifikasi, onboarding, atau layar yang dipulihkan sistem tidak ditimpa.
+    val restoreLive by shell.liveRestore.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(restoreLive) {
+        if (!restoreLive) return@LaunchedEffect
+        shell.liveRestore.consume()
+        if (tabs.any { navController.currentDestination?.hasRoute(it.home) == true }) navController.navigate(LacakLive()) { launchSingleTop = true }
+    }
+    val notificationOffered by shell.notificationOffered.collectAsStateWithLifecycle()
 
     CompositionLocalProvider(LocalHazeState provides hazeState, LocalHiqeoSnackbar provides snackbar) {
         Box(Modifier.fillMaxSize()) {
@@ -248,6 +256,7 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
                             onBack = navController::popBackStack,
                             onContacts = { navController.navigate(KontakDarurat) },
                             onFirstAid = { navController.navigate(P3kRoute) },
+                            onSignIn = { navController.navigate(Akun) },
                         )
                     }
                     composable<P3kRoute> { FirstAidScreen(onBack = navController::popBackStack, onOpenSos = { navController.navigate(SosRoute) }) }
@@ -268,9 +277,20 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
                     composable<Kartu> { KartuScreen(onBack = navController::popBackStack) }
                     composable<PencapaianRoute> { AchievementsScreen(onBack = navController::popBackStack) }
                     composable<TemanRoute> {
-                        FriendsScreen(onBack = navController::popBackStack, onOpenProfile = { navController.navigate(ProfilPublik(it)) })
+                        FriendsScreen(
+                            onBack = navController::popBackStack,
+                            onOpenProfile = { navController.navigate(ProfilPublik(it)) },
+                            onSignIn = { navController.navigate(Akun) },
+                            onOpenPlans = { navController.navigate(PaywallRoute(requireFullSocial = true)) },
+                        )
                     }
-                    composable<ProfilPublik> { PublicProfileScreen(onBack = navController::popBackStack) }
+                    composable<ProfilPublik> {
+                        PublicProfileScreen(
+                            onBack = navController::popBackStack,
+                            onSignIn = { navController.navigate(Akun) },
+                            onOpenPlans = { navController.navigate(PaywallRoute(requireFullSocial = true)) },
+                        )
+                    }
                     composable<KomunitasChat> {
                         CommunityChatScreen(
                             onBack = navController::popBackStack,
@@ -280,9 +300,9 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
                         )
                     }
                     composable<NotifikasiRoute> {
-                        NotificationsScreen(onBack = navController::popBackStack, onRoute = navController::openRoute)
+                        NotificationsScreen(onBack = navController::popBackStack, onRoute = navController::openRoute, onSignIn = { navController.navigate(Akun) })
                     }
-                    composable<PengaturanRoute> { SettingsScreen(onBack = navController::popBackStack) }
+                    composable<PengaturanRoute> { SettingsScreen(onBack = navController::popBackStack, onOpenPlans = { navController.navigate(PaywallRoute()) }) }
                     composable<PaywallRoute> { backStack ->
                         PaywallScreen(
                             requireFullSocial = backStack.toRoute<PaywallRoute>().requireFullSocial,
@@ -320,6 +340,8 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
                 )
             }
             HiqeoSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = if (showNavBar) NavBarReservedHeight else 0.dp))
+            // Tidak di atas layar SOS, rekaman, atau login: hanya setelah pengguna kembali ke tab utama.
+            NotificationPrompt(showNavBar && state.signedIn && !state.needsOnboarding && !notificationOffered && sosAlert == null, shell::onNotificationOffered)
             sosAlert?.let { NearbySosOverlay(it, onDismiss = alerts::dismiss) }
         }
     }
@@ -413,6 +435,7 @@ private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController
                 onSignIn = { nav.navigate(Akun) },
                 onOpenPaywall = { nav.navigate(PaywallRoute(requireFullSocial = true)) },
                 onOpenProfile = { nav.navigate(ProfilPublik(it)) },
+                onOpenSettings = { nav.navigate(PengaturanRoute) },
             )
         }
     }

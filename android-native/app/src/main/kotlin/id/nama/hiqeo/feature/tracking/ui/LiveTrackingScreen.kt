@@ -131,11 +131,7 @@ fun LiveTrackingScreen(prepareJogging: Boolean, onBack: () -> Unit, onClosed: ()
         }
     }
     var confirmStop by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
-    val requestJogging = rememberTrackingPermissionRequest { readiness ->
-        message = readinessMessage(readiness)
-        if (message == null) viewModel.startJogging()
-    }
+    val requestJogging = rememberTrackingPermissionRequest(viewModel::startJogging)
     val ready = prepareJogging && (state.phase == TrackingPhase.Idle || state.phase == TrackingPhase.Error)
     val jogging = ready || state.isJogging
     // Jogging baru dihitung setelah GPS terkunci; sampai saat itu sesi bisa dibatalkan tanpa konfirmasi.
@@ -151,10 +147,7 @@ fun LiveTrackingScreen(prepareJogging: Boolean, onBack: () -> Unit, onClosed: ()
     LaunchedEffect(state.lastOutcome) {
         if (state.lastOutcome == TrackingStopOutcome.DiscardedTooShort) onClosed()
     }
-    SnackbarEffect(message ?: state.error ?: state.notice) {
-        message = null
-        viewModel.clearMessages()
-    }
+    SnackbarEffect(state.error ?: state.notice, viewModel::clearMessages)
 
     val place = state.selection?.takeIf { !jogging }
     val close = {

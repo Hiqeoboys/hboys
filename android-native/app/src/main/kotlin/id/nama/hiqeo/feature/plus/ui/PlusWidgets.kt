@@ -47,6 +47,7 @@ import id.nama.hiqeo.ui.BackTopBar
 import id.nama.hiqeo.ui.components.GlassSheetPanel
 import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoButtonVariant
+import id.nama.hiqeo.ui.components.HiqeoPillButton
 import id.nama.hiqeo.ui.components.Piko
 import id.nama.hiqeo.ui.components.TelemetrySurface
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
@@ -85,15 +86,18 @@ fun PlusPage(title: String, onBack: () -> Unit, subtitle: String? = null, bottom
     }
 }
 
-/** Port `PlusNotice`: ikon 16 dp dan kalimat kecil; [warning] memakai warna teks peringatan. */
+/** Port `PlusNotice`: ikon 16 dp dan kalimat kecil; [warning] memakai warna teks peringatan. [actionLabel] menambah pil di bawah kalimat. */
 @Composable
-fun PlusNotice(text: String, @DrawableRes icon: Int, modifier: Modifier = Modifier, warning: Boolean = false) {
+fun PlusNotice(text: String, @DrawableRes icon: Int, modifier: Modifier = Modifier, warning: Boolean = false, actionLabel: String? = null, onAction: () -> Unit = {}) {
     val c = LocalHiqeoColors.current
     val color = if (warning) c.warningText else c.textSecondary
     Row(modifier.fillMaxWidth()) {
         Icon(painterResource(icon), null, Modifier.padding(top = 1.dp).size(16.dp), tint = color)
         Spacer(Modifier.width(HiqeoSpacing.sm))
-        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = color)
+        Column(Modifier.weight(1f)) {
+            Text(text, style = MaterialTheme.typography.bodySmall, color = color)
+            if (actionLabel != null) HiqeoPillButton(actionLabel, onAction, Modifier.padding(top = 4.dp))
+        }
     }
 }
 

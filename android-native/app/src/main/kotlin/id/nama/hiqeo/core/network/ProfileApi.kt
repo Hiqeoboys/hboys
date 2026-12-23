@@ -3,6 +3,7 @@ package id.nama.hiqeo.core.network
 import id.nama.hiqeo.core.network.dto.ProfileEnvelope
 import id.nama.hiqeo.core.network.dto.PublicProfileEnvelope
 import id.nama.hiqeo.core.network.dto.RegisterRequest
+import id.nama.hiqeo.core.network.dto.UsernameAvailabilityDto
 import id.nama.hiqeo.core.network.dto.UsernameRequest
 import id.nama.hiqeo.core.network.dto.UsersEnvelope
 import kotlinx.serialization.json.JsonObject
@@ -26,6 +27,13 @@ interface ProfileApi {
 
     @POST("v1/profiles/username")
     suspend fun changeUsername(@Body body: UsernameRequest): ProfileEnvelope
+
+    /**
+     * Server tidak mengenali pemanggilnya di sini, jadi username milik sendiri dijawab "sudah dipakai": jangan ditanyakan.
+     * `reason` sudah berupa kalimat Indonesia.
+     */
+    @GET("v1/profiles/username-availability")
+    suspend fun usernameAvailability(@Query("username") username: String): UsernameAvailabilityDto
 
     /** Prefiks username 1–32 karakter, maks 15 hasil, tanpa diri sendiri. Query tidak valid dijawab `{users: []}`. */
     @GET("v1/profiles/search")

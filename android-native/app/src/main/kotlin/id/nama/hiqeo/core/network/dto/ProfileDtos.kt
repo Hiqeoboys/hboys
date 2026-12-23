@@ -43,6 +43,9 @@ data class RegisterRequest(val username: String, val publicKeyBase64: String)
 @Serializable
 data class UsernameRequest(val username: String)
 
+@Serializable
+data class UsernameAvailabilityDto(val available: Boolean, val reason: String? = null)
+
 /**
  * Body `PATCH /v1/profiles/me`. Backend memakai zod `.strict()`, jadi hanya field yang diubah yang dikirim,
  * dan `birth_date` boleh `null` eksplisit untuk menghapus. Dibangun sebagai [JsonObject] karena

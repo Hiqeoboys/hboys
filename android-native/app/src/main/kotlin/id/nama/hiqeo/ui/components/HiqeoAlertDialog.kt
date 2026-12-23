@@ -1,5 +1,6 @@
 package id.nama.hiqeo.ui.components
 
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +28,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -54,10 +57,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
@@ -129,8 +135,8 @@ fun HiqeoAlertDialog(
 /**
  * Port `TextField` ber-`OutlineInputBorder` Flutter: garis 1 dp `hairline` r4 (2 dp `primary` saat fokus), label yang naik ke
  * garis atas saat fokus atau terisi, dan penghitung `n/maks` di kanan bawah. Isi dipotong di [maxLength].
- * [radius] dan [fill] = varian form Akun (r16, isian `surface`); [prefix] tampil saat label naik; [error] mewarnai garis dan
- * menggantikan penghitung.
+ * [radius] dan [fill] = varian form Akun (r16, isian `surface`); [prefix] tampil saat label naik; [error] mewarnai garis dan,
+ * seperti [note], menggantikan penghitung. [icon] dan [trailing] (area 48 dp) mengapit isian.
  */
 @Composable
 fun HiqeoOutlinedField(
@@ -147,6 +153,9 @@ fun HiqeoOutlinedField(
     fill: Color = Color.Transparent,
     prefix: String? = null,
     error: String? = null,
+    note: String? = null,
+    @DrawableRes icon: Int? = null,
+    trailing: (@Composable () -> Unit)? = null,
     keyboardType: KeyboardType = KeyboardType.Unspecified,
     onDone: (() -> Unit)? = null,
 ) {
@@ -156,6 +165,7 @@ fun HiqeoOutlinedField(
     val raised by animateFloatAsState(if (focused || value.isNotEmpty()) 1f else 0f, tween(LABEL_MS), label = "fieldLabel")
     var labelWidth by remember { mutableIntStateOf(0) }
     val text = MaterialTheme.typography.bodyLarge
+    val textStart = if (icon != null) 46.dp else 16.dp
     val line = if (error != null) c.warningText else if (focused) c.primary else c.hairline
     // Isian yang sudah terisi dibuka dengan kursor di akhir teks, bukan di awal.
     var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
@@ -201,7 +211,10 @@ fun HiqeoOutlinedField(
                         },
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    Row(Modifier.fillMaxWidth().padding(16.dp)) {
+                    if (icon != null) {
+                        Icon(painterResource(icon), contentDescription = null, Modifier.padding(start = 16.dp).size(18.dp), tint = if (focused) c.primary else c.textSecondary)
+                    }
+                    Row(Modifier.fillMaxWidth().padding(start = textStart, top = 16.dp, end = if (trailing != null) 52.dp else 16.dp, bottom = 16.dp)) {
                         if (prefix != null) Text(prefix, Modifier.clearAndSetSemantics {}.graphicsLayer { alpha = raised }, style = text, color = c.textSecondary)
                         Box(Modifier.weight(1f)) { inner() }
                     }
@@ -216,6 +229,7 @@ fun HiqeoOutlinedField(
                                     transformOrigin = TransformOrigin(0f, 0.5f)
                                     scaleX = lerp(1f, LABEL_SCALE, raised)
                                     scaleY = scaleX
+                                    translationX = (textStart - 16.dp).toPx() * (1 - raised)
                                     translationY = -labelBox / 2f * raised
                                 },
                             style = text,
@@ -223,11 +237,20 @@ fun HiqeoOutlinedField(
                             maxLines = 1,
                         )
                     }
+                    if (trailing != null) Box(Modifier.align(Alignment.CenterEnd).padding(end = 4.dp).size(48.dp), contentAlignment = Alignment.Center) { trailing() }
                 }
             },
         )
-        val note = Modifier.align(if (error != null) Alignment.Start else Alignment.End).padding(start = 16.dp, top = 4.dp, end = 16.dp)
-        Text(error ?: "${value.length}/$maxLength", note, style = MaterialTheme.typography.bodySmall, color = if (error != null) c.warningText else c.textSecondary)
+        val message = error ?: note
+        Text(
+            message ?: "${value.length}/$maxLength",
+            Modifier
+                .align(if (message != null) Alignment.Start else Alignment.End)
+                .padding(start = 16.dp, top = 4.dp, end = 16.dp)
+                .then(if (message != null) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (error != null) c.warningText else c.textSecondary,
+        )
     }
 }
 

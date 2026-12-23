@@ -83,6 +83,10 @@ class TrailMapViewModel @Inject constructor(
         pack?.pack?.trailById(id)?.let { TrailMapInfo(pack, it) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    /** Peta offline jalur ini (atau seluruh gunungnya) sudah tersimpan. */
+    val saved: StateFlow<Boolean> = combine(trailId, offline.downloaded) { id, done -> downloadKeyFor(mountainId, id) in done || mountainId in done }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
     private val attempts = MutableStateFlow(0)
 
     val route: StateFlow<TrailLoadState> = combine(trailId, attempts) { id, _ -> id }.transformLatest { id ->

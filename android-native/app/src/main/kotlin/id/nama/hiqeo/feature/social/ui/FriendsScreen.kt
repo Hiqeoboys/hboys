@@ -80,6 +80,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -128,13 +130,14 @@ class FriendsViewModel @Inject constructor(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FriendSearch("", emptyList()))
 
-    val signedIn: Boolean get() = tokenStore.current()?.user != null
+    val userId: StateFlow<String?> = tokenStore.session.map { it?.user?.id }.stateIn(viewModelScope, SharingStarted.Eagerly, tokenStore.current()?.user?.id)
 
     /** Mengirim permintaan butuh Plus sosial penuh; menerima/menolak/menghapus tetap gratis. */
     val canRequest: Boolean get() = tokenStore.current()?.user?.let { hasFullPlusSocial(it.isPlus, it.plusPlanId, it.plusExpiresAt) } == true
 
     init {
-        refresh()
+        // Juga berjalan saat tamu kembali dari halaman masuk.
+        viewModelScope.launch { userId.filterNotNull().collect { refresh() } }
         // Event WS `friendship`: permintaan/penerimaan dari HP lain langsung terlihat.
         viewModelScope.launch { realtime.events.filter { it is RealtimeEvent.Friendship }.collect { refresh() } }
     }
@@ -185,7 +188,14 @@ class FriendsViewModel @Inject constructor(
 
 /** Port `FriendsPage`: cari, permintaan masuk dalam kartu, lalu daftar teman Open Canvas. */
 @Composable
-fun FriendsScreen(onBack: () -> Unit, onOpenProfile: (String) -> Unit, viewModel: FriendsViewModel = hiltViewModel()) {
+fun FriendsScreen(
+    onBack: () -> Unit,
+    onOpenProfile: (String) -> Unit,
+    onSignIn: () -> Unit,
+    onOpenPlans: () -> Unit,
+    viewModel: FriendsViewModel = hiltViewModel(),
+) {
+    val userId by viewModel.userId.collectAsStateWithLifecycle()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val query by viewModel.query.collectAsStateWithLifecycle()
     val results by viewModel.results.collectAsStateWithLifecycle()
@@ -194,8 +204,8 @@ fun FriendsScreen(onBack: () -> Unit, onOpenProfile: (String) -> Unit, viewModel
     SnackbarEffect(state.message)
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         BackTopBar("Daftar Teman", onBack)
-        if (!viewModel.signedIn) {
-            HiqeoStateView(R.drawable.ic_lucide_users, "Masuk untuk berteman", "Masuk akun untuk berteman dengan pendaki lain.", Modifier.padding(16.dp))
+        if (userId == null) {
+            HiqeoStateView(R.drawable.ic_lucide_users, "Masuk untuk berteman", "Cari pendaki lewat username dan lihat aktivitas teman setelah masuk akun.", Modifier.padding(16.dp), actionLabel = "Masuk", onAction = onSignIn)
             return@Column
         }
         HiqeoPullToRefresh(state.loading && !state.isEmpty, viewModel::refresh, Modifier.weight(1f)) {
@@ -204,7 +214,7 @@ fun FriendsScreen(onBack: () -> Unit, onOpenProfile: (String) -> Unit, viewModel
                 contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = HiqeoSpacing.xl),
             ) {
                 item(key = "search") { HiqeoSearchField(query, { viewModel.query.value = it.take(33) }, "Cari @username pendaki…") }
-                if (query.isNotBlank()) searchResults(query, results, state, viewModel, onOpenProfile)
+                if (query.isNotBlank()) searchResults(query, results, state, viewModel, onOpenProfile, onOpenPlans)
                 if (state.incoming.isNotEmpty()) {
                     sectionTitle("Permintaan pertemanan (${state.incoming.size})")
                     items(state.incoming, key = { "in-${it.id}" }) { f -> RequestCard(f, !state.loading, { f.otherId?.let(onOpenProfile) }) { viewModel.respond(f, it) } }
@@ -256,10 +266,12 @@ fun FriendsScreen(onBack: () -> Unit, onOpenProfile: (String) -> Unit, viewModel
     }
 }
 
-private fun LazyListScope.searchResults(query: String, results: FriendSearch, state: FriendsState, viewModel: FriendsViewModel, onOpenProfile: (String) -> Unit) {
+private fun LazyListScope.searchResults(query: String, results: FriendSearch, state: FriendsState, viewModel: FriendsViewModel, onOpenProfile: (String) -> Unit, onOpenPlans: () -> Unit) {
     val users = results.users
     if (!viewModel.canRequest) {
-        item(key = "plus") { PlusNotice("Mengirim permintaan pertemanan butuh Hiqeo Plus.", R.drawable.ic_lucide_lock, Modifier.padding(top = 12.dp)) }
+        item(key = "plus") {
+            PlusNotice("Mengirim permintaan pertemanan butuh Hiqeo Plus.", R.drawable.ic_lucide_lock, Modifier.padding(top = 12.dp), actionLabel = "Lihat Paket", onAction = onOpenPlans)
+        }
     }
     if (results.query != query) {
         item(key = "searching") { SearchNote("Mencari…") }

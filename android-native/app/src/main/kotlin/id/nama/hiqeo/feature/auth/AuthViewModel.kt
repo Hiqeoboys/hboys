@@ -25,6 +25,8 @@ data class AuthUiState(
     val identities: List<IdentityDto> = emptyList(),
     val busy: Boolean = false,
     val error: String? = null,
+    /** Kode server untuk [error], misalnya `USERNAME_UNAVAILABLE`. */
+    val errorCode: String? = null,
 ) {
     val needsOnboarding: Boolean get() = signedIn && user?.username == null
 }
@@ -54,20 +56,10 @@ class AuthViewModel @Inject constructor(private val repository: AuthRepository) 
         local.update { it.copy(identities = repository.identities()) }
     }
 
-    fun completeOnboarding(username: String, fullName: String, birthDate: LocalDate?, onSaved: () -> Unit) {
-        val email = state.value.user?.email
-        val usernameCheck = UsernamePolicy.validate(username, email)
-        val localError = usernameCheck.errorMessage
-            ?: UsernamePolicy.validateDisplayName(fullName, email)
-            ?: if (birthDate == null) "Pilih tanggal lahirmu terlebih dahulu." else null
-        if (localError != null) {
-            local.update { it.copy(error = localError) }
-            return
-        }
-        launchBusy {
-            repository.completeOnboarding(usernameCheck.normalized, fullName.trim(), birthDate)
-            onSaved()
-        }
+    /** Isian sudah lolos [onboardingErrors]; galat server muncul di [AuthUiState.error]. */
+    fun completeOnboarding(username: String, fullName: String, birthDate: LocalDate, onSaved: () -> Unit) = launchBusy {
+        repository.completeOnboarding(username, fullName, birthDate)
+        onSaved()
     }
 
     /** Simpan satu data dari layar Akun; [onSaved] hanya dipanggil bila server menerima. */
@@ -107,7 +99,7 @@ class AuthViewModel @Inject constructor(private val repository: AuthRepository) 
             try {
                 block()
             } catch (e: ApiException) {
-                local.update { it.copy(error = e.message) }
+                local.update { it.copy(error = e.message, errorCode = e.code) }
             } finally {
                 local.update { it.copy(busy = false) }
             }

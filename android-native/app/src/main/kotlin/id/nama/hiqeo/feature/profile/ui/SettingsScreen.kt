@@ -2,6 +2,8 @@ package id.nama.hiqeo.feature.profile.ui
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -48,12 +50,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -101,6 +103,7 @@ import id.nama.hiqeo.data.ThemeMode
 import id.nama.hiqeo.feature.auth.AuthRepository
 import id.nama.hiqeo.feature.history.data.BackupNowResult
 import id.nama.hiqeo.feature.history.data.CloudBackupSyncer
+import id.nama.hiqeo.feature.plus.ui.PlusNotice
 import id.nama.hiqeo.feature.tracking.service.hasFineLocation
 import id.nama.hiqeo.ui.BackTopBar
 import id.nama.hiqeo.ui.components.HiqeoAlertDialog
@@ -108,6 +111,7 @@ import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoButtonVariant
 import id.nama.hiqeo.ui.components.HiqeoLogo
 import id.nama.hiqeo.ui.components.HiqeoSwitch
+import id.nama.hiqeo.ui.components.LocalHiqeoSnackbar
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
 import id.nama.hiqeo.ui.components.SnackbarEffect
 import id.nama.hiqeo.ui.components.TelemetrySurface
@@ -313,12 +317,23 @@ private fun Context.openSafely(intent: Intent) {
     }
 }
 
+/** false bila HP tidak punya peramban; tautannya sudah disalin ke papan klip. */
+private fun Context.openPrivacyPolicy(): Boolean = try {
+    CustomTabsIntent.Builder().build().launchUrl(this, PRIVACY_POLICY_URL.toUri())
+    true
+} catch (_: ActivityNotFoundException) {
+    getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Kebijakan privasi Hiqeo", PRIVACY_POLICY_URL))
+    false
+}
+
 private enum class SettingsSection { Visibility, Theme, Backup, Privacy, Storage }
 
 /** Port `SettingsPage`: kartu izin, lalu kartu lipat; hanya satu yang terbuka. */
 @Composable
-fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewModel()) {
+fun SettingsScreen(onBack: () -> Unit, onOpenPlans: () -> Unit, viewModel: SettingsViewModel = hiltViewModel()) {
     val context = LocalContext.current
+    val snackbar = LocalHiqeoSnackbar.current
+    val scope = rememberCoroutineScope()
     val c = LocalHiqeoColors.current
     val type = MaterialTheme.typography
     val theme by viewModel.theme.collectAsStateWithLifecycle()
@@ -379,7 +394,9 @@ fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewMo
                 ) {
                     SwitchRow("Cadangkan otomatis", "Setelah riwayat selesai disinkronkan", backup.autoBackup, viewModel::setBackupAuto)
                     SwitchRow("Hanya lewat Wi-Fi", "Hemat kuota data seluler saat mencadangkan", backup.wifiOnly, viewModel::setBackupWifiOnly)
-                    if (!backup.activePlus) Text("Unggah cadangan butuh Hiqeo Plus aktif, tidak termasuk masa tenggang.", Modifier.padding(top = 8.dp), style = type.bodySmall, color = c.textSecondary)
+                    if (!backup.activePlus) {
+                        PlusNotice("Unggah cadangan butuh Hiqeo Plus aktif, tidak termasuk masa tenggang.", R.drawable.ic_lucide_lock, Modifier.padding(top = 8.dp), actionLabel = "Lihat Paket", onAction = onOpenPlans)
+                    }
                     Spacer(Modifier.height(12.dp))
                     HiqeoButton(if (backup.busy) "Mencadangkan…" else "Cadangkan sekarang", viewModel::backupNow, variant = HiqeoButtonVariant.Secondary, enabled = backup.activePlus, loading = backup.busy)
                 }
@@ -391,7 +408,9 @@ fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewMo
                     Bullet("Keluar, ganti akun, dan hapus data akun tersedia penuh melalui halaman Akun.")
                 }
                 Spacer(Modifier.height(12.dp))
-                HiqeoButton("Buka kebijakan privasi lengkap", { CustomTabsIntent.Builder().build().launchUrl(context, PRIVACY_POLICY_URL.toUri()) }, variant = HiqeoButtonVariant.Secondary)
+                HiqeoButton("Buka kebijakan privasi lengkap", {
+                    if (!context.openPrivacyPolicy()) scope.launch { snackbar.showSnackbar("Tidak ada peramban di HP ini. Tautan kebijakan privasi sudah disalin.") }
+                }, variant = HiqeoButtonVariant.Secondary)
             }
             SettingsAccordion(
                 R.drawable.ic_material_cleaning_services,

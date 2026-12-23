@@ -138,7 +138,7 @@ internal fun UsernameSheet(user: ProfileDto?, busy: Boolean, onSave: (String) ->
 
 internal fun usernameCooldownNote(days: Int) = "Username baru bisa diganti lagi dalam $days hari"
 
-/** Kolom username dengan awalan `@` dan empat aturan yang menyala satu per satu; dipakai juga di Lengkapi profil. */
+/** Kolom username dengan awalan `@` dan empat aturan yang menyala satu per satu. */
 @Composable
 internal fun UsernameField(
     value: String,
@@ -147,7 +147,6 @@ internal fun UsernameField(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     untouched: Boolean = value.isEmpty(),
-    imeAction: ImeAction = ImeAction.Done,
     onDone: (() -> Unit)? = null,
 ) {
     // Aturan panjang dan karakter sudah terlihat di daftar; pesan di kolom hanya untuk kata yang dipesan atau dilarang.
@@ -159,7 +158,7 @@ internal fun UsernameField(
         modifier,
         enabled = enabled,
         capitalization = KeyboardCapitalization.None,
-        imeAction = imeAction,
+        imeAction = ImeAction.Done,
         radius = 16.dp,
         fill = LocalHiqeoColors.current.surface,
         prefix = "@",

@@ -174,6 +174,18 @@ Status dan daftar uji HP ada di `docs/audit-ui-tersisa.md`. Tanpa endpoint, tabe
 - `NearbySosOverlay` adalah jendela `Dialog` yang tidak tertutup oleh ketuk luar. Jaraknya dihitung dari posisi HP ini bila ada.
 - `openWhatsapp` tidak punya cadangan `wa.me`; bila gagal, pengguna diarahkan ke SMS.
 
+### Kesan pertama dan jalan buntu (Batch 2 audit UI)
+
+Status dan daftar uji HP ada di `docs/audit-ui-tersisa.md`. Tanpa tabel atau dependensi baru.
+
+- Lengkapi Profil memakai `usernameChecks` (`feature/auth/UsernameCheck.kt`): aturan lokal seketika, lalu `GET /v1/profiles/username-availability` setelah 450 ms. Simpan tidak menunggu pemeriksaan ini, karena `POST /v1/profiles/register` memeriksa ulang. `reason` dari server ditampilkan apa adanya.
+- `Piko` digambar di Canvas dengan tujuh ekspresi (`PikoExpression`), sama seperti Flutter; tidak ada berkas aset Piko.
+- Peta gagal dimuat: `mapIssue` memilih pesannya. Bila gaya Mapbox gagal atau tidak selesai dalam 15 detik, `loadBlankStyle` memasang bidang polos supaya jalur, pos, dan posisi tetap tergambar. Huruf label peta digambar HP (`ALL_GLYPHS_RASTERIZED_LOCALLY`); tanpa itu ubin menunggu huruf yang gagal diunduh dan titik pos ikut hilang.
+- Izin rekam lewat `rememberTrackingPermissionRequest(onReady)`; dialognya dipilih `recordingDialog`. Jangan menambah snackbar izin sendiri di pemanggil.
+- `NotificationPrompt` menawarkan notifikasi sekali setelah masuk akun, hanya di tab utama. `MainActivity` tidak lagi meminta izin saat dibuka.
+- `LiveRestore` (`ui/ShellViewModel.kt`) membuka Lacak Live sekali per peluncuran bila sesi masih berjalan, dan hanya dari tab utama.
+- Pesan "butuh Plus" atau "masuk dulu" wajib punya tombol: `PlusNotice(actionLabel, onAction)` atau `HiqeoStateView(actionLabel, onAction)`.
+
 ### Inventaris endpoint
 
 - Fase 1–5 (sudah; detail di `docs/arsip-fase-1-5.md`): `/v1/auth/*`, `/v1/profiles/*` (kecuali `batch`/`lookup`), `/v1/catalog/mountains`, `/v1/catalog/gpx/{trailId}`, `/v1/hikes/sync`, `GET /v1/hikes`, `/v1/sos/*`, `/v1/safety/contacts/*`, `/v1/notifications/*`, `/v1/presence/*`, `/v1/friends/*`, `/v1/reports`, `/v1/media/presign`, `/v1/achievements/*`, `/v1/users/{id}/achievements`, `/v1/communities/*`, `GET /v1/ws`, `/v1/mutes`.
@@ -182,6 +194,7 @@ Status dan daftar uji HP ada di `docs/audit-ui-tersisa.md`. Tanpa endpoint, tabe
 - Fase 6C (sudah): tanpa endpoint baru.
 - Fase 7 (sudah): tanpa endpoint baru.
 - Fase 8 (sudah): tanpa endpoint baru.
+- Batch 2 audit UI (sudah): `GET /v1/profiles/username-availability` (tanpa auth di backend).
 
 ## Database lokal
 
