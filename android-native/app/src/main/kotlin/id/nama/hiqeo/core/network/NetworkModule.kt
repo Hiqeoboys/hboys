@@ -71,6 +71,13 @@ fun buildRetrofit(baseUrl: String, client: OkHttpClient, json: Json): Retrofit =
         .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
         .build()
 
+/**
+ * OkHttp mengulang request sendiri saat koneksi putus, termasuk POST yang sudah sampai ke server. Untuk endpoint yang
+ * tidak mencegah pengajuan ganda, pengulangan itu dimatikan; GET dan PUT tetap diulang oleh [RetryInterceptor].
+ */
+fun Retrofit.withoutSilentRetry(): Retrofit =
+    newBuilder().client((callFactory() as OkHttpClient).newBuilder().retryOnConnectionFailure(false).build()).build()
+
 @Module
 @InstallIn(SingletonComponent::class)
 object NetworkModule {
@@ -142,7 +149,7 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun plusApi(retrofit: Retrofit): PlusApi = retrofit.create(PlusApi::class.java)
+    fun plusApi(retrofit: Retrofit): PlusApi = retrofit.withoutSilentRetry().create(PlusApi::class.java)
 
     @Provides
     @Singleton

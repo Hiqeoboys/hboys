@@ -178,7 +178,7 @@ class ProfileViewModel @Inject constructor(
 }
 
 /** Tujuan menu Profil; dipetakan ke rute oleh `HiqeoNavHost`. */
-enum class ProfileLink { Akun, Lacak, Riwayat, Teman, Pencapaian, Kontak, Plus, Pengaturan }
+enum class ProfileLink { Akun, Lacak, Riwayat, Teman, Pencapaian, Kontak, Plus, Langganan, Pengaturan }
 
 /** Port `ProfilPage`: identitas di tengah, tiga kartu mesh, ritme dan lencana, lalu menu Open Canvas. [signIn] = tombol masuk untuk tamu. */
 @Composable
@@ -232,7 +232,9 @@ fun ProfileScreen(
         }
         item(key = "menu") {
             Column(Modifier.padding(top = 14.dp)) {
-                ProfileMenuRow(R.drawable.ic_lucide_crown, "Hiqeo Plus", plusMenuSubtitle(access)) { onOpen(ProfileLink.Plus) }
+                ProfileMenuRow(R.drawable.ic_lucide_crown, "Hiqeo Plus", plusMenuSubtitle(access)) {
+                    onOpen(if (access.state != PlusAccessState.Free || user?.plusStartedAt != null) ProfileLink.Langganan else ProfileLink.Plus)
+                }
                 if (user != null) ProfileMenuRow(R.drawable.ic_lucide_user, "Akun", "Foto, nama, username, dan keluar") { onOpen(ProfileLink.Akun) }
                 ProfileMenuRow(R.drawable.ic_lucide_history, "Riwayat", "Catatan & detail") { onOpen(ProfileLink.Riwayat) }
                 if (user != null) ProfileMenuRow(R.drawable.ic_lucide_users, "Daftar Teman", "Teman dan permintaan pertemanan") { onOpen(ProfileLink.Teman) }

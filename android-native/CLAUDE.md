@@ -43,7 +43,7 @@ Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation
 - Body request divalidasi zod `.strict()`: `Json` global memakai `explicitNulls = false` dan `ignoreUnknownKeys = true`. Kirim `null` eksplisit hanya lewat `JsonObject` (`ProfilePatch`).
 - Token camelCase (`accessToken`, `refreshToken`, `expiresIn`, `tokenType`); objek profil snake_case.
 - Refresh token diputar tiap `POST /v1/auth/refresh`; memakai token lama mencabut semua sesi user. `TokenAuthenticator` memutar refresh di bawah lock lewat `@BareHttpClient`, maksimal 1 percobaan per request, dan menghapus sesi hanya pada 400/401.
-- Retry hanya GET dan PUT (408/429/502/503/504/IOException, maks 3x, 250 ms lalu 1000 ms), kecuali header `X-Hiqeo-No-Retry` (dipakai `PUT /v1/backups/sessions/{sessionId}`, `GET /v1/strava/oauth/start`, `GET /v1/strava/activities`). POST/PATCH/DELETE tidak pernah diulang otomatis.
+- Retry hanya GET dan PUT (408/429/502/503/504/IOException, maks 3x, 250 ms lalu 1000 ms), kecuali header `X-Hiqeo-No-Retry` (dipakai `PUT /v1/backups/sessions/{sessionId}`, `GET /v1/strava/oauth/start`, `GET /v1/strava/activities`). POST/PATCH/DELETE tidak pernah diulang oleh `RetryInterceptor`, tetapi OkHttp sendiri bisa mengirim ulang saat koneksi putus. Untuk endpoint yang tidak mencegah pengajuan ganda, pakai `retrofit.withoutSilentRetry()` (kini hanya `PlusApi`).
 - `401 STRAVA_NOT_CONNECTED` berasal dari OAuth Strava (bukan JWT Hiqeo), jadi tidak memutar refresh token dan mempertahankan kode `STRAVA_NOT_CONNECTED`.
 - Endpoint publik ditandai `X-Hiqeo-No-Auth` (dihapus `AuthInterceptor`).
 - Cache GET (`OfflineGetCache`): namespace publik `api_cache/<key>.json` (bertahan saat logout) dan privat `api_cache/users/<userId>/<key>.json` (dihapus saat keluar/ganti akun).
@@ -107,7 +107,6 @@ Acuan: screenshot HP pengguna (360 × 800 dp, skala teks 0,9) dan `../app/lib`. 
 - Ikon `Icons.*_rounded` Flutter tersedia sebagai `ic_material_*.xml`.
 - `feature/preparation/`: `PackingList`, `HikingPlanEstimate`, `PreparationStore`, dan `PreparationViewModel` (gunung terpilih, perlengkapan, mulai pendakian, ringkasan cuaca/estimasi). Prakiraan per pos ada di `feature/weather/domain/RouteWeatherPosts.kt`.
 - Rute: `CuacaRute`, `EstimasiRute`, `PaywallRoute(requireFullSocial)`. `P3kDetail` dihapus; topik P3K terbuka di tempat.
-- Belum di-port: verifikasi pelajar dan riwayat langganan.
 
 ### Paritas Flutter: Peta & sub-halaman
 
@@ -160,7 +159,6 @@ Tanpa endpoint, tabel, atau dependensi baru.
 - `scaleDownToWidth()` (`DotMatrixText.kt`) melaporkan tinggi intrinsik yang sudah diperkecil; tanpa itu label di bawah angka hilang di dalam baris `IntrinsicSize.Min`.
 - Angka desimal `DotMatrixText` memakai koma. Tepi isi sub-halaman 16 dp (sejajar tombol kembali), tab utama 20 dp.
 - Baris yang memuat `Avatar` berbingkai Plus jangan di-`clip`: bingkainya melebar melewati tepi baris.
-- "Kelola Langganan" membuka halaman langganan Play Store. Belum di-port: verifikasi pelajar dan riwayat langganan.
 
 ### Keselamatan (Batch 1 audit UI)
 
@@ -224,6 +222,18 @@ Status, preset yang ditunda, dan daftar uji HP ada di `docs/audit-ui-tersisa.md`
 - Simpan: `MediaStore` di API 29+, pemilih dokumen sistem (`CreateDocument`) di API 26-28. `WRITE_EXTERNAL_STORAGE` tidak dipakai.
 - Layar editor selalu gelap di kedua tema dan memakai `LightStatusBarIcons` (`ui/components/StatusBarIcons.kt`).
 
+### Fitur Plus dan Riwayat (Batch 6 audit UI)
+
+Rencana dan keputusan K1 sampai K14 ada di `docs/batch-6-rencana.md`; status dan daftar uji HP di `docs/audit-ui-tersisa.md`. 6A selesai di kode; 6B (peta riwayat layar penuh) dan 6C (video Rekap) belum. Room tetap v4.
+
+- Kelola Langganan (`KelolaLanggananRoute`): kartu status dari `subscriptionHero`, riwayat dari `subscriptionEntries`. Status riwayat dihitung dari tanggal, karena kolom `status` di server bisa basi. Tanggal mulai dibaca dari profil, bukan `PlusAccess.issuedAt`.
+- Tautan Google Play hanya ada di Kelola Langganan. Sakelar cadangan cloud hanya ada di Pengaturan, dibuka lewat `PengaturanRoute(openBackup = true)`.
+- Paket Pelajar ditahan `needsStudentProof` di setiap tombol beli Paywall. Server belum memeriksanya; tambahkan di server sebelum Play Billing dipasang.
+- Verifikasi Pelajar (`VerifikasiPelajarRoute`): `StudentUiState.status` null berarti belum diketahui, dan form tidak boleh tampil. Server tidak mencegah pengajuan ganda, jadi kegagalan jaringan saat mengirim selalu memuat ulang status dulu.
+- Tahap OTP disimpan di `SavedStateHandle`. Data pengajuan tidak di-cache (nama dan nomor induk).
+- Dokumen kartu hanya di memori: foto di-encode ulang tanpa EXIF, PDF dikirim apa adanya. Unggahnya lewat `R2Uploader.uploadPrivate`, yang mengembalikan `objectKey` dan bukan URL.
+- Paywall, Kelola, dan Verifikasi saling membuka. Pakai `openPlans` di `HiqeoNavHost` supaya tumpukan layar tidak berputar.
+
 ### Inventaris endpoint
 
 - Fase 1–5 (sudah; detail di `docs/arsip-fase-1-5.md`): `/v1/auth/*`, `/v1/profiles/*` (kecuali `batch`/`lookup`), `/v1/catalog/mountains`, `/v1/catalog/gpx/{trailId}`, `/v1/hikes/sync`, `GET /v1/hikes`, `/v1/sos/*`, `/v1/safety/contacts/*`, `/v1/notifications/*`, `/v1/presence/*`, `/v1/friends/*`, `/v1/reports`, `/v1/media/presign`, `/v1/achievements/*`, `/v1/users/{id}/achievements`, `/v1/communities/*`, `GET /v1/ws`, `/v1/mutes`.
@@ -233,6 +243,7 @@ Status, preset yang ditunda, dan daftar uji HP ada di `docs/audit-ui-tersisa.md`
 - Fase 7 (sudah): tanpa endpoint baru.
 - Fase 8 (sudah): tanpa endpoint baru.
 - Batch 2 audit UI (sudah): `GET /v1/profiles/username-availability` (tanpa auth di backend).
+- Batch 6A audit UI (sudah): `GET /v1/plus/subscription-history`, `GET /v1/plus/student-verification`, dan `POST` `otp/request`, `otp/confirm`, `ktm-upload-url`, `manual` di bawahnya.
 
 ## Database lokal
 

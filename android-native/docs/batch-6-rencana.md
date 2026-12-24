@@ -1,6 +1,6 @@
 # Rencana Batch 6: Fitur Plus dan Riwayat
 
-Status: K1 sampai K14 dikonfirmasi (2026-12-24). Kode belum dikerjakan. Cabang: `feat/android-native`.
+Status: K1 sampai K14 dikonfirmasi (2026-12-24). 6A selesai di kode, menunggu uji di HP fisik. 6B dan 6C belum dikerjakan. Cabang: `feat/android-native`.
 
 ## Context
 

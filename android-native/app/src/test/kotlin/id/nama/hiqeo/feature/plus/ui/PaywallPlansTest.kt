@@ -2,6 +2,8 @@ package id.nama.hiqeo.feature.plus.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PaywallPlansTest {
@@ -30,5 +32,14 @@ class PaywallPlansTest {
         assertEquals(0, social("starter"))
         assertEquals("Durasi Hiqeo Plus Seumur Hidup", planBenefits("founding").first().first)
         assertEquals("Durasi Hiqeo Plus 30 Hari", planBenefits("alam_monthly").first().first)
+    }
+
+    @Test
+    fun paketPelajarDitahanSampaiTerverifikasi() {
+        assertTrue(needsStudentProof("student_alam", verified = false))
+        assertTrue(needsStudentProof("mahasiswa", verified = false))
+        assertFalse(needsStudentProof("student_alam", verified = true))
+        assertFalse(needsStudentProof("annual", verified = false))
+        assertFalse(needsStudentProof(null, verified = false))
     }
 }

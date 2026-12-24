@@ -73,6 +73,10 @@ enum class MeshPalette(c0: Long, c1: Long, c2: Long, c3: Long, glow: Long, secon
     PlusStudentTeal(0xFFECFEFF, 0xFF5EEAD4, 0xFF34D399, 0xFF93C5FD, 0xFF5EEAD4, 0xFF93C5FD), // 26. Paywall - Pelajar
     PlusAnnualViolet(0xFFF5F3FF, 0xFFC4B5FD, 0xFFF0ABFC, 0xFF93C5FD, 0xFFC4B5FD, 0xFFF0ABFC), // 27. Paywall - Tahunan
     PlusUltimaChampagne(0xFFFFFDF2, 0xFFFDE68A, 0xFFFBBF24, 0xFFF472B6, 0xFFFBBF24, 0xFFF472B6), // 28. Paywall - Ultima
+    SubActiveEmerald(0xFFECFDF5, 0xFF6EE7B7, 0xFFA3E635, 0xFF67E8F9, 0xFF6EE7B7, 0xFF67E8F9), // 29. Kelola Langganan - Aktif
+    SubGraceOchre(0xFFFFFBEB, 0xFFFDE047, 0xFFFB923C, 0xFFFDA4AF, 0xFFFB923C, 0xFFFDE047), // 30. Kelola Langganan - Masa tenggang
+    SubExpiredPlum(0xFFFDF4FF, 0xFFF0ABFC, 0xFFFDA4AF, 0xFFC4B5FD, 0xFFF0ABFC, 0xFFC4B5FD), // 31. Kelola Langganan - Berakhir
+    SubFreeSlate(0xFFF1F5F9, 0xFFBAE6FD, 0xFFC7D2FE, 0xFF99F6E4, 0xFFBAE6FD, 0xFFC7D2FE), // 32. Kelola Langganan - Gratis
     LeaderboardCrown(0xFFFAF3DF, 0xFFE5C158, 0xFFE6B597, 0xFFA8D8C8, 0xFFE5C158, 0xFFE6B597), // 41. Peringkat #1
     CobaltMist(0xFFE0F2FE, 0xFF7DD3FC, 0xFF818CF8, 0xFF34D399, 0xFF7DD3FC, 0xFF818CF8), // 10. Cuaca rute - Hero
     TwilightCitrus(0xFFFEF9C3, 0xFFFDE047, 0xFFFB923C, 0xFFE879F9, 0xFFFB923C, 0xFFE879F9), // Estimasi & itinerary - Hero

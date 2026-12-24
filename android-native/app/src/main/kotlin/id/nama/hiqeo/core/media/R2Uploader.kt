@@ -5,6 +5,7 @@ import id.nama.hiqeo.core.network.BareHttpClient
 import id.nama.hiqeo.core.network.MediaApi
 import id.nama.hiqeo.core.network.apiCall
 import id.nama.hiqeo.core.network.dto.PresignRequest
+import id.nama.hiqeo.core.network.dto.PresignResponse
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -44,6 +45,17 @@ class R2Uploader @Inject constructor(
         val grant = apiCall(json) { api.presign(PresignRequest(kind, contentType, size, communityId)) }
         val publicUrl = grant.publicUrl?.takeIf { it.startsWith("https://") && !it.contains("X-Amz-", ignoreCase = true) }
             ?: throw ApiException(0, "INVALID_PUBLIC_URL", "URL publik media tidak valid.")
+        put(grant, contentType, body)
+        return publicUrl
+    }
+
+    /** Bucket privat (kartu pelajar): izinnya berasal dari endpoint lain dan hasilnya `objectKey`, bukan URL publik. */
+    suspend fun uploadPrivate(grant: PresignResponse, bytes: ByteArray, contentType: String): String {
+        put(grant, contentType) { bytes.toRequestBody(it) }
+        return grant.objectKey
+    }
+
+    private suspend fun put(grant: PresignResponse, contentType: String, body: (MediaType) -> RequestBody) {
         val url = grant.uploadUrl.toHttpUrlOrNull()?.takeIf { it.isHttps }
             ?: throw ApiException(0, "INVALID_UPLOAD_URL", "Izin unggah media tidak valid.")
         // Content-Type body menimpa header; string presign dipakai apa adanya (byte array tidak diberi charset).
@@ -58,6 +70,5 @@ class R2Uploader @Inject constructor(
                 }
             }
         }
-        return publicUrl
     }
 }

@@ -8,6 +8,8 @@ Lokasi berkas relatif terhadap `app/src/main/kotlin/id/nama/hiqeo/`. Nomor baris
 
 **Status 23 Desember 2026:** Batch 1 (Keselamatan), Batch 2 (Kesan pertama dan jalan buntu), Batch 3 (Penyeragaman komponen), Batch 4 (Polish layar sekunder), dan Batch 5 (Kartu dan berbagi) selesai di kode, menunggu uji di HP fisik. Baris yang terkait di bawah sudah diperbarui.
 
+**Status 24 Desember 2026:** Batch 6A (Kelola Langganan dan Verifikasi Pelajar) selesai di kode, menunggu uji di HP fisik. 6B dan 6C belum dikerjakan.
+
 ## Ringkasan
 
 - **Tidak ada rute stub.** Ke-30 rute di `ui/HiqeoNavHost.kt` membuka layar sungguhan. Yang belum ada adalah fitur Flutter tertentu (bagian 2).
@@ -121,7 +123,9 @@ Status: `Belum Ada UI / Stub`, `Masih Polos`, `Perlu Polish Lanjutan`, `Sudah Ma
 | Pencapaian: `feature/achievements/ui/AchievementsScreen.kt` | Sudah Matang | Batch 3: sheet kaca, kerangka, dan saringan 48 dp. Batch 4: `HiqeoButton` dan `HiqeoStateView`. Batch 5: "Bagikan Streak" dan "Bagikan Lencana" membuka editor kartu. | Rendah |
 | Editor Kartu: `feature/kartu/ui/KartuScreen.kt`, `KartuTools.kt` | Sudah Matang | Batch 5: 14 preset bergambar kecil dari kartu pengguna, 7 rasio, teks, warna, geser dan zoom foto, simpan ke galeri, serta kartu Streak dan Lencana. Enam preset dan latar video ditunda (lihat Batch 5). **[cek di HP]** | Rendah |
 | Sheet Strava: `feature/strava/ui/StravaImportSheet.kt` | Sudah Matang | Batch 3: sheet kaca, dan daftar bergulir bersama isi sheet sehingga tidak terpotong **[cek di HP]**. Batch 4: kerangka sejak muat pertama, keadaan "Strava belum terhubung", dan tombol "Impor". | Rendah |
-| Paywall: `feature/plus/ui/PaywallScreen.kt` | Sudah Matang | Batch 4: isi Syarat dan Privasi lengkap, dan Privasi membuka halaman web. Belum ada halaman web untuk Syarat. Paket Pelajar tampil tanpa verifikasi. Tab paket 44 dp. | Sedang |
+| Paywall: `feature/plus/ui/PaywallScreen.kt` | Sudah Matang | Batch 4: isi Syarat dan Privasi lengkap, dan Privasi membuka halaman web. Belum ada halaman web untuk Syarat. Batch 6A: Paket Pelajar meminta verifikasi, dan tab paket 48 dp. | Rendah |
+| Kelola Langganan: `feature/plus/ui/ManageSubscriptionScreen.kt` | Baru (Batch 6A) | Status, tanggal, masa tenggang, riwayat, dan tautan Google Play. | Rendah |
+| Verifikasi Pelajar: `feature/plus/ui/StudentVerificationScreen.kt` | Baru (Batch 6A) | Email kampus dengan OTP, atau foto/PDF kartu. | Rendah |
 | Halaman terkunci dan pemberitahuan Plus: `PlusWidgets.kt` | Sudah Matang | Batch 2: `PlusNotice` punya slot tombol. | Rendah |
 | Panduan Pemula: `feature/guides/ui/` | Sudah Matang | Tidak ada. | Rendah |
 
@@ -144,9 +148,7 @@ Ini pekerjaan fitur, bukan polish.
 
 | Fitur | Sumber Flutter | Keadaan di Android |
 |---|---|---|
-| Verifikasi pelajar | `plus/presentation/student_verification_page.dart` | Tidak ada. Paket Pelajar tampil di Paywall tanpa jalur verifikasi. |
-| Kelola langganan | `plus/presentation/manage_subscription_page.dart` | Tombol membuka Play Store. Sakelar cadangan cloud sudah ada di Pengaturan. Status paket, tanggal berlaku, dan masa tenggang belum punya halaman. |
-| Riwayat langganan | `plus/presentation/widgets/plus_subscription_history_card.dart` | Tidak ada. |
+| Kartu Perangkat dan ekspor GPX | `plus/presentation/manage_subscription_page.dart` | Tidak ikut Batch 6 (K13). Bagian lain halaman ini sudah ada. |
 | 6 preset kartu dan latar video | `kartu/presentation/` | 14 dari 20 preset ada, dengan latar foto, gradien, atau warna polos. Alasannya ada di Batch 5. |
 | Video putar ulang Rekap 9:16 | `plus/application/annual_recap_video_exporter.dart` | Tidak ada; butuh encoder. |
 | Peta riwayat layar penuh | `history/presentation/history_fullscreen_map_page.dart` | Tidak ada. Dipakai juga di profil publik Flutter. |
@@ -301,7 +303,7 @@ Tidak dikerjakan, beserta alasannya:
 - Peringkat sendiri di luar daftar Leaderboard: server tidak mengirimnya.
 - `DeltaBar` di Segmen: batang itu menunjukkan lebih cepat atau lebih lambat dari sesi lain, sedangkan detail riwayat hanya memuat satu sesi.
 - Tautan web untuk Syarat: alamatnya belum ada di Flutter, backend, maupun Android. Isi Syarat di aplikasi perlu dibaca pemilik produk sebelum rilis.
-- Paket Pelajar tetap tampil di Paywall. Verifikasinya baru ada di Batch 6, jadi putuskan sebelum mengirim ke Play Store apakah paket ini disembunyikan dulu.
+- Paket Pelajar tetap tampil di Paywall; verifikasinya sudah ada sejak Batch 6A.
 
 Ukuran selesai (terpenuhi): tidak ada lagi keadaan gagal atau kosong tanpa jalan keluar di layar yang tercatat pada batch ini.
 
@@ -378,10 +380,56 @@ Ukuran selesai (terpenuhi di kode): kartu bisa diatur, disimpan, dan dibagikan t
 
 ### Batch 6: Fitur Plus dan Riwayat (fitur baru)
 
-- [ ] Halaman Kelola Langganan dan riwayat langganan.
-- [ ] Verifikasi pelajar.
-- [ ] Peta riwayat layar penuh.
-- [ ] Video Rekap 9:16; putuskan dulu soal encoder.
+Rencana dan keputusan K1 sampai K14: `docs/batch-6-rencana.md`.
+
+#### 6A: Kelola Langganan dan Verifikasi Pelajar — kode selesai, menunggu uji di HP fisik
+
+Berkas: `feature/plus/` (`domain/AcademicEmail.kt`, `domain/SubscriptionHistory.kt`, `domain/StudentVerification.kt`, `data/StudentDocument.kt`, `data/StudentVerificationRepository.kt`, `ui/ManageSubscriptionScreen.kt`, `ui/StudentVerificationScreen.kt`, `ui/StudentVerificationViewModel.kt`, `ui/PaywallScreen.kt`), `PlusApi.kt`, `PlusDtos.kt`, `NetworkModule.kt`, `R2Uploader.kt`, `PlusRepository.kt`, `GradientCard.kt`, `SettingsScreen.kt`, `ProfileScreens.kt`, `HiqeoNavHost.kt`.
+
+- [x] Halaman Kelola Langganan dan riwayat langganan.
+- [x] Verifikasi pelajar lewat email kampus (OTP) atau foto/PDF kartu.
+- [x] Pintu masuk dari Paywall, menu Hiqeo Plus di Profil, dan cadangan cloud di Pengaturan.
+
+Keputusan:
+
+- **Status riwayat dihitung dari tanggal**, bukan kolom `status`. Masa tenggang hanya berlaku untuk langganan terbaru.
+- **Paket Pelajar ditahan di aplikasi** sampai status pelajar terverifikasi. Server belum memeriksanya, jadi pemeriksaan itu wajib ditambah di server sebelum Play Billing dipasang.
+- **Form pengajuan hanya tampil bila status sudah diketahui.** Server tidak mencegah pengajuan ganda, jadi setelah jawaban yang hilang aplikasi memuat ulang status dulu.
+- **Saat kartu sedang ditinjau**, form kartu ditutup dan jalur email tetap terbuka.
+- **Menu Hiqeo Plus di Profil** membuka Kelola Langganan bila akun pernah berlangganan, selain itu Paywall.
+
+Ditemukan dan diperbaiki selama pengerjaan:
+
+- OkHttp mengirim ulang POST saat koneksi putus, walau server sudah menerimanya; di tes, satu pengajuan terkirim tiga kali. `PlusApi` kini memakai `withoutSilentRetry()`.
+- Metode email tampil sebagai "Upload KTM" di Flutter, karena server mengirim `academic_email_otp` sedangkan Flutter mencari `academic_email`.
+- Flutter memotong nomor induk di 64 karakter, padahal batas server 80.
+- Paywall menyebut "ekspor GPX" yang belum ada di Android; teksnya dihapus.
+
+Tidak dikerjakan, beserta alasannya:
+
+- Kartu Perangkat dan ekspor GPX dari halaman Kelola Flutter (K13).
+- Notifikasi saat pengajuan disetujui atau ditolak: server tidak mengirimnya. Status dimuat ulang setiap kali halaman dibuka.
+- Pesan chat, laporan, dan POST lain masih bisa dikirim ulang oleh OkHttp seperti temuan di atas. SOS tidak tercatat ganda karena servernya mengenali ID yang sama.
+
+Ukuran selesai (terpenuhi di kode): Paket Pelajar punya jalur verifikasi sampai tuntas, dan setiap keadaan langganan punya halaman beserta langkah berikutnya.
+
+**[cek di HP]** untuk Batch 6A:
+
+1. Kelola Langganan dalam keadaan gratis, aktif, tenggang, dan berakhir, di tema terang dan gelap.
+2. "Kelola di Google Play" membuka halaman langganan. Cadangan cloud membuka Pengaturan dengan bagiannya terbuka.
+3. Tombol Kembali setelah berpindah antara Paywall, Kelola Langganan, dan Verifikasi Pelajar: tidak berputar-putar.
+4. OTP: minta kode, pindah ke aplikasi email, lalu kembali. Isian kode dan hitung mundur masih ada, juga setelah aplikasi ditutup sistem.
+5. Kode salah, kode kedaluwarsa, dan email pribadi: pesannya muncul di bawah kolom.
+6. Kartu dari kamera, galeri, dan PDF biasa. PDF berkata sandi dan berkas di atas 5 MB ditolak dengan alasan.
+7. Mode pesawat di tengah pengiriman kartu: tidak ada pengajuan ganda di panel admin.
+8. Setujui dan tolak pengajuan dari panel admin, lalu buka lagi halamannya.
+9. Setelah terverifikasi, "Lanjut ke Paket Pelajar" membuka Paywall dengan tab Pelajar terpilih.
+10. Skala huruf 0,9 dan 1,3 di layar 360 dp, dan keyboard terbuka di form kartu.
+
+#### 6B dan 6C
+
+- [ ] 6B: Peta riwayat layar penuh.
+- [ ] 6C: Video Rekap 9:16 dengan Media3 Transformer.
 
 Urutan yang disarankan: 1, 2, 3, 4, 5, 6. Batch 3 sebelum 4 supaya layar sekunder langsung memakai komponen yang sudah seragam.
 

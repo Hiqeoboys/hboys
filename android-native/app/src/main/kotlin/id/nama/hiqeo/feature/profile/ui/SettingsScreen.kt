@@ -147,6 +147,10 @@ private enum class StatsVisibility(val apiValue: String, val label: String, val 
 
 private val BACKUP_TIME_FORMAT = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.forLanguageTag("id-ID"))
 
+/** Ringkasan cadangan cloud di Pengaturan dan Kelola Langganan. [activePlus] tanpa tenggang, sama dengan syarat unggahnya. */
+internal fun backupStatus(last: Instant?, activePlus: Boolean): String =
+    last?.let { "Terakhir ${it.atZone(ZoneId.systemDefault()).format(BACKUP_TIME_FORMAT)}" } ?: if (activePlus) "Belum pernah dicadangkan" else "Butuh Hiqeo Plus aktif"
+
 data class CloudBackupUiState(
     val signedIn: Boolean = false,
     val activePlus: Boolean = false,
@@ -330,7 +334,7 @@ private enum class SettingsSection { Visibility, Theme, Backup, Privacy, Storage
 
 /** Port `SettingsPage`: kartu izin, lalu kartu lipat; hanya satu yang terbuka. */
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onOpenPlans: () -> Unit, viewModel: SettingsViewModel = hiltViewModel()) {
+fun SettingsScreen(onBack: () -> Unit, onOpenPlans: () -> Unit, openBackup: Boolean = false, viewModel: SettingsViewModel = hiltViewModel()) {
     val context = LocalContext.current
     val snackbar = LocalHiqeoSnackbar.current
     val scope = rememberCoroutineScope()
@@ -345,7 +349,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenPlans: () -> Unit, viewModel: Setti
     val message by viewModel.message.collectAsStateWithLifecycle()
     var status by remember { mutableStateOf(context.permissionStatus()) }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
-    var open by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
+    var open by rememberSaveable { mutableStateOf(SettingsSection.Backup.takeIf { openBackup }) }
     val haptic = LocalHapticFeedback.current
     val toggle = { section: SettingsSection ->
         haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
@@ -384,11 +388,10 @@ fun SettingsScreen(onBack: () -> Unit, onOpenPlans: () -> Unit, viewModel: Setti
                 ThemeToggle(theme, viewModel::setTheme)
             }
             if (backup.signedIn) {
-                val last = backup.lastBackupAt?.let { "Terakhir ${it.atZone(ZoneId.systemDefault()).format(BACKUP_TIME_FORMAT)}" }
                 SettingsAccordion(
                     R.drawable.ic_lucide_cloud,
                     "Cadangan cloud",
-                    last ?: if (backup.activePlus) "Belum pernah dicadangkan" else "Butuh Hiqeo Plus aktif",
+                    backupStatus(backup.lastBackupAt, backup.activePlus),
                     open == SettingsSection.Backup,
                     { toggle(SettingsSection.Backup) },
                 ) {

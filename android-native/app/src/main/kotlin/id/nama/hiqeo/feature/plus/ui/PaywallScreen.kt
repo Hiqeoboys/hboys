@@ -1,10 +1,5 @@
 package id.nama.hiqeo.feature.plus.ui
 
-import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.content.Intent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -55,13 +50,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
-import id.nama.hiqeo.BuildConfig
 import id.nama.hiqeo.R
 import id.nama.hiqeo.core.plus.PLUS_GRACE_DAYS
 import id.nama.hiqeo.core.plus.PlusAccess
@@ -76,6 +69,7 @@ import id.nama.hiqeo.core.plus.SubscriptionResult
 import id.nama.hiqeo.core.plus.isLifetimePlan
 import id.nama.hiqeo.core.plus.normalizePlanId
 import id.nama.hiqeo.feature.profile.ui.openPrivacyPolicy
+import id.nama.hiqeo.feature.auth.AuthRepository
 import id.nama.hiqeo.ui.components.DotMatrixText
 import id.nama.hiqeo.ui.components.GlassSheetHost
 import id.nama.hiqeo.ui.components.GlassSheetPanel
@@ -101,16 +95,21 @@ import java.time.Duration
 import java.time.Instant
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 @HiltViewModel
 class PaywallViewModel @Inject constructor(
     private val plus: PlusRepository,
     private val subscriptions: SubscriptionRepository,
+    auth: AuthRepository,
 ) : ViewModel() {
     val access: StateFlow<PlusAccess> = plus.access
+    val studentVerified: StateFlow<Boolean> = auth.session.map { it?.user?.studentVerifiedAt != null }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     private val mutablePlans = MutableStateFlow<PlusPlansResult?>(null)
     val plans: StateFlow<PlusPlansResult?> = mutablePlans.asStateFlow()
     private val mutableBusy = MutableStateFlow(false)
@@ -198,6 +197,9 @@ internal fun planKind(planId: String?): PlanKind? = when (normalizePlanId(planId
     else -> if (isLifetimePlan(planId)) PlanKind.Founding else null
 }
 
+/** K8: server belum memeriksa status pelajar saat pembelian, jadi Paket Pelajar ditahan di sini. */
+internal fun needsStudentProof(planId: String?, verified: Boolean): Boolean = !verified && planKind(planId) == PlanKind.Student
+
 private val PlusPlan.shortLabel: String get() = planKind(id)?.label ?: title
 
 private fun PlusPlan.durationLabel(): String = when {
@@ -253,24 +255,23 @@ private enum class InfoSheet(val title: String, vararg val body: String) {
         "Koordinat SOS hanya dibagikan saat kamu mengirim SOS, ke kontak darurat dan pendaki terdekat (radius 5 km).",
         "Siapa yang boleh melihat statistikmu bisa diatur di Pengaturan.",
     ),
-    Manage("Kelola langganan", "Langganan dikelola melalui Google Play. Tautan halaman langganan sudah disalin jika toko aplikasi tidak terbuka otomatis."),
 }
 
-/** `launchPlusStoreSubscriptions`; false bila tidak ada aplikasi yang bisa membukanya (tautannya sudah disalin). */
-private fun openStoreSubscriptions(context: Context): Boolean {
-    val url = "https://play.google.com/store/account/subscriptions?package=${BuildConfig.APPLICATION_ID}"
-    return try {
-        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
-        true
-    } catch (_: ActivityNotFoundException) {
-        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Langganan Hiqeo Plus", url))
-        false
-    }
-}
-
-/** Port `PaywallPage`. [requireFullSocial]: dibuka dari gerbang sosial, jadi Starter aktif tetap ditawari paket sosial. */
+/**
+ * Port `PaywallPage`. [requireFullSocial]: dibuka dari gerbang sosial, jadi Starter aktif tetap ditawari paket sosial.
+ * [student]: dibuka setelah verifikasi pelajar, jadi Paket Pelajar langsung terpilih.
+ */
 @Composable
-fun PaywallScreen(onBack: () -> Unit, onSignIn: () -> Unit, requireFullSocial: Boolean = false, viewModel: PaywallViewModel = hiltViewModel()) {
+fun PaywallScreen(
+    onBack: () -> Unit,
+    onSignIn: () -> Unit,
+    onManage: () -> Unit,
+    onVerifyStudent: () -> Unit,
+    requireFullSocial: Boolean = false,
+    student: Boolean = false,
+    viewModel: PaywallViewModel = hiltViewModel(),
+) {
+    val studentVerified by viewModel.studentVerified.collectAsStateWithLifecycle()
     val access by viewModel.access.collectAsStateWithLifecycle()
     val plans by viewModel.plans.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
@@ -279,7 +280,9 @@ fun PaywallScreen(onBack: () -> Unit, onSignIn: () -> Unit, requireFullSocial: B
     SnackbarEffect(message, viewModel::messageShown)
     fun withAccount(action: () -> Unit) = if (viewModel.signedIn) action() else askSignIn = true
     PaywallContent(
-        access, plans, busy, requireFullSocial, onBack,
+        access, plans, busy, requireFullSocial, student, studentVerified, onBack,
+        onManage = onManage,
+        onVerifyStudent = onVerifyStudent,
         onPurchase = { withAccount { viewModel.purchase(it) } },
         onRestore = { withAccount(viewModel::restore) },
         onRetry = viewModel::loadPlans,
@@ -311,23 +314,28 @@ internal fun PaywallContent(
     result: PlusPlansResult?,
     busy: Boolean,
     requireFullSocial: Boolean,
+    student: Boolean,
+    studentVerified: Boolean,
     onBack: () -> Unit,
+    onManage: () -> Unit,
+    onVerifyStudent: () -> Unit,
     onPurchase: (PlusPlan) -> Unit,
     onRestore: () -> Unit,
     onRetry: () -> Unit,
     footer: @Composable () -> Unit = {},
 ) {
-    val context = LocalContext.current
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var info by rememberSaveable { mutableStateOf<InfoSheet?>(null) }
     val socialUpgrade = requireFullSocial && access.hasPlus && !access.hasFullSocialAccess
     val plans = result?.plans.orEmpty().filter { !socialUpgrade || normalizePlanId(it.id) in SOCIAL_PLANS }
-    val selected = plans.firstOrNull { it.id == selectedId } ?: plans.firstOrNull()
+    val selected = plans.firstOrNull { it.id == selectedId } ?: plans.firstOrNull { student && planKind(it.id) == PlanKind.Student } ?: plans.firstOrNull()
+    val needsProof = needsStudentProof(selected?.id, studentVerified)
     val active = access.state == PlusAccessState.Active && !socialUpgrade
     GlassSheetHost(info?.let { sheet -> { InfoSheetPanel(sheet) { info = null } } }, info?.title.orEmpty(), { info = null }) {
         PlusPage("Hiqeo Plus", onBack, bottomBar = {
             when {
-                active -> HiqeoButton("Kelola Langganan", { if (!openStoreSubscriptions(context)) info = InfoSheet.Manage })
+                active -> HiqeoButton("Kelola Langganan", onManage)
+                needsProof -> HiqeoButton("Verifikasi Pelajar", onVerifyStudent)
                 selected?.priceIdr == null -> HiqeoButton("Paket belum tersedia", {}, enabled = false)
                 else -> HiqeoButton(if (busy) "Memproses..." else "Langganan Sekarang", { onPurchase(selected) }, enabled = !busy)
             }
@@ -340,7 +348,12 @@ internal fun PaywallContent(
                 Spacer(Modifier.height(HiqeoSpacing.lg))
             } else {
                 if (!socialUpgrade && (access.isGrace || access.state == PlusAccessState.Expired)) {
-                    PlusGraceWarningCard(access, { if (selected?.priceIdr != null) onPurchase(selected) })
+                    PlusGraceWarningCard(access, {
+                        when {
+                            needsProof -> onVerifyStudent()
+                            selected?.priceIdr != null -> onPurchase(selected)
+                        }
+                    })
                     Spacer(Modifier.height(HiqeoSpacing.lg))
                 }
                 if (result == null || result.unavailable || selected == null) {
@@ -352,12 +365,16 @@ internal fun PaywallContent(
                     Spacer(Modifier.height(HiqeoSpacing.lg))
                     PriceCard(selected)
                     Spacer(Modifier.height(HiqeoSpacing.lg))
+                    if (needsProof) {
+                        PlusNotice("Paket ini untuk pelajar dan mahasiswa. Verifikasi dulu lewat email kampus atau foto kartu.", R.drawable.ic_lucide_graduation_cap)
+                        Spacer(Modifier.height(HiqeoSpacing.lg))
+                    }
                     BenefitsCard(selected.shortLabel, planBenefits(selected.id))
                     Spacer(Modifier.height(HiqeoSpacing.md))
                     PlusNotice("Paket Gratis: maksimal 1 peta offline tersimpan & 3x impor riwayat Strava. Hiqeo Plus membuka keduanya tanpa batas.", R.drawable.ic_lucide_map)
                     Spacer(Modifier.height(HiqeoSpacing.lg))
                 }
-                LegalLinks(!busy, onRestore, { info = InfoSheet.Terms }, { info = InfoSheet.Privacy })
+                LegalLinks(!busy, onRestore, onManage, { info = InfoSheet.Terms }, { info = InfoSheet.Privacy })
                 Spacer(Modifier.height(HiqeoSpacing.md))
             }
             PlusNotice("Status Plus tetap aktif tanpa sinyal sampai masa berlakumu berakhir.", R.drawable.ic_lucide_lock)
@@ -383,7 +400,7 @@ private fun PlanTabs(plans: List<PlusPlan>, selected: PlusPlan, onSelect: (PlusP
                     .drawBehind { drawRect(fill) }
                     .selectable(active, role = Role.Tab) { onSelect(plan) }
                     .semantics { contentDescription = "${plan.title}, ${plan.priceLabel} ${plan.periodLabel}" }
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = 48.dp)
                     .padding(horizontal = 8.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center,
             ) { ScaleDownText(plan.shortLabel, style, if (active) c.onPrimary else c.textSecondary) }
@@ -393,7 +410,7 @@ private fun PlanTabs(plans: List<PlusPlan>, selected: PlusPlan, onSelect: (PlusP
 
 /** Kerangka kartu mesh hero: baris "HIQEO PLUS · PAKET" dengan chip di kanan. */
 @Composable
-private fun PlusHeroCard(palette: MeshPalette, label: String, description: String, chip: @Composable () -> Unit, content: @Composable () -> Unit) {
+internal fun PlusHeroCard(palette: MeshPalette, label: String?, description: String, chip: @Composable () -> Unit, content: @Composable () -> Unit) {
     GradientCard(
         palette,
         Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = description },
@@ -404,7 +421,7 @@ private fun PlusHeroCard(palette: MeshPalette, label: String, description: Strin
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "HIQEO PLUS · ${label.uppercase()}",
+                listOfNotNull("HIQEO PLUS", label?.uppercase()).joinToString(" · "),
                 Modifier.weight(1f),
                 style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
                 color = MeshInk.secondary,
@@ -514,7 +531,7 @@ private fun PlansUnavailable(loading: Boolean, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun LegalLinks(enabled: Boolean, onRestore: () -> Unit, onTerms: () -> Unit, onPrivacy: () -> Unit) {
+private fun LegalLinks(enabled: Boolean, onRestore: () -> Unit, onManage: () -> Unit, onTerms: () -> Unit, onPrivacy: () -> Unit) {
     val style = MaterialTheme.typography.bodySmall.copy(textDecoration = TextDecoration.Underline)
     val color = LocalHiqeoColors.current.textSecondary
     FlowRow(
@@ -523,6 +540,7 @@ private fun LegalLinks(enabled: Boolean, onRestore: () -> Unit, onTerms: () -> U
         verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.xs),
     ) {
         HiqeoTextButton("Pulihkan pembelian", onRestore, enabled = enabled, color = color, style = style)
+        HiqeoTextButton("Kelola langganan", onManage, color = color, style = style)
         HiqeoTextButton("Syarat", onTerms, color = color, style = style)
         HiqeoTextButton("Privasi", onPrivacy, color = color, style = style)
     }
@@ -549,11 +567,7 @@ private fun InfoSheetPanel(sheet: InfoSheet, onDismiss: () -> Unit) {
                 })
                 Spacer(Modifier.height(10.dp))
             }
-            if (sheet == InfoSheet.Manage) {
-                Text("Membatalkan langganan tidak menghapus riwayat, data, peta unduhan, atau ekspor GPX.", style = type.bodySmall, color = c.textSecondary)
-                Spacer(Modifier.height(HiqeoSpacing.lg))
-            }
-            HiqeoButton(if (sheet == InfoSheet.Manage) "Mengerti" else "Tutup", onDismiss, variant = HiqeoButtonVariant.Secondary)
+            HiqeoButton("Tutup", onDismiss, variant = HiqeoButtonVariant.Secondary)
         }
     }
 }

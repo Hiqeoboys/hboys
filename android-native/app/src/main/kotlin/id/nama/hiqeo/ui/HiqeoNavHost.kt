@@ -59,7 +59,9 @@ import id.nama.hiqeo.feature.map.ui.Trail3DScreen
 import id.nama.hiqeo.feature.map.ui.TrailMapScreen
 import id.nama.hiqeo.feature.notifications.ui.NotificationsScreen
 import id.nama.hiqeo.feature.notifications.ui.NotifikasiRoute
+import id.nama.hiqeo.feature.plus.ui.ManageSubscriptionScreen
 import id.nama.hiqeo.feature.plus.ui.PaywallScreen
+import id.nama.hiqeo.feature.plus.ui.StudentVerificationScreen
 import id.nama.hiqeo.feature.preparation.ui.EstimasiScreen
 import id.nama.hiqeo.feature.preparation.ui.SiapNaikScreen
 import id.nama.hiqeo.feature.profile.ui.ProfilPublik
@@ -124,10 +126,14 @@ import kotlinx.serialization.Serializable
 @Serializable object RiwayatRoute
 @Serializable object PencapaianRoute
 @Serializable object TemanRoute
-@Serializable object PengaturanRoute
 
-/** [requireFullSocial]: dibuka dari gerbang sosial, jadi paket Starter aktif tetap ditawari paket yang membuka fitur sosial. */
-@Serializable data class PaywallRoute(val requireFullSocial: Boolean = false)
+/** [openBackup]: dibuka dari Kelola Langganan dengan bagian cadangan cloud terbuka. */
+@Serializable data class PengaturanRoute(val openBackup: Boolean = false)
+
+/** [requireFullSocial]: dibuka dari gerbang sosial, jadi paket Starter aktif tetap ditawari paket yang membuka fitur sosial. [student]: Paket Pelajar langsung terpilih. */
+@Serializable data class PaywallRoute(val requireFullSocial: Boolean = false, val student: Boolean = false)
+@Serializable object KelolaLanggananRoute
+@Serializable object VerifikasiPelajarRoute
 
 /** `/panduan-pemula?topik=` Flutter: [topicId] membuka dan menggulir ke satu topik. */
 @Serializable data class PanduanPemulaRoute(val topicId: String? = null)
@@ -305,12 +311,37 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
                     composable<NotifikasiRoute> {
                         NotificationsScreen(onBack = navController::popBackStack, onRoute = navController::openRoute, onSignIn = { navController.navigate(Akun) })
                     }
-                    composable<PengaturanRoute> { SettingsScreen(onBack = navController::popBackStack, onOpenPlans = { navController.navigate(PaywallRoute()) }) }
+                    composable<PengaturanRoute> { backStack ->
+                        SettingsScreen(
+                            onBack = navController::popBackStack,
+                            onOpenPlans = { navController.navigate(PaywallRoute()) },
+                            openBackup = backStack.toRoute<PengaturanRoute>().openBackup,
+                        )
+                    }
                     composable<PaywallRoute> { backStack ->
+                        val route = backStack.toRoute<PaywallRoute>()
                         PaywallScreen(
-                            requireFullSocial = backStack.toRoute<PaywallRoute>().requireFullSocial,
+                            requireFullSocial = route.requireFullSocial,
+                            student = route.student,
                             onBack = navController::popBackStack,
                             onSignIn = { navController.navigate(Akun) },
+                            onManage = { navController.navigate(KelolaLanggananRoute) { popUpTo<KelolaLanggananRoute> { inclusive = true } } },
+                            onVerifyStudent = { navController.navigate(VerifikasiPelajarRoute) },
+                        )
+                    }
+                    composable<KelolaLanggananRoute> {
+                        ManageSubscriptionScreen(
+                            onBack = navController::popBackStack,
+                            onOpenPlans = { navController.openPlans(PaywallRoute()) },
+                            onVerifyStudent = { navController.navigate(VerifikasiPelajarRoute) },
+                            onOpenBackup = { navController.navigate(PengaturanRoute(openBackup = true)) },
+                        )
+                    }
+                    composable<VerifikasiPelajarRoute> {
+                        StudentVerificationScreen(
+                            onBack = navController::popBackStack,
+                            onSignIn = { navController.navigate(Akun) },
+                            onContinue = { navController.openPlans(PaywallRoute(student = true)) },
                         )
                     }
                     composable<PanduanPemulaRoute> { backStack ->
@@ -363,7 +394,7 @@ private fun backgroundPageFor(destination: NavDestination?): BackgroundPage {
         on(GrupGraph::class) -> BackgroundPage.Grup
         on(ProfilGraph::class) -> BackgroundPage.Profil
         on(PengaturanRoute::class, Akun::class, LengkapiProfil::class, SosRoute::class, KontakDarurat::class) -> BackgroundPage.Pengaturan
-        on(PaywallRoute::class, CuacaRute::class, EstimasiRute::class, AnalitikRoute::class, RekapRoute::class) -> BackgroundPage.HiqeoPlus
+        on(PaywallRoute::class, KelolaLanggananRoute::class, VerifikasiPelajarRoute::class, CuacaRute::class, EstimasiRute::class, AnalitikRoute::class, RekapRoute::class) -> BackgroundPage.HiqeoPlus
         // Tab Peta native adalah daftar gunung (Flutter: peta penuh), jadi memakai konfigurasi petaDaftar.
         on(PetaGraph::class) -> BackgroundPage.PetaDaftar
         on(
@@ -383,6 +414,9 @@ private fun NavHostController.openRoute(route: AppRoute) {
         AppRoute.Notifications -> navigate(NotifikasiRoute) { launchSingleTop = true }
     }
 }
+
+/** Paywall, Kelola Langganan, dan Verifikasi Pelajar saling membuka; Paywall lama dibuang supaya Kembali tidak berputar-putar. */
+private fun NavHostController.openPlans(route: PaywallRoute) = navigate(route) { popUpTo<PaywallRoute> { inclusive = true } }
 
 private fun NavHostController.switchTab(graph: Any) {
     val start = this.graph.findStartDestination().id
@@ -439,7 +473,7 @@ private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController
                 onSignIn = { nav.navigate(Akun) },
                 onOpenPaywall = { nav.navigate(PaywallRoute(requireFullSocial = true)) },
                 onOpenProfile = { nav.navigate(ProfilPublik(it)) },
-                onOpenSettings = { nav.navigate(PengaturanRoute) },
+                onOpenSettings = { nav.navigate(PengaturanRoute()) },
             )
         }
     }
@@ -455,7 +489,8 @@ private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController
                         ProfileLink.Pencapaian -> nav.navigate(PencapaianRoute)
                         ProfileLink.Kontak -> nav.navigate(KontakDarurat)
                         ProfileLink.Plus -> nav.navigate(PaywallRoute())
-                        ProfileLink.Pengaturan -> nav.navigate(PengaturanRoute)
+                        ProfileLink.Langganan -> nav.navigate(KelolaLanggananRoute)
+                        ProfileLink.Pengaturan -> nav.navigate(PengaturanRoute())
                     }
                 },
                 onOpenKartu = { nav.navigate(Kartu(it)) },

@@ -6,6 +6,8 @@ import id.nama.hiqeo.core.network.ApiException
 import id.nama.hiqeo.core.network.OfflineGetCache
 import id.nama.hiqeo.core.network.PlusApi
 import id.nama.hiqeo.core.network.apiCall
+import id.nama.hiqeo.core.network.dto.SubscriptionHistoryDto
+import id.nama.hiqeo.core.network.dto.SubscriptionHistoryEnvelope
 import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -15,6 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromJsonElement
 
 /** Hasil daftar paket: dari server/cache, atau fallback ID server tanpa harga bila keduanya tidak ada. */
 data class PlusPlansResult(val plans: List<PlusPlan>, val fromCache: Boolean, val unavailable: Boolean)
@@ -98,6 +101,13 @@ class PlusRepository internal constructor(
         if (plans.isEmpty()) PlusPlansResult(FALLBACK_PLUS_PLANS, fromCache = false, unavailable = true) else PlusPlansResult(plans, entry.fromCache, false)
     } catch (_: ApiException) {
         PlusPlansResult(FALLBACK_PLUS_PLANS, fromCache = false, unavailable = true)
+    }
+
+    /** Riwayat langganan akun ini; kosong untuk tamu. Tanpa sinyal memakai cache privat terakhir. */
+    suspend fun subscriptionHistory(): List<SubscriptionHistoryDto> {
+        val userId = tokenStore.current()?.user?.id ?: return emptyList()
+        val entry = cache.get("plus_subscription_history", userId) { apiCall(json) { plusApi.subscriptionHistory() } }
+        return json.decodeFromJsonElement<SubscriptionHistoryEnvelope>(entry.payload).items
     }
 
     companion object {
