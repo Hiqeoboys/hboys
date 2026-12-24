@@ -54,8 +54,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -67,12 +67,12 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
@@ -87,7 +87,6 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import id.nama.hiqeo.ui.components.insetBorder
 import id.nama.hiqeo.R
 import id.nama.hiqeo.core.format.formatClock
 import id.nama.hiqeo.core.format.formatDay
@@ -123,6 +122,7 @@ import id.nama.hiqeo.ui.components.MetricCell
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
 import id.nama.hiqeo.ui.components.RadialTicks
 import id.nama.hiqeo.ui.components.TwoColumnRow
+import id.nama.hiqeo.ui.components.insetBorder
 import id.nama.hiqeo.ui.glass.LocalVisualEffectPolicy
 import id.nama.hiqeo.ui.theme.HiqeoMotion
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
@@ -131,8 +131,10 @@ import id.nama.hiqeo.ui.theme.hiqeoText
 import id.nama.hiqeo.ui.theme.tabular
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
@@ -170,11 +172,13 @@ private fun <T> motionSpec(millis: Int): FiniteAnimationSpec<T> = if (LocalVisua
 @Composable
 private fun ColumnScope.Forecast(state: CuacaRuteState, result: RouteWeatherResult, now: LocalDateTime, onRefresh: () -> Unit) {
     val forecast = result.forecast
-    var dayIndex by rememberSaveable { mutableIntStateOf(0) }
-    val selected = dayIndex.coerceIn(forecast.days.indices)
+    val today = now.toLocalDate()
+    val options = remember(forecast, today) { dayOptions(forecast.days.map { it.dateLocal }, today) }
+    var dayIndex by rememberSaveable { mutableIntStateOf(options.first()) }
+    val selected = dayIndex.takeIf { it in options } ?: options.first()
     GooeySelector(
-        forecast.days.indices.toList(), selected, { dayIndex = it }, { formatDay(forecast.days[it].dateLocal) },
-        gap = 6.dp, itemPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp), scrollable = true,
+        options, selected, { dayIndex = it }, { dayLabel(forecast.days[it].dateLocal, today) },
+        itemHeight = 48.dp, gap = 6.dp, itemPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp), scrollable = true,
     )
     Spacer(Modifier.height(16.dp))
     Crossfade(selected, animationSpec = motionSpec(200), label = "day") { DayContent(forecast, it, state.posts, now) }
@@ -239,12 +243,23 @@ private fun ColumnScope.ForecastSkeleton() {
     LoadingRow("Memuat prakiraan cuaca rute...", 16.dp, Modifier.padding(top = 24.dp))
 }
 
+/** Indeks hari yang bisa dipilih. Hari yang sudah lewat di prakiraan tersimpan dilewati, kecuali tidak ada hari lain. */
+internal fun dayOptions(dates: List<LocalDate>, today: LocalDate): List<Int> = dates.indices.filter { dates[it] >= today }.ifEmpty { dates.indices.toList() }
+
+/** "Hari ini", "Besok", nama hari untuk sepekan, lalu nama hari dengan tanggal supaya tidak ada dua hari berlabel sama. */
+internal fun dayLabel(date: LocalDate, today: LocalDate): String = when (ChronoUnit.DAYS.between(today, date)) {
+    0L -> "Hari ini"
+    1L -> "Besok"
+    in 2L..6L -> formatDay(date)
+    else -> formatDay(date, withDate = true)
+}
+
 @Composable
 private fun DayContent(forecast: RouteWeatherForecast, dayIndex: Int, posts: List<WeatherPost>, now: LocalDateTime) {
     val day = forecast.days[dayIndex]
-    val today = dayIndex == 0
+    val today = day.dateLocal == now.toLocalDate()
     val summary = remember(forecast, dayIndex, now) { forecast.daySummaryAt(dayIndex, now) }
-    val hours = remember(forecast, dayIndex, now) { if (today) forecast.upcoming24HoursAt(now).takeIf { it.size >= 2 } ?: day.dayHours else day.dayHours }
+    val hours = remember(forecast, dayIndex, now) { if (today && dayIndex == 0) forecast.upcoming24HoursAt(now).takeIf { it.size >= 2 } ?: day.dayHours else day.dayHours }
     val alerts = remember(forecast, dayIndex, now) {
         evaluateWeatherSafetyWarnings(day, summary.summitTemperatureC, summary.windSpeedKmh, summary.rainPercent, summary.condition, summary.weatherCode)
     }

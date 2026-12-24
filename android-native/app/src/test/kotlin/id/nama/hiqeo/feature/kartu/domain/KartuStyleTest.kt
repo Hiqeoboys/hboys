@@ -73,9 +73,54 @@ class KartuStyleTest {
         assertTrue("balik arah langsung bergerak", edge.drag(-10f).cropIn(w, h).left > 1f)
     }
 
+    private fun StatsFrame.on(x: Float, y: Float) = left(CARD_W) + x * scale to top(CARD_H) + y * scale
+
+    private fun StatsFrame.drag(x: Float, y: Float) = moved(CARD_W, CARD_H, 0f, 0f, x, y, 1f)
+
+    @Test
+    fun statistikBawaanTidakMenggeserKartu() {
+        assertEquals(0f, StatsFrame().left(CARD_W), 0f)
+        assertEquals(0f, StatsFrame().top(CARD_H), 0f)
+        assertEquals("gestur kosong tidak mengubah apa pun", StatsFrame(), StatsFrame().moved(CARD_W, CARD_H, 300f, 420f, 0f, 0f, 1f))
+    }
+
+    @Test
+    fun statistikDiBawahJariIkutJari() {
+        val before = StatsFrame(1.2f, 0.05f, -0.1f)
+        val after = before.moved(CARD_W, CARD_H, focalX = 300f, focalY = 420f, panX = 25f, panY = -30f, zoomBy = 1.3f)
+        // Titik lapis yang tadinya tepat di bawah jari.
+        val x = (300f - before.left(CARD_W)) / before.scale
+        val y = (420f - before.top(CARD_H)) / before.scale
+        assertEquals(325f, after.on(x, y).first, 0.05f)
+        assertEquals(390f, after.on(x, y).second, 0.05f)
+        assertEquals(1.56f, after.scale, 0.0001f)
+    }
+
+    @Test
+    fun statistikTidakBisaHilangDariKartu() {
+        for (start in listOf(StatsFrame(), StatsFrame(0.5f, 0.4f, -0.4f), StatsFrame(2.4f, -1f, 1f))) for ((pan, zoom) in listOf(9_000f to 1f, -9_000f to 9f, 60f to 0.01f)) {
+            val moved = start.moved(CARD_W, CARD_H, CARD_W * 0.2f, CARD_H * 0.7f, pan, -pan, zoom)
+            assertTrue("$moved", moved.scale in StatsFrame.MIN_SCALE..StatsFrame.MAX_SCALE)
+            val inside = moved.left(CARD_W) <= CARD_W / 2 + 0.1f && moved.left(CARD_W) + CARD_W * moved.scale >= CARD_W / 2 - 0.1f
+            assertTrue("$moved tidak menyentuh tengah kartu", inside || moved.scale < 1f && moved.x in -0.5f..0.5f)
+        }
+        val edge = StatsFrame().drag(9_000f, 0f)
+        assertEquals("tarikan berlebih tidak disimpan", edge, edge.drag(9_000f, 0f))
+        assertTrue("balik arah langsung bergerak", edge.drag(-10f, 0f).x < edge.x)
+    }
+
+    @Test
+    fun warnaStatistikPilihanPenggunaDipakaiApaAdanya() {
+        val ink = 0xFF123456.toInt()
+        val accent = 0xFFABCDEF.toInt()
+        for (preset in KartuPreset.entries) for (photo in listOf(false, true)) {
+            assertEquals("$preset", ink to accent, KartuStyle(preset, ink = ink, accent = accent).colors(photo))
+        }
+    }
+
     @Test
     fun gantiPresetMenyimpanTeksDanMelepasWarna() {
-        val edited = KartuStyle(title = "Puncak pertama", subtitle = "Bersama Bapak", ink = 1, accent = 2, background = 3, ratio = KartuRatio.Story, frame = PhotoFrame(2f))
+        val edited = KartuStyle(title = "Puncak pertama", subtitle = "Bersama Bapak", ink = 1, accent = 2, background = 3, ratio = KartuRatio.Story, frame = PhotoFrame(2f), stats = StatsFrame(1.4f, 0.1f))
         val next = edited.withPreset(KartuPreset.MattePrint)
         assertEquals(edited.copy(preset = KartuPreset.MattePrint, ink = null, accent = null), next)
         assertNull(next.ink)
@@ -118,5 +163,7 @@ class KartuStyleTest {
     private companion object {
         const val IMAGE_W = 2160f
         const val IMAGE_H = 1620f
+        const val CARD_W = 800f
+        const val CARD_H = 1000f
     }
 }

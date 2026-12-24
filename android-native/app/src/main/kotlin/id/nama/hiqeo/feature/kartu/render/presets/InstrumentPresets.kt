@@ -16,7 +16,6 @@ import kotlin.math.sin
 
 /** Lima panel instrumen; tiap alat ukur dihitung dari angka sesi, bukan hiasan. */
 internal fun CardCanvas.drawModularDeck(data: KartuData) {
-    if (!hasPhoto) backdrop()
     val panel = (if (luminance(ink) > 0.42) 0xFF191C22 else 0xFFE0E0DC).toInt().alpha(if (hasPhoto) 0.86f else 1f)
     val pad = u * 0.05f
     val gap = u * 0.024f
@@ -87,8 +86,6 @@ internal fun CardCanvas.drawModularDeck(data: KartuData) {
 
 /** Tabel data di atas, profil ketinggian selebar kartu di bawah; fotonya hitam-putih. */
 internal fun CardCanvas.drawElevationTable(data: KartuData) {
-    if (!hasPhoto) backdrop()
-    scrim(0.6f, 0.34f, 0.3f)
     val edge = u * 0.085f
     val chartTop = h * if (landscape) 0.62f else 0.72f
     elevation(data.profile, RectF(0f, chartTop, w, h), accent)?.let { (x, y) ->
@@ -118,8 +115,6 @@ internal fun CardCanvas.drawElevationTable(data: KartuData) {
 
 /** Kartu dibelah garis tipis menjadi kepala dan empat pita metrik. */
 internal fun CardCanvas.drawSlicedBands(data: KartuData) {
-    if (!hasPhoto) backdrop()
-    scrim(0.34f, 0.3f, 0.42f)
     val edge = u * 0.075f
     val head = h * 0.18f
     val band = (h - head) / 4
@@ -146,8 +141,6 @@ internal fun CardCanvas.drawSlicedBands(data: KartuData) {
 
 /** Kotak kaca gelap di tepi kartu, tengahnya dibiarkan untuk foto. */
 internal fun CardCanvas.drawCockpitHud(data: KartuData) {
-    if (!hasPhoto) backdrop()
-    scrim(0.14f, 0.04f, 0.2f)
     val light = luminance(ink) > 0.42
     val glass = if (light) 0xAD090C11.toInt() else 0xC7F4F1EA.toInt()
     val pad = u * 0.05f

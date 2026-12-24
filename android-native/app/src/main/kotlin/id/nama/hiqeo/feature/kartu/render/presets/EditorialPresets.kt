@@ -11,8 +11,6 @@ import kotlin.math.min
 
 /** Batang tegak dari tepi atas dengan judul di kakinya dan tanggal berdiri di sampingnya. */
 internal fun CardCanvas.drawEditorialStem(data: KartuData) {
-    if (!hasPhoto) backdrop()
-    scrim(0.26f, 0.1f, 0.68f)
     val edge = u * 0.07f
     val stem = u * 0.02f
     val left = edge + u * 0.06f
@@ -36,8 +34,6 @@ internal fun CardCanvas.drawEditorialStem(data: KartuData) {
 
 /** Satu angka besar di kiri bawah: langkah bila tercatat, selain itu jarak. */
 internal fun CardCanvas.drawHeroNumeral(data: KartuData) {
-    if (!hasPhoto) backdrop()
-    scrim(0.1f, 0.14f, 0.7f)
     val edge = u * 0.072f
     val steps = data.stepsLabel
     val base = h - edge - u * 0.044f
@@ -58,8 +54,6 @@ internal fun CardCanvas.drawHeroNumeral(data: KartuData) {
 
 /** Bentuk rute beraksen di atas daftar angka bergaya struk. */
 internal fun CardCanvas.drawRouteReceipt(data: KartuData) {
-    if (!hasPhoto) backdrop()
-    scrim(0.3f, 0.36f, 0.42f)
     val edge = u * 0.08f
     val rows = listOfNotNull(
         "Jarak" to data.distanceLabel,
@@ -100,8 +94,6 @@ internal fun CardCanvas.drawRouteReceipt(data: KartuData) {
 
 /** Pola garis putus berselang-seling dengan judul miring yang hanya berupa garis tepi. */
 internal fun CardCanvas.drawKineticDash(data: KartuData) {
-    // Foto diberi lapisan warna preset, jadi kartunya tetap satu nada.
-    if (hasPhoto) fill(RectF(0f, 0f, w, h), style.preset.backdrop[0].alpha(0.72f)) else backdrop()
     val edge = u * 0.07f
     val name = title.uppercase()
     val outline = paint(u * 0.3f, accent, CardFont.Heavy, 0.02f, italic = true)

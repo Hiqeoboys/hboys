@@ -73,6 +73,36 @@ data class PhotoFrame(val zoom: Float = 1f, val centerX: Float = 0.5f, val cente
     }
 }
 
+/**
+ * Posisi lapis statistik: [scale] terhadap ukuran preset, [x] dan [y] geseran titik tengahnya sebagai pecahan lebar dan
+ * tinggi kartu. Tidak bergantung ukuran bingkai, jadi pratinjau, thumbnail, dan ekspor memakai nilai yang sama.
+ */
+data class StatsFrame(val scale: Float = 1f, val x: Float = 0f, val y: Float = 0f) {
+    /** Sudut kiri atas lapis statistik pada kartu selebar [w] dan setinggi [h]. */
+    fun left(w: Float): Float = w * (0.5f + x - scale / 2)
+    fun top(h: Float): Float = h * (0.5f + y - scale / 2)
+
+    /**
+     * Satu langkah gestur, dengan arti parameter yang sama seperti [PhotoFrame.moved]. Titik tengah kartu selalu berada di
+     * dalam lapis ini, atau titik tengah lapis di dalam kartu bila diperkecil, jadi statistik tidak bisa hilang dari kartu.
+     */
+    fun moved(w: Float, h: Float, focalX: Float, focalY: Float, panX: Float, panY: Float, zoomBy: Float): StatsFrame {
+        val next = (scale * zoomBy).coerceIn(MIN_SCALE, MAX_SCALE)
+        val grow = next / scale
+        val limit = 0.5f * max(1f, next)
+        return StatsFrame(
+            next,
+            ((focalX + panX - grow * (focalX - left(w))) / w - 0.5f + next / 2).coerceIn(-limit, limit),
+            ((focalY + panY - grow * (focalY - top(h))) / h - 0.5f + next / 2).coerceIn(-limit, limit),
+        )
+    }
+
+    companion object {
+        const val MIN_SCALE = 0.4f
+        const val MAX_SCALE = 2.5f
+    }
+}
+
 /** Isi kartu. Ketiganya memakai editor, penggambar, dan alur simpan/bagikan yang sama. */
 sealed interface KartuSubject {
     val presets: List<KartuPreset>
@@ -107,8 +137,9 @@ data class KartuStyle(
     val accent: Int? = null,
     val background: Int? = null,
     val frame: PhotoFrame = PhotoFrame(),
+    val stats: StatsFrame = StatsFrame(),
 ) {
-    /** Teks, rasio, dan latar tetap; warna teks dan aksen kembali ke bawaan karena disetel per preset. */
+    /** Teks, rasio, latar, dan posisi tetap; warna teks dan aksen kembali ke bawaan karena disetel per preset. */
     fun withPreset(next: KartuPreset) = copy(preset = next, ink = null, accent = null)
 
     fun title(subject: KartuSubject): String = title?.trim() ?: subject.defaultTitle

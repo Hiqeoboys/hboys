@@ -26,9 +26,9 @@ fun formatElevationValue(meters: Double): String {
     return if (value < 0) "-$grouped" else grouped
 }
 
-/** Menit:detik per km; "—" di luar 3:00–60:00. */
+/** Menit:detik per km; "--:--" di luar 3:00–60:00. */
 fun formatPaceValue(secondsPerKm: Double?): String {
-    if (secondsPerKm == null || !secondsPerKm.isFinite() || secondsPerKm < 180 || secondsPerKm > 3600) return "—"
+    if (secondsPerKm == null || !secondsPerKm.isFinite() || secondsPerKm < 180 || secondsPerKm > 3600) return "--:--"
     val seconds = secondsPerKm.roundToInt()
     return "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
 }
@@ -46,7 +46,7 @@ fun buildTrackingNotificationContent(
     trailName: String? = null,
 ): TrackingNotificationContent {
     if (!isDescentMode && TrackingSession.normalizeActivityType(activityType) == TrackingSession.ACTIVITY_JOGGING) {
-        val pace = formatPaceValue(status?.paceSecPerKm).let { if (it == "—") "--:--" else it }
+        val pace = formatPaceValue(status?.paceSecPerKm)
         val core = "Waktu ${formatTimer(movingSeconds)} · ${formatJoggingDistanceKm(status?.distanceM ?: 0.0)} km · Pace $pace/km"
         return TrackingNotificationContent(if (isPaused) "Jogging dijeda" else "Merekam jogging", if (isPaused) "Jeda · $core" else core)
     }

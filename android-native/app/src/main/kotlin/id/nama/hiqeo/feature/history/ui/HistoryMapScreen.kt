@@ -311,7 +311,7 @@ internal fun historyMapMetrics(s: TrackingSession, summitM: Double?): List<Pair<
     if (s.isJogging) {
         "Pace rata-rata" to formatPaceValue(s.averagePace).let { if (it == formatPaceValue(null)) it else "$it /km" }
     } else {
-        "Elevasi maks" to (summitM?.let { "${formatElevationValue(it)} mdpl" } ?: "—")
+        "Elevasi maks" to (summitM?.let { "${formatElevationValue(it)} mdpl" } ?: "--")
     },
     "Durasi" to formatTimer(s.movingSeconds),
 )

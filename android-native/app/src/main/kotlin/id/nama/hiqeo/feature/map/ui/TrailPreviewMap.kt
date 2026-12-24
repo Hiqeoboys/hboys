@@ -101,16 +101,16 @@ internal fun TrailPreviewMap(points: List<LatLng>, trailName: String, saved: Boo
         if (issue != null) {
             PreviewPill(issue.title, R.drawable.ic_lucide_wifi_off, Modifier.align(Alignment.TopStart).padding(10.dp).semantics { liveRegion = LiveRegionMode.Polite })
         }
-        MapPillToggle(if (satellite) "Satelit" else "Default", if (satellite) "Ganti ke peta default" else "Ganti ke peta satelit", Modifier.align(Alignment.BottomEnd).padding(6.dp)) {
+        MapPillButton(if (satellite) "Satelit" else "Default", if (satellite) "Ganti ke peta default" else "Ganti ke peta satelit", Modifier.align(Alignment.BottomEnd).padding(6.dp)) {
             satellite = !satellite
         }
     }
 }
 
-/** `_MapPillToggleButton`: pil gelap 38 dp di kedua tema, area sentuh 48 dp. */
+/** `_MapPillButtonButton`: pil gelap 38 dp di kedua tema, area sentuh 48 dp. */
 @Composable
-private fun MapPillToggle(label: String, clickLabel: String, modifier: Modifier = Modifier, onClick: () -> Unit) =
-    PreviewPill(label, R.drawable.ic_lucide_layers, modifier.minimumInteractiveComponentSize().clip(CircleShape).clickable(onClickLabel = clickLabel, role = Role.Button, onClick = onClick))
+internal fun MapPillButton(label: String, clickLabel: String, modifier: Modifier = Modifier, @DrawableRes icon: Int = R.drawable.ic_lucide_layers, onClick: () -> Unit) =
+    PreviewPill(label, icon, modifier.minimumInteractiveComponentSize().clip(CircleShape).clickable(onClickLabel = clickLabel, role = Role.Button, onClick = onClick))
 
 @Composable
 private fun PreviewPill(label: String, @DrawableRes icon: Int, modifier: Modifier = Modifier) {

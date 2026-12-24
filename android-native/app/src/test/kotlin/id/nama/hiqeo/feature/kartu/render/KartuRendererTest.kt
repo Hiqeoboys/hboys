@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import androidx.test.core.app.ApplicationProvider
@@ -20,10 +21,12 @@ import id.nama.hiqeo.feature.kartu.domain.KartuSubject
 import id.nama.hiqeo.feature.kartu.domain.NormalizedPoint
 import id.nama.hiqeo.feature.kartu.domain.PhotoFrame
 import id.nama.hiqeo.feature.kartu.domain.ShareCardAccountTier
+import id.nama.hiqeo.feature.kartu.domain.StatsFrame
 import id.nama.hiqeo.feature.kartu.render.presets.pointAlong
 import java.io.File
 import java.io.FileOutputStream
 import java.time.Instant
+import kotlin.math.abs
 import kotlin.math.sin
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -54,8 +57,8 @@ class KartuRendererTest {
     )
     private val empty = full.copy(mountainName = null, trailName = null, distanceM = 0.0, movingSeconds = 0, elevationGainM = 0.0, maxElevationM = null, route = emptyList(), profile = emptyList(), steps = null, caloriesKcal = null)
 
-    private fun render(data: KartuData, style: KartuStyle, photo: Bitmap? = null, scale: Float = SMALL, drawPhoto: Boolean = true) =
-        KartuRenderer.render(context, KartuSubject.Hike(data), style, ShareCardAccountTier.Free, photo, scale, drawPhoto)
+    private fun render(data: KartuData, style: KartuStyle, photo: Bitmap? = null, scale: Float = SMALL, only: CardLayer? = null) =
+        KartuRenderer.render(context, KartuSubject.Hike(data), style, ShareCardAccountTier.Free, photo, scale, only)
 
     /** Kiri merah, kanan biru, supaya posisi foto terbaca dari warnanya. */
     private fun splitPhoto() = Bitmap.createBitmap(400, 200, Bitmap.Config.ARGB_8888).also {
@@ -82,12 +85,61 @@ class KartuRendererTest {
         assertEquals(1080 to 1350, export.width to export.height)
     }
 
+    /** Meniru pratinjau editor: lapis latar diam, lapis statistik digeser dan diskalakan sebagai gambar jadi. */
+    private fun preview(style: KartuStyle, scale: Float): Bitmap {
+        val card = render(full, style, scale = scale, only = CardLayer.Base)
+        val stats = render(full, style, scale = scale, only = CardLayer.Stats)
+        Canvas(card).apply {
+            translate(style.stats.left(card.width.toFloat()), style.stats.top(card.height.toFloat()))
+            scale(style.stats.scale, style.stats.scale)
+            drawBitmap(stats, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
+        }
+        return card
+    }
+
+    /** Selisih rata-rata per kanal, 0..255. */
+    private fun difference(a: Bitmap, b: Bitmap): Double {
+        fun pixels(image: Bitmap) = IntArray(image.width * image.height).also { image.getPixels(it, 0, image.width, 0, 0, image.width, image.height) }
+        val left = pixels(a)
+        val right = pixels(b)
+        return left.indices.sumOf { i -> listOf(0, 8, 16).sumOf { abs((left[i] shr it and 0xFF) - (right[i] shr it and 0xFF)) } } / (left.size * 3.0)
+    }
+
+    @Test
+    fun posisiSkalaDanWarnaStatistikSamaDiPratinjauDanEkspor() {
+        val moved = StatsFrame(0.7f, 0.12f, -0.18f)
+        for (preset in HIKE_PRESETS) {
+            val style = KartuStyle(preset, ink = 0xFFFDE68A.toInt(), accent = 0xFF2DD4BF.toInt(), stats = moved)
+            val exported = render(full, style, scale = PREVIEW)
+            val gap = difference(preview(style, PREVIEW), exported)
+            // Ambangnya jauh di bawah selisih bila posisinya tidak ikut diekspor.
+            val unmoved = difference(render(full, style.copy(stats = StatsFrame()), scale = PREVIEW), exported)
+            assertTrue("$preset berbeda $gap, tanpa geseran $unmoved", gap < 1.5 && unmoved > gap * 3)
+        }
+    }
+
+    @Test
+    fun warnaKustomBenarBenarTergambar() {
+        val magenta = 0xFFE011D0.toInt()
+        fun count(style: KartuStyle) = render(full, style, only = CardLayer.Stats).let { image ->
+            var hits = 0
+            for (x in 0 until image.width) for (y in 0 until image.height) if (image.getPixel(x, y) == magenta) hits++
+            hits
+        }
+        for (preset in HIKE_PRESETS) {
+            assertEquals("$preset", 0, count(KartuStyle(preset)))
+            // Warna kertas ada di lapis latar, jadi preset matte diuji lewat warna teksnya.
+            assertTrue("$preset", count(KartuStyle(preset, ink = magenta, accent = magenta)) > 0)
+        }
+    }
+
     @Test
     fun lapisAtasDitambahFotoSamaDenganEkspor() {
         val photo = splitPhoto()
         for (preset in HIKE_PRESETS) {
             val style = KartuStyle(preset, frame = PhotoFrame(1.4f, 0.4f, 0.5f))
-            val overlay = render(full, style, photo, drawPhoto = false)
+            val overlay = render(full, style, photo, only = CardLayer.Base)
+            Canvas(overlay).drawBitmap(render(full, style, photo, only = CardLayer.Stats), 0f, 0f, null)
             val exported = render(full, style, photo)
             // Warna foto hanya boleh datang dari lapis foto; lapis atas menyisakan tempat untuknya.
             assertFalse("$preset", overlay.sameAs(exported))
@@ -160,5 +212,6 @@ class KartuRendererTest {
 
     private companion object {
         const val SMALL = 0.2f
+        const val PREVIEW = 0.4f
     }
 }

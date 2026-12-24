@@ -138,8 +138,8 @@ class TrackingMetricsTest {
         for (s in 0..15 step 3) p.add(T0.plusSeconds(s.toLong()), s * 1.25, instantSpeedMps = 1.25)
         assertEquals(800.0, p.paceSecPerKm!!, 1.0)
         assertEquals("13:20", formatPaceValue(p.paceSecPerKm))
-        assertEquals("—", formatPaceValue(120.0))
-        assertEquals("—", formatPaceValue(3700.0))
+        assertEquals("--:--", formatPaceValue(120.0))
+        assertEquals("--:--", formatPaceValue(3700.0))
         assertNull(PaceEstimator.computeAveragePaceSecPerKm(distanceM = 25.0, movingSeconds = 20))
         assertEquals(600.0, PaceEstimator.computeAveragePaceSecPerKm(distanceM = 1000.0, movingSeconds = 600)!!, 0.1)
     }

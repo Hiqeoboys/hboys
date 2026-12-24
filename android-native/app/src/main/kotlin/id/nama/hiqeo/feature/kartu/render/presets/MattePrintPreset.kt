@@ -17,15 +17,20 @@ internal fun matteWindow(w: Float, h: Float): RectF {
     return RectF(side, u * 0.2f, w - side, h - u * 0.26f)
 }
 
-/** Cetakan foto bersudut tajam di atas kertas matte; warna aksen adalah warna kertasnya. */
-internal fun CardCanvas.drawMattePrint(data: KartuData) {
+/** Kertas matte di sekeliling jendela foto; warna aksen adalah warna kertasnya. */
+internal fun CardCanvas.drawMattePaper() {
     val window = matteWindow(w, h)
     canvas.withSave {
         clipOutRect(window)
         drawColor(accent)
     }
+    if (!hasPhoto) backdrop(window)
+}
+
+/** Cetakan foto bersudut tajam di atas kertas matte. */
+internal fun CardCanvas.drawMattePrint(data: KartuData) {
+    val window = matteWindow(w, h)
     if (!hasPhoto) {
-        backdrop(window)
         // Tanpa foto, jendela diisi rute agar kartu tidak kosong.
         val inset = min(window.width(), window.height()) * 0.16f
         route(data.route, RectF(window.left + inset, window.top + inset, window.right - inset, window.bottom - inset), u * 0.012f, readableInkOn(solid ?: style.preset.backdrop[1]), 0xFFF97316.toInt())

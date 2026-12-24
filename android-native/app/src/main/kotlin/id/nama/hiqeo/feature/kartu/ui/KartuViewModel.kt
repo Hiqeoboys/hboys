@@ -27,7 +27,9 @@ import id.nama.hiqeo.feature.kartu.domain.KartuStyle
 import id.nama.hiqeo.feature.kartu.domain.KartuSubject
 import id.nama.hiqeo.feature.kartu.domain.PhotoFrame
 import id.nama.hiqeo.feature.kartu.domain.ShareCardAccountTier
+import id.nama.hiqeo.feature.kartu.domain.StatsFrame
 import id.nama.hiqeo.feature.kartu.domain.resolveShareCardAccountTier
+import id.nama.hiqeo.feature.kartu.render.CardLayer
 import id.nama.hiqeo.feature.kartu.render.KartuRenderer
 import id.nama.hiqeo.feature.kartu.render.decodeBackdropBitmap
 import id.nama.hiqeo.feature.tracking.domain.TrackingRepository
@@ -60,6 +62,7 @@ enum class KartuTool(val label: String, @param:DrawableRes val icon: Int) {
     Preset("Preset", R.drawable.ic_lucide_layout_grid),
     Ratio("Rasio", R.drawable.ic_lucide_maximize_2),
     Photo("Foto", R.drawable.ic_lucide_image),
+    Stats("Statistik", R.drawable.ic_lucide_move),
     Text("Teks", R.drawable.ic_lucide_type),
     Color("Warna", R.drawable.ic_lucide_palette),
 }
@@ -72,8 +75,15 @@ val KartuSubject.tools: List<KartuTool>
         is KartuSubject.Streak -> KartuTool.entries - KartuTool.Preset - KartuTool.Text
     }
 
-/** Lapis atas kartu beserta [style] dan [photo] yang dipakai menggambarnya, supaya pratinjau tidak mencampur dua keadaan. */
-data class KartuLayer(val image: ImageBitmap, val style: KartuStyle, val photo: ImageBitmap?)
+/** Nama lapis yang bisa digeser selain foto. */
+val KartuSubject.statsLabel: String
+    get() = when (this) {
+        is KartuSubject.Badge -> "Lencana"
+        is KartuSubject.Hike, is KartuSubject.Streak -> KartuTool.Stats.label
+    }
+
+/** Lapis kartu di atas foto beserta [style] dan [photo] yang dipakai menggambarnya, supaya pratinjau tidak mencampur dua keadaan. */
+data class KartuLayer(val base: ImageBitmap, val stats: ImageBitmap, val style: KartuStyle, val photo: ImageBitmap?)
 
 enum class KartuExport { Save, Share }
 
@@ -92,7 +102,7 @@ data class KartuUiState(
     val message: String? = null,
 )
 
-/** Semua yang menentukan gambar. Posisi foto tidak termasuk untuk lapis atas, jadi menggeser foto tidak memicu gambar ulang. */
+/** Semua yang menentukan gambar. Untuk pratinjau posisinya dikosongkan, jadi menggeser foto atau statistik tidak memicu gambar ulang. */
 private data class RenderKey(val subject: KartuSubject, val style: KartuStyle, val tier: ShareCardAccountTier, val photo: Bitmap?)
 
 @HiltViewModel
@@ -127,11 +137,13 @@ class KartuViewModel @Inject constructor(
         }
         // collectLatest menunggu gambar sebelumnya selesai dibatalkan, jadi tidak pernah ada dua bitmap besar sekaligus.
         viewModelScope.launch {
-            mutable.map { s -> s.subject?.let { RenderKey(it, s.style.copy(frame = PhotoFrame()), s.tier, s.photo) } }
+            mutable.map { s -> s.subject?.let { RenderKey(it, s.style.copy(frame = PhotoFrame(), stats = StatsFrame()), s.tier, s.photo) } }
                 .distinctUntilChanged().filterNotNull().collectLatest { key ->
                     mutable.update { it.copy(rendering = true) }
-                    val image = withContext(Dispatchers.Default) { KartuRenderer.render(context, key.subject, key.style, key.tier, key.photo, drawPhoto = false).asImageBitmap() }
-                    mutable.update { it.copy(layer = KartuLayer(image, key.style, key.photo?.asImageBitmap()), rendering = false) }
+                    val (base, stats) = withContext(Dispatchers.Default) {
+                        CardLayer.entries.map { KartuRenderer.render(context, key.subject, key.style, key.tier, key.photo, only = it).asImageBitmap() }
+                    }
+                    mutable.update { it.copy(layer = KartuLayer(base, stats, key.style, key.photo?.asImageBitmap()), rendering = false) }
                 }
         }
         viewModelScope.launch {
@@ -158,7 +170,7 @@ class KartuViewModel @Inject constructor(
     /** Satu thumbnail kecil per preset, disimpan sampai teks, rasio, atau fotonya berubah. */
     private suspend fun renderThumbs(key: RenderKey) {
         if (key == thumbsKey) return
-        // Saat foto digeser atau teks diketik, tunggu sampai berhenti.
+        // Saat foto atau statistik digeser, atau teks diketik, tunggu sampai berhenti.
         if (thumbsKey != null) delay(THUMB_SETTLE_MS)
         val photo = key.photo?.let { withContext(Dispatchers.Default) { it.shrinkTo(THUMB_PHOTO_PX) } }
         val (width, height) = key.style.ratio.size(photo?.let { it.width.toFloat() / it.height })
@@ -174,7 +186,7 @@ class KartuViewModel @Inject constructor(
 
     fun edit(change: (KartuStyle) -> KartuStyle) = mutable.update { it.copy(style = change(it.style)) }
 
-    /** Teks, warna, dan posisi foto kembali ke bawaan; preset, rasio, dan foto tetap. */
+    /** Teks, warna, serta posisi foto dan statistik kembali ke bawaan; preset, rasio, dan foto tetap. */
     fun resetStyle() = edit { KartuStyle(it.preset, it.ratio) }
 
     fun setPhoto(uri: Uri) {

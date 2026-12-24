@@ -374,8 +374,8 @@ private fun ProfileMenuRow(@DrawableRes icon: Int, title: String, subtitle: Stri
     }
 }
 
-/** Satu kartu statistik: angka DotMatrix, [unit] opsional, dan label. */
-private class MeshStat(val palette: MeshPalette, val digits: String, val label: String, val unit: String? = null)
+/** Satu kartu statistik: angka DotMatrix dan satu label ringkas. [spoken] = kalimat lengkapnya untuk TalkBack. */
+private class MeshStat(val palette: MeshPalette, val digits: String, val label: String, val spoken: String = "$label $digits")
 
 /** Tiga kartu mesh sama tinggi, jarak 8 dp. Teks besar (`fontScale` > 1,3): ditumpuk agar label tidak mengecil. */
 @Composable
@@ -383,18 +383,14 @@ private fun MeshStats(modifier: Modifier, vararg stats: MeshStat) {
     val card = @Composable { stat: MeshStat, cardModifier: Modifier ->
         GradientCard(
             stat.palette,
-            cardModifier.clearAndSetSemantics { contentDescription = listOfNotNull(stat.label, stat.digits, stat.unit).joinToString(" ") },
+            cardModifier.clearAndSetSemantics { contentDescription = stat.spoken },
             radius = 22.dp,
             padding = PaddingValues(horizontal = 8.dp, vertical = 16.dp),
             glowIntensity = 0.72f,
         ) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 DotMatrixText(stat.digits.replace('.', ','), Modifier.scaleDownToWidth(), dot = 2.35.dp, gap = 0.85.dp, letterSpacing = 2.dp, color = MeshInk.primary)
-                if (stat.unit != null) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(stat.unit, style = hiqeoText(11.0, FontWeight.Bold, height = 1.3), color = MeshInk.secondary)
-                }
-                Spacer(Modifier.height(if (stat.unit == null) 8.dp else 4.dp))
+                Spacer(Modifier.height(8.dp))
                 ScaleDownText(stat.label, hiqeoText(11.5, FontWeight.Bold, height = 1.3), MeshInk.secondary)
             }
         }
@@ -466,13 +462,15 @@ data class PublicProfileState(
 
 /** Status yang bisa diketuk: permintaannya dijawab di layar Teman. */
 internal const val FRIEND_AWAITS_ME = "Menunggu jawabanmu di Teman"
+private const val FRIEND_ACCEPTED = "Sudah berteman"
+private const val FRIEND_REQUESTED = "Permintaan pertemanan terkirim"
 
 /** Daftar teman hanya memuat `accepted` dan `pending`. */
 internal fun friendStatusLabel(friendships: List<FriendshipDto>, me: String, other: String): String? {
     val f = friendships.firstOrNull { it.otherId == other || setOf(it.requesterId, it.addresseeId) == setOf(me, other) } ?: return null
     return when {
-        f.status == "accepted" -> "Sudah berteman"
-        f.status == "pending" && f.requesterId == me -> "Permintaan pertemanan terkirim"
+        f.status == "accepted" -> FRIEND_ACCEPTED
+        f.status == "pending" && f.requesterId == me -> FRIEND_REQUESTED
         f.status == "pending" -> FRIEND_AWAITS_ME
         else -> null
     }
@@ -550,7 +548,7 @@ class PublicProfileViewModel @Inject constructor(
 
     fun addFriend() = launchNotice {
         val notice = if (social.requestFriend(userId)) "Permintaan pertemanan sudah pernah dikirim." else "Permintaan pertemanan dikirim."
-        mutable.value = mutable.value.copy(friendStatus = "Permintaan pertemanan terkirim")
+        mutable.value = mutable.value.copy(friendStatus = FRIEND_REQUESTED)
         notice
     }
 
@@ -633,7 +631,12 @@ internal fun PublicProfileContent(
     var reporting by rememberSaveable { mutableStateOf(false) }
     val p = state.profile
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        BackTopBar("Profil pendaki", onBack)
+        BackTopBar("Profil pendaki", onBack, trailing = friendIcon(state.friendStatus)?.let { icon ->
+            {
+                val tint = if (state.friendStatus == FRIEND_ACCEPTED) c.successText else c.textSecondary
+                HiqeoIconButton(icon, "${state.friendStatus}. Buka daftar teman", onOpenFriends, tint = tint)
+            }
+        })
         if (p == null) {
             val area = Modifier.hiqeoContentWidth().padding(horizontal = 16.dp, vertical = 12.dp)
             when (state.error) {
@@ -651,11 +654,12 @@ internal fun PublicProfileContent(
                 if (relation != Relation.None) FriendAction(state.friendStatus, relation, onAddFriend, onSignIn, onOpenPlans, onOpenFriends)
                 if (p.canViewStats) {
                     val (time, timeUnit) = profileTime(p.totalMovingSeconds)
+                    val distance = formatDistanceValue(p.totalDistanceM)
                     MeshStats(
                         Modifier.padding(top = 24.dp),
-                        MeshStat(MeshPalette.GlacierSapphire, "${p.mountainsClimbed}", "Gunung didaki", "puncak"),
-                        MeshStat(MeshPalette.CoralBlossom, formatDistanceValue(p.totalDistanceM), "Total jarak", "km"),
-                        MeshStat(MeshPalette.EmeraldBreeze, time, "Total waktu", timeUnit),
+                        MeshStat(MeshPalette.GlacierSapphire, "${p.mountainsClimbed}", "Puncak", "Gunung didaki ${p.mountainsClimbed} puncak"),
+                        MeshStat(MeshPalette.CoralBlossom, distance, "Km", "Total jarak $distance km"),
+                        MeshStat(MeshPalette.EmeraldBreeze, time, timeUnit.replaceFirstChar(Char::uppercase), "Total waktu $time $timeUnit"),
                     )
                 } else {
                     PrivateNotice(friendsOnly = p.statsVisibility == "friends")
@@ -702,7 +706,15 @@ internal fun PublicProfileContent(
 private fun SectionTitle(text: String) =
     Text(text, Modifier.semantics { heading() }, style = hiqeoText(16.0, FontWeight.ExtraBold, spacing = -0.2), color = LocalHiqeoColors.current.textPrimary)
 
-/** Status pertemanan, tombol tambah, atau syaratnya (masuk akun, Plus) dengan jalan keluarnya; tepat di bawah identitas supaya aksi utamanya langsung terlihat. */
+/** Status yang tidak menunggu tindakan pembuka profil tampil sebagai ikon di bilah atas; sisanya ditangani [FriendAction]. */
+@DrawableRes
+private fun friendIcon(status: String?): Int? = when (status) {
+    FRIEND_ACCEPTED -> R.drawable.ic_lucide_users
+    FRIEND_REQUESTED -> R.drawable.ic_lucide_clock
+    else -> null
+}
+
+/** Permintaan yang menunggu jawaban, tombol tambah, atau syaratnya (masuk akun, Plus) dengan jalan keluarnya; tepat di bawah identitas supaya aksi utamanya langsung terlihat. */
 @Composable
 private fun ColumnScope.FriendAction(status: String?, relation: Relation, onAdd: () -> Unit, onSignIn: () -> Unit, onOpenPlans: () -> Unit, onOpenFriends: () -> Unit) {
     val c = LocalHiqeoColors.current
@@ -711,7 +723,7 @@ private fun ColumnScope.FriendAction(status: String?, relation: Relation, onAdd:
         status == FRIEND_AWAITS_ME -> HiqeoPillButton(status, onOpenFriends, modifier, leading = {
             Icon(painterResource(R.drawable.ic_lucide_users), contentDescription = null, Modifier.size(16.dp))
         })
-        status != null -> Text(status, modifier, style = MaterialTheme.typography.labelLarge, color = c.successText)
+        status != null -> Unit
         relation == Relation.CanAdd -> HiqeoPillButton("Tambah teman", onAdd, modifier, HiqeoButtonVariant.Primary, leading = {
             Icon(painterResource(R.drawable.ic_lucide_user_plus), contentDescription = null, Modifier.size(16.dp))
         })

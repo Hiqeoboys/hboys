@@ -9,8 +9,6 @@ import id.nama.hiqeo.feature.kartu.render.alpha
 
 /** Bagian tengah dibiarkan kosong untuk foto; angka di kiri bawah, bentuk rute di kanan bawah. */
 internal fun CardCanvas.drawRouteSilhouette(data: KartuData) {
-    if (!hasPhoto) backdrop()
-    scrim(0.24f, 0.06f, 0.66f)
     val edge = u * 0.072f
     val right = w - edge
     text(listOf(title.uppercase(), data.dateLabel()).filter { it.isNotEmpty() }.joinToString("  ·  "), edge, edge + u * 0.03f, u * 0.034f, w - 2 * edge, spacing = 0.05f)

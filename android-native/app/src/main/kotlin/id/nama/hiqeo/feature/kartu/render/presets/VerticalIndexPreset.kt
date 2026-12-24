@@ -11,8 +11,6 @@ import id.nama.hiqeo.feature.kartu.render.alpha
 
 /** Judul serif di tengah, lalu indeks dua kolom di sepanjang garis tegak. */
 internal fun CardCanvas.drawVerticalIndex(data: KartuData) {
-    if (!hasPhoto) backdrop()
-    scrim(0.42f, 0.34f, 0.56f)
     val edge = u * 0.09f
     val center = w / 2
     var y = edge * 0.9f

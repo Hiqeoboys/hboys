@@ -1,5 +1,6 @@
 package id.nama.hiqeo.feature.kartu.ui
 
+import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,9 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -25,18 +23,22 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -61,20 +63,25 @@ import id.nama.hiqeo.feature.kartu.domain.KartuRatio
 import id.nama.hiqeo.feature.kartu.domain.KartuStyle
 import id.nama.hiqeo.feature.kartu.domain.KartuSubject
 import id.nama.hiqeo.feature.kartu.domain.PhotoFrame
+import id.nama.hiqeo.feature.kartu.domain.StatsFrame
 import id.nama.hiqeo.feature.kartu.domain.readableInkOn
 import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoButtonVariant
 import id.nama.hiqeo.ui.components.HiqeoChip
 import id.nama.hiqeo.ui.components.HiqeoOutlinedField
 import id.nama.hiqeo.ui.components.HiqeoPillButton
+import id.nama.hiqeo.ui.components.HiqeoTextButton
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.hiqeoText
+import id.nama.hiqeo.ui.theme.tabular
 import java.util.Locale
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /** Pilihan alat di zona ibu jari. Satu panel terbuka pada satu waktu, jadi kartu mendapat ruang yang di Flutter dipakai empat baris kontrol. */
 @Composable
-internal fun ToolBar(tools: List<KartuTool>, selected: KartuTool, onSelect: (KartuTool) -> Unit) {
+internal fun ToolBar(tools: List<KartuTool>, selected: KartuTool, statsLabel: String, onSelect: (KartuTool) -> Unit) {
     val c = LocalHiqeoColors.current
     val haptic = LocalHapticFeedback.current
     Row(Modifier.hiqeoContentWidth().padding(horizontal = 8.dp).selectableGroup()) {
@@ -92,7 +99,7 @@ internal fun ToolBar(tools: List<KartuTool>, selected: KartuTool, onSelect: (Kar
                     Icon(painterResource(tool.icon), null, Modifier.size(20.dp), tint = if (active) c.textPrimary else c.textSecondary)
                 }
                 Spacer(Modifier.height(2.dp))
-                Text(tool.label, style = hiqeoText(11.5, if (active) FontWeight.ExtraBold else FontWeight.SemiBold), color = if (active) c.textPrimary else c.textSecondary, maxLines = 1)
+                Text(if (tool == KartuTool.Stats) statsLabel else tool.label, style = hiqeoText(11.5, if (active) FontWeight.ExtraBold else FontWeight.SemiBold), color = if (active) c.textPrimary else c.textSecondary, maxLines = 1)
             }
         }
     }
@@ -103,6 +110,7 @@ internal fun ToolPanel(state: KartuUiState, subject: KartuSubject, actions: Kart
     KartuTool.Preset -> PresetPanel(subject.presets, state.style, state.photo?.let { it.width.toFloat() / it.height }, state.thumbs, actions.edit)
     KartuTool.Ratio -> RatioPanel(state.style, state.photo?.let { it.width.toFloat() / it.height }, actions.edit)
     KartuTool.Photo -> PhotoPanel(state, actions)
+    KartuTool.Stats -> StatsPanel(state.style.stats, subject.statsLabel.lowercase(), actions)
     KartuTool.Text -> TextPanel(state.style, subject, actions.edit)
     KartuTool.Color -> ColorPanel(state.style, state.photo != null, actions.edit)
 }
@@ -177,24 +185,43 @@ private fun PhotoPanel(state: KartuUiState, actions: KartuActions) {
             HiqeoButton("Pilih foto", actions.pickPhoto, variant = HiqeoButtonVariant.Secondary, loading = state.photoLoading, minHeight = 48.dp, leading = { Icon(painterResource(R.drawable.ic_lucide_image_plus), null, Modifier.size(18.dp)) })
             return@Column
         }
-        // Penggeser zoom: bisa dipakai satu tangan dan oleh TalkBack, tidak seperti cubitan.
-        val zoom = state.style.frame.zoom
-        val label = String.format(Locale.ROOT, "%.1f", zoom).replace('.', ',') + "×"
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Zoom", style = hiqeoText(13.0, FontWeight.Bold), color = c.textPrimary)
-            Slider(
-                zoom,
-                { value -> actions.edit { it.copy(frame = it.frame.copy(zoom = value)) } },
-                Modifier.weight(1f).padding(horizontal = 12.dp).semantics { contentDescription = "Zoom foto"; stateDescription = label },
-                valueRange = 1f..PhotoFrame.MAX_ZOOM,
-                colors = SliderDefaults.colors(thumbColor = c.textPrimary, activeTrackColor = c.textPrimary, inactiveTrackColor = c.secondary),
-            )
-            Text(label, Modifier.width(38.dp), style = hiqeoText(13.0, FontWeight.Bold), color = c.textPrimary, textAlign = TextAlign.End)
-        }
+        ScaleSlider("Zoom", "Zoom foto", state.style.frame.zoom, 1f..PhotoFrame.MAX_ZOOM) { value -> actions.edit { it.copy(frame = it.frame.copy(zoom = value)) } }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             HiqeoPillButton("Ganti", actions.pickPhoto, enabled = !state.photoLoading)
             HiqeoPillButton("Hapus", actions.clearPhoto)
             Text("Geser foto di kartu. Ketuk dua kali untuk posisi awal.", Modifier.weight(1f), style = hiqeoText(11.5, FontWeight.Medium, 1.35), color = c.textSecondary)
+        }
+    }
+}
+
+/** Penggeser ukuran: bisa dipakai satu tangan dan oleh TalkBack, tidak seperti cubitan. */
+@Composable
+private fun ScaleSlider(title: String, description: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
+    val c = LocalHiqeoColors.current
+    val label = String.format(Locale.ROOT, "%.1f", value).replace('.', ',') + "×"
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = hiqeoText(13.0, FontWeight.Bold), color = c.textPrimary)
+        Slider(
+            value,
+            onChange,
+            Modifier.weight(1f).padding(horizontal = 12.dp).semantics { contentDescription = description; stateDescription = label },
+            valueRange = range,
+            colors = SliderDefaults.colors(thumbColor = c.textPrimary, activeTrackColor = c.textPrimary, inactiveTrackColor = c.secondary),
+        )
+        Text(label, Modifier.width(38.dp), style = hiqeoText(13.0, FontWeight.Bold).tabular(), color = c.textPrimary, textAlign = TextAlign.End)
+    }
+}
+
+@Composable
+private fun StatsPanel(stats: StatsFrame, name: String, actions: KartuActions) {
+    Column(Modifier.hiqeoContentWidth().padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp)) {
+        ScaleSlider("Ukuran", "Ukuran $name", stats.scale, StatsFrame.MIN_SCALE..StatsFrame.MAX_SCALE) { value ->
+            actions.edit { it.copy(stats = it.stats.moved(1f, 1f, 0.5f, 0.5f, 0f, 0f, value / it.stats.scale)) }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HiqeoPillButton("Reset posisi", { actions.edit { it.copy(stats = StatsFrame()) } }, enabled = stats != StatsFrame())
+            HiqeoPillButton("Warna", { actions.selectTool(KartuTool.Color) })
+            Text("Geser atau cubit $name di kartu.", Modifier.weight(1f), style = hiqeoText(11.5, FontWeight.Medium, 1.35), color = LocalHiqeoColors.current.textSecondary)
         }
     }
 }
@@ -229,8 +256,10 @@ private val PALETTE = listOf(
 private fun ColorPanel(style: KartuStyle, hasPhoto: Boolean, onEdit: ((KartuStyle) -> KartuStyle) -> Unit) {
     val c = LocalHiqeoColors.current
     var target by rememberSaveable { mutableStateOf(ColorTarget.Ink) }
+    var custom by rememberSaveable { mutableStateOf(false) }
+    val locked = target == ColorTarget.Background && hasPhoto
     Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 16.dp).selectableGroup(), Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp).selectableGroup(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             ColorTarget.entries.forEach {
                 val label = when (it) {
                     ColorTarget.Ink -> "Teks"
@@ -239,10 +268,12 @@ private fun ColorPanel(style: KartuStyle, hasPhoto: Boolean, onEdit: ((KartuStyl
                 }
                 HiqeoChip(label, it == target, { target = it })
             }
+            Spacer(Modifier.weight(1f))
+            if (!locked) HiqeoTextButton(if (custom) "Palet" else "Kustom", { custom = !custom }, color = c.textPrimary, contentPadding = PaddingValues(horizontal = 8.dp), style = hiqeoText(13.0, FontWeight.Bold))
         }
         Spacer(Modifier.height(8.dp))
-        Box(Modifier.fillMaxWidth().height(64.dp), Alignment.CenterStart) {
-            if (target == ColorTarget.Background && hasPhoto) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 64.dp), Alignment.CenterStart) {
+            if (locked) {
                 Text("Latar sedang memakai foto. Hapus fotonya di alat Foto untuk memilih warna polos.", Modifier.padding(EDGE), style = hiqeoText(13.0, FontWeight.Medium, 1.4), color = c.textSecondary)
             } else {
                 val current = when (target) {
@@ -259,12 +290,70 @@ private fun ColorPanel(style: KartuStyle, hasPhoto: Boolean, onEdit: ((KartuStyl
                         }
                     }
                 }
+                if (custom) {
+                    val (ink, accent) = style.colors(hasPhoto)
+                    val shown = current ?: when (target) {
+                        ColorTarget.Ink -> ink
+                        ColorTarget.Accent -> accent
+                        ColorTarget.Background -> style.preset.backdrop[1]
+                    }
+                    key(target) { ColorSliders(shown, isDefault = current == null, pick) }
+                    return@Box
+                }
                 LazyRow(Modifier.fillMaxWidth().selectableGroup(), contentPadding = PaddingValues(horizontal = 12.dp)) {
                     item(key = "default") { Swatch("Warna bawaan preset", null, current == null) { pick(null) } }
+                    if (current != null && PALETTE.none { it.second == current }) item(key = "custom") { Swatch("Warna kustom", current, true) { custom = true } }
                     items(PALETTE, key = { it.first }) { (name, color) -> Swatch(name, color, current == color) { pick(color) } }
                 }
             }
         }
+    }
+}
+
+/** Warna sebagai rona 0..360, kepekatan 0..1, dan terang 0..1. */
+internal data class CardHsv(val hue: Float, val saturation: Float, val value: Float) {
+    fun toArgb(): Int = AndroidColor.HSVToColor(floatArrayOf(hue, saturation, value))
+
+    /** Rona tidak terlihat pada putih, abu-abu, dan hitam, jadi menggesernya dari sana sekaligus memberi warna. */
+    fun withHue(next: Float) = if (saturation < 0.05f || value < 0.05f) CardHsv(next, max(saturation, 0.7f), max(value, 0.8f)) else copy(hue = next)
+
+    companion object {
+        fun of(color: Int) = FloatArray(3).also { AndroidColor.colorToHSV(color, it) }.let { CardHsv(it[0], it[1], it[2]) }
+    }
+}
+
+private val HUES = List(7) { Color(AndroidColor.HSVToColor(floatArrayOf(it * 60f, 1f, 1f))) }
+
+/** Pemilih warna bebas; jalur tiap penggeser menunjukkan warna yang akan didapat. */
+@Composable
+private fun ColorSliders(shown: Int, isDefault: Boolean, onPick: (Int) -> Unit) {
+    // Rona dan kepekatan hilang saat warnanya menjadi hitam atau abu-abu, jadi pilihan terakhir disimpan apa adanya.
+    var picked by remember { mutableStateOf<CardHsv?>(null) }
+    val hsv = picked.takeUnless { isDefault } ?: CardHsv.of(shown)
+    fun pick(next: CardHsv) {
+        picked = next
+        onPick(next.toArgb())
+    }
+    Column(Modifier.hiqeoContentWidth().padding(horizontal = 16.dp)) {
+        ColorSlider("Rona", hsv.hue, 360f, "${hsv.hue.roundToInt()} derajat", HUES, hsv) { pick(hsv.withHue(it)) }
+        ColorSlider("Pekat", hsv.saturation, 1f, "${(hsv.saturation * 100).roundToInt()} persen", listOf(0f, 1f).map { Color(hsv.copy(saturation = it).toArgb()) }, hsv) { pick(hsv.copy(saturation = it)) }
+        ColorSlider("Terang", hsv.value, 1f, "${(hsv.value * 100).roundToInt()} persen", listOf(0f, 1f).map { Color(hsv.copy(value = it).toArgb()) }, hsv) { pick(hsv.copy(value = it)) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ColorSlider(label: String, value: Float, max: Float, spoken: String, track: List<Color>, hsv: CardHsv, onChange: (Float) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.width(56.dp), style = hiqeoText(13.0, FontWeight.Bold), color = LocalHiqeoColors.current.textPrimary)
+        Slider(
+            value,
+            onChange,
+            Modifier.weight(1f).height(48.dp).semantics { contentDescription = label; stateDescription = spoken },
+            thumb = { Box(Modifier.size(26.dp).background(Color(hsv.toArgb()), CircleShape).border(1.dp, Color(0xFF080B12), CircleShape).padding(1.dp).border(3.dp, Color.White, CircleShape)) },
+            track = { Box(Modifier.fillMaxWidth().height(12.dp).background(Brush.horizontalGradient(track), CircleShape).border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)) },
+            valueRange = 0f..max,
+        )
     }
 }
 

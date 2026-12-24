@@ -40,7 +40,7 @@ fun hikingVerticalScale(metersPerHour: Double?, active: Boolean): GaugeScale {
 }
 
 fun formatVerticalSpeedValue(metersPerHour: Double?): String =
-    if (metersPerHour == null || !metersPerHour.isFinite()) "—" else formatElevationValue(metersPerHour.coerceIn(-MAX_VERTICAL_SPEED, MAX_VERTICAL_SPEED))
+    if (metersPerHour == null || !metersPerHour.isFinite()) "--" else formatElevationValue(metersPerHour.coerceIn(-MAX_VERTICAL_SPEED, MAX_VERTICAL_SPEED))
 
 /** GPS pernah terkunci pada sesi ini. */
 fun hasGpsFix(status: TrackingStatus?): Boolean = status != null && (status.hasValidFix || status.pointCount > 0)

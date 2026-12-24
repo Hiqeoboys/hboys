@@ -117,10 +117,10 @@ class HistoryMapTest {
     @Test
     fun panelTidakMengarangAngka() {
         assertEquals(listOf("2,0 km", "2.200 mdpl", "01:00:00"), historyMapMetrics(hike, 2200.0).map { it.second })
-        assertEquals("—", historyMapMetrics(hike, null)[1].second)
+        assertEquals("--", historyMapMetrics(hike, null)[1].second)
         val run = hike.copy(activityType = TrackingSession.ACTIVITY_JOGGING, distanceM = 5000.0, movingSeconds = 1800)
         assertEquals("Pace rata-rata" to "6:00 /km", historyMapMetrics(run, 2200.0)[1])
-        assertEquals("—", historyMapMetrics(run.copy(distanceM = 0.0), null)[1].second)
+        assertEquals("--:--", historyMapMetrics(run.copy(distanceM = 0.0), null)[1].second)
 
         val replay = RouteReplay(hike, points)
         assertEquals("1,0 km · 00:30:00 · 2.100 mdpl", historyMapPosition(replay, 0.5f, trimmed = false))

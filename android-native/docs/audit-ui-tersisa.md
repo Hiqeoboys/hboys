@@ -10,6 +10,8 @@ Lokasi berkas relatif terhadap `app/src/main/kotlin/id/nama/hiqeo/`. Nomor baris
 
 **Status 24 Desember 2026:** Batch 6A (Kelola Langganan dan Verifikasi Pelajar), 6B (peta riwayat layar penuh), dan 6C (video Rekap) selesai di kode, menunggu uji di HP fisik. Dengan ini Batch 6 selesai di kode.
 
+**Status 25 Desember 2026:** Batch 8 (Lacak, Beranda, Analitik, Riwayat, Kartu, Profil publik, dan Cuaca Rute) selesai di kode, menunggu uji di HP fisik.
+
 ## Ringkasan
 
 - **Tidak ada rute stub.** Ke-30 rute di `ui/HiqeoNavHost.kt` membuka layar sungguhan. Yang belum ada adalah fitur Flutter tertentu (bagian 2).
@@ -48,7 +50,7 @@ Status: `Belum Ada UI / Stub`, `Masih Polos`, `Perlu Polish Lanjutan`, `Sudah Ma
 | Layar / komponen | Status | Celah spesifik | Prioritas |
 |---|---|---|---|
 | Beranda: `feature/home/ui/BerandaScreen.kt` | Sudah Matang | Batch 4: tombol SOS di header, tarik-untuk-segarkan, kartu tanpa sesi membuka tab Lacak, dan tombol Panduan memakai Plus Jakarta Sans. **[cek di HP]** | Rendah |
-| Kartu cuaca Beranda | Sudah Matang | Batch 4: geser manual dengan titik penanda, gunung yang direncanakan di halaman pertama, dan keadaan memuat serta gagal. Angka karangan Flutter dihapus. **[cek di HP]** | Rendah |
+| Kartu cuaca Beranda | Sudah Matang | Batch 8: berganti sendiri tiap 3 detik tanpa titik penanda (menggantikan geser manual Batch 4). Batch 4: gunung yang direncanakan di halaman pertama, dan keadaan memuat serta gagal. Angka karangan Flutter dihapus. **[cek di HP]** | Rendah |
 | Notifikasi: `feature/notifications/ui/NotificationsScreen.kt` | Sudah Matang | Batch 2: tamu mendapat tombol "Masuk". Batch 3: kerangka baris dan `HiqeoPullToRefresh`. Item tanpa tujuan tidak memberi respons saat diketuk. | Rendah |
 | Siap Naik: `feature/preparation/ui/SiapNaikScreen.kt` | Sudah Matang | Header dibuat sendiri (21 sp), bukan `BackTopBar`. `OpenCanvasChip` menggandakan `HiqeoChip`. | Rendah |
 | Sheet Pilih gunung & jalur (`MountainPicker`) | Sudah Matang | Batch 4: kolom cari dan saringan provinsi yang sama dengan tab Peta. **[cek di HP]** | Rendah |
@@ -122,7 +124,7 @@ Status: `Belum Ada UI / Stub`, `Masih Polos`, `Perlu Polish Lanjutan`, `Sudah Ma
 | Peta Riwayat layar penuh: `HistoryMapScreen.kt` | Baru (Batch 6B) | Mapbox, putar ulang, satelit, 3D, zoom, dan panel ringkas. Dibuka dari Detail Riwayat dan Profil Publik. | Rendah |
 | Segmen jalur: `SegmentSection.kt` | Sudah Matang | Batch 4: tiap angka punya label dan kolom sendiri, `tabular()`. `DeltaBar` tidak dipakai karena bagian ini tidak punya sesi pembanding (K9). | Rendah |
 | Pencapaian: `feature/achievements/ui/AchievementsScreen.kt` | Sudah Matang | Batch 3: sheet kaca, kerangka, dan saringan 48 dp. Batch 4: `HiqeoButton` dan `HiqeoStateView`. Batch 5: "Bagikan Streak" dan "Bagikan Lencana" membuka editor kartu. | Rendah |
-| Editor Kartu: `feature/kartu/ui/KartuScreen.kt`, `KartuTools.kt` | Sudah Matang | Batch 5: 14 preset bergambar kecil dari kartu pengguna, 7 rasio, teks, warna, geser dan zoom foto, simpan ke galeri, serta kartu Streak dan Lencana. Enam preset dan latar video ditunda (lihat Batch 5). **[cek di HP]** | Rendah |
+| Editor Kartu: `feature/kartu/ui/KartuScreen.kt`, `KartuTools.kt` | Sudah Matang | Batch 5: 14 preset bergambar kecil dari kartu pengguna, 7 rasio, teks, warna, geser dan zoom foto, simpan ke galeri (Batch 8: statistik juga bisa digeser, diperbesar, dan diwarnai bebas), serta kartu Streak dan Lencana. Enam preset dan latar video ditunda (lihat Batch 5). **[cek di HP]** | Rendah |
 | Sheet Strava: `feature/strava/ui/StravaImportSheet.kt` | Sudah Matang | Batch 3: sheet kaca, dan daftar bergulir bersama isi sheet sehingga tidak terpotong **[cek di HP]**. Batch 4: kerangka sejak muat pertama, keadaan "Strava belum terhubung", dan tombol "Impor". | Rendah |
 | Paywall: `feature/plus/ui/PaywallScreen.kt` | Sudah Matang | Batch 4: isi Syarat dan Privasi lengkap, dan Privasi membuka halaman web. Belum ada halaman web untuk Syarat. Batch 6A: Paket Pelajar meminta verifikasi, dan tab paket 48 dp. | Rendah |
 | Kelola Langganan: `feature/plus/ui/ManageSubscriptionScreen.kt` | Baru (Batch 6A) | Status, tanggal, masa tenggang, riwayat, dan tautan Google Play. | Rendah |
@@ -166,7 +168,7 @@ Tidak perlu di-port:
 
 1. **Kontak Darurat jangan ditiru (selesai di Batch 1).** Versi Flutter juga memakai form stok. Pakai `HiqeoOutlinedField`, `HiqeoButton`, `SegmentedSelector`, dan avatar di hasil pencarian.
 2. **SOS sekali ketuk dari Beranda (selesai di Batch 4).** Di kedua aplikasi SOS tersembunyi di "Fitur Lainnya". Beri ikon tetap di header Beranda.
-3. **Kartu cuaca mengikuti gunung yang direncanakan (selesai di Batch 4)** di Siap Naik. Bila belum ada rencana, pakai geser manual dengan titik penanda, bukan putaran otomatis 3 detik.
+3. **Kartu cuaca mengikuti gunung yang direncanakan (selesai di Batch 4)** di Siap Naik. Pergantian halamannya otomatis tiap 3 detik sejak Batch 8, atas permintaan pengguna.
 4. **Minta izin notifikasi pada saat yang tepat (selesai di Batch 2),** yaitu setelah masuk akun atau saat menambah kontak darurat, dengan satu kalimat alasan.
 5. **Setiap pesan buntu diberi tombol (selesai di Batch 2).** Tamu mendapat "Masuk", gerbang Plus mendapat "Lihat Paket", dan petunjuk privasi mendapat "Buka Pengaturan". Cukup tambahkan slot tombol di `PlusNotice`.
 6. **Peringkat sendiri selalu terlihat** di bawah Leaderboard, termasuk saat di luar daftar. Diperiksa di Batch 4: `GET /v1/leaderboard` hanya mengirim maksimal 100 entri tanpa peringkat pemanggil, jadi ini butuh perubahan backend.
@@ -508,6 +510,32 @@ Ukuran selesai (terpenuhi di kode): Rekap bisa dibagikan sebagai video, dan loka
 6. Mode pesawat di daerah yang belum pernah dibuka: video tetap jadi dengan bentuk rute, disertai pesannya.
 7. Tahun tanpa titik GPS: tombol nonaktif dan alasannya terbaca.
 8. Skala huruf 0,9 dan 1,3 di layar 360 dp, dan TalkBack pada progres serta pratinjau.
+
+### Batch 8: Lacak, Beranda, Analitik, Riwayat, Kartu, Profil publik, Cuaca (Sedang) — kode selesai, menunggu uji di HP fisik
+
+Tanpa endpoint, tabel, atau dependensi baru.
+
+| Layar | Perubahan |
+|---|---|
+| Lacak Live | Ruang kosong di bawah pengukur diisi kartu Langkah dan Kalori. Kartu melebar mengikuti sisa tinggi layar, untuk pendakian dan jogging, siaga maupun merekam. Angka yang belum ada ditulis "--". |
+| Beranda | Kartu cuaca berganti sendiri tiap 3 detik tanpa titik penanda. Kartu Panduan Pemula tanpa teks pendamping. |
+| Analitik Lanjutan | Susunan, warna, dan jarak mengikuti Flutter: garis modul terpilih, modul berdampingan, dan catatan modul. Satu beda: pita ACWR tampil dengan angka di batas zonanya. Di Flutter pita itu ada di kode tetapi tidak pernah tergambar. |
+| Riwayat | Baris sesi tanpa gambar rute, dan detail (hero, putar ulang, medan, split GAP, pemulihan) mengikuti Flutter. Label di bawah 11 sp pada Flutter tetap 11 sp di sini. |
+| Editor Kartu | Statistik bisa digeser, dicubit (0,4× sampai 2,5×), dan diwarnai lewat palet atau penggeser Rona, Pekat, Terang. |
+| Profil publik | Status berteman menjadi ikon di kanan atas, dan kartu angka tanpa sub-label. |
+| Cuaca Rute | Pil hari kosong karena label di baris bergulir mendapat lebar 0 (`GooeySelector(scrollable = true)`). Sudah diperbaiki di komponennya. |
+
+**[cek di HP]** untuk Batch 8:
+
+1. Lacak jogging dan pendakian di layar 360 dp: siaga, mencari GPS, merekam, dan dijeda. Tidak ada ruang kosong besar, dan tombol tidak melompat antar-tahap.
+2. Beranda selama 10 detik: kartu cuaca berganti tiap 3 detik dengan halus. Ulangi dengan animasi dimatikan di setelan Android, dan dengan TalkBack.
+3. Analitik dengan data asli: ketuk tiap modul, garis dan catatannya ikut berpindah.
+4. Detail Riwayat: geser grafik elevasi, putar ulang, ketuk kelopak dan legenda medan, lalu "Semua (N)" pada split.
+5. Editor Kartu: geser dan cubit statistik, lalu buka alat Foto dan geser foto. Keduanya tidak saling bergerak. Ketuk dua kali mengembalikan posisi.
+6. Warna kustom: geser Rona dari putih, lalu Simpan dan Bagikan. Posisi, ukuran, dan warna di berkas sama dengan pratinjau.
+7. Profil teman: ikon status di kanan atas terbaca TalkBack dan membuka Teman.
+8. Cuaca Rute: semua hari punya label di tema gelap dan terang, bisa digeser, dan isinya berganti saat dipilih.
+9. Skala huruf 1,3 di layar 360 dp untuk semua layar di atas.
 
 Urutan yang disarankan: 1, 2, 3, 4, 5, 6. Batch 3 sebelum 4 supaya layar sekunder langsung memakai komponen yang sudah seragam.
 

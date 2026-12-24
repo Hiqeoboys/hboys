@@ -24,7 +24,9 @@ import id.nama.hiqeo.feature.profile.domain.isMeaningfulCompletedSession
 import id.nama.hiqeo.feature.tracking.domain.TrackingRepository
 import id.nama.hiqeo.feature.weather.data.RouteWeatherRepository
 import java.time.LocalDateTime
+import java.time.temporal.ChronoUnit
 import javax.inject.Inject
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -39,7 +41,6 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 data class BerandaState(
     val user: ProfileDto? = null,
@@ -98,6 +99,8 @@ class BerandaViewModel @Inject constructor(
 
     /** Per jalur; null = gagal dimuat. */
     private val readings = MutableStateFlow<Map<String, HomeWeatherReading?>>(emptyMap())
+    /** Jam prakiraan yang dibaca tiap jalur: kartu berganti tiap 3 detik, jadi cache tidak dibaca ulang di setiap putaran. */
+    private val readHours = mutableMapOf<String, LocalDateTime>()
     private var shownTrail: String? = null
 
     /** Halaman kartu "CUACA RUTE"; kosong hanya selama katalog gunung dibaca. */
@@ -133,14 +136,28 @@ class BerandaViewModel @Inject constructor(
         mutableMessage.value = null
     }
 
-    /** Halaman cuaca yang sedang tampil; hanya halaman itu yang dimuat. Dipakai juga oleh "Coba lagi". */
-    fun showWeather(trailId: String) {
+    /**
+     * Halaman cuaca yang sedang tampil: ia dan halaman berikutnya dimuat, supaya angkanya sudah ada saat kartu bergeser.
+     * Yang gagal tidak dicoba lagi di setiap putaran, hanya lewat [retry] atau saat Beranda disegarkan.
+     */
+    fun showWeather(trailId: String, retry: Boolean = false) {
         shownTrail = trailId
-        viewModelScope.launch { loadWeather(trailId, force = false) }
+        if (retry) {
+            viewModelScope.launch { loadWeather(trailId, force = false) }
+            return
+        }
+        val pages = weather.value
+        val next = pages.getOrNull((pages.indexOfFirst { it.trailId == trailId } + 1) % pages.size.coerceAtLeast(1))
+        val hour = LocalDateTime.now().truncatedTo(ChronoUnit.HOURS)
+        setOfNotNull(trailId, next?.trailId).filter { readHours[it] != hour }.forEach {
+            readHours[it] = hour
+            viewModelScope.launch { loadWeather(it, force = false) }
+        }
     }
 
     private suspend fun refreshAll(force: Boolean): Boolean = coroutineScope {
         launch(Dispatchers.Default) { achievements.recompute() }
+        readHours.keys.removeAll { readings.value[it] == null }
         val weather = async { shownTrail?.let { loadWeather(it, force) } ?: true }
         val inbox = async {
             try {

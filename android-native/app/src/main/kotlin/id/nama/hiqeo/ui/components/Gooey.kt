@@ -185,7 +185,9 @@ fun <T> GooeySelector(
                 contentAlignment = Alignment.Center,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    BasicText(label(option), Modifier.weight(1f, fill = false), style = textStyle.copy(textAlign = TextAlign.Center), color = textColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    // Di baris bergulir lebarnya tidak terbatas, dan `weight` di sana memberi label lebar 0: pilnya tampil kosong.
+                    val labelModifier = if (scrollable) Modifier else Modifier.weight(1f, fill = false)
+                    BasicText(label(option), labelModifier, style = textStyle.copy(textAlign = TextAlign.Center), color = textColor, maxLines = if (scrollable) 1 else 2, overflow = TextOverflow.Ellipsis)
                     if (dot(option)) {
                         Box(
                             Modifier

@@ -7,9 +7,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -45,7 +46,7 @@ import androidx.compose.ui.unit.dp
 import id.nama.hiqeo.ui.glass.LocalVisualEffectPolicy
 import id.nama.hiqeo.ui.theme.HiqeoMotion
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
-import id.nama.hiqeo.ui.theme.chart
+import id.nama.hiqeo.ui.theme.analytics
 import id.nama.hiqeo.ui.theme.hiqeoText
 import id.nama.hiqeo.ui.theme.tabular
 import kotlin.math.abs
@@ -101,55 +102,91 @@ private fun DrawScope.drawBar(color: Color, left: Float, width: Float, height: F
 }
 
 /**
- * Pita zona ACWR 0..2: batas 0,8, 1,3, dan 1,5 ditulis tepat di bawah sambungannya (di Flutter ketiga angka hanya disebar
- * rata sehingga tidak menunjuk batas sebenarnya).
+ * Port `HiqeoBarChart`: tiga garis kisi, nilai sejajar di atas panggung, dan batang membulat di bawahnya. Nilai nol tetap
+ * punya tanda tipis supaya kolomnya tidak terbaca sebagai data yang hilang.
+ */
+@Composable
+internal fun StageBarChart(bars: List<Bar>, description: String, height: Dp, maxBarWidth: Dp, modifier: Modifier = Modifier) {
+    val c = LocalHiqeoColors.current
+    val grow = reveal(bars)
+    val top = bars.maxOfOrNull { it.value }?.coerceAtLeast(1.0) ?: 1.0
+    Column(modifier.fillMaxWidth().height(height).clearAndSetSemantics { contentDescription = description }) {
+        Row(
+            Modifier.fillMaxWidth().weight(1f).drawBehind {
+                for (fraction in GRID) drawLine(c.hairline, Offset(0f, size.height * fraction), Offset(size.width, size.height * fraction), 0.75.dp.toPx())
+            },
+        ) {
+            for (bar in bars) {
+                Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(bar.valueLabel, style = hiqeoText(11.0, FontWeight.Bold, 1.3, 0.0).tabular(), color = c.textSecondary, maxLines = 1, softWrap = false)
+                    Canvas(Modifier.padding(top = 4.dp).fillMaxWidth().weight(1f)) {
+                        val width = size.width.coerceAtMost(maxBarWidth.toPx()) * 0.72f
+                        val share = if (bar.value <= 0) 0.06f else (bar.value / top).toFloat().coerceIn(0.08f, 1f) * grow.value
+                        val barHeight = size.height * share
+                        val radius = CornerRadius(minOf(6.dp.toPx(), width / 2, barHeight / 2))
+                        drawRoundRect(if (bar.value <= 0) c.hairline else bar.color, Offset((size.width - width) / 2, size.height - barHeight), Size(width, barHeight), radius)
+                    }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 5.dp)) {
+            for (bar in bars) Text(bar.label, Modifier.weight(1f), style = hiqeoText(11.0, height = 1.3, spacing = 0.0).tabular(), color = c.textSecondary, textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
+        }
+    }
+}
+
+private val GRID = floatArrayOf(0.25f, 0.62f, 0.99f)
+
+/**
+ * Pita zona ACWR 0..2 dengan penanda rasio. Angka 0,8, 1,3, dan 1,5+ menempel pada batas zonanya; di Flutter ketiganya
+ * disebar rata dan pitanya sendiri tidak pernah tergambar.
  */
 @Composable
 internal fun AcwrSpectrum(ratio: Double?, modifier: Modifier = Modifier) {
     val c = LocalHiqeoColors.current
-    val move = reveal(ratio)
+    val zones = listOf(0.4f to c.analytics.zoneFlat, 0.65f to c.analytics.zoneDescent, 0.75f to c.analytics.zoneClimb, 1f to c.analytics.highRisk)
     Column(modifier.fillMaxWidth()) {
-        Canvas(Modifier.fillMaxWidth().height(22.dp)) {
-            val stops = listOf(0f, 0.4f, 0.65f, 0.75f, 1f)
-            val gap = 2.dp.toPx()
-            val thickness = 8.dp.toPx()
-            val y = size.height - thickness
-            c.chart.forEachIndexed { i, color ->
-                val from = stops[i] * size.width + if (i > 0) gap / 2 else 0f
-                val to = stops[i + 1] * size.width - if (i < 3) gap / 2 else 0f
-                val outer = CornerRadius(thickness / 2)
-                val inner = CornerRadius(1.dp.toPx())
-                val start = if (i == 0) outer else inner
-                val end = if (i == 3) outer else inner
-                drawPath(Path().apply { addRoundRect(RoundRect(from, y, to, size.height, start, end, end, start)) }, color)
+        Canvas(Modifier.fillMaxWidth().height(12.dp)) {
+            val band = 6.dp.toPx()
+            val y = (size.height - band) / 2
+            clipPath(Path().apply { addRoundRect(RoundRect(0f, y, size.width, y + band, CornerRadius(4.dp.toPx()))) }) {
+                var from = 0f
+                for ((to, color) in zones) {
+                    drawRect(color, Offset(from * size.width, y), Size((to - from) * size.width, band))
+                    from = to
+                }
             }
             if (ratio != null) {
-                val half = 5.dp.toPx()
-                val x = ((ratio / 2).toFloat().coerceIn(0f, 1f) * move.value * size.width).coerceIn(half, size.width - half)
-                drawPath(
-                    Path().apply {
-                        moveTo(x - half, 0f)
-                        lineTo(x + half, 0f)
-                        lineTo(x, y - 2.dp.toPx())
-                        close()
-                    },
-                    c.textPrimary,
-                )
+                val x = ((ratio / 2).toFloat().coerceIn(0.03f, 0.97f) * size.width - band / 2).coerceIn(0f, size.width - band)
+                drawRoundRect(c.textPrimary, Offset(x, 0f), Size(band, size.height), CornerRadius(band / 2))
             }
         }
         Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-            for ((at, label) in listOf(0.4f to "0,8", 0.65f to "1,3", 0.75f to "1,5")) {
-                Text(label, Modifier.centerAt(at), style = hiqeoText(11.0, FontWeight.Medium, 1.35, 0.0).tabular(), color = c.textSecondary)
+            // Batas 1,3 dan 1,5 hanya terpisah sekitar 15 dp, jadi teksnya menjauh ke kiri dan ke kanan batas.
+            for ((at, anchor, label) in listOf(Triple(0.4f, 0.5f, "0,8"), Triple(0.65f, 0.9f, "1,3"), Triple(0.75f, 0.1f, "1,5+"))) {
+                Text(label, Modifier.anchorAt(at, anchor), style = hiqeoText(11.0, FontWeight.Medium, 1.3, 0.0).tabular(), color = c.textSecondary, maxLines = 1, softWrap = false)
             }
         }
     }
 }
 
-/** Memusatkan isi pada [fraction] lebar induk. */
-internal fun Modifier.centerAt(fraction: Float): Modifier = layout { measurable, constraints ->
+/** Menaruh titik [anchor] (0 = tepi kiri, 1 = tepi kanan) isi pada [fraction] lebar induk. */
+private fun Modifier.anchorAt(fraction: Float, anchor: Float): Modifier = layout { measurable, constraints ->
     val placeable = measurable.measure(constraints.copy(minWidth = 0))
     layout(constraints.maxWidth, placeable.height) {
-        placeable.place((constraints.maxWidth * fraction - placeable.width / 2f).roundToInt().coerceIn(0, max(0, constraints.maxWidth - placeable.width)), 0)
+        placeable.place((constraints.maxWidth * fraction - placeable.width * anchor).roundToInt().coerceIn(0, max(0, constraints.maxWidth - placeable.width)), 0)
+    }
+}
+
+/** Batang porsi 6 dp; porsi kecil tetap terlihat. */
+@Composable
+internal fun ShareBar(fraction: Float, color: Color, modifier: Modifier = Modifier) {
+    val c = LocalHiqeoColors.current
+    val grow = reveal(fraction)
+    Canvas(modifier.fillMaxWidth().height(6.dp)) {
+        val radius = CornerRadius(4.dp.toPx())
+        drawRoundRect(c.hairline, cornerRadius = radius)
+        if (fraction > 0f) drawRoundRect(color, size = Size(size.width * fraction.coerceIn(0.06f, 1f) * grow.value, size.height), cornerRadius = radius)
     }
 }
 
@@ -173,22 +210,22 @@ internal fun ComparisonBar(label: String, value: String, fraction: Float, color:
     }
 }
 
-internal data class Slice(val label: String, val hint: String, val value: Int, val color: Color)
+internal data class Slice(val label: String, val value: Int, val color: Color)
 
-/** Donat dengan isi di tengah dan legenda berlabel persen di kanan. */
+/** `HiqeoDonutChart` ringkas: donat 104 dp dengan [value] di tengah, lalu satu baris legenda per potongan yang ada isinya. */
 @Composable
-internal fun DonutWithLegend(slices: List<Slice>, modifier: Modifier = Modifier, center: @Composable ColumnScope.() -> Unit) {
+internal fun AltitudeDonut(slices: List<Slice>, value: String, label: String) {
     val c = LocalHiqeoColors.current
-    val total = slices.sumOf { it.value }
+    val shown = slices.filter { it.value > 0 }
+    val total = shown.sumOf { it.value }
     val sweep = reveal(slices)
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(132.dp), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.fillMaxSize().padding(8.dp)) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(104.dp), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize().padding(6.dp)) {
                 val stroke = 12.dp.toPx()
                 drawCircle(c.hairline, radius = size.minDimension / 2, style = Stroke(stroke))
-                val shown = slices.filter { it.value > 0 }
                 // Tutup bulat menonjol setengah tebal di tiap ujung, jadi celah harus melebihi satu tebal garis.
-                val gap = if (shown.size > 1) Math.toDegrees((stroke + 3.dp.toPx()) / (size.minDimension / 2).toDouble()).toFloat() else 0f
+                val gap = if (shown.size > 1) Math.toDegrees((stroke + 2.dp.toPx()) / (size.minDimension / 2).toDouble()).toFloat() else 0f
                 var start = -90f
                 for (slice in shown) {
                     val share = 360f * slice.value / total
@@ -196,48 +233,21 @@ internal fun DonutWithLegend(slices: List<Slice>, modifier: Modifier = Modifier,
                     start += share
                 }
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally, content = center)
+            // Angka yang sama sudah dibacakan di atas donat.
+            Column(Modifier.clearAndSetSemantics {}, horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(value, style = hiqeoText(14.0, FontWeight.ExtraBold, 1.3, 0.0).tabular(), color = c.textPrimary, maxLines = 1)
+                Text(label, style = hiqeoText(11.0, height = 1.3), color = c.textSecondary, maxLines = 1)
+            }
         }
-        Spacer(Modifier.width(20.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            for (slice in slices) LegendRow(slice.label, slice.hint, if (total > 0) "${(slice.value * 100.0 / total).roundToInt()}%" else "—", slice.color)
+        Spacer(Modifier.height(10.dp))
+        for (slice in shown) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).background(slice.color, CircleShape))
+                Text(slice.label, Modifier.weight(1f).padding(horizontal = 6.dp), style = hiqeoText(11.5, FontWeight.SemiBold, 1.35).tabular(), color = c.textPrimary, maxLines = 1)
+                Text("${(slice.value * 100.0 / total).roundToInt()}%", style = hiqeoText(11.5, FontWeight.Bold, 1.35).tabular(), color = c.textSecondary)
+            }
         }
     }
-}
-
-@Composable
-internal fun LegendRow(label: String, hint: String, value: String, color: Color) {
-    val c = LocalHiqeoColors.current
-    Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(9.dp).background(color, CircleShape))
-        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-            Text(label, style = hiqeoText(13.0, FontWeight.SemiBold, 1.3, 0.1), color = c.textPrimary)
-            Text(hint, style = hiqeoText(11.5, height = 1.3, spacing = 0.1).tabular(), color = c.textSecondary)
-        }
-        Text(value, style = hiqeoText(14.0, FontWeight.ExtraBold, 1.3, 0.0).tabular(), color = c.textPrimary, textAlign = TextAlign.End)
-    }
-}
-
-/** Potongan lereng: garis medan dengan kemiringan [rise] (−1 turun, 0 datar, 1 naik) dan bayangan tanah di bawahnya. */
-@Composable
-internal fun SlopeGlyph(rise: Int, color: Color, modifier: Modifier = Modifier) = Canvas(modifier.fillMaxWidth().height(34.dp)) {
-    val edge = 2.dp.toPx()
-    val low = size.height * 0.72f
-    val high = size.height * 0.16f
-    val mid = size.height * 0.46f
-    val from = Offset(edge, if (rise > 0) low else if (rise < 0) high else mid)
-    val to = Offset(size.width - edge, if (rise > 0) high else if (rise < 0) low else mid)
-    drawPath(
-        Path().apply {
-            moveTo(from.x, from.y)
-            lineTo(to.x, to.y)
-            lineTo(to.x, size.height)
-            lineTo(from.x, size.height)
-            close()
-        },
-        color.copy(alpha = 0.16f),
-    )
-    drawLine(color, from, to, 2.5.dp.toPx(), StrokeCap.Round)
 }
 
 /** Selisih waktu per segmen dari garis tengah: kiri lebih cepat, kanan lebih lambat. */

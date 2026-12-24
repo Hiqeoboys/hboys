@@ -24,6 +24,6 @@ class TrackingGaugeScaleTest {
         assertEquals(GaugeScale("1.000 m/jam", "1.500 m/jam", 0.4f), hikingVerticalScale(1_200.0, active = true))
         assertEquals(GaugeScale("2.500 m/jam", "3.000 m/jam", 1f), hikingVerticalScale(9_000.0, active = true))
         assertEquals("-3.000", formatVerticalSpeedValue(-9_000.0))
-        assertEquals("—", formatVerticalSpeedValue(null))
+        assertEquals("--", formatVerticalSpeedValue(null))
     }
 }

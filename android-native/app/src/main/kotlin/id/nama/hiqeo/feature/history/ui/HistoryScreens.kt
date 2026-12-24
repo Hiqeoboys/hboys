@@ -10,7 +10,6 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -27,7 +26,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -39,19 +37,12 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -59,7 +50,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -69,7 +59,9 @@ import androidx.webkit.WebViewClientCompat
 import dagger.hilt.android.lifecycle.HiltViewModel
 import id.nama.hiqeo.R
 import id.nama.hiqeo.core.auth.TokenStore
+import id.nama.hiqeo.core.format.groupDigits
 import id.nama.hiqeo.core.network.ApiException
+import id.nama.hiqeo.feature.achievements.domain.estimateStepsForSession
 import id.nama.hiqeo.feature.history.data.HistoryHydrator
 import id.nama.hiqeo.feature.plus.ui.formatPlusDate
 import id.nama.hiqeo.feature.profile.domain.isMeaningfulCompletedSession
@@ -165,8 +157,6 @@ class HistoryViewModel @Inject constructor(
     private val mutable = MutableStateFlow(HistoryUiState())
     val state: StateFlow<HistoryUiState> = mutable.asStateFlow()
 
-    suspend fun points(id: String): List<TrackPoint> = repository.points(id)
-
     fun messageShown() {
         mutable.value = mutable.value.copy(message = null)
     }
@@ -213,15 +203,15 @@ fun HistoryListScreen(
                 HistoryFilter.entries.forEach { HiqeoChip(it.label, filter == it, { filter = it }, large = true) }
             }
             if (signedIn) {
-                HiqeoPullToRefresh(state.refreshing, viewModel::refresh, Modifier.weight(1f)) { SessionList(all, filter, onOpen, onStartActivity, viewModel::points) }
+                HiqeoPullToRefresh(state.refreshing, viewModel::refresh, Modifier.weight(1f)) { SessionList(all, filter, onOpen, onStartActivity) }
             } else {
-                Box(Modifier.weight(1f)) { SessionList(all, filter, onOpen, onStartActivity, viewModel::points) }
+                Box(Modifier.weight(1f)) { SessionList(all, filter, onOpen, onStartActivity) }
             }
         }
     }
 }
 
-/** Pil "Impor Strava" dengan jingga Strava yang cukup kontras di kedua tema. */
+/** Pil "Impor Strava"; hanya ikonnya yang jingga. */
 @Composable
 private fun StravaPill(onClick: () -> Unit) {
     val c = LocalHiqeoColors.current
@@ -236,22 +226,21 @@ private fun StravaPill(onClick: () -> Unit) {
         Arrangement.spacedBy(6.dp),
         Alignment.CenterVertically,
     ) {
-        val ink = c.stravaInk
-        Icon(painterResource(R.drawable.ic_lucide_upload), contentDescription = null, Modifier.size(14.dp), tint = ink)
-        Text("Impor Strava", style = hiqeoText(12.5, FontWeight.Bold), color = ink)
+        Icon(painterResource(R.drawable.ic_lucide_upload), contentDescription = null, Modifier.size(14.dp), tint = c.stravaInk)
+        Text("Impor Strava", style = hiqeoText(12.5, FontWeight.Bold), color = c.textPrimary)
     }
 }
 
 internal val HiqeoColors.stravaInk: Color get() = if (isDark) Color(0xFFFF8A5B) else Color(0xFFC23800)
 
 @Composable
-private fun SessionList(all: List<TrackingSession>?, filter: HistoryFilter, onOpen: (String) -> Unit, onStartActivity: () -> Unit, points: suspend (String) -> List<TrackPoint>) {
+private fun SessionList(all: List<TrackingSession>?, filter: HistoryFilter, onOpen: (String) -> Unit, onStartActivity: () -> Unit) {
     val sessions = when (filter) {
         HistoryFilter.All -> all
         HistoryFilter.Hiking -> all?.filter { !it.isJogging }
         HistoryFilter.Jogging -> all?.filter { it.isJogging }
     }
-    LazyColumn(Modifier.fillMaxSize().hiqeoContentWidth(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+    LazyColumn(Modifier.fillMaxSize().hiqeoContentWidth(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp)) {
         if (sessions == null) {
             item(key = "loading") { HiqeoSkeleton(rows = 4, rowHeight = 84.dp) }
         } else if (sessions.isEmpty()) {
@@ -276,7 +265,7 @@ private fun SessionList(all: List<TrackingSession>?, filter: HistoryFilter, onOp
             }
             itemsIndexed(sessions, key = { _, it -> it.id }) { i, s ->
                 if (i > 0) OpenCanvasDivider(verticalSpacing = 0.dp)
-                SessionRow(s, onClick = { onOpen(s.id) }, points = { points(s.id) })
+                SessionRow(s, onClick = { onOpen(s.id) })
             }
         }
     }
@@ -286,12 +275,9 @@ private fun SessionList(all: List<TrackingSession>?, filter: HistoryFilter, onOp
 @Composable
 internal fun ActivityOverline(jogging: Boolean, isStrava: Boolean, date: String) {
     val c = LocalHiqeoColors.current
-    val style = hiqeoText(11.0, FontWeight.ExtraBold, spacing = 0.8)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(if (jogging) "JOGGING" else "PENDAKIAN", style = style, color = if (jogging) c.seriesJogging else c.seriesHiking)
-        if (isStrava) Text(" · STRAVA", style = style.copy(letterSpacing = 0.8.sp), color = c.stravaInk)
-        Spacer(Modifier.weight(1f))
-        Text(date, style = hiqeoText(12.0, FontWeight.Medium).tabular(), color = c.textSecondary)
+        Text((if (jogging) "JOGGING" else "PENDAKIAN") + if (isStrava) " · STRAVA" else "", Modifier.weight(1f), style = hiqeoText(11.0, FontWeight.ExtraBold, spacing = 1.1), color = c.textSecondary)
+        Text(date, style = hiqeoText(12.5, FontWeight.Medium).tabular(), color = c.textSecondary)
     }
 }
 
@@ -299,49 +285,27 @@ internal fun ActivityOverline(jogging: Boolean, isStrava: Boolean, date: String)
 internal val HiqeoColors.seriesHiking: Color get() = if (isDark) Color(0xFFFB923C) else Color(0xFFC2410C)
 internal val HiqeoColors.seriesJogging: Color get() = if (isDark) Color(0xFF34D399) else Color(0xFF047857)
 
-/** Baris sesi Open Canvas: jenis dan tanggal, judul, metrik, dan bentuk rute di kanan. */
+/** Port `_buildHistoryRow`: jenis dan tanggal, judul, lalu metrik. Berdiri sendiri supaya bisa dipakai di luar layar Riwayat. */
 @Composable
-private fun SessionRow(s: TrackingSession, onClick: () -> Unit, points: suspend () -> List<TrackPoint>) {
+internal fun SessionRow(s: TrackingSession, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = LocalHiqeoColors.current
-    val loaded by produceState(emptyList<TrackPoint>(), s.id) { value = points() }
     val title = historyTitle(s)
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClickLabel = "Buka $title", role = Role.Button, onClick = onClick).padding(vertical = 18.dp)) {
+    val steps = estimateStepsForSession(s)
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClickLabel = "Buka $title", role = Role.Button, onClick = onClick).padding(vertical = 20.dp)) {
         ActivityOverline(s.isJogging, s.isStravaImport, formatPlusDate(s.startedAtUtc))
         Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(title, style = hiqeoText(17.5, FontWeight.ExtraBold, height = 1.3, spacing = -0.25), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(historySubtitle(s), Modifier.padding(top = 2.dp), style = hiqeoText(13.0), color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                FlowRow(Modifier.padding(top = 10.dp), Arrangement.spacedBy(18.dp), Arrangement.spacedBy(6.dp)) {
-                    val metric = hiqeoText(13.5, FontWeight.Bold).tabular()
-                    historyMetrics(s).forEach { Text(it, style = metric, color = c.textPrimary) }
-                }
             }
-            if (loaded.size >= 2) RouteThumbnail(loaded, if (s.isJogging) c.seriesJogging else c.seriesHiking, Modifier.padding(start = 12.dp).size(56.dp))
             Icon(painterResource(R.drawable.ic_lucide_chevron_right), contentDescription = null, Modifier.padding(start = 8.dp).size(18.dp), tint = c.textSecondary)
         }
-    }
-}
-
-/** Garis rute tanpa peta (K10): murah untuk daftar panjang, tanpa WebView per baris. */
-@Composable
-private fun RouteThumbnail(points: List<TrackPoint>, color: Color, modifier: Modifier) {
-    val usable = remember(points) { points.filter { isUsableCoordinate(it.lat, it.lon) } }
-    Canvas(modifier.semantics { contentDescription = "Bentuk rute" }) {
-        if (usable.size < 2) return@Canvas
-        val minLat = usable.minOf { it.lat }
-        val maxLat = usable.maxOf { it.lat }
-        val minLon = usable.minOf { it.lon }
-        val maxLon = usable.maxOf { it.lon }
-        val span = maxOf(maxLat - minLat, maxLon - minLon, 1e-6)
-        val pad = 4.dp.toPx()
-        val scale = (minOf(size.width, size.height) - pad * 2) / span
-        fun offset(p: TrackPoint) = Offset(pad + ((p.lon - minLon) * scale).toFloat(), size.height - pad - ((p.lat - minLat) * scale).toFloat())
-        val path = Path().apply {
-            moveTo(offset(usable.first()).x, offset(usable.first()).y)
-            usable.drop(1).forEach { lineTo(offset(it).x, offset(it).y) }
+        FlowRow(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(18.dp), Arrangement.spacedBy(6.dp)) {
+            val metric = hiqeoText(13.5, FontWeight.Bold).tabular()
+            historyMetrics(s).forEach { Text(it, style = metric, color = c.textPrimary) }
+            if (steps > 0) Text("${groupDigits(steps)} langkah", style = metric, color = c.textSecondary)
         }
-        drawPath(path, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 

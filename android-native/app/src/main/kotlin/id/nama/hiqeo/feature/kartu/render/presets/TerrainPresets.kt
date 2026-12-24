@@ -14,8 +14,6 @@ import kotlin.math.min
 
 /** Bidang matte dengan lubang berbentuk gunung; fotonya terlihat lewat lubang itu dan di sekeliling bidang. */
 internal fun CardCanvas.drawPeakWindow(data: KartuData) {
-    if (!hasPhoto) backdrop()
-    scrim(0.1f, 0.05f, 0.14f)
     val width = w * if (landscape) 0.6f else 0.8f
     val height = min(h * 0.84f, u * 0.98f)
     val card = RectF((w - width) / 2, (h - height) / 2, (w + width) / 2, (h + height) / 2)
@@ -56,8 +54,6 @@ internal fun pointAlong(points: List<NormalizedPoint>, fraction: Float): Normali
 
 /** Rute dengan titik kontrol berlabel di antara garis datum dan bilah angka. */
 internal fun CardCanvas.drawWaypointLine(data: KartuData) {
-    if (!hasPhoto) backdrop()
-    scrim(0.4f, 0.16f, 0.4f)
     val edge = u * 0.07f
     val datum = edge + u * 0.15f
     text(title, edge, datum - u * 0.072f, u * 0.07f, w - 2 * edge - if (showBrand) u * 0.24f else 0f, font = CardFont.Heavy, spacing = -0.02f, minScale = 0.45f)
@@ -102,6 +98,5 @@ internal fun CardCanvas.drawWaypointLine(data: KartuData) {
             }
         }
     }
-    if (solid == null) fill(strip, 0x7A07090D)
     stats(listOf(data.distanceLabel to "Jarak", data.gainLabel to "Tanjakan", data.timeLabel to "Durasi"), edge, strip.top + u * 0.086f, (w - 2 * edge) / 3, u * 0.06f)
 }

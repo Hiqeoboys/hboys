@@ -82,6 +82,7 @@ import androidx.navigation.toRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import id.nama.hiqeo.R
 import id.nama.hiqeo.core.format.formatDecimal
+import id.nama.hiqeo.core.format.formatDurationShort
 import id.nama.hiqeo.core.format.groupDigits
 import id.nama.hiqeo.feature.achievements.domain.estimateStepsForSession
 import id.nama.hiqeo.feature.analytics.ui.reveal
@@ -92,7 +93,9 @@ import id.nama.hiqeo.feature.history.domain.SessionReport
 import id.nama.hiqeo.feature.history.domain.TrailComparisonGroup
 import id.nama.hiqeo.feature.history.domain.TrailSegmentComparisonBuilder
 import id.nama.hiqeo.feature.history.domain.segmentRanges
+import id.nama.hiqeo.feature.map.ui.MapPillButton
 import id.nama.hiqeo.feature.plus.ui.formatPlusDate
+import id.nama.hiqeo.feature.profile.domain.canonicalSessionElevationGain
 import id.nama.hiqeo.feature.tracking.domain.TrackingRepository
 import id.nama.hiqeo.feature.tracking.domain.TrackingSession
 import id.nama.hiqeo.feature.tracking.domain.formatDistanceValue
@@ -105,7 +108,6 @@ import id.nama.hiqeo.ui.BackTopBar
 import id.nama.hiqeo.ui.components.DotMatrixText
 import id.nama.hiqeo.ui.components.GradientCard
 import id.nama.hiqeo.ui.components.HiqeoButton
-import id.nama.hiqeo.ui.components.HiqeoIconButton
 import id.nama.hiqeo.ui.components.HiqeoPillButton
 import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
@@ -113,11 +115,9 @@ import id.nama.hiqeo.ui.components.HiqeoTextButton
 import id.nama.hiqeo.ui.components.MeshInk
 import id.nama.hiqeo.ui.components.MeshPalette
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
-import id.nama.hiqeo.ui.components.ScaleDownText
 import id.nama.hiqeo.ui.components.TwoColumnRow
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.components.scaleDownToWidth
-import id.nama.hiqeo.ui.glass.GlassTier
 import id.nama.hiqeo.ui.glass.LocalVisualEffectPolicy
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.hiqeoText
@@ -192,30 +192,29 @@ fun HistoryDetailScreen(
             SessionHero(s, summit)
             Spacer(Modifier.height(24.dp))
             RouteReplaySection(s, detail.points, detail.replay, detail.segments, summit) { onOpenMap(s.id) }
-            OpenCanvasDivider(verticalSpacing = 32.dp)
+            OpenCanvasDivider(verticalSpacing = 26.dp)
             Summary(s, detail.report, summit)
             detail.segments?.takeIf { it.segments.isNotEmpty() }?.let {
-                OpenCanvasDivider(verticalSpacing = 32.dp)
+                OpenCanvasDivider(verticalSpacing = 26.dp)
                 SegmentSection(it)
             }
-            OpenCanvasDivider(verticalSpacing = 32.dp)
+            OpenCanvasDivider(verticalSpacing = 26.dp)
             TerrainSection(detail.report.terrain)
-            OpenCanvasDivider(verticalSpacing = 32.dp)
+            OpenCanvasDivider(verticalSpacing = 26.dp)
             SplitSection(detail.report.splits)
-            OpenCanvasDivider(verticalSpacing = 32.dp)
+            OpenCanvasDivider(verticalSpacing = 26.dp)
             RecoverySection(detail.report.recovery)
-            Row(Modifier.padding(top = 20.dp), Arrangement.spacedBy(8.dp)) {
+            OpenCanvasDivider(verticalSpacing = 22.dp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(painterResource(R.drawable.ic_lucide_shield_check), contentDescription = null, Modifier.padding(top = 1.dp).size(15.dp), tint = c.textSecondary)
                 Text(
                     "Perkiraan fisiologis berbasis sensor GPS ini disusun sebagai panduan latihan, bukan diagnosis medis.",
-                    style = hiqeoText(12.0, height = 1.4),
+                    style = hiqeoText(11.5, height = 1.4),
                     color = c.textSecondary,
                 )
             }
-            Spacer(Modifier.height(20.dp))
-            HiqeoButton("Buat Kartu Bagikan", { onCreateCard(s.id) }, minHeight = 52.dp, leading = {
-                Icon(painterResource(R.drawable.ic_lucide_share_2), contentDescription = null, Modifier.size(18.dp))
-            })
+            Spacer(Modifier.height(18.dp))
+            HiqeoButton("Buat Kartu Bagikan", { onCreateCard(s.id) }, minHeight = 52.dp)
         }
     }
 }
@@ -244,13 +243,13 @@ private fun SessionHero(s: TrackingSession, summit: Double?) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(6f)) {
                 DotMatrixText(value, Modifier.scaleDownToWidth(), dot = 3.1.dp, gap = 1.1.dp, letterSpacing = 2.8.dp, color = MeshInk.primary)
-                Text(label, Modifier.padding(top = 8.dp), style = hiqeoText(12.5, FontWeight.Bold, height = 1.35), color = MeshInk.secondary)
+                Text(label, Modifier.padding(top = 6.dp), style = hiqeoText(12.5, FontWeight.SemiBold, height = 1.35), color = MeshInk.secondary)
             }
             Column(Modifier.weight(4f), horizontalAlignment = Alignment.End) {
                 if (!showDistance) Text("$km km", style = hiqeoText(14.0, FontWeight.ExtraBold, height = 1.35).tabular(), color = MeshInk.primary)
-                if (s.isJogging && pace != null) Text("$pace /km", style = hiqeoText(14.0, FontWeight.ExtraBold, height = 1.35).tabular(), color = MeshInk.primary)
-                Text(formatTimer(s.movingSeconds), Modifier.padding(top = 3.dp), style = hiqeoText(12.5, FontWeight.Bold, height = 1.35).tabular(), color = MeshInk.primary)
-                if (steps > 0) Text("${groupDigits(steps)} langkah", Modifier.padding(top = 3.dp), style = hiqeoText(12.0, FontWeight.Bold, height = 1.35).tabular(), color = MeshInk.secondary)
+                if (s.isJogging) Text("${pace ?: "-"} /km", style = hiqeoText(14.0, FontWeight.ExtraBold, height = 1.35).tabular(), color = MeshInk.primary)
+                Text(formatTimer(s.movingSeconds), Modifier.padding(top = 3.dp), style = hiqeoText(12.5, FontWeight.Bold, height = 1.35).tabular(), color = MeshInk.secondary)
+                if (steps > 0) Text("${groupDigits(steps)} langkah", Modifier.padding(top = 3.dp), style = hiqeoText(12.0, FontWeight.SemiBold, height = 1.35).tabular(), color = MeshInk.secondary)
             }
         }
     }
@@ -258,32 +257,30 @@ private fun SessionHero(s: TrackingSession, summit: Double?) {
 
 @Composable
 private fun Summary(s: TrackingSession, report: SessionReport, summit: Double?) {
-    val pace = formatPaceValue(s.averagePace).takeIf { it != formatPaceValue(null) }?.let { "$it /km" } ?: "Belum terukur"
-    val cells = buildList {
-        add("Jarak tempuh" to "${formatDistanceValue(s.distanceM)} km")
-        add("Waktu bergerak" to formatTimer(s.movingSeconds))
-        add("Pace rata-rata" to pace)
-        summit?.takeIf { !s.isJogging }?.let { add("Elevasi maks" to "${formatElevationValue(it)} mdpl") }
-        add("Tanjakan" to "+${formatElevationValue(s.elevationGainM)} m")
-        add("Turunan" to "\u2212${formatElevationValue(s.elevationLossM)} m")
-        add("Langkah" to groupDigits(estimateStepsForSession(s)))
-        add("Perkiraan kalori" to "${groupDigits(report.recovery.kcal.roundToInt())} kkal")
-    }
+    val pace = formatPaceValue(s.averagePace).takeIf { it != formatPaceValue(null) } ?: "-"
+    val cells = listOf(
+        "Jarak tempuh" to "${formatDistanceValue(s.distanceM)} km",
+        if (s.isJogging) "Pace rata-rata" to "$pace /km" else "Elevasi maks" to (summit?.let { "${formatElevationValue(it)} mdpl" } ?: "-"),
+        "Waktu bergerak" to formatTimer(s.movingSeconds),
+        "Tanjakan" to "+${formatElevationValue(canonicalSessionElevationGain(s))} m",
+        "Langkah" to groupDigits(estimateStepsForSession(s)),
+        "Perkiraan kalori" to "${groupDigits(report.recovery.kcal.roundToInt())} kkal",
+    )
     Text("Ringkasan telemetri", Modifier.semantics { heading() }, style = HISTORY_SECTION_TITLE, color = LocalHiqeoColors.current.textPrimary)
     Spacer(Modifier.height(14.dp))
     cells.chunked(2).forEachIndexed { i, pair ->
         if (i > 0) OpenCanvasDivider()
-        TwoColumnRow(right = pair.getOrNull(1)?.let { { SummaryCell(it.first, it.second) } }) { SummaryCell(pair[0].first, pair[0].second) }
+        TwoColumnRow(right = { SummaryCell(pair[1].first, pair[1].second) }) { SummaryCell(pair[0].first, pair[0].second) }
     }
     if (s.isStravaImport) Text("Diimpor dari Strava, hanya bisa dilihat.", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodySmall, color = LocalHiqeoColors.current.textSecondary)
 }
 
 @Composable
-internal fun SummaryCell(label: String, value: String) {
+internal fun SummaryCell(label: String, value: String, size: Double = 16.5) {
     val c = LocalHiqeoColors.current
     Column(Modifier.semantics(mergeDescendants = true) {}) {
         Text(label, style = hiqeoText(12.0, FontWeight.Medium, height = 1.35), color = c.textSecondary)
-        Text(value, Modifier.padding(top = 3.dp), style = hiqeoText(16.5, FontWeight.ExtraBold, height = 1.3, spacing = 0.0).tabular(), color = c.textPrimary)
+        Text(value, Modifier.padding(top = 3.dp), style = hiqeoText(size, FontWeight.ExtraBold, height = 1.3, spacing = 0.0).tabular(), color = c.textPrimary)
     }
 }
 
@@ -325,7 +322,7 @@ private fun RouteReplaySection(s: TrackingSession, points: List<TrackPoint>, rep
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Peta rute & profil elevasi", Modifier.weight(1f).semantics { heading() }, style = HISTORY_SECTION_TITLE, color = c.textPrimary)
-        if (offline) Text("Peta dasar offline", style = hiqeoText(11.5, FontWeight.Medium), color = c.textSecondary)
+        if (offline) Text("Offline", style = hiqeoText(11.5, FontWeight.Bold), color = c.textSecondary)
     }
     Spacer(Modifier.height(12.dp))
     if (!replay.isPlayable) {
@@ -333,9 +330,9 @@ private fun RouteReplaySection(s: TrackingSession, points: List<TrackPoint>, rep
         return
     }
     RouteMap(points, s.isJogging, state, ranges, onOpenMap) { offline = it }
-    ReplayStrip(replay, state, rows, accent)
+    ReplayStrip(s, replay, state, rows, accent)
     TelemetryCells(s, replay, state, accent, summit)
-    Spacer(Modifier.height(10.dp))
+    Spacer(Modifier.height(12.dp))
     val profile = remember(replay) { replay.elevationProfile() }
     if (profile.isEmpty()) {
         Text("GPS tidak merekam ketinggian di sesi ini, jadi profil elevasi tidak tersedia.", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
@@ -412,31 +409,28 @@ private fun RouteMap(points: List<TrackPoint>, jogging: Boolean, state: ReplaySt
                 it.release()
             },
         )
-        Row(Modifier.align(Alignment.TopEnd).padding(6.dp)) {
-            HiqeoIconButton(
-                if (satellite) R.drawable.ic_lucide_map else R.drawable.ic_lucide_layers,
-                if (satellite) "Tampilkan peta topografi" else "Tampilkan citra satelit",
-                {
-                    satellite = !satellite
-                    web?.setSatellite(satellite)
-                },
-                tier = GlassTier.OverMap,
-            )
-            HiqeoIconButton(R.drawable.ic_lucide_maximize_2, "Buka peta layar penuh", onOpenMap, tier = GlassTier.OverMap)
+        MapPillButton(
+            if (satellite) "Satelit" else "Default",
+            if (satellite) "Tampilkan peta topografi" else "Tampilkan citra satelit",
+            Modifier.align(Alignment.TopEnd).padding(horizontal = 10.dp, vertical = 5.dp),
+        ) {
+            satellite = !satellite
+            web?.setSatellite(satellite)
         }
+        MapPillButton("Layar penuh", "Buka peta layar penuh", Modifier.align(Alignment.BottomEnd).padding(horizontal = 10.dp, vertical = 5.dp), R.drawable.ic_lucide_maximize_2, onOpenMap)
     }
 }
 
 internal const val MAP_FRAME_MS = 33L
 
-/** Tombol putar, keterangan posisi, dan "Reset" saat menjelajah. */
+/** Tombol putar dan keterangan posisi; di kanan total tanjakan, lama segmen terpilih, atau "Reset" saat menjelajah. */
 @Composable
-private fun ReplayStrip(replay: RouteReplay, state: ReplayState, rows: List<SegmentDeltaRow>, accent: Color) {
+private fun ReplayStrip(s: TrackingSession, replay: RouteReplay, state: ReplayState, rows: List<SegmentDeltaRow>, accent: Color) {
     val c = LocalHiqeoColors.current
     val progress = state.progress
     val segment = state.segment?.let(rows::getOrNull)?.latest
-    val status = hiqeoText(11.5, FontWeight.Bold, spacing = 0.4).tabular()
-    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    val status = hiqeoText(11.0, FontWeight.Bold, spacing = 0.45).tabular()
+    Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         // Tanpa animasi, putar otomatis hanya melompat; menggeser grafik tetap tersedia.
         if (!LocalVisualEffectPolicy.current.reduceMotion) {
             val shape = RoundedCornerShape(10.dp)
@@ -460,23 +454,29 @@ private fun ReplayStrip(replay: RouteReplay, state: ReplayState, rows: List<Segm
         }
         Text(
             when {
-                segment != null -> "${segment.label} · ${formatDistanceValue(segment.distanceM)} km · ${formatTimer(segment.durationSeconds)}"
+                segment != null -> "${segment.label.uppercase()} · ${formatDistanceValue(segment.distanceM)} km"
                 progress != null -> "${formatDistanceValue(replay.distanceM(progress))} km · ${formatTimer(replay.movingSeconds(progress))}"
-                else -> "Geser grafik untuk menjelajah"
+                else -> "${formatTimer(s.movingSeconds)} GERAK"
             },
             Modifier.weight(1f),
             style = status,
-            color = if (segment != null || progress != null) c.textPrimary else c.textSecondary,
+            color = c.textSecondary,
         )
-        if (progress != null || segment != null) {
+        if (progress != null) {
             HiqeoTextButton("Reset", {
                 state.playing = false
                 state.progress = null
-                state.segment = null
-            }, color = accent, contentPadding = PaddingValues(horizontal = 8.dp), style = hiqeoText(12.0, FontWeight.Bold))
+            }, color = accent, contentPadding = PaddingValues(horizontal = 8.dp), style = hiqeoText(11.5, FontWeight.Bold))
+        } else {
+            Text(
+                segment?.let { formatDurationShort(it.durationSeconds.toLong()) } ?: "↑ ${formatElevationValue(canonicalSessionElevationGain(s))} m",
+                Modifier.padding(start = 8.dp).clearAndSetSemantics { contentDescription = segment?.let { "Lama segmen ${formatDurationShort(it.durationSeconds.toLong())}" } ?: "Total tanjakan ${formatElevationValue(canonicalSessionElevationGain(s))} meter" },
+                style = status,
+                color = c.textSecondary,
+            )
         }
     }
-    OpenCanvasDivider(verticalSpacing = 8.dp)
+    OpenCanvasDivider(Modifier.padding(top = 8.dp), verticalSpacing = 0.dp)
 }
 
 /** Elevasi, gradien, pace, dan jarak di posisi putar; tanpa posisi menampilkan nilai seluruh sesi. */
@@ -486,7 +486,7 @@ private fun TelemetryCells(s: TrackingSession, replay: RouteReplay, state: Repla
     val elevation = if (t == null) summit else replay.altitudeM(t)
     val grade = if (t == null) replay.maxGradePercent else replay.gradePercent(t)
     val pace = if (t == null) s.averagePace else replay.paceSecondsPerKm(t)
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(6.dp)) {
+    Row(Modifier.fillMaxWidth().padding(top = 14.dp), Arrangement.spacedBy(6.dp)) {
         val scrubbing = t != null
         TelemetryCell("ELEVASI", elevation?.let(::formatElevationValue), if (scrubbing) "m" else "m maks", scrubbing, accent)
         TelemetryCell("GRADIEN", grade?.let { "${formatDecimal(it)}%" }, if (scrubbing) "" else "maks", scrubbing, accent)
@@ -499,9 +499,11 @@ private fun TelemetryCells(s: TrackingSession, replay: RouteReplay, state: Repla
 private fun RowScope.TelemetryCell(label: String, value: String?, unit: String, scrubbing: Boolean, accent: Color) {
     val c = LocalHiqeoColors.current
     Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
-        Text(label, style = hiqeoText(11.0, FontWeight.Bold, height = 1.35, spacing = 0.4), color = c.textSecondary, maxLines = 1)
-        ScaleDownText(value ?: "—", hiqeoText(15.0, FontWeight.ExtraBold, height = 1.4, spacing = 0.0).tabular(), if (scrubbing && value != null) accent else c.textPrimary)
-        Text(unit, style = hiqeoText(11.0, FontWeight.Medium, height = 1.3, spacing = 0.1), color = c.textSecondary, maxLines = 1)
+        Text(label, style = hiqeoText(11.0, FontWeight.Bold, height = 1.35, spacing = 0.6), color = c.textSecondary, maxLines = 1)
+        Row(Modifier.padding(top = 3.dp).scaleDownToWidth()) {
+            Text(value ?: "-", Modifier.alignByBaseline(), style = hiqeoText(14.0, FontWeight.ExtraBold, height = 1.35, spacing = 0.0).tabular(), color = if (scrubbing && value != null) accent else c.textPrimary, maxLines = 1, softWrap = false)
+            if (value != null && unit.isNotEmpty()) Text(unit, Modifier.padding(start = 2.5.dp).alignByBaseline(), style = hiqeoText(11.0, FontWeight.SemiBold, height = 1.3, spacing = 0.0), color = c.textSecondary, maxLines = 1, softWrap = false)
+        }
     }
 }
 
@@ -585,10 +587,10 @@ private fun ElevationScrubber(profile: List<Float>, ranges: List<ClosedFloatingP
             }
             if (progress != null) clipRect(right = size.width * progress) { drawPath(curve, accent, style = Stroke(2.3.dp.toPx(), join = StrokeJoin.Round)) }
         }
-        // Label di atas kurva supaya tetap terbaca di puncak yang tinggi.
+        // Digambar setelah kurva supaya tetap terbaca di puncak yang tinggi.
         for (share in listOf(0.14f, 0.56f)) {
-            val label = measurer.measure("${formatElevationValue((low + span * (1 - share)).toDouble())} m", gridStyle)
-            drawText(label, topLeft = Offset(size.width - label.size.width, top + usable * share - label.size.height - 1.dp.toPx()))
+            val label = measurer.measure("${formatElevationValue((low + span * (1 - share)).toDouble())} M", gridStyle)
+            drawText(label, topLeft = Offset(0f, top + usable * share - label.size.height - 1.dp.toPx()))
         }
         selected?.let(ranges::getOrNull)?.let { range ->
             val indices = (range.start * (profile.size - 1)).toInt()..(range.endInclusive * (profile.size - 1)).toInt()
@@ -608,7 +610,7 @@ private fun ElevationScrubber(profile: List<Float>, ranges: List<ClosedFloatingP
     Row(Modifier.fillMaxWidth().padding(top = 6.dp).clearAndSetSemantics {}, Arrangement.SpaceBetween) {
         val tick = hiqeoText(11.0, FontWeight.Medium, height = 1.3, spacing = 0.1).tabular()
         listOf(0f, 1 / 3f, 2 / 3f).forEach { Text(if (it == 0f) "0" else formatDistanceValue(replay.distanceM(it)), style = tick, color = c.textSecondary) }
-        Text("${formatDistanceValue(replay.distanceM(1f))} km", style = tick.copy(fontWeight = FontWeight.Bold), color = c.textSecondary)
+        Text("${formatDistanceValue(replay.distanceM(1f))} KM", style = tick.copy(fontWeight = FontWeight.Bold), color = c.textSecondary)
     }
 }
 
@@ -616,7 +618,7 @@ private fun ElevationScrubber(profile: List<Float>, ranges: List<ClosedFloatingP
 private fun SegmentPills(rows: List<SegmentDeltaRow>, state: ReplayState, accent: Color) {
     val c = LocalHiqeoColors.current
     val shape = RoundedCornerShape(10.dp)
-    Row(Modifier.fillMaxWidth().padding(top = 14.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
         rows.forEachIndexed { i, row ->
             val selected = state.segment == i
             Row(

@@ -12,8 +12,6 @@ import kotlin.math.max
 
 /** Kepala bertipografi campuran, tiga kapsul metrik, dan angka jarak raksasa yang tembus pandang. */
 internal fun CardCanvas.drawGiantMetric(data: KartuData) {
-    if (!hasPhoto) backdrop()
-    scrim(0.36f, 0.14f, 0.34f)
     val edge = u * 0.07f
     val center = w / 2
     var y = edge

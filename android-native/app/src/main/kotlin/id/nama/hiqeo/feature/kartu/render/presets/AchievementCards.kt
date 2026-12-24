@@ -52,8 +52,6 @@ private fun CardCanvas.etchedBadge(badge: BadgeDefinition, cx: Float, cy: Float,
 
 /** Kartu lencana: emblem, kelangkaan, nama, dan keterangan yang bisa diganti pengguna. */
 internal fun CardCanvas.drawBadgeCard(badge: BadgeDefinition) {
-    if (!hasPhoto) backdrop()
-    if (hasPhoto) scrim(0.36f, 0.3f, 0.6f)
     val color = style.accent ?: badgeTierColor(badge.tier, dark = solid.let { it == null || luminance(it) < 0.42 }).toArgb()
     val edge = u * 0.08f
     val wideSide = h * 0.5f
@@ -86,8 +84,6 @@ internal fun CardCanvas.drawBadgeCard(badge: BadgeDefinition) {
 
 /** Kartu streak: minggu beruntun, bulan puncak, lalu ritme delapan minggu yang di Flutter hanya ada di layar. */
 internal fun CardCanvas.drawStreakCard(summary: DualLayerStreakSummary) {
-    if (!hasPhoto) backdrop()
-    if (hasPhoto) scrim(0.42f, 0.42f, 0.56f)
     val edge = u * 0.08f
     val floor = h - edge - if (showBrand) u * 0.07f else 0f
     val weeks = summary.recentWeeks

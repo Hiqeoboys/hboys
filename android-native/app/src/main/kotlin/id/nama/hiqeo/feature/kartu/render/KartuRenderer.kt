@@ -27,6 +27,7 @@ import id.nama.hiqeo.feature.kartu.render.presets.drawElevationTable
 import id.nama.hiqeo.feature.kartu.render.presets.drawGiantMetric
 import id.nama.hiqeo.feature.kartu.render.presets.drawHeroNumeral
 import id.nama.hiqeo.feature.kartu.render.presets.drawKineticDash
+import id.nama.hiqeo.feature.kartu.render.presets.drawMattePaper
 import id.nama.hiqeo.feature.kartu.render.presets.drawMattePrint
 import id.nama.hiqeo.feature.kartu.render.presets.drawModularDeck
 import id.nama.hiqeo.feature.kartu.render.presets.drawPeakWindow
@@ -47,13 +48,16 @@ import kotlinx.coroutines.withContext
 /** Sasaran decode foto latar: cukup tajam untuk semua rasio saat diperbesar, kira-kira 14 MB di memori. */
 private const val PHOTO_TARGET = 1440
 
+/** Lapis di atas foto: [Base] memenuhi kartu dan diam, [Stats] mengikuti [KartuStyle.stats]. */
+enum class CardLayer { Base, Stats }
+
 /**
- * Jalur render Canvas/Bitmap tunggal (K15) untuk pratinjau, thumbnail, ekspor PNG, dan tes. Kartu selalu tersusun dari dua
- * lapis: foto di bawah, lalu semua yang lain di atasnya. Karena itu pratinjau bisa menggeser foto sendiri tanpa menggambar
- * ulang teksnya, dan hasilnya tetap sama dengan berkas ekspor.
+ * Jalur render Canvas/Bitmap tunggal (K15) untuk pratinjau, thumbnail, ekspor PNG, dan tes. Kartu selalu tersusun dari tiga
+ * lapis: foto, latar beserta tirainya, lalu statistik. Karena itu pratinjau bisa menggeser foto atau statistik sendiri tanpa
+ * menggambar ulang, dan hasilnya tetap sama dengan berkas ekspor.
  */
 object KartuRenderer {
-    /** [scale] < 1 untuk thumbnail. [drawPhoto] = false menghasilkan lapis atas saja, dengan area foto transparan. */
+    /** [scale] < 1 untuk thumbnail. [only] menghasilkan satu lapis transparan untuk pratinjau; [CardLayer.Stats] di posisi bawaan. */
     fun render(
         context: Context,
         subject: KartuSubject,
@@ -61,7 +65,7 @@ object KartuRenderer {
         tier: ShareCardAccountTier,
         photo: Bitmap? = null,
         scale: Float = 1f,
-        drawPhoto: Boolean = true,
+        only: CardLayer? = null,
     ): Bitmap {
         val (width, height) = style.ratio.size(photo?.let { it.width.toFloat() / it.height })
         val bitmap = createBitmap((width * scale).roundToInt(), (height * scale).roundToInt())
@@ -69,14 +73,50 @@ object KartuRenderer {
         canvas.scale(scale, scale)
         val w = width.toFloat()
         val h = height.toFloat()
-        if (photo != null && drawPhoto) canvas.drawPhoto(photo, style, w, h)
+        if (photo != null && only == null) canvas.drawPhoto(photo, style, w, h)
         val card = CardCanvas(context, canvas, w, h, style, subject, tier, hasPhoto = photo != null)
+        if (only != CardLayer.Stats) card.drawBase()
+        if (only == CardLayer.Base) return bitmap
+        if (only == null) {
+            canvas.translate(style.stats.left(w), style.stats.top(h))
+            canvas.scale(style.stats.scale, style.stats.scale)
+        }
         when (subject) {
             is KartuSubject.Hike -> card.drawHike(subject.data)
             is KartuSubject.Badge -> card.drawBadgeCard(subject.badge)
             is KartuSubject.Streak -> card.drawStreakCard(subject.summary)
         }
         return bitmap
+    }
+}
+
+/** Latar, tirai, dan kertas. Fungsi preset hanya menggambar statistik, karena hanya itu yang ikut digeser. */
+private fun CardCanvas.drawBase() {
+    when (style.preset) {
+        KartuPreset.MattePrint -> return drawMattePaper()
+        // Foto diberi lapisan warna preset, jadi kartunya tetap satu nada.
+        KartuPreset.KineticDash -> return if (hasPhoto) fill(RectF(0f, 0f, w, h), style.preset.backdrop[0].alpha(0.72f)) else backdrop()
+        else -> if (!hasPhoto) backdrop()
+    }
+    when (style.preset) {
+        KartuPreset.RouteSilhouette -> scrim(0.24f, 0.06f, 0.66f)
+        KartuPreset.VerticalIndex -> scrim(0.42f, 0.34f, 0.56f)
+        KartuPreset.GiantMetric -> scrim(0.36f, 0.14f, 0.34f)
+        KartuPreset.PeakWindow -> scrim(0.1f, 0.05f, 0.14f)
+        KartuPreset.EditorialStem -> scrim(0.26f, 0.1f, 0.68f)
+        KartuPreset.HeroNumeral -> scrim(0.1f, 0.14f, 0.7f)
+        KartuPreset.CockpitHud -> scrim(0.14f, 0.04f, 0.2f)
+        KartuPreset.WaypointLine -> {
+            scrim(0.4f, 0.16f, 0.4f)
+            if (solid == null) fill(RectF(0f, h - u * 0.17f, w, h), 0x7A07090D)
+        }
+        KartuPreset.ElevationTable -> scrim(0.6f, 0.34f, 0.3f)
+        KartuPreset.RouteReceipt -> scrim(0.3f, 0.36f, 0.42f)
+        KartuPreset.SlicedBands -> scrim(0.34f, 0.3f, 0.42f)
+        KartuPreset.Badge -> if (hasPhoto) scrim(0.36f, 0.3f, 0.6f)
+        KartuPreset.Streak -> if (hasPhoto) scrim(0.42f, 0.42f, 0.56f)
+        // Panelnya sendiri sudah pekat.
+        KartuPreset.ModularDeck, KartuPreset.MattePrint, KartuPreset.KineticDash -> Unit
     }
 }
 

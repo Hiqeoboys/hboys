@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -162,8 +163,14 @@ fun LiveTrackingScreen(prepareJogging: Boolean, onBack: () -> Unit, onClosed: ()
             trailing = if (state.isActive && !jogging || descent != null) ({ SosPill(onSos) }) else null,
         )
         val panel = @Composable { modifier: Modifier ->
-            Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                descent?.let { DescentPanel(state, it) } ?: LivePanel(state, now, jogging, ready, searching)
+            BoxWithConstraints(modifier) {
+                // Isi minimal setinggi layar, supaya kartu Langkah dan Kalori mengisi sisa ruang dan bukan menyisakannya kosong.
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(horizontal = 20.dp, vertical = 8.dp).height(IntrinsicSize.Min),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    descent?.let { DescentPanel(state, it) } ?: LivePanel(state, now, jogging, ready, searching)
+                }
             }
         }
         val dock = @Composable { modifier: Modifier ->
@@ -361,15 +368,17 @@ private fun liveCaption(state: TrackingUiState, ready: Boolean, searching: Boole
 }
 
 @Composable
-private fun LivePanel(state: TrackingUiState, now: Instant, jogging: Boolean, ready: Boolean, searching: Boolean) {
+private fun ColumnScope.LivePanel(state: TrackingUiState, now: Instant, jogging: Boolean, ready: Boolean, searching: Boolean) {
     val status = state.status
     val c = LocalHiqeoColors.current
     val moving = if (searching || ready) 0 else liveMovingSeconds(status, state.statusReceivedAt, now)
     GradientCard(
         if (jogging) MeshPalette.JadePulse else MeshPalette.RosewoodSummit,
-        Modifier.fillMaxWidth(),
+        // Layar siaga hanya berisi tiga blok, jadi sisa tingginya dibagi antara kartu waktu dan kartu di bawah pengukur.
+        Modifier.fillMaxWidth().then(if (ready) Modifier.weight(1.35f) else Modifier),
         radius = 28.dp,
         padding = PaddingValues(horizontal = 20.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text("WAKTU BERGERAK", style = hiqeoText(12.0, FontWeight.Bold, 1.3, 1.8), color = MeshInk.secondary)
@@ -392,6 +401,11 @@ private fun LivePanel(state: TrackingUiState, now: Instant, jogging: Boolean, re
         if (age >= 10 && state.phase == TrackingPhase.Recording) PlusNotice("Titik GPS terakhir $age detik lalu. Rekaman lanjut otomatis saat sinyal kembali.", R.drawable.ic_lucide_triangle_alert, warning = true)
     }
     GaugeCard(state, now, jogging)
+    Row(Modifier.fillMaxWidth().weight(1f).heightIn(min = 112.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        val steps = state.steps ?: 0.takeIf { ready || searching }
+        EffortCard("Langkah", R.drawable.ic_lucide_footprints, c.accentTeal, steps?.let(::groupDigits) ?: "--", null)
+        EffortCard("Kalori", R.drawable.ic_lucide_flame, c.analytics.zoneClimb, groupDigits(((status?.kcalPerKg ?: 0.0) * DEFAULT_WEIGHT_KG).roundToInt()), "kkal")
+    }
     if (ready) return
     if (!jogging) TrackCanvas(state.route?.positions.orEmpty(), state.track)
     val distance = status?.distanceM ?: 0.0
@@ -403,9 +417,7 @@ private fun LivePanel(state: TrackingUiState, now: Instant, jogging: Boolean, re
             add("Naik" to "${formatElevationValue(status?.elevationGainM ?: 0.0)} m")
             add("Turun" to "${formatElevationValue(status?.elevationLossM ?: 0.0)} m")
         }
-        add("Langkah" to (state.steps?.let(::groupDigits) ?: "—"))
-        add("Kalori" to if ((status?.kcalPerKg ?: 0.0) > 0) "${(status!!.kcalPerKg * DEFAULT_WEIGHT_KG).roundToInt()} kkal" else "—")
-        add("Akurasi GPS" to (status?.lastPoint?.accuracyM?.takeIf { it.isFinite() }?.let { "±${it.roundToInt()} m" } ?: "—"))
+        add("Akurasi GPS" to (status?.lastPoint?.accuracyM?.takeIf { it.isFinite() }?.let { "±${it.roundToInt()} m" } ?: "--"))
     }
     Column(Modifier.padding(horizontal = 4.dp)) {
         stats.chunked(2).forEachIndexed { i, row ->
@@ -414,6 +426,28 @@ private fun LivePanel(state: TrackingUiState, now: Instant, jogging: Boolean, re
         }
     }
     Spacer(Modifier.height(4.dp))
+}
+
+/** Kartu Langkah atau Kalori: label di atas, angka di kaki, seperti kartu jarak di dok. "--" berarti HP ini tidak menghitung langkah. */
+@Composable
+private fun RowScope.EffortCard(label: String, @DrawableRes icon: Int, tint: Color, value: String, unit: String?) {
+    val c = LocalHiqeoColors.current
+    TelemetrySurface(
+        Modifier.weight(1f).fillMaxHeight().clearAndSetSemantics { contentDescription = listOfNotNull(label, value.replace("--", "tidak tersedia"), unit).joinToString(" ") },
+        framed = true,
+        radius = 26.dp,
+        padding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), style = hiqeoText(15.0, FontWeight.Bold, 1.3, 0.1), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(painterResource(icon), null, Modifier.size(20.dp), tint = tint)
+        }
+        Spacer(Modifier.weight(1f).heightIn(min = 12.dp))
+        Row(Modifier.scaleDownToWidth()) {
+            Text(value, Modifier.alignByBaseline(), style = hiqeoText(32.0, FontWeight.ExtraBold, 1.15, -0.6).tabular(), color = c.textPrimary, maxLines = 1)
+            if (unit != null) Text(" $unit", Modifier.alignByBaseline(), style = hiqeoText(13.0, FontWeight.SemiBold, 1.3, 0.1), color = c.textSecondary, maxLines = 1)
+        }
+    }
 }
 
 /** Lebih besar dari `MetricCell`: dibaca sekilas sambil berjalan di bawah matahari. */
@@ -451,7 +485,7 @@ private fun GaugeCard(state: TrackingUiState, now: Instant, jogging: Boolean) {
     val pace = livePace(state.status, now)
     val vertical = state.status?.verticalSpeedMph
     val scale = if (jogging) joggingPaceScale(pace, recording) else hikingVerticalScale(vertical, recording)
-    val value = if (jogging) formatPaceValue(pace).replace("—", "--:--") else formatVerticalSpeedValue(vertical?.takeIf { recording })
+    val value = if (jogging) formatPaceValue(pace) else formatVerticalSpeedValue(vertical?.takeIf { recording })
     val unit = if (jogging) "/km" else "m/jam"
     val reduce = LocalVisualEffectPolicy.current.reduceMotion
     val normalized = animateFloatAsState(scale.normalized, tween(if (reduce) 0 else 520, easing = HiqeoMotion.standard), label = "gauge")

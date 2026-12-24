@@ -99,6 +99,8 @@ data class HiqeoAnalyticsColors(
     val zoneFlat: Color,
     val zoneDescent: Color,
     val zoneStop: Color,
+    /** `acwrHighRisk`, `statCaution`, dan `altitudeHigh` Flutter, yang nilainya sama. */
+    val highRisk: Color,
     val weatherRain: Color,
     val weatherSolar: Color,
     val weatherStorm: Color,
@@ -109,6 +111,7 @@ data class HiqeoAnalyticsColors(
             zoneFlat = Color(0xFF2B5C9E),
             zoneDescent = Color(0xFF0F766E),
             zoneStop = Color(0xFF526074),
+            highRisk = Color(0xFFB82934),
             weatherRain = Color(0xFF0369A1),
             weatherSolar = Color(0xFF9A4406),
             weatherStorm = Color(0xFF4338CA),
@@ -119,6 +122,7 @@ data class HiqeoAnalyticsColors(
             zoneFlat = Color(0xFF7FA8D9),
             zoneDescent = Color(0xFF56B89A),
             zoneStop = Color(0xFF9BA6B8),
+            highRisk = Color(0xFFF07C69),
             weatherRain = Color(0xFF60BDF5),
             weatherSolar = Color(0xFFF5BF42),
             weatherStorm = Color(0xFFA5B4FC),
@@ -129,7 +133,7 @@ data class HiqeoAnalyticsColors(
 val HiqeoColors.analytics: HiqeoAnalyticsColors get() = if (isDark) HiqeoAnalyticsColors.Dark else HiqeoAnalyticsColors.Light
 
 /**
- * Warna tanda grafik Analitik dan Rekap, urutan tetap: biru, hijau, oranye, merah anggur. Dipilih per tema dan lolos
+ * Warna tanda grafik Rekap dan perbandingan segmen, urutan tetap: biru, hijau, oranye, merah anggur. Dipilih per tema dan lolos
  * uji jarak warna (buta warna dan penglihatan normal) serta kontras ≥ 3:1 terhadap `background`; `zone*` di atas terlalu mirip.
  */
 val HiqeoColors.chart: List<Color> get() = if (isDark) CHART_DARK else CHART_LIGHT

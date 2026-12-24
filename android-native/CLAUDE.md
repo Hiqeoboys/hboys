@@ -128,7 +128,7 @@ Tanpa endpoint, tabel, atau dependensi baru; `TrackingController`, `TrackingServ
 - Live (`LiveTrackingScreen.kt`, `LiveGauges.kt`): rute `LacakLive(prepareJogging)`. `prepareJogging = true` membuka layar siap jogging; hub memanggil `controller.reset()` dulu agar hasil sesi sebelumnya tidak menutup layar. Skala gauge murni ada di `domain/TrackingGaugeScale.kt`.
 - Gerbang Analitik dan Rekap: `PlusAccess.hasFullPlanIncludingGrace` (Mahasiswa/Tahunan, termasuk tenggang; Starter tidak). Yang tidak berhak melihat `PlusLockedPage`.
 - Sumber data: sesi selesai yang lolos `isMeaningfulCompletedSession` di HP ini. Titik GPS dimuat hanya untuk sesi dalam rentang/tahun yang tampil. Belum ada penyimpanan data tubuh, jadi langkah dan kalori memakai 170 cm / 65 kg.
-- Analitik Lanjutan (`feature/analytics/`): `HikeAnalytics.build` + `SportScienceReport.build` (port Dart), grafik Canvas di `AnalyticsCharts.kt`. Warna grafik lewat `HiqeoColors.chart` (urutan tetap, lolos uji jarak warna di kedua tema), bukan token `zone*`. Beda dari Flutter: ACWR butuh beban di tiga minggu sebelumnya; tanpa itu rasionya selalu tepat 4 dan memicu peringatan cedera palsu.
+- Analitik Lanjutan (`feature/analytics/`): `HikeAnalytics.build` + `SportScienceReport.build` (port Dart), grafik Canvas di `AnalyticsCharts.kt`. Susunan, warna, dan jarak mengikuti Flutter: grafik memakai token `analytics.zone*` dan `highRisk`. `HiqeoColors.chart` tinggal untuk Rekap dan perbandingan segmen. Beda dari Flutter: ACWR butuh beban di tiga minggu sebelumnya; tanpa itu rasionya selalu tepat 4 dan memicu peringatan cedera palsu.
 - Rekap Tahunan (`feature/recap/`): hanya angka dan aturan akses yang berasal dari Flutter; tampilannya baru dan tidak mengikuti Flutter. Tahun digambar sebagai punggungan (`render/RecapRidge.kt`), satu puncak per minggu aktif, dipakai layar dan poster. Setiap bab hanya tampil bila datanya ada.
 - Poster 9:16 (`render/RecapPoster.kt`): pratinjau adalah bitmap yang dibagikan lewat `KartuSharer`. "Sembunyikan lokasi" menghapus nama tempat dan bentuk rute. Tes piksel butuh `@GraphicsMode(NATIVE)`.
 - Video 9:16 dari hari terberat: lihat Batch 6 audit UI.
@@ -154,7 +154,7 @@ Tanpa endpoint, tabel, atau dependensi baru.
 - Profil (`ProfileScreens.kt`): identitas di tengah, tiga kartu mesh, ritme dan lencana, lalu menu garis tipis. Ringkasan dan ritme dihitung ulang saat akun berganti atau keluar, karena sesi disaring menurut pemiliknya.
 - Akun (`feature/auth/`): `AccountScreen.kt` (susunan), `AccountSheets.kt` (nama, username, sumber foto lewat `GlassSheetHost`), `AccountViewModel.kt`, `BirthDateDialog.kt` (kalender M3 berbahasa Indonesia; kepadatannya dikecilkan supaya tetap berjarak 16 dp di layar 360 dp).
 - Foto profil dan media chat memakai kerangka penampil yang sama (`ui/components/MediaViewer.kt`).
-- Riwayat: daftar di `HistoryScreens.kt` (gambar rute per baris), detail di `HistoryDetailScreen.kt` dan `SessionReportSections.kt`. Hitungannya murni di `history/domain/`: `RouteReplay` (posisi putar ulang menurut jarak, bukan indeks titik) dan `SessionReport` (port `SessionSportScienceReport`).
+- Riwayat: daftar di `HistoryScreens.kt` (`SessionRow`, berdiri sendiri supaya bisa dipakai di Profil; tanpa gambar rute seperti Flutter), detail di `HistoryDetailScreen.kt` dan `SessionReportSections.kt`. Hitungannya murni di `history/domain/`: `RouteReplay` (posisi putar ulang menurut jarak, bukan indeks titik) dan `SessionReport` (port `SessionSportScienceReport`).
 - Peta detail riwayat 232 dp dikendalikan native lewat `showHistoryRoute(from, to, withHead)` di `history_map.html`. Rute digambar pada `style.load`, bukan `load`: tanpa sinyal ubin gagal dimuat dan `load` tidak pernah datang. Satu jari menggulir halaman, dua jari menggeser peta.
 - `scaleDownToWidth()` (`DotMatrixText.kt`) melaporkan tinggi intrinsik yang sudah diperkecil; tanpa itu label di bawah angka hilang di dalam baris `IntrinsicSize.Min`.
 - Angka desimal `DotMatrixText` memakai koma. Tepi isi sub-halaman 16 dp (sejajar tombol kembali), tab utama 20 dp.
@@ -200,11 +200,11 @@ Status dan daftar uji HP ada di `docs/audit-ui-tersisa.md`. Tanpa endpoint, tabe
 
 Status dan daftar uji HP ada di `docs/audit-ui-tersisa.md`. Tanpa endpoint, tabel, atau dependensi baru.
 
-- Kartu cuaca Beranda memakai `homeWeatherPages` (`feature/home/domain/HomeCards.kt`): gunung yang direncanakan dulu, maksimal 5 halaman, digeser manual. Jangan mengisi angka cuaca sebelum prakiraan asli ada.
+- Kartu cuaca Beranda memakai `homeWeatherPages` (`feature/home/domain/HomeCards.kt`): gunung yang direncanakan dulu, maksimal 5 halaman, berganti sendiri tiap 3 detik tanpa titik penanda. Berhenti saat tab tersembunyi atau TalkBack aktif, dan berganti tanpa animasi saat gerak dikurangi. Jangan mengisi angka cuaca sebelum prakiraan asli ada.
 - Tombol SOS di header Beranda hanya membuka layar SOS; pengiriman tetap lewat `SlideToConfirm`.
 - Daftar gunung disaring lewat `List<MountainPack>.matching` dan `ProvinceChips`, dipakai tab Peta dan `MountainPicker`.
 - Profil publik membedakan `PublicProfileError.NotFound` dan `Unreachable`. Muat ulang yang gagal mempertahankan profil yang sudah tampil.
-- `FRIEND_AWAITS_ME` adalah satu-satunya teks status pertemanan yang bisa diketuk (membuka Teman), di profil publik dan sheet pengirim chat.
+- `FRIEND_AWAITS_ME` adalah satu-satunya teks status pertemanan yang bisa diketuk (membuka Teman), di profil publik dan sheet pengirim chat. Status lain di profil publik berupa ikon di kanan atas (`friendIcon`).
 - Foto layar penuh memakai `ViewerPhoto`, yang sudah punya "Coba lagi".
 - Haptik dipasang di komponen bersama: `HiqeoButton`, `HiqeoPillButton`, `MapCircleButton`, `MapPill`, `MapFloatingPill`, dan navbar. Jangan menambah getaran lagi di pemanggilnya.
 - `GET /v1/leaderboard` tidak mengirim peringkat pemanggil, jadi peringkat sendiri di luar 100 besar tidak bisa ditampilkan tanpa mengubah backend.
@@ -214,8 +214,10 @@ Status dan daftar uji HP ada di `docs/audit-ui-tersisa.md`. Tanpa endpoint, tabe
 Status, preset yang ditunda, dan daftar uji HP ada di `docs/audit-ui-tersisa.md`. Tanpa endpoint, tabel, dependensi, atau izin baru.
 
 - Satu rute `Kartu(sessionId, badgeId)`: sesi, lencana, atau streak bila keduanya null. Ketiganya adalah `KartuSubject` dan memakai editor serta mesin gambar yang sama.
-- Kartu selalu dua lapis: foto di bawah, sisanya di atas. `render(drawPhoto = false)` menghasilkan lapis atas untuk pratinjau; posisi foto (`PhotoFrame`) digambar GPU, jadi preset tidak boleh menggambar sesuatu di bawah foto. Area foto yang bukan seluruh kartu didaftarkan di `photoWindow`.
-- Preset adalah ekstensi `CardCanvas` dengan ukuran pecahan `u` (sisi pendek), `w`, dan `h`, sehingga berlaku di semua rasio. Teks terkecil 0,03 × `u`. Preset baru: entri `KartuPreset`, satu fungsi gambar, dan satu baris di `drawHike`.
+- Kartu selalu tiga lapis: foto, latar (`CardLayer.Base`: tirai, kertas, atau warna polos), lalu statistik (`CardLayer.Stats`). `render(only = …)` menghasilkan satu lapis untuk pratinjau. Posisi foto (`PhotoFrame`) dan statistik (`StatsFrame`) digambar GPU di pratinjau dan dihitung dengan rumus yang sama saat ekspor.
+- Preset hanya menggambar statistik. Latarnya didaftarkan di `drawBase`; bila ditaruh di preset, latar ikut bergeser bersama statistik. Area foto yang bukan seluruh kartu didaftarkan di `photoWindow`.
+- Gestur di pratinjau mengikuti alat yang terbuka: alat Foto menggerakkan foto, alat lain menggerakkan statistik. Ketuk dua kali mengembalikan lapis itu ke posisi awal.
+- Preset adalah ekstensi `CardCanvas` dengan ukuran pecahan `u` (sisi pendek), `w`, dan `h`, sehingga berlaku di semua rasio. Teks terkecil 0,03 × `u`. Preset baru: entri `KartuPreset`, satu fungsi gambar, serta satu baris di `drawHike` dan `drawBase`.
 - Data yang tidak ada dikosongkan, tidak dikarang: tanpa titik GPS tidak ada rute, tanpa ketinggian tidak ada profil. Pengecualian hanya lubang siluet gunung di `PeakWindow`, yang tanpa data menjadi hiasan tanpa angka.
 - `KartuStyle`: null berarti bawaan preset, teks kosong berarti tanpa teks. Warna pilihan pengguna tidak diubah; hanya warna bawaan yang menyesuaikan latar. Ganti preset melepas warna teks dan aksen.
 - Thumbnail (288 px) hanya digambar saat alat Preset terbuka, satu per satu, dan lapis besar digambar serial lewat `collectLatest`. Jangan menggambar ukuran penuh untuk daftar.

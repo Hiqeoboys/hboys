@@ -42,6 +42,7 @@ fun rangeSamples(scoped: List<HikeSample>, range: AnalyticsRange, now: Instant, 
 data class PaceZone(val label: String, val rangeHint: String, val seconds: Int, val distanceM: Double)
 
 data class JoggingSummary(
+    val totalSteps: Int = 0,
     val averageStepsPerSession: Int = 0,
     val cadenceSpm: Double? = null,
     val averagePaceSecPerKm: Double? = null,
@@ -138,9 +139,10 @@ data class HikeAnalytics(
                 records = listOf(
                     PersonalRecord("Jarak terjauh", formatDecimal(longest.distanceM / 1000), "km", longest.startedAtUtc),
                     PersonalRecord("Elevasi terbesar", groupDigits(canonicalSessionElevationGain(highest).roundToInt()), "m", highest.startedAtUtc),
-                    PersonalRecord("Gerak terlama", formatDecimal(longestTime.movingSeconds / 3600.0), "jam", longestTime.startedAtUtc),
+                    PersonalRecord("Durasi bergerak", formatDecimal(longestTime.movingSeconds / 3600.0), "jam", longestTime.startedAtUtc),
                 ),
                 jogging = JoggingSummary(
+                    totalSteps = totalSteps,
                     averageStepsPerSession = (totalSteps.toDouble() / samples.size).roundToInt(),
                     cadenceSpm = if (movingSeconds >= 30 && totalSteps > 0) totalSteps / (movingSeconds / 60.0) else null,
                     averagePaceSecPerKm = if (distanceM >= 100 && movingSeconds > 0) movingSeconds / (distanceM / 1000) else null,
