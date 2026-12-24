@@ -46,7 +46,7 @@ class PlusOfflineMapGuard @Inject constructor(
     private val plus: PlusRepository,
     private val tokenStore: TokenStore,
     private val prefs: AccountPrefs,
-) : OfflineMapAccessGuard {
+) {
     private fun scope(): String = tokenStore.current()?.user?.id?.let { "user_$it" } ?: "guest"
 
     // refresh(), bukan access.value: masa aktif atau tenggang bisa habis selagi aplikasi terbuka.
@@ -60,9 +60,6 @@ class PlusOfflineMapGuard @Inject constructor(
 
     /** Peta yang sedang memegang slot gratis, tanpa mengklaim atau melepas slot; null bila tidak ada batas. */
     suspend fun slotHolder(downloaded: Set<String>): String? = if (hasPlus()) null else prefs.offlineSlot(scope())?.takeIf { it in downloaded }
-
-    override suspend fun canDownload(downloadKey: String, occupiedKeys: Set<String>): Boolean =
-        evaluateDownload(downloadKey, occupiedKeys).allowed
 
     private suspend fun apply(decision: SlotDecision): OfflineMapGate {
         val scope = scope()

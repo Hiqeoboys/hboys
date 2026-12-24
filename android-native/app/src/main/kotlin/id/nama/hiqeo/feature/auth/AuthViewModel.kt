@@ -2,6 +2,8 @@ package id.nama.hiqeo.feature.auth
 
 import android.app.Activity
 import android.content.Context
+import android.util.Log
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -11,6 +13,7 @@ import id.nama.hiqeo.core.network.dto.ProfileDto
 import id.nama.hiqeo.core.network.dto.ProfilePatch
 import java.time.LocalDate
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,12 +30,14 @@ data class AuthUiState(
     val error: String? = null,
     /** Kode server untuk [error], misalnya `USERNAME_UNAVAILABLE`. */
     val errorCode: String? = null,
+    /** Masuk lewat Credential Manager gagal di HP ini: tawarkan alur browser yang tidak bergantung pada Play services. */
+    val offerBrowser: Boolean = false,
 ) {
     val needsOnboarding: Boolean get() = signedIn && user?.username == null
 }
 
 @HiltViewModel
-class AuthViewModel @Inject constructor(private val repository: AuthRepository) : ViewModel() {
+class AuthViewModel @Inject constructor(private val repository: AuthRepository, private val saved: SavedStateHandle) : ViewModel() {
     private val local = MutableStateFlow(AuthUiState())
 
     val state: StateFlow<AuthUiState> = combine(repository.session, local) { session, ui ->
@@ -40,12 +45,30 @@ class AuthViewModel @Inject constructor(private val repository: AuthRepository) 
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AuthUiState())
 
     init {
-        viewModelScope.launch { repository.restore() }
+        // HP dengan RAM kecil bisa mematikan aplikasi selama pemilih akun terbuka; hasil pilihannya hilang bersama proses.
+        val interrupted = saved.remove<Boolean>(PICKING_ACCOUNT) == true
+        viewModelScope.launch {
+            repository.restore()
+            if (interrupted && repository.session.value == null) {
+                local.update { it.copy(error = "Proses masuk terputus karena aplikasi ditutup sistem. Coba masuk lagi.", errorCode = "GOOGLE_INTERRUPTED", offerBrowser = true) }
+            }
+        }
+        viewModelScope.launch {
+            var had = false
+            repository.session.collect { session ->
+                // Keluar, ganti akun, dan hapus akun berjalan selama `busy`; di luar itu sesi hilang karena ditolak server.
+                if (had && session == null && !local.value.busy) {
+                    local.update { it.copy(error = "Sesi kamu berakhir. Masuk lagi untuk melanjutkan.", errorCode = "SESSION_EXPIRED") }
+                }
+                had = session != null
+            }
+        }
     }
 
-    fun signInWithGoogle(activity: Activity) = launchBusy { repository.signInWithGoogle(activity) }
+    fun signInWithGoogle(activity: Activity) = launchBusy { pickingAccount { repository.signInWithGoogle(activity) } }
 
-    fun startAppleSignIn(context: Context) = launchBusy { repository.startAppleSignIn(context) }
+    /** Cadangan [signInWithGoogle] dan satu-satunya jalur Apple. */
+    fun signInWithBrowser(context: Context, provider: String) = launchBusy { repository.startBrowserSignIn(context, provider) }
 
     fun completeOAuth(code: String) = launchBusy { repository.completeOAuth(code) }
 
@@ -80,11 +103,9 @@ class AuthViewModel @Inject constructor(private val repository: AuthRepository) 
         local.update { it.copy(identities = emptyList()) }
     }
 
-    /** Keluar dulu supaya pemilih akun Google muncul lagi; bila dibatalkan, pengguna tetap di mode tamu. */
     fun switchAccount(activity: Activity) = launchBusy {
-        repository.signOut(activity)
+        pickingAccount { repository.switchGoogleAccount(activity) }
         local.update { it.copy(identities = emptyList()) }
-        repository.signInWithGoogle(activity)
     }
 
     fun deleteAccount(context: Context) = launchBusy {
@@ -94,15 +115,37 @@ class AuthViewModel @Inject constructor(private val repository: AuthRepository) 
 
     private fun launchBusy(block: suspend () -> Unit) {
         if (local.value.busy) return
-        local.update { it.copy(busy = true, error = null) }
+        local.update { it.copy(busy = true, error = null, errorCode = null) }
         viewModelScope.launch {
             try {
                 block()
             } catch (e: ApiException) {
-                local.update { it.copy(error = e.message, errorCode = e.code) }
+                local.update { it.copy(error = e.message, errorCode = e.code, offerBrowser = it.offerBrowser || e.offersBrowser) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Galat di luar kontrak (misalnya dari layanan Google di HP tertentu) tetap harus terlihat, bukan menutup aplikasi.
+                Log.e("AuthViewModel", "Alur akun gagal", e)
+                local.update { it.copy(error = "Ada kendala saat memproses akun. Coba lagi.", errorCode = "UNEXPECTED", offerBrowser = true) }
             } finally {
                 local.update { it.copy(busy = false) }
             }
         }
     }
+
+    private suspend fun pickingAccount(block: suspend () -> Unit) {
+        saved[PICKING_ACCOUNT] = true
+        try {
+            block()
+        } finally {
+            saved.remove<Boolean>(PICKING_ACCOUNT)
+        }
+    }
+
+    private companion object {
+        const val PICKING_ACCOUNT = "picking_account"
+    }
 }
+
+/** Kegagalan yang tidak terjadi di alur browser; `GOOGLE_NOT_CONFIGURED` berarti build tanpa klien Google. */
+private val ApiException.offersBrowser: Boolean get() = code.startsWith("GOOGLE_") && code != "GOOGLE_NOT_CONFIGURED"

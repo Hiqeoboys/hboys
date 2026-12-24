@@ -58,11 +58,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import id.nama.hiqeo.ui.glass.GlassSurface
 import id.nama.hiqeo.ui.glass.LocalGlassScrim
 import id.nama.hiqeo.ui.glass.LocalHazeState
+import id.nama.hiqeo.ui.glass.glassSource
 import id.nama.hiqeo.ui.theme.HiqeoRadius
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import kotlinx.coroutines.launch
@@ -127,7 +127,8 @@ fun GlassSheetHost(
     BoxWithConstraints(modifier.fillMaxSize()) {
         val maxPanel = maxHeight * maxHeightFraction
         Box(
-            Modifier.fillMaxSize().hazeSource(haze).then(if (sheet != null) Modifier.clearAndSetSemantics {} else Modifier),
+            // Hanya direkam selama sheet terlihat: isi tab tidak perlu lapisan tambahan saat tidak ada kaca di atasnya.
+            Modifier.fillMaxSize().then(if (shown != null) Modifier.glassSource(haze) else Modifier).then(if (sheet != null) Modifier.clearAndSetSemantics {} else Modifier),
             content = content,
         )
         val body = shown ?: return@BoxWithConstraints

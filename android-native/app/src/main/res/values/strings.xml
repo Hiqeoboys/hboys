@@ -5,6 +5,7 @@
     <string name="account_title">Akun</string>
     <string name="account_guest_note">Masuk untuk grup, SOS ke kontak darurat, dan cadangan jejak.</string>
     <string name="account_sign_in_google">Masuk dengan Google</string>
+    <string name="account_sign_in_browser">Masuk lewat browser</string>
     <string name="account_sign_in_apple">Masuk dengan Apple</string>
     <string name="account_link_google">Tautkan Google</string>
     <string name="account_sign_out">Keluar</string>
@@ -24,6 +25,7 @@
     <string name="map_3d_stopped">Memori HP mungkin sedang penuh. Tutup aplikasi lain, lalu coba lagi.</string>
     <string name="map_3d_unsupported">Perangkat ini belum mendukung peta 3D (WebGL).</string>
     <string name="map_not_configured">Peta belum dikonfigurasi. Isi MAPBOX_ACCESS_TOKEN di keys.properties.</string>
+    <string name="offline_map_channel_name">Unduhan peta offline</string>
     <string name="tracking_channel_name">Rekaman pendakian</string>
     <string name="tracking_recovery_channel_name">Pemulihan rekaman</string>
     <string name="tracking_recovery_title">Rekaman pendakian terhenti</string>

@@ -51,6 +51,7 @@ import id.nama.hiqeo.feature.tracking.application.TrackingUiState
 import id.nama.hiqeo.feature.tracking.application.liveMovingSeconds
 import id.nama.hiqeo.feature.tracking.domain.formatTimer
 import id.nama.hiqeo.ui.components.GlassSheetHost
+import id.nama.hiqeo.ui.components.LocalTabActive
 import id.nama.hiqeo.ui.components.GradientCard
 import id.nama.hiqeo.ui.components.MenuRow
 import id.nama.hiqeo.ui.components.MeshInk
@@ -209,10 +210,11 @@ private fun ShortcutCard(@DrawableRes icon: Int, title: String, subtitle: String
 private fun ActiveSessionBanner(state: TrackingUiState, onClick: () -> Unit) {
     val c = LocalHiqeoColors.current
     val paused = state.phase == TrackingPhase.Paused
-    val now by produceState(Instant.now()) {
-        while (true) {
-            delay(1_000)
+    val visible = LocalTabActive.current
+    val now by produceState(Instant.now(), visible) {
+        while (visible) {
             value = Instant.now()
+            delay(1_000)
         }
     }
     val time = formatTimer(liveMovingSeconds(state.status, state.statusReceivedAt, now))

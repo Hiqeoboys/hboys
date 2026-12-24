@@ -40,6 +40,8 @@ android {
         listOf("dev", "staging", "prod").forEach { flavor ->
             create(flavor) {
                 dimension = "env"
+                // devRelease bisa dipasang di HP untuk menilai kecepatan: APK debug dijalankan ART tanpa kompilasi, jadi jauh lebih lambat.
+                if (flavor == "dev") signingConfig = signingConfigs.getByName("debug")
                 if (flavor != "prod") {
                     applicationIdSuffix = ".$flavor"
                     versionNameSuffix = "-$flavor"

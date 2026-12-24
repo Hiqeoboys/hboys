@@ -107,7 +107,6 @@ fun AccountScreen(state: AuthUiState, viewModel: AuthViewModel, onOpenPlus: () -
     LaunchedEffect(state.signedIn) {
         if (state.signedIn) viewModel.loadIdentities()
     }
-    SnackbarEffect(state.error, viewModel::clearError)
     SnackbarEffect(avatarMessage, account::messageShown)
 
     GlassSheetHost(
@@ -174,7 +173,7 @@ fun AccountScreen(state: AuthUiState, viewModel: AuthViewModel, onOpenPlus: () -
         }
         AccountDialog.Switch -> HiqeoDialog(
             "Ganti akun?",
-            "Kamu keluar dari akun ini, lalu memilih akun Google lain. Riwayat pendakian dan kontak darurat yang tersimpan di HP ini tidak akan dihapus.",
+            "Pilih akun Google lain. Kamu baru keluar dari akun ini setelah akun baru berhasil masuk. Riwayat pendakian dan kontak darurat yang tersimpan di HP ini tidak akan dihapus.",
             "Ganti akun",
             {
                 closeDialog()
@@ -375,7 +374,7 @@ private fun SignedOut(buttons: @Composable () -> Unit) {
     buttons()
 }
 
-/** Tombol masuk Google (dan Apple bila aktif), dipakai layar Akun dan Profil tamu. */
+/** Tombol masuk Google (dan Apple bila aktif), dipakai layar Akun dan Profil tamu. Galatnya tampil lewat snackbar `HiqeoNavHost`. */
 @Composable
 internal fun SignInButtons(state: AuthUiState, viewModel: AuthViewModel) {
     val activity = LocalActivity.current
@@ -391,10 +390,18 @@ internal fun SignInButtons(state: AuthUiState, viewModel: AuthViewModel) {
         if (BuildConfig.ENABLE_APPLE_SIGN_IN) {
             HiqeoButton(
                 stringResource(R.string.account_sign_in_apple),
-                { viewModel.startAppleSignIn(context) },
+                { viewModel.signInWithBrowser(context, "apple") },
                 variant = HiqeoButtonVariant.Inverse,
                 enabled = !state.busy,
                 leading = { BrandLogo(R.drawable.ic_brand_apple) },
+            )
+        }
+        if (state.offerBrowser) {
+            HiqeoButton(
+                stringResource(R.string.account_sign_in_browser),
+                { viewModel.signInWithBrowser(context, "google") },
+                variant = HiqeoButtonVariant.Secondary,
+                enabled = !state.busy,
             )
         }
     }

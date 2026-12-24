@@ -57,7 +57,7 @@ import id.nama.hiqeo.ui.theme.tabular
 fun MountainListScreen(onOpen: (String) -> Unit, viewModel: MountainListViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     HiqeoTabColumn(stringResource(R.string.map_title), refreshing = state.refreshing, onRefresh = viewModel::refresh, itemSpacing = 0.dp) {
-        item(key = "search") { HiqeoSearchField(state.query, viewModel::setQuery, stringResource(R.string.map_search)) }
+        item(key = "search") { HiqeoSearchField(viewModel.query, viewModel::search, stringResource(R.string.map_search)) }
         // Area sentuh chip 48 dp: jarak visual 14 dp ke bilah cari sudah termasuk 2 dp di atas chip.
         item(key = "provinces") { ProvinceChips(state.provinces, state.province, viewModel::setProvince, Modifier.padding(top = 12.dp)) }
         if (!state.online) item(key = "offline") { OfflineBanner(Modifier.padding(top = 12.dp)) }
@@ -74,7 +74,7 @@ fun MountainListScreen(onOpen: (String) -> Unit, viewModel: MountainListViewMode
                     actionLabel = empty.action,
                     onAction = {
                         when {
-                            searching -> viewModel.setQuery("")
+                            searching -> viewModel.search("")
                             state.province != null -> viewModel.setProvince(null)
                             else -> viewModel.refresh()
                         }
@@ -179,12 +179,16 @@ private fun MountainStatus(pack: MountainPack, locked: Boolean) {
     val (icon, label, tint) = when {
         pack.isDownloading -> Triple(R.drawable.ic_lucide_download, "${(pack.progress * 100).coerceIn(0.0, 100.0).toInt()}%", c.textPrimary)
         locked -> Triple(R.drawable.ic_lucide_lock, "Terkunci", c.textSecondary)
-        pack.isDownloaded -> Triple(R.drawable.ic_lucide_circle_check, "Offline", c.emerald)
+        pack.isDownloaded -> Triple(R.drawable.ic_lucide_circle_check, offlineLabel(pack), c.emerald)
         pack.status == MountainDownloadStatus.Failed -> Triple(R.drawable.ic_lucide_triangle_alert, "Gagal", c.warningText)
         else -> return
     }
     StatusLabel(icon, label, tint, if (tint == c.emerald) c.textSecondary else tint)
 }
+
+/** Peta diunduh per jalur: gunung dengan sebagian jalur tersimpan tidak ditulis "Offline" begitu saja. */
+internal fun offlineLabel(pack: MountainPack): String =
+    if (pack.downloadedTrails in 1 until pack.trailCount) "${pack.downloadedTrails} dari ${pack.trailCount} jalur" else "Offline"
 
 @Composable
 private fun StatusLabel(icon: Int, label: String, tint: Color, textColor: Color) {

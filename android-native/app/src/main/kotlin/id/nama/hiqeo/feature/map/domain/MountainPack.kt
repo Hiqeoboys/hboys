@@ -14,6 +14,8 @@ data class MountainPack(
     val pack: MountainMapPackage,
     val status: MountainDownloadStatus = MountainDownloadStatus.NotDownloaded,
     val progress: Double = 0.0,
+    /** Jalur yang petanya tersimpan di HP; peta diunduh per jalur, jadi bisa kurang dari [trailCount]. */
+    val downloadedTrails: Int = 0,
 ) {
     val isDownloaded: Boolean get() = status == MountainDownloadStatus.Downloaded
     val isDownloading: Boolean get() = status == MountainDownloadStatus.Downloading

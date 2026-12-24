@@ -31,6 +31,7 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
 import id.nama.hiqeo.ui.theme.HiqeoColors
 import id.nama.hiqeo.ui.theme.HiqeoGlass
 import id.nama.hiqeo.ui.theme.HiqeoRadius
@@ -63,6 +64,10 @@ private fun hazeStyle(colors: HiqeoColors, scrim: Color, fill: Color, blurRadius
     noiseFactor = 0f,
 )
 
+/** Sumber blur untuk kaca di atasnya. Tanpa blur kaca, isinya tidak perlu direkam ke lapisan terpisah di setiap frame. */
+@Composable
+fun Modifier.glassSource(state: HazeState): Modifier = if (LocalVisualEffectPolicy.current.glassBlur) hazeSource(state) else this
+
 /** Tirai di antara konten dan sheet kaca; ikut masuk ke blur seperti `BackdropFilter` di atas `ModalBarrier`. */
 val LocalGlassScrim = staticCompositionLocalOf { Color.Transparent }
 
@@ -89,7 +94,10 @@ fun LiquidGlassSurface(
     val haze = LocalHazeState.current?.takeIf { policyBlur && blur && !overMap }
     val scrim = LocalGlassScrim.current
     val white = { dark: Float, light: Float -> Color.White.copy(alpha = if (colors.isDark) dark else light) }
-    val base = fill ?: when {
+    val base = when {
+        // Isian ini dirancang di atas blur; tanpa blur, teks di belakangnya terbaca tembus.
+        fill != null && !policyBlur && blur && !overMap -> fill.compositeOver(colors.glassFillFallback)
+        fill != null -> fill
         haze != null -> white(0.16f, 0.22f)
         overMap -> colors.glassFillMap
         else -> colors.glassFillFallback

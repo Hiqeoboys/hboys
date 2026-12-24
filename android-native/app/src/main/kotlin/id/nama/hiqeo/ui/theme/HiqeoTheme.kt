@@ -13,9 +13,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.platform.LocalContext
 import id.nama.hiqeo.ui.glass.LocalVisualEffectPolicy
-import id.nama.hiqeo.ui.glass.VisualEffectPolicy
+import id.nama.hiqeo.ui.glass.rememberVisualEffectPolicy
 
 /** Scrim modal: Obsidian di kedua tema (komponen M3 menambahkan alfanya sendiri). */
 internal val HiqeoScrim = HiqeoColors.Dark.background
@@ -86,8 +85,7 @@ private val HiqeoRipple = RippleConfiguration(rippleAlpha = RippleAlpha(draggedA
 @Composable
 fun HiqeoTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     val colors = if (dark) HiqeoColors.Dark else HiqeoColors.Light
-    val context = LocalContext.current
-    val policy = remember(context) { VisualEffectPolicy.detect(context) }
+    val policy = rememberVisualEffectPolicy()
     val scheme = remember(colors) { hiqeoColorScheme(colors) }
     CompositionLocalProvider(LocalHiqeoColors provides colors, LocalVisualEffectPolicy provides policy) {
         MaterialTheme(colorScheme = scheme, typography = HiqeoTypography) {

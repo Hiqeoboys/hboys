@@ -43,3 +43,17 @@ internal fun NotificationPrompt(visible: Boolean, onOffered: () -> Unit) {
         icon = R.drawable.ic_lucide_bell,
     )
 }
+
+/** Dialog izin sistem langsung, untuk aksi yang baru saja diketuk pengguna dan melaporkan progresnya lewat notifikasi. */
+@Composable
+internal fun rememberNotificationRequest(): () -> Unit {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return {}
+    val context = LocalContext.current
+    // Ditolak pun tidak apa-apa: unduhan tetap jalan dan progresnya terlihat di aplikasi.
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    return {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+}

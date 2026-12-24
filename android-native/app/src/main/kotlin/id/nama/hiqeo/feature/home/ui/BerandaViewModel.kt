@@ -156,7 +156,7 @@ class BerandaViewModel @Inject constructor(
     }
 
     private suspend fun refreshAll(force: Boolean): Boolean = coroutineScope {
-        launch(Dispatchers.Default) { achievements.recompute() }
+        launch { if (force) achievements.recompute() else achievements.recomputeIfStale() }
         readHours.keys.removeAll { readings.value[it] == null }
         val weather = async { shownTrail?.let { loadWeather(it, force) } ?: true }
         val inbox = async {

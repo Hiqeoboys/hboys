@@ -127,6 +127,7 @@ import id.nama.hiqeo.ui.theme.hiqeoText
 import id.nama.hiqeo.ui.theme.tabular
 import java.time.OffsetDateTime
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -136,6 +137,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -157,7 +159,7 @@ class ProfileViewModel @Inject constructor(
     private val userId = user.map { it?.id }.distinctUntilChanged()
 
     // Sesi disaring menurut akun aktif, jadi dibaca ulang saat akun berganti atau keluar.
-    val summary: StateFlow<ProfileSummary> = userId.flatMapLatest { repository.watchSessions() }.map(ProfileSummary::fromSessions)
+    val summary: StateFlow<ProfileSummary> = userId.flatMapLatest { repository.watchSessions() }.map(ProfileSummary::fromSessions).flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ProfileSummary.EMPTY)
     val achievements: StateFlow<AchievementSnapshot?> = achievements.snapshot
     val access: StateFlow<PlusAccess> = plus.access
@@ -173,7 +175,7 @@ class ProfileViewModel @Inject constructor(
     }
 
     init {
-        viewModelScope.launch { userId.collect { achievements.recompute() } }
+        viewModelScope.launch { userId.collect { achievements.recomputeIfStale() } }
     }
 }
 

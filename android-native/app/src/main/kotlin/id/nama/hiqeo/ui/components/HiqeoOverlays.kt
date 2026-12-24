@@ -98,14 +98,15 @@ fun HiqeoSkeleton(modifier: Modifier = Modifier, rows: Int = 4, rowHeight: Dp = 
 
 /**
  * Placeholder saat memuat lebih dari ±300 ms. [content] disusun dari [SkeletonBlock] dan [SkeletonRow] mengikuti bentuk isi
- * aslinya, lalu berdenyut bersama (diam saat reduce motion). Spinner tetap dipakai untuk aksi tombol.
+ * aslinya, lalu berdenyut bersama (diam bila [ambientMotion] mati). Spinner tetap dipakai untuk aksi tombol.
  */
 @Composable
 fun HiqeoSkeleton(modifier: Modifier = Modifier, spacing: Dp = 12.dp, content: @Composable ColumnScope.() -> Unit) {
-    val reduce = LocalVisualEffectPolicy.current.reduceMotion
-    val pulse = rememberInfiniteTransition(label = "skeleton").animateFloat(0.45f, 0.85f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "skeletonAlpha")
+    val pulse = if (ambientMotion()) {
+        rememberInfiniteTransition(label = "skeleton").animateFloat(0.45f, 0.85f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "skeletonAlpha")
+    } else null
     Column(
-        modifier.fillMaxWidth().semantics { contentDescription = "Memuat" }.graphicsLayer { alpha = if (reduce) 0.65f else pulse.value },
+        modifier.fillMaxWidth().semantics { contentDescription = "Memuat" }.graphicsLayer { alpha = pulse?.value ?: 0.65f },
         verticalArrangement = Arrangement.spacedBy(spacing),
         content = content,
     )

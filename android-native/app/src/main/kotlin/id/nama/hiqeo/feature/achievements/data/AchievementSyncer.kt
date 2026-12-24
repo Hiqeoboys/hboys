@@ -15,15 +15,19 @@ import id.nama.hiqeo.feature.achievements.domain.HikeSample
 import id.nama.hiqeo.feature.achievements.domain.MAX_PINNED_BADGES
 import id.nama.hiqeo.feature.profile.domain.isMeaningfulCompletedSession
 import id.nama.hiqeo.feature.tracking.domain.TrackingRepository
+import id.nama.hiqeo.feature.tracking.domain.TrackingSession
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
 enum class AchievementSyncResult { NotSignedIn, WaitingHydration, Synced, Pending }
@@ -50,10 +54,21 @@ class AchievementSyncer(
 
     private fun owner() = currentUserId() ?: GUEST
 
+    /** Masukan hitungan terakhir: akun, sesi, dan tanggal (streak bergantung pada hari ini). */
+    private var computedFrom: Triple<String, List<TrackingSession>, LocalDate>? = null
+
+    private suspend fun inputs() = Triple(owner(), repository.watchSessions().first(), clock().atZone(zone()).toLocalDate())
+
+    /** Untuk tab yang sering dibuka: titik GPS semua sesi hanya dimuat lagi bila ada masukan yang berubah. */
+    suspend fun recomputeIfStale() {
+        if (mutable.value == null || inputs() != computedFrom) recompute()
+    }
+
     // shortcut: tinggi badan 170 cm untuk estimasi langkah; ambil dari profil tubuh saat fitur itu di-port.
-    suspend fun recompute(): AchievementSnapshot {
-        val owner = owner()
-        val samples = repository.watchSessions().first().filter(::isMeaningfulCompletedSession).map { HikeSample(it, repository.points(it.id)) }
+    suspend fun recompute(): AchievementSnapshot = withContext(Dispatchers.Default) {
+        val from = inputs()
+        val (owner, sessions) = from
+        val samples = sessions.filter(::isMeaningfulCompletedSession).map { HikeSample(it, repository.points(it.id)) }
         val snap = AchievementEngine.evaluate(
             samples,
             catalog(),
@@ -63,7 +78,8 @@ class AchievementSyncer(
             pinnedBadgeIds = prefs.pinnedBadgeIds(owner),
         )
         mutable.value = snap
-        return snap
+        computedFrom = from
+        snap
     }
 
     suspend fun sync(): AchievementSyncResult = mutex.withLock {

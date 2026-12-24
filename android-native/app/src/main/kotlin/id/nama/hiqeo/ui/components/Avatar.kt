@@ -35,7 +35,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import id.nama.hiqeo.R
-import id.nama.hiqeo.ui.glass.LocalVisualEffectPolicy
 import id.nama.hiqeo.ui.theme.FlutterTextMotion
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.PlusJakartaSans
@@ -84,7 +83,7 @@ fun Avatar(
                 AsyncImage(model = it, contentDescription = "Foto profil $label", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             }
         }
-        if (border != null) BorderFrame(border, photo, compact = size <= 42.dp, animated = size > 40.dp && !LocalVisualEffectPolicy.current.reduceMotion)
+        if (border != null) BorderFrame(border, photo, compact = size <= 42.dp, animated = size > 40.dp && ambientMotion())
     }
 }
 

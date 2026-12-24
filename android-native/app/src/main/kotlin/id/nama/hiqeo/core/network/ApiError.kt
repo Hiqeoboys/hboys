@@ -3,6 +3,7 @@ package id.nama.hiqeo.core.network
 import java.io.IOException
 import java.io.InterruptedIOException
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import retrofit2.HttpException
 
@@ -23,6 +24,8 @@ suspend fun <T> apiCall(json: Json, block: suspend () -> T): T = try {
     throw ApiException(504, "REQUEST_TIMEOUT", "Koneksi ke server habis waktu.")
 } catch (e: IOException) {
     throw ApiException(0, "NETWORK_UNREACHABLE", "Tidak ada koneksi internet.")
+} catch (_: SerializationException) {
+    throw ApiException(502, "INVALID_RESPONSE", "Jawaban server tidak bisa dibaca. Coba lagi sebentar lagi.")
 }
 
 internal fun HttpException.toApiException(json: Json): ApiException {

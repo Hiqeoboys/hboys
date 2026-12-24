@@ -84,8 +84,17 @@ private class ResidualRing(val center: Float) {
 @Composable
 fun HiqeoNavBar(items: List<NavBarItem>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val colors = LocalHiqeoColors.current
-    val reduceMotion = LocalVisualEffectPolicy.current.reduceMotion
+    val policy = LocalVisualEffectPolicy.current
+    val reduceMotion = policy.reduceMotion
     val base = LocalDensity.current
+    // Blur `Paint` di kanvas perangkat keras baru didukung API 28; di bawahnya bayangan dilewati daripada tampil keras.
+    val lensShadow = remember(colors, base.density, policy.layeredShadows) {
+        if (!policy.layeredShadows || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return@remember null
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = colors.glassShadow.toArgb()
+            maskFilter = BlurMaskFilter((7 * base.density - 0.5f) / 0.57735f, BlurMaskFilter.Blur.NORMAL)
+        }
+    }
     // Label dibatasi 1,3x agar lima tab tetap muat 44 dp saat ukuran teks sistem dibesarkan.
     val density = Density(base.density, base.fontScale.coerceAtMost(1.3f))
     val measurer = rememberTextMeasurer()
@@ -138,7 +147,7 @@ fun HiqeoNavBar(items: List<NavBarItem>, selected: Int, onSelect: (Int) -> Unit,
                 Modifier.fillMaxSize().drawBehind {
                     val t = progress.value
                     val slots = morph.slots(t)
-                    drawLensLayer(colors, morph, t, slots, rings, presses.map { it.value })
+                    drawLensLayer(colors, lensShadow, morph, t, slots, rings, presses.map { it.value })
                     items.forEachIndexed { i, item ->
                         val slot = slots[i]
                         val active = i == morph.active
@@ -203,7 +212,7 @@ private fun pressProgress(source: MutableInteractionSource, enabled: Boolean): A
 private fun labelAlpha(active: Boolean, fading: Boolean, t: Float): Float {
     val ms = t * HiqeoMotion.NAVBAR_SLIDE_MS
     return when {
-        active -> EaseOut.transform(((ms - 320f) / 200f).coerceIn(0f, 1f))
+        active -> EaseOut.transform(((ms - 160f) / 140f).coerceIn(0f, 1f))
         fading && ms <= 100f -> 1f - EaseIn.transform(ms / 100f)
         else -> 0f
     }
@@ -213,7 +222,7 @@ private fun DrawScope.drawLabel(layout: TextLayoutResult, color: Color, x: Float
     drawText(layout, color, Offset(x, (size.height - layout.size.height) / 2))
 
 /** `_NavBarLensPainter`: cincin sisa, lingkaran tekan, lalu lensa aktif beserta bayangannya. */
-private fun DrawScope.drawLensLayer(colors: HiqeoColors, morph: NavBarMorph, t: Float, slots: List<NavSlot>, rings: List<ResidualRing>, presses: List<Float>) {
+private fun DrawScope.drawLensLayer(colors: HiqeoColors, shadow: android.graphics.Paint?, morph: NavBarMorph, t: Float, slots: List<NavSlot>, rings: List<ResidualRing>, presses: List<Float>) {
     val lensFill = Color.White.copy(alpha = if (colors.isDark) 0.18f else 0.42f)
     val lensBorder = Color.White.copy(alpha = if (colors.isDark) 0.24f else 0.62f)
     val radius = (LENS_HEIGHT / 2).dp.toPx()
@@ -236,14 +245,9 @@ private fun DrawScope.drawLensLayer(colors: HiqeoColors, morph: NavBarMorph, t: 
     val width = morph.lensWidth(t).dp.toPx()
     val left = morph.lensCenter(t).dp.toPx() - width / 2
     val top = cy - radius
-    // Blur `Paint` di kanvas perangkat keras baru didukung API 28; di bawahnya bayangan dilewati daripada tampil keras.
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = colors.glassShadow.toArgb()
-            maskFilter = BlurMaskFilter((7.dp.toPx() - 0.5f) / 0.57735f, BlurMaskFilter.Blur.NORMAL)
-        }
+    if (shadow != null) {
         val dy = 4.dp.toPx()
-        drawContext.canvas.nativeCanvas.drawRoundRect(left, top + dy, left + width, top + dy + 2 * radius, radius, radius, paint)
+        drawContext.canvas.nativeCanvas.drawRoundRect(left, top + dy, left + width, top + dy + 2 * radius, radius, radius, shadow)
     }
     drawRoundRect(lensFill, Offset(left, top), Size(width, 2 * radius), CornerRadius(radius))
     val half = 0.5.dp.toPx()
@@ -252,7 +256,7 @@ private fun DrawScope.drawLensLayer(colors: HiqeoColors, morph: NavBarMorph, t: 
 
 private val NAV_LABEL = TextStyle(textMotion = FlutterTextMotion, fontFamily = PlusJakartaSans, fontSize = 12.sp, fontWeight = FontWeight.Bold, lineHeight = 14.4.sp, letterSpacing = 0.25.sp)
 private const val RING_MS = 500
-private const val ICON_COLOR_MS = 200f
+private const val ICON_COLOR_MS = 120f
 
 /** Flutter `Curves.easeOut` dan `Curves.easeIn`. */
 private val EaseOut = CubicBezierEasing(0f, 0f, 0.58f, 1f)

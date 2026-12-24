@@ -103,6 +103,8 @@ fun HiqeoDialog(
     secondaryDestructive: Boolean = false,
     content: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
+    // Dialog adalah jendela sendiri: tanpa ini dialog milik tab tersembunyi menutupi layar lain.
+    if (!LocalTabActive.current) return
     val c = LocalHiqeoColors.current
     val dismiss = { if (dismissible && !busy) onDismiss() }
     Dialog(dismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {

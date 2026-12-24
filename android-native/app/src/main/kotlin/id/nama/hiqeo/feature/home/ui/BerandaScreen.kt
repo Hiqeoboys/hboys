@@ -120,12 +120,14 @@ import id.nama.hiqeo.ui.components.GradientCard
 import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoPullToRefresh
 import id.nama.hiqeo.ui.components.LocalFramedCards
+import id.nama.hiqeo.ui.components.LocalTabActive
 import id.nama.hiqeo.ui.components.MeshInk
 import id.nama.hiqeo.ui.components.MeshPalette
 import id.nama.hiqeo.ui.components.OfficialBadge
 import id.nama.hiqeo.ui.components.ScaleDownText
 import id.nama.hiqeo.ui.components.SnackbarEffect
 import id.nama.hiqeo.ui.components.TelemetrySurface
+import id.nama.hiqeo.ui.components.ambientMotion
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.glass.LocalVisualEffectPolicy
 import id.nama.hiqeo.ui.nav.NavBarReservedHeight
@@ -431,7 +433,7 @@ private fun ElevationBars(kartu: KartuData?, modifier: Modifier) {
     val zones = c.analytics
     val heights = remember(kartu) { kartuBarHeights(kartu?.profile) }
     val slopes = remember(heights) { slopeZones(heights) }
-    val time = if (kartu == null || LocalVisualEffectPolicy.current.reduceMotion) remember { mutableFloatStateOf(0.55f) } else barClock()
+    val time = if (kartu == null || !ambientMotion()) remember { mutableFloatStateOf(0.55f) } else barClock()
     Canvas(modifier.clearAndSetSemantics {}) {
         val spacing = size.width / heights.size
         val width = min(3.2.dp.toPx(), spacing * 0.42f)
@@ -604,11 +606,12 @@ private fun RouteWeatherCard(pages: List<HomeWeatherPage>, onShow: (trailId: Str
     val current = index.coerceIn(pages.indices)
     val page = pages[current]
     val reading = page.reading
+    val active = LocalTabActive.current
     val reduceMotion = LocalVisualEffectPolicy.current.reduceMotion
     val context = LocalContext.current
     LaunchedEffect(page.trailId) { onShow(page.trailId, false) }
-    LaunchedEffect(current, pages.size) {
-        if (pages.size < 2) return@LaunchedEffect
+    LaunchedEffect(current, pages.size, active) {
+        if (!active || pages.size < 2) return@LaunchedEffect
         val accessibility = context.getSystemService(AccessibilityManager::class.java)
         do delay(WEATHER_HOLD_MS) while (accessibility?.isTouchExplorationEnabled == true)
         index = (current + 1) % pages.size

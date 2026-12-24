@@ -65,7 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.chrisbanes.haze.hazeSource
+import id.nama.hiqeo.ui.glass.glassSource
 import dev.chrisbanes.haze.rememberHazeState
 import id.nama.hiqeo.R
 import id.nama.hiqeo.core.media.CHAT_VIDEO_MAX_SECONDS
@@ -312,11 +312,11 @@ fun CommunityChatScreen(
             panelPadding = if (panel == ChatPanel.Gate) GATEWAY_PIKO_OFFSET else 0.dp,
         ) {
             Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
-                Box(Modifier.fillMaxSize().hazeSource(screenHaze).then(if (menu) Modifier.clearAndSetSemantics {} else Modifier)) {
+                Box(Modifier.fillMaxSize().glassSource(screenHaze).then(if (menu) Modifier.clearAndSetSemantics {} else Modifier)) {
                     LazyColumn(
                         state = listState,
                         reverseLayout = true,
-                        modifier = Modifier.fillMaxSize().hazeSource(roomHaze),
+                        modifier = Modifier.fillMaxSize().glassSource(roomHaze),
                         contentPadding = PaddingValues(start = CHAT_SIDE, top = statusBar + CHAT_LIST_TOP, end = CHAT_SIDE, bottom = listBottom),
                     ) {
                         itemsIndexed(newestFirst, key = { _, it -> it.dto.id }) { index, message ->

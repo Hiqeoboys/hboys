@@ -65,6 +65,8 @@ import id.nama.hiqeo.core.format.groupDigits
 import id.nama.hiqeo.feature.map.domain.MapTrail
 import id.nama.hiqeo.feature.map.domain.MountainPack
 import id.nama.hiqeo.feature.map.offline.OfflineDownloadState
+import id.nama.hiqeo.feature.map.offline.offlineProgressLabel
+import id.nama.hiqeo.feature.map.offline.offlineSizeLabel
 import id.nama.hiqeo.feature.plus.ui.GATEWAY_PIKO_OFFSET
 import id.nama.hiqeo.feature.plus.ui.PlusGatewaySheet
 import id.nama.hiqeo.ui.components.DotMatrixText
@@ -81,6 +83,7 @@ import id.nama.hiqeo.ui.components.MeshPalette
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
 import id.nama.hiqeo.ui.components.TwoColumnRow
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
+import id.nama.hiqeo.ui.rememberNotificationRequest
 import id.nama.hiqeo.ui.theme.HiqeoRadius
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.hiqeoText
@@ -121,6 +124,7 @@ fun MountainDetailScreen(
         onSignIn()
     }
     val gateway = sheet == DetailSheet.WeatherGateway || sheet == DetailSheet.EstimateGateway
+    val askNotifications = rememberNotificationRequest()
 
     GlassSheetHost(
         sheet = when {
@@ -175,7 +179,10 @@ fun MountainDetailScreen(
             onRefresh = viewModel::refresh,
             onSelectTrail = viewModel::selectTrail,
             onOpenTrail = { id -> pack?.let { p -> viewModel.open(id) { if (state.mapConfigured) onOpenTrail(p.id, id) else onOpenTrail3D(p.id, id) } } },
-            onDownload = { viewModel.download(it) },
+            onDownload = {
+                askNotifications()
+                viewModel.download(it)
+            },
             onCancel = viewModel::cancel,
             onDelete = { deleting = it },
             onWeather = { sheet = DetailSheet.Weather },
@@ -381,8 +388,8 @@ private fun TrailActionRow(row: TrailRow, mapConfigured: Boolean, onOpen: () -> 
     val subtitle = when {
         failed != null -> failed.message
         row.downloaded && row.locked -> "Tersimpan · Terkunci"
-        row.downloaded -> "Peta offline & GPX siap"
-        else -> listOfNotNull(formatKm(row.trail.effectiveDistanceM), row.estimateMb.takeIf { it > 0 }?.let { "$it MB" }).joinToString(" · ")
+        row.downloaded -> listOfNotNull("Peta offline & GPX siap", row.sizeBytes?.let(::offlineSizeLabel)).joinToString(" · ")
+        else -> listOfNotNull(formatKm(row.trail.effectiveDistanceM), row.sizeBytes?.let(::offlineSizeLabel)).joinToString(" · ")
     }
     Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -421,7 +428,7 @@ private fun DownloadingRow(trail: MapTrail, download: OfflineDownloadState.Downl
                 Text(trail.name, style = hiqeoText(16.0, FontWeight.Bold, height = 1.35, spacing = 0.0), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "${download.message} · ${download.bytes / MB} / ${download.totalBytes / MB} MB",
+                    if (download.bytes > 0) "${download.message} · ${offlineProgressLabel(download.bytes, download.totalBytes)}" else download.message,
                     style = hiqeoText(12.5, height = 1.4).tabular(),
                     color = c.textSecondary,
                 )
@@ -488,4 +495,3 @@ private fun GlanceCell(@DrawableRes icon: Int, label: String, value: String, det
     }
 }
 
-private const val MB = 1024 * 1024

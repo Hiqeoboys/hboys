@@ -216,6 +216,7 @@ internal fun ViewerPhoto(url: String, description: String, modifier: Modifier) {
  */
 @Composable
 fun AvatarViewer(url: String, name: String, official: Boolean, onDismiss: () -> Unit) {
+    if (!LocalTabActive.current) return
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
         SideEffect {

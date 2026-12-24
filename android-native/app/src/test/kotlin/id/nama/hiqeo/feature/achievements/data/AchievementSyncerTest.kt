@@ -26,7 +26,9 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -45,7 +47,7 @@ class AchievementSyncerTest {
     private lateinit var repo: RoomTrackingRepository
     private lateinit var prefs: AccountPrefs
     private lateinit var syncer: AchievementSyncer
-    private val now = Instant.parse("2026-11-03T03:00:00Z")
+    private var now = Instant.parse("2026-11-03T03:00:00Z")
 
     @Before
     fun setUp() {
@@ -77,6 +79,28 @@ class AchievementSyncerTest {
     fun tearDown() {
         server.shutdown()
         db.close()
+    }
+
+    @Test
+    fun hitungUlangHanyaBilaSesiAtauTanggalBerubah() = runBlocking {
+        syncer.recomputeIfStale()
+        val first = syncer.snapshot.value
+        syncer.recomputeIfStale()
+        assertSame("Membuka tab lagi tidak menghitung ulang", first, syncer.snapshot.value)
+
+        now = now.plusSeconds(86_400)
+        syncer.recomputeIfStale()
+        val nextDay = syncer.snapshot.value
+        assertNotSame(first, nextDay)
+
+        repo.saveSession(
+            TrackingSession(
+                id = "s-2", startedAtUtc = Instant.parse("2026-11-03T00:00:00Z"), endedAtUtc = Instant.parse("2026-11-03T01:00:00Z"),
+                distanceM = 4000.0, movingSeconds = 3000, elevationGainM = 300.0, status = TrackingSessionStatus.Completed, ownerUserId = "u-1",
+            ),
+        )
+        syncer.recomputeIfStale()
+        assertNotSame(nextDay, syncer.snapshot.value)
     }
 
     @Test

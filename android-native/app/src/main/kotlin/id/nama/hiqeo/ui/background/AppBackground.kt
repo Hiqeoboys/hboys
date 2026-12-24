@@ -3,8 +3,8 @@ package id.nama.hiqeo.ui.background
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.CacheDrawScope
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -22,13 +23,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.unit.dp
-import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import id.nama.hiqeo.ui.glass.LocalHazeState
 import id.nama.hiqeo.ui.glass.LocalVisualEffectPolicy
-import id.nama.hiqeo.ui.glass.PowerProfile
+import id.nama.hiqeo.ui.glass.glassSource
 import id.nama.hiqeo.ui.theme.HiqeoMotion
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import kotlin.math.roundToInt
@@ -63,7 +63,7 @@ private val DOT_RADIUS = 0.85.dp
 fun AppBackground(modifier: Modifier = Modifier, page: BackgroundPage = BackgroundPage.Lainnya, content: @Composable BoxScope.() -> Unit) {
     val colors = LocalHiqeoColors.current
     val policy = LocalVisualEffectPolicy.current
-    val driftActive = page.allowDrift && !policy.reduceMotion && policy.powerProfile == PowerProfile.Normal
+    val driftActive = page.allowDrift && policy.backgroundDrift
     val drift = remember { Animatable(0f) }
     LaunchedEffect(driftActive) {
         if (driftActive) {
@@ -75,14 +75,15 @@ fun AppBackground(modifier: Modifier = Modifier, page: BackgroundPage = Backgrou
             drift.animateTo(0f, tween(DRIFT_RESET_MS, easing = HiqeoMotion.standard))
         }
     }
-    val intensity = animateFloatAsState(if (page.showAura) page.intensity else 0f, tween(INTENSITY_MS, easing = HiqeoMotion.standard), label = "auraIntensity")
-    // Dibulatkan ke 300 langkah per ayunan 15 detik (±20 fps) seperti Flutter, agar aura tidak digambar ulang tiap frame.
+    val intensity = animateFloatAsState(if (page.showAura) page.intensity else 0f, if (policy.light) snap() else tween(INTENSITY_MS, easing = HiqeoMotion.standard), label = "auraIntensity")
+    // Dibulatkan ke 150 langkah per ayunan 15 detik (±10 fps, Flutter 20): tiap langkah menggambar ulang layar dan blur navbar,
+    // dan geseran 0,6 px per langkah pada gradasi selebar layar tidak terlihat patah.
     val driftStep = remember { derivedStateOf { (drift.value * DRIFT_STEPS).roundToInt() / DRIFT_STEPS } }
     val backdrop = rememberHazeState()
     Box(modifier.fillMaxSize()) {
         // Warna dasar + titik digambar sekali per ukuran/tema; hanya aura yang digambar ulang saat drift.
         Spacer(
-            Modifier.fillMaxSize().hazeSource(backdrop).drawWithCache {
+            Modifier.fillMaxSize().glassSource(backdrop).drawWithCache {
                 val step = DOT_SPACING.toPx()
                 val (w, h) = size
                 val points = buildList {
@@ -103,32 +104,44 @@ fun AppBackground(modifier: Modifier = Modifier, page: BackgroundPage = Backgrou
                 }
             },
         )
-        Canvas(Modifier.fillMaxSize().hazeSource(backdrop)) {
-            val k = intensity.value
-            if (k <= 0f) return@Canvas
-            val t = driftStep.value
-            val dx = 0.084f * size.width
-            val dy = 0.056f * size.height
-            ellipse(Offset(-0.028f * size.width + t * dx, -0.112f * size.height + t * dy), 0.756f, 0.567f, colors.blobTopLeft, 0.88f * k)
-            ellipse(Offset(1.082f * size.width + (1 - t) * dx, 1.128f * size.height + (1 - t) * dy), 0.756f, 0.567f, colors.blobBottomRight, 0.90f * k)
-            ellipse(Offset(0.668f * size.width, 0.36f * size.height), 0.70f, 0.42f, colors.surface, 0.77f * k)
-        }
+        Spacer(
+            Modifier.fillMaxSize().glassSource(backdrop).drawWithCache {
+                val dx = 0.084f * size.width
+                val dy = 0.056f * size.height
+                val topLeft = aura(0.756f, 0.567f, colors.blobTopLeft, 0.88f)
+                val bottomRight = aura(0.756f, 0.567f, colors.blobBottomRight, 0.90f)
+                val middle = aura(0.70f, 0.42f, colors.surface, 0.77f)
+                onDrawBehind {
+                    val k = intensity.value
+                    if (k <= 0f) return@onDrawBehind
+                    val t = driftStep.value
+                    topLeft(Offset(-0.028f * size.width + t * dx, -0.112f * size.height + t * dy), k)
+                    bottomRight(Offset(1.082f * size.width + (1 - t) * dx, 1.128f * size.height + (1 - t) * dy), k)
+                    middle(Offset(0.668f * size.width, 0.36f * size.height), k)
+                }
+            },
+        )
         // Kaca di dalam konten (tombol bulat, bilah) hanya mem-blur latar; memakai sumber yang memuat dirinya sendiri akan rekursif.
         CompositionLocalProvider(LocalHazeState provides backdrop) { content() }
     }
 }
 
-private fun DrawScope.ellipse(center: Offset, rxFraction: Float, ryFraction: Float, color: Color, opacity: Float) {
+/** Satu elips aura. Gradasinya dibuat sekali per ukuran dan tema; saat berayun hanya posisi dan opasitasnya yang berubah. */
+private fun CacheDrawScope.aura(rxFraction: Float, ryFraction: Float, color: Color, opacity: Float): DrawScope.(Offset, Float) -> Unit {
     val rx = rxFraction * size.width
     val ry = ryFraction * size.height
     val c = color.copy(alpha = color.alpha * opacity)
-    // Lingkaran radius rx diskalakan vertikal menjadi elips rx × ry.
-    scale(1f, ry / rx, pivot = center) {
-        drawCircle(Brush.radialGradient(0f to c, 0.7f to c.copy(alpha = 0f), center = center, radius = rx), radius = rx, center = center)
+    val brush = Brush.radialGradient(0f to c, 0.7f to c.copy(alpha = 0f), center = Offset.Zero, radius = rx)
+    return { center, alpha ->
+        // Lingkaran radius rx diskalakan vertikal menjadi elips rx × ry.
+        withTransform({
+            translate(center.x, center.y)
+            scale(1f, ry / rx, pivot = Offset.Zero)
+        }) { drawCircle(brush, radius = rx, center = Offset.Zero, alpha = alpha) }
     }
 }
 
-private const val DRIFT_STEPS = 300f
+private const val DRIFT_STEPS = 150f
 private const val DRIFT_RESET_MS = 600
 private const val INTENSITY_MS = 300
 

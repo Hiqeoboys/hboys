@@ -51,7 +51,7 @@ object HiqeoMotion {
     const val SCREEN_FADE_MS = 260
     const val TAB_FADE_MS = 180
     const val NAV_HIDE_MS = 300
-    const val NAVBAR_SLIDE_MS = 600
+    const val NAVBAR_SLIDE_MS = 360 // Flutter 600: isi tab kini langsung tampil, jadi lensanya tidak boleh tertinggal.
     const val NAVBAR_SLIDE_REDUCED_MS = 150
     const val PALETTE_MS = 700
     const val BACKGROUND_DRIFT_HALF_PERIOD_MS = 15_000

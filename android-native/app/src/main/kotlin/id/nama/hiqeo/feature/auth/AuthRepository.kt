@@ -29,7 +29,9 @@ import id.nama.hiqeo.core.realtime.RealtimeClient
 import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
 @Singleton
@@ -45,43 +47,62 @@ class AuthRepository @Inject constructor(
 ) {
     val session: StateFlow<StoredSession?> = tokenStore.session
 
-    /** Memuat sesi tersimpan lalu menyegarkan profil. Offline: profil tersimpan tetap dipakai. */
+    /**
+     * Memuat sesi tersimpan lalu menyegarkan profil. Offline: profil tersimpan tetap dipakai. `SESSION_EXPIRED` di sini
+     * tidak menghapus sesi: kodenya juga muncul saat refresh token gagal karena sinyal, dan sesi yang benar-benar ditolak
+     * server sudah dihapus `TokenAuthenticator`.
+     */
     suspend fun restore() {
         tokenStore.load()
         if (tokenStore.session.value == null) return
         try {
             refreshProfile()
-        } catch (e: ApiException) {
-            if (e.code == "SESSION_EXPIRED") tokenStore.clear()
+        } catch (_: ApiException) {
+            // Dicoba lagi saat aplikasi dibuka berikutnya.
         }
     }
 
     suspend fun signInWithGoogle(activity: Activity) {
-        val idToken = google.idToken(activity) ?: return
-        save(apiCall(json) { authApi.google(GoogleLoginRequest(idToken)) })
+        val idToken = google.idToken(activity)
+        openSession { authApi.google(GoogleLoginRequest(idToken)) }
     }
 
-    /** Apple lewat browser; hasilnya kembali ke [completeOAuth] melalui deep link [OAUTH_REDIRECT]. */
-    fun startAppleSignIn(context: Context) {
+    /** Akun lama baru dilepas setelah akun baru diterima server, jadi kegagalan tidak membuat pengguna jadi tamu. */
+    suspend fun switchGoogleAccount(activity: Activity) {
+        val idToken = google.idToken(activity)
+        openSession(beforeSave = { signOut(activity) }) { authApi.google(GoogleLoginRequest(idToken)) }
+    }
+
+    /** [provider] `google` atau `apple` lewat browser; hasilnya kembali ke [completeOAuth] melalui deep link [OAUTH_REDIRECT]. */
+    fun startBrowserSignIn(context: Context, provider: String) {
         if (apiBaseUrl.isEmpty()) throw ApiException(0, "API_NOT_CONFIGURED", "HIQEO_API_BASE_URL belum diatur.")
         val uri = Uri.parse("$apiBaseUrl/v1/auth/oauth/start").buildUpon()
-            .appendQueryParameter("provider", "apple")
+            .appendQueryParameter("provider", provider)
             .appendQueryParameter("redirect_to", OAUTH_REDIRECT)
             .build()
         try {
             CustomTabsIntent.Builder().build().launchUrl(context, uri)
         } catch (_: ActivityNotFoundException) {
-            throw ApiException(0, "NO_BROWSER", "Tidak ada browser untuk masuk dengan Apple.")
+            throw ApiException(0, "NO_BROWSER", "Tidak ada browser di HP ini untuk melanjutkan masuk.")
         }
     }
 
-    suspend fun completeOAuth(code: String) {
-        save(apiCall(json) { authApi.exchange(OAuthExchangeRequest(code)) })
+    suspend fun completeOAuth(code: String) = try {
+        openSession { authApi.exchange(OAuthExchangeRequest(code)) }
+    } catch (e: ApiException) {
+        // Kode sekali pakai hanya berlaku 90 detik, dan server tidak mengirim pesan untuk penolakannya.
+        throw if (e.statusCode == 401) ApiException(401, e.code, "Waktu masuk lewat browser habis. Coba masuk lagi.") else e
     }
 
+    /** Server tidak lagi punya profil akun ini: sesi dihapus dan galatnya dilempar supaya pengguna tahu alasannya. */
     suspend fun refreshProfile() {
         val profile = apiCall(json) { profileApi.me() }.profile
-        if (profile == null) tokenStore.clear() else tokenStore.updateUser(profile)
+        if (profile != null) {
+            tokenStore.updateUser(profile)
+            return
+        }
+        tokenStore.clear()
+        throw ApiException(404, "PROFILE_NOT_FOUND", "Akun ini tidak ditemukan di server. Masuk lagi untuk melanjutkan.")
     }
 
     /**
@@ -110,7 +131,7 @@ class AuthRepository @Inject constructor(
     suspend fun identities(): List<IdentityDto> = apiCall(json) { authApi.identities() }.identities
 
     suspend fun linkGoogle(activity: Activity) {
-        val idToken = google.idToken(activity) ?: return
+        val idToken = google.idToken(activity)
         apiCall(json) { authApi.link(LinkRequest("google", idToken)) }
     }
 
@@ -136,8 +157,13 @@ class AuthRepository @Inject constructor(
         google.clearState(context)
     }
 
-    private suspend fun save(pair: TokenPairResponse) {
+    /** NonCancellable: akun sudah dipilih, jadi penukaran token diselesaikan walau layar atau activity-nya tertutup. */
+    private suspend fun openSession(beforeSave: suspend () -> Unit = {}, exchange: suspend () -> TokenPairResponse) = withContext(NonCancellable) {
+        val pair = apiCall(json) { exchange() }
+        beforeSave()
         tokenStore.save(StoredSession(pair.accessToken, pair.refreshToken, pair.user))
+        // Tanpa profil, Beranda dan Profil tetap menganggap pengguna sebagai tamu.
+        if (pair.user == null) refreshProfile()
     }
 
     private suspend fun update(profile: ProfileDto?) {

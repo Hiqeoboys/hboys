@@ -1,6 +1,8 @@
 package id.nama.hiqeo.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -22,10 +25,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavController
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -33,7 +38,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.navigation
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
-import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import id.nama.hiqeo.R
 import id.nama.hiqeo.core.push.AppRoute
@@ -41,7 +45,6 @@ import id.nama.hiqeo.core.push.SafetyAlerts
 import id.nama.hiqeo.feature.achievements.ui.AchievementsScreen
 import id.nama.hiqeo.feature.analytics.ui.AnalyticsScreen
 import id.nama.hiqeo.feature.auth.AccountScreen
-import id.nama.hiqeo.feature.auth.AuthUiState
 import id.nama.hiqeo.feature.auth.AuthViewModel
 import id.nama.hiqeo.feature.auth.ProfileOnboardingScreen
 import id.nama.hiqeo.feature.auth.SignInButtons
@@ -89,6 +92,7 @@ import id.nama.hiqeo.ui.components.HiqeoSnackbarHost
 import id.nama.hiqeo.ui.components.LocalHiqeoSnackbar
 import id.nama.hiqeo.ui.components.SnackbarEffect
 import id.nama.hiqeo.ui.glass.LocalHazeState
+import id.nama.hiqeo.ui.glass.glassSource
 import id.nama.hiqeo.ui.nav.HiqeoNavBar
 import id.nama.hiqeo.ui.nav.NavBarItem
 import id.nama.hiqeo.ui.nav.NavBarReservedHeight
@@ -164,7 +168,17 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
     val entry by navController.currentBackStackEntryAsState()
     val destination = entry?.destination
     val selectedTab = tabs.indexOfFirst { tab -> destination?.hierarchy?.any { it.hasRoute(tab.graph::class) } == true }.coerceAtLeast(0)
-    val showNavBar = tabs.any { destination?.hasRoute(it.home) == true }
+    val showNavBar = destination.isTabHome()
+    val tabFades = remember { TabFades() }
+    DisposableEffect(navController) {
+        var last: NavDestination? = null
+        val listener = NavController.OnDestinationChangedListener { _, next, _ ->
+            tabFades.betweenTabs = last.isTabHome() && next.isTabHome()
+            last = next
+        }
+        navController.addOnDestinationChangedListener(listener)
+        onDispose { navController.removeOnDestinationChangedListener(listener) }
+    }
     val hazeState = rememberHazeState()
     val snackbar = remember { SnackbarHostState() }
 
@@ -192,15 +206,18 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
     val notificationOffered by shell.notificationOffered.collectAsStateWithLifecycle()
 
     CompositionLocalProvider(LocalHazeState provides hazeState, LocalHiqeoSnackbar provides snackbar) {
+        // Galat akun tampil di layar mana pun, supaya sesi yang gagal dibuka tidak terlihat seperti tamu biasa. Lengkapi Profil menampilkannya di dekat isian.
+        SnackbarEffect(state.error.takeUnless { destination?.hasRoute(LengkapiProfil::class) == true }, authViewModel::clearError)
         Box(Modifier.fillMaxSize()) {
-            AppBackground(Modifier.hazeSource(hazeState), page = backgroundPageFor(destination)) {
+            AppBackground(Modifier.glassSource(hazeState), page = backgroundPageFor(destination)) {
+                TabHost(selectedTab.takeIf { showNavBar }, tabFades) { TabScreen(tabs[it].graph, navController, authViewModel) }
                 NavHost(
                     navController,
                     startDestination = BerandaGraph,
-                    enterTransition = { fadeIn(tween(HiqeoMotion.SCREEN_FADE_MS)) },
-                    exitTransition = { fadeOut(tween(HiqeoMotion.TAB_FADE_MS)) },
+                    enterTransition = { if (tabFades.betweenTabs) EnterTransition.None else fadeIn(tween(HiqeoMotion.SCREEN_FADE_MS)) },
+                    exitTransition = { if (tabFades.betweenTabs) ExitTransition.None else fadeOut(tween(HiqeoMotion.TAB_FADE_MS)) },
                 ) {
-                    tabGraphs(navController, state, authViewModel)
+                    tabGraphs(tabFades)
                     composable<PetaDetail> {
                         MountainDetailScreen(
                             onBack = navController::popBackStack,
@@ -432,78 +449,76 @@ private fun NavHostController.switchTab(graph: Any) {
     }
 }
 
-private fun androidx.navigation.NavGraphBuilder.tabGraphs(nav: NavHostController, state: AuthUiState, authViewModel: AuthViewModel) {
-    navigation<BerandaGraph>(startDestination = BerandaHome) {
-        composable<BerandaHome> {
-            BerandaScreen(
-                onOpen = { link ->
-                    when (link) {
-                        BerandaLink.Profil -> if (state.signedIn) nav.switchTab(ProfilGraph) else nav.navigate(Akun)
-                        BerandaLink.Akun -> nav.navigate(Akun)
-                        BerandaLink.Notifikasi -> nav.navigate(NotifikasiRoute)
-                        BerandaLink.SiapNaik -> nav.navigate(SiapNaikRoute)
-                        BerandaLink.Lacak -> nav.switchTab(LacakGraph)
-                        BerandaLink.Sos -> nav.navigate(SosRoute)
-                        BerandaLink.P3k -> nav.navigate(P3kRoute)
-                        BerandaLink.Pencapaian -> nav.navigate(PencapaianRoute)
-                        BerandaLink.Plus -> nav.navigate(PaywallRoute())
-                        BerandaLink.Panduan -> nav.navigate(PanduanPemulaRoute())
-                    }
-                },
-                onOpenKartu = { nav.navigate(Kartu(it)) },
-                onOpenWeather = { mountainId, trailId -> nav.navigate(CuacaRute(mountainId, trailId)) },
-            )
-        }
-    }
-    navigation<PetaGraph>(startDestination = PetaHome) {
-        composable<PetaHome> { MountainListScreen(onOpen = { nav.navigate(PetaDetail(it)) }) }
-    }
-    navigation<LacakGraph>(startDestination = LacakHome) {
-        composable<LacakHome> {
-            LacakHomeScreen(
-                onHiking = { nav.navigate(SiapNaikRoute) },
-                onOpenLive = { nav.navigate(LacakLive(it)) },
-                onRiwayat = { nav.navigate(RiwayatRoute) },
-                onAnalytics = { nav.navigate(AnalitikRoute) },
-                onRecap = { nav.navigate(RekapRoute) },
-                onSignIn = { nav.navigate(Akun) },
-                onOpenPaywall = { nav.navigate(PaywallRoute(requireFullSocial = true)) },
-            )
-        }
-    }
-    navigation<GrupGraph>(startDestination = GrupHome) {
-        composable<GrupHome> {
-            SocialScreen(
-                onOpenCommunity = { nav.navigate(KomunitasChat(it)) },
-                onSignIn = { nav.navigate(Akun) },
-                onOpenPaywall = { nav.navigate(PaywallRoute(requireFullSocial = true)) },
-                onOpenProfile = { nav.navigate(ProfilPublik(it)) },
-                onOpenSettings = { nav.navigate(PengaturanRoute()) },
-            )
-        }
-    }
-    navigation<ProfilGraph>(startDestination = ProfilHome) {
-        composable<ProfilHome> {
-            ProfileScreen(
-                onOpen = { link ->
-                    when (link) {
-                        ProfileLink.Akun -> nav.navigate(Akun)
-                        ProfileLink.Lacak -> nav.switchTab(LacakGraph)
-                        ProfileLink.Riwayat -> nav.navigate(RiwayatRoute)
-                        ProfileLink.Teman -> nav.navigate(TemanRoute)
-                        ProfileLink.Pencapaian -> nav.navigate(PencapaianRoute)
-                        ProfileLink.Kontak -> nav.navigate(KontakDarurat)
-                        ProfileLink.Plus -> nav.navigate(PaywallRoute())
-                        ProfileLink.Langganan -> nav.navigate(KelolaLanggananRoute)
-                        ProfileLink.Pengaturan -> nav.navigate(PengaturanRoute())
-                    }
-                },
-                onOpenKartu = { nav.navigate(Kartu(it)) },
-                signIn = {
-                    SnackbarEffect(state.error, authViewModel::clearError)
-                    SignInButtons(state, authViewModel)
-                },
-            )
-        }
+/** Rute tab hanya membawa transisi dan tumpukan navigasinya; layarnya digambar [TabHost] lewat [TabScreen]. */
+private fun NavGraphBuilder.tabGraphs(fades: TabFades) {
+    navigation<BerandaGraph>(startDestination = BerandaHome) { composable<BerandaHome> { TabFade(tabIndex(BerandaGraph), fades) } }
+    navigation<PetaGraph>(startDestination = PetaHome) { composable<PetaHome> { TabFade(tabIndex(PetaGraph), fades) } }
+    navigation<LacakGraph>(startDestination = LacakHome) { composable<LacakHome> { TabFade(tabIndex(LacakGraph), fades) } }
+    navigation<GrupGraph>(startDestination = GrupHome) { composable<GrupHome> { TabFade(tabIndex(GrupGraph), fades) } }
+    navigation<ProfilGraph>(startDestination = ProfilHome) { composable<ProfilHome> { TabFade(tabIndex(ProfilGraph), fades) } }
+}
+
+private fun tabIndex(graph: Any) = tabs.indexOfFirst { it.graph == graph }
+
+private fun NavDestination?.isTabHome() = this != null && tabs.any { hasRoute(it.home) }
+
+@Composable
+private fun TabScreen(graph: Any, nav: NavHostController, authViewModel: AuthViewModel) {
+    when (graph) {
+        BerandaGraph -> BerandaScreen(
+            onOpen = { link ->
+                when (link) {
+                    BerandaLink.Profil -> if (authViewModel.state.value.signedIn) nav.switchTab(ProfilGraph) else nav.navigate(Akun)
+                    BerandaLink.Akun -> nav.navigate(Akun)
+                    BerandaLink.Notifikasi -> nav.navigate(NotifikasiRoute)
+                    BerandaLink.SiapNaik -> nav.navigate(SiapNaikRoute)
+                    BerandaLink.Lacak -> nav.switchTab(LacakGraph)
+                    BerandaLink.Sos -> nav.navigate(SosRoute)
+                    BerandaLink.P3k -> nav.navigate(P3kRoute)
+                    BerandaLink.Pencapaian -> nav.navigate(PencapaianRoute)
+                    BerandaLink.Plus -> nav.navigate(PaywallRoute())
+                    BerandaLink.Panduan -> nav.navigate(PanduanPemulaRoute())
+                }
+            },
+            onOpenKartu = { nav.navigate(Kartu(it)) },
+            onOpenWeather = { mountainId, trailId -> nav.navigate(CuacaRute(mountainId, trailId)) },
+        )
+        PetaGraph -> MountainListScreen(onOpen = { nav.navigate(PetaDetail(it)) })
+        LacakGraph -> LacakHomeScreen(
+            onHiking = { nav.navigate(SiapNaikRoute) },
+            onOpenLive = { nav.navigate(LacakLive(it)) },
+            onRiwayat = { nav.navigate(RiwayatRoute) },
+            onAnalytics = { nav.navigate(AnalitikRoute) },
+            onRecap = { nav.navigate(RekapRoute) },
+            onSignIn = { nav.navigate(Akun) },
+            onOpenPaywall = { nav.navigate(PaywallRoute(requireFullSocial = true)) },
+        )
+        GrupGraph -> SocialScreen(
+            onOpenCommunity = { nav.navigate(KomunitasChat(it)) },
+            onSignIn = { nav.navigate(Akun) },
+            onOpenPaywall = { nav.navigate(PaywallRoute(requireFullSocial = true)) },
+            onOpenProfile = { nav.navigate(ProfilPublik(it)) },
+            onOpenSettings = { nav.navigate(PengaturanRoute()) },
+        )
+        ProfilGraph -> ProfileScreen(
+            onOpen = { link ->
+                when (link) {
+                    ProfileLink.Akun -> nav.navigate(Akun)
+                    ProfileLink.Lacak -> nav.switchTab(LacakGraph)
+                    ProfileLink.Riwayat -> nav.navigate(RiwayatRoute)
+                    ProfileLink.Teman -> nav.navigate(TemanRoute)
+                    ProfileLink.Pencapaian -> nav.navigate(PencapaianRoute)
+                    ProfileLink.Kontak -> nav.navigate(KontakDarurat)
+                    ProfileLink.Plus -> nav.navigate(PaywallRoute())
+                    ProfileLink.Langganan -> nav.navigate(KelolaLanggananRoute)
+                    ProfileLink.Pengaturan -> nav.navigate(PengaturanRoute())
+                }
+            },
+            onOpenKartu = { nav.navigate(Kartu(it)) },
+            signIn = {
+                val state by authViewModel.state.collectAsStateWithLifecycle()
+                SignInButtons(state, authViewModel)
+            },
+        )
     }
 }

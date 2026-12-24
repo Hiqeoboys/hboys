@@ -24,6 +24,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -140,7 +142,8 @@ internal fun liftMeshRoles(roles: List<Color>): List<Color> =
 /** Transisi palet `HiqeoAnimatedGradientCard`: 700 ms easeInOutCubic, langsung berganti saat reduce motion. */
 @Composable
 private fun animatedMeshSpec(palette: MeshPalette): MeshSpec {
-    val reduce = LocalVisualEffectPolicy.current.reduceMotion
+    // Tanpa shader GPU, setiap langkah transisi berarti satu bitmap mesh baru.
+    val reduce = LocalVisualEffectPolicy.current.let { it.reduceMotion || it.light }
     val progress = remember { Animatable(1f) }
     var from by remember { mutableStateOf(palette.spec()) }
     var to by remember { mutableStateOf(from) }
@@ -156,7 +159,7 @@ private fun animatedMeshSpec(palette: MeshPalette): MeshSpec {
 }
 
 /**
- * Port `HiqeoGradientCard`: mesh `hiqeo_mesh.frag` (AGSL di API 33+, bitmap CPU dengan rumus sama di bawahnya), tepi
+ * Port `HiqeoGradientCard`: mesh `hiqeo_mesh.frag` (AGSL di API 33+, bitmap CPU dengan rumus sama di bawahnya dan di mode ringan), tepi
  * kaca ganda, dan dua glow berwarna. [animatePalette] = `HiqeoAnimatedGradientCard`. Isi memakai tinta [MeshInk].
  */
 @Composable
@@ -174,6 +177,7 @@ fun GradientCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val dark = LocalHiqeoColors.current.isDark
+    val policy = LocalVisualEffectPolicy.current
     val shape = RoundedCornerShape(radius)
     val k = glowIntensity.coerceIn(0f, 1.4f)
     val spec = if (animatePalette) animatedMeshSpec(palette) else remember(palette) { palette.spec() }
@@ -181,15 +185,15 @@ fun GradientCard(
         modifier
             .then(
                 if (k > 0f) {
-                    Modifier.dropShadow(shape, HiqeoShadow.meshGlow(spec.glow, dark, k)).dropShadow(shape, HiqeoShadow.meshGlowSecondary(spec.secondaryGlow, dark, k))
+                    Modifier.layeredShadow(shape, HiqeoShadow.meshGlow(spec.glow, dark, k), HiqeoShadow.meshGlowSecondary(spec.secondaryGlow, dark, k))
                 } else Modifier,
             )
             .clip(shape)
             .drawWithCache {
                 val roles = liftMeshRoles(spec.roles)
                 val r = radius.toPx()
-                val shader = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) ShaderBrush(meshRuntimeShader(roles, size.width, size.height)) else null
-                val bitmap by lazy(LazyThreadSafetyMode.NONE) { meshBitmap(roles, size.width, size.height).asImageBitmap() }
+                val shader = if (policy.meshShader && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) ShaderBrush(meshRuntimeShader(roles, size.width, size.height)) else null
+                val bitmap by lazy(LazyThreadSafetyMode.NONE) { cachedMeshBitmap(roles, size.width, size.height).asImageBitmap() }
                 onDrawBehind {
                     // RuntimeShader tidak didukung kanvas perangkat lunak (tangkapan layar View.draw).
                     if (shader != null && drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
@@ -208,6 +212,11 @@ fun GradientCard(
         CompositionLocalProvider(LocalContentColor provides MeshInk.primary) { content() }
     }
 }
+
+/** Dua bayangan bertumpuk Prism; mode ringan hanya menggambar [first]. */
+@Composable
+internal fun Modifier.layeredShadow(shape: Shape, first: Shadow, second: Shadow): Modifier =
+    dropShadow(shape, first).then(if (LocalVisualEffectPolicy.current.layeredShadows) Modifier.dropShadow(shape, second) else Modifier)
 
 private fun argb(vararg values: Long) = values.map { Color(it) }
 

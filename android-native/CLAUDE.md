@@ -244,6 +244,41 @@ Rencana dan keputusan K1 sampai K14 ada di `docs/batch-6-rencana.md`; status dan
 - Atribusi peta di video digambar `drawAttribution`, dan 80 px terbawah bingkai peta harus tetap kosong untuknya dan untuk logo Mapbox.
 - `KartuSharer.newFile` dan `exportPng` membersihkan `cacheDir/share/`. Jangan memanggilnya selama ekspor video berjalan.
 
+### Perbaikan dari uji perangkat fisik (Desember 2026)
+
+Status dan daftar uji HP ada di `docs/audit-ui-tersisa.md` (Batch 7). Tanpa endpoint, tabel, atau dependensi baru. Izin baru: `FOREGROUND_SERVICE_DATA_SYNC`.
+
+Login:
+
+- Google memakai `GetSignInWithGoogleOption` (alur tombol), bukan One Tap. `GoogleCredentialClient.idToken` selalu mengembalikan token atau melempar `ApiException`; tidak ada jalur `null`. Play Services memakai tipe "dibatalkan" juga untuk akun yang ditolak (misalnya `[16]`), jadi hanya pembatalan tanpa kode yang dianggap batal oleh pengguna.
+- `AuthRepository.openSession` menukar token di `NonCancellable` dan mengambil profil bila server tidak mengirimnya. Akun lama baru dilepas setelah akun baru diterima (`switchGoogleAccount`).
+- `TokenStore`: sesi berlaku di memori dulu, lalu disimpan. Kegagalan Keystore atau disk menjadi `SESSION_NOT_SAVED`. Perubahan dari refresh atau profil wajib lewat `replaceBlocking`, supaya respons akun lama tidak menimpa akun baru.
+- Sesi hanya dihapus bila server menolak refresh token. Kegagalan jaringan tidak mengeluarkan akun.
+- Galat akun tampil lewat satu `SnackbarEffect` di `HiqeoNavHost` untuk semua layar (kecuali Lengkapi Profil). Jangan menambah snackbar galat akun di layar lain. `AuthUiState.offerBrowser` menampilkan "Masuk lewat browser".
+
+Tab utama:
+
+- Kelima tab hidup di `ui/TabHost.kt`, di bawah `NavHost`. Rute tab di `NavHost` kosong dan hanya meneruskan transisinya lewat `TabFade`. Tab yang pernah dibuka tetap tersusun; saat tersembunyi ia tidak diukur, tidak digambar, dan siklus hidupnya CREATED. ViewModel tab milik Activity.
+- Jendela (`Dialog`) dan animasi tanpa akhir di layar tab wajib memeriksa `LocalTabActive`; `HiqeoDialog`, `MediaViewer`, dan `ambientMotion()` sudah melakukannya. Flow cukup memakai `collectAsStateWithLifecycle`.
+- `AchievementSyncer.recomputeIfStale()` dipakai saat membuka tab; `recompute()` memuat titik GPS semua sesi.
+- Nilai kolom teks harus berasal dari state yang berubah seketika (`MountainListViewModel.query`), bukan dari hasil `combine`. Nilai yang terlambat membuat huruf hilang saat mengetik cepat.
+- Tes yang butuh penyusunan ulang Compose memakai `Recomposer` sendiri seperti `TabHostTest`. Recomposer bawaan hanya bekerja di tes Compose pertama dalam satu JVM.
+
+Mode ringan (`VisualEffectPolicy.light`):
+
+- Aktif di perangkat lemah (`isLowRamDevice`, sampai 4 inti, RAM di bawah 4 GiB, atau di bawah API 29), baterai kritis, atau Penghemat Baterai. Kebijakan dibaca ulang saat aplikasi tampil dan saat Penghemat Baterai berubah.
+- Yang dimatikan: blur kaca, ayunan latar, animasi hias, gooey, bayangan kedua, dan mesh AGSL (diganti bitmap yang di-cache). Susunan, warna, dan mesh tetap sama.
+- Efek mahal baru wajib memeriksa sifat turunannya (`glassBlur`, `ambientMotion`, `layeredShadows`, `meshShader`, `backgroundDrift`), bukan `deviceTier` langsung. Sumber blur memakai `Modifier.glassSource`, bukan `hazeSource`.
+- Tanpa blur, kaca memakai `glassFillFallback` yang hampir pekat, supaya teks di belakangnya tidak terbaca tembus.
+
+Peta offline:
+
+- Unduhan milik `OfflineMapWorker` (WorkManager, foreground service `dataSync`), satu pekerjaan unik per jalur. GPX diunduh lebih dulu, lalu ubin jalur itu saja. Status dan kemajuan dibaca dari WorkManager lewat `offlineStates`, bukan disimpan di ViewModel.
+- `OfflineManager` Mapbox hanya boleh dipanggil dari main thread. Dari thread lain callback-nya tidak pernah datang dan tidak ada galat. Semua panggilannya ada di `MapboxOfflineMapStore`.
+- Setelah sambungan putus sesaat, Mapbox bisa diam selamanya. Worker membatalkan dan mengulang bila selama 3 menit tidak ada kemajuan dan hampir tidak ada data masuk (`failWhenStalled`); ubin yang sudah masuk tidak diunduh ulang.
+- Ukuran dan persen hanya dari Mapbox (`OfflineMapStore.estimate`), dihitung per byte. Jangan menampilkan `OfflineMapSizeEstimator`: hasilnya 9 MB untuk unduhan 110 MB. Jalur di gunung yang sama berbagi paket ubin, jadi sisa unduhan jalur lain dihitung ulang setelah satu jalur selesai atau dihapus.
+- Tipe `dataSync` harus dideklarasikan di Play Console sebelum rilis.
+
 ### Inventaris endpoint
 
 - Fase 1–5 (sudah; detail di `docs/arsip-fase-1-5.md`): `/v1/auth/*`, `/v1/profiles/*` (kecuali `batch`/`lookup`), `/v1/catalog/mountains`, `/v1/catalog/gpx/{trailId}`, `/v1/hikes/sync`, `GET /v1/hikes`, `/v1/sos/*`, `/v1/safety/contacts/*`, `/v1/notifications/*`, `/v1/presence/*`, `/v1/friends/*`, `/v1/reports`, `/v1/media/presign`, `/v1/achievements/*`, `/v1/users/{id}/achievements`, `/v1/communities/*`, `GET /v1/ws`, `/v1/mutes`.
@@ -291,6 +326,8 @@ Windows tanpa `java` di PATH: set `JAVA_HOME` ke JBR Android Studio dulu.
 Bila Gradle gagal dengan `Unable to establish loopback connection` (sandbox memblokir socket AF_UNIX `Selector` JDK), set `JAVA_TOOL_OPTIONS="-Djdk.net.unixdomain.tmpdir=C:\nonexistent_uds_dir"`.
 
 APK untuk dipasang manual di HP: `app/build/outputs/apk/dev/debug/app-dev-debug.apk` dari `./gradlew :app:assembleDevDebug`. Jangan kirim berkas dari `app/build/intermediates/` (hasil tombol Run) atau `*-release-unsigned.apk` (belum ditandatangani). `android.injected.testOnly=false` dan `android.buildOnlyTargetAbi=false` di `gradle.properties` menjaga APK jalur Run tetap bisa dipasang; peringatan "experimental" untuk opsi kedua disengaja.
+
+Untuk menilai kelancaran di HP, pakai `app/build/outputs/apk/dev/release/app-dev-release.apk` dari `./gradlew :app:assembleDevRelease` (ditandatangani kunci debug, bisa menimpa APK debug tanpa menghapus data). APK debug tidak pernah dikompilasi oleh Android dan membuka ulang semua berkas dex di setiap start, jadi jauh lebih lambat daripada versi rilis.
 
 Jangan menulis `/*` di dalam komentar Kotlin (misalnya path `` `/v1/friends/*` ``). Kotlin mendukung komentar blok bersarang sehingga sisa berkas ikut jadi komentar.
 

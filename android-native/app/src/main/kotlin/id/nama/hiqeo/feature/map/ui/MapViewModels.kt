@@ -1,6 +1,9 @@
 package id.nama.hiqeo.feature.map.ui
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -17,7 +20,6 @@ import id.nama.hiqeo.feature.map.data.MountainCatalogRepository
 import id.nama.hiqeo.feature.map.domain.MapTrail
 import id.nama.hiqeo.feature.map.domain.MountainDownloadStatus
 import id.nama.hiqeo.feature.map.domain.MountainPack
-import id.nama.hiqeo.feature.map.domain.OfflineMapSizeEstimator
 import id.nama.hiqeo.feature.map.offline.OfflineDownloadState
 import id.nama.hiqeo.feature.map.offline.OfflinePackRepository
 import id.nama.hiqeo.feature.map.offline.OfflinePackRepository.Companion.downloadKeyFor
@@ -40,6 +42,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
@@ -50,6 +53,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class MountainListUiState(
     val loading: Boolean = true,
@@ -75,7 +80,7 @@ internal fun List<MountainPack>.matching(query: String, province: String?): List
         (query.isBlank() || (listOf(p.name, p.province) + p.pack.trails.map { it.name }).any { it.contains(query.trim(), ignoreCase = true) })
 }
 
-private fun MountainPack.withOfflineStatus(downloaded: Set<String>, states: Map<String, OfflineDownloadState>): MountainPack {
+internal fun MountainPack.withOfflineStatus(downloaded: Set<String>, states: Map<String, OfflineDownloadState>): MountainPack {
     val keys = pack.trails.map { downloadKeyFor(id, it.id) } + id
     val status = when {
         keys.any { states[it] is OfflineDownloadState.Downloading } -> MountainDownloadStatus.Downloading
@@ -84,7 +89,9 @@ private fun MountainPack.withOfflineStatus(downloaded: Set<String>, states: Map<
         else -> MountainDownloadStatus.NotDownloaded
     }
     val progress = keys.mapNotNull { (states[it] as? OfflineDownloadState.Downloading)?.fraction }.maxOrNull() ?: 0.0
-    return copy(status = status, progress = progress)
+    // Kunci gunung = unduhan lama yang memuat semua jalur sekaligus.
+    val trails = if (id in downloaded) trailCount else pack.trails.count { downloadKeyFor(id, it.id) in downloaded }
+    return copy(status = status, progress = progress, downloadedTrails = trails)
 }
 
 @HiltViewModel
@@ -121,7 +128,14 @@ class MountainListViewModel @Inject constructor(
         }
     }
 
-    fun setQuery(q: String) = filter.update { q to it.second }
+    /** Isi kolom cari. Bukan dari [state]: nilainya terlambat satu putaran, dan huruf hilang saat mengetik cepat. */
+    var query by mutableStateOf("")
+        private set
+
+    fun search(q: String) {
+        query = q
+        filter.update { q to it.second }
+    }
 
     /** null = "Semua". */
     fun setProvince(p: String?) = filter.update { it.first to p }
@@ -130,7 +144,8 @@ class MountainListViewModel @Inject constructor(
 data class TrailRow(
     val trail: MapTrail,
     val guide: TrailGuideDto?,
-    val estimateMb: Int,
+    /** Unduhan yang dibutuhkan jalur ini saja; setelah terunduh, ukuran sebenarnya di HP. Null = belum diketahui. */
+    val sizeBytes: Long?,
     val downloaded: Boolean,
     val download: OfflineDownloadState?,
     /** Slot peta offline gratis dipakai peta lain (K4). */
@@ -162,7 +177,7 @@ data class MountainDetailUiState(
     val refreshing: Boolean = false,
 )
 
-private data class OfflineSnapshot(val downloaded: Set<String>, val states: Map<String, OfflineDownloadState>, val slotHolder: String?)
+private data class OfflineSnapshot(val sizes: Map<String, Long>, val states: Map<String, OfflineDownloadState>, val slotHolder: String?)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
@@ -182,7 +197,7 @@ class MountainDetailViewModel @Inject constructor(
     private val mountainId: String = checkNotNull(savedStateHandle["mountainId"])
     private val pack = MutableStateFlow<MountainPack?>(null)
     private val guides = MutableStateFlow<Map<String, TrailGuideDto>>(emptyMap())
-    /** Byte per trailId: estimasi lokal, diganti estimasi TileStore bila tersedia. */
+    /** Byte per trailId dari Mapbox. Estimasi lokal tidak ditampilkan: hasilnya 9 MB untuk unduhan yang ternyata 110 MB. */
     private val estimates = MutableStateFlow<Map<String, Long>>(emptyMap())
 
     private val selectedTrailId = MutableStateFlow<String?>(null)
@@ -191,13 +206,14 @@ class MountainDetailViewModel @Inject constructor(
     private val reloads = MutableStateFlow(0)
     private val hasPlus = plus.access.map { it.hasPlus }.distinctUntilChanged()
 
-    private val offlineSnapshot = combine(offline.downloaded, offline.states, hasPlus) { done, states, _ -> OfflineSnapshot(done, states, guard.slotHolder(done)) }
+    private val offlineSnapshot = combine(offline.sizes, offline.states, hasPlus) { sizes, states, _ -> OfflineSnapshot(sizes, states, guard.slotHolder(sizes.keys)) }
 
     private val rows = combine(pack, guides, estimates, offlineSnapshot) { p, g, est, snapshot ->
         p?.pack?.trails.orEmpty().map { t ->
             val key = downloadKeyFor(mountainId, t.id)
+            val stored = snapshot.sizes[key]
             TrailRow(
-                t, g[t.id], ((est[t.id] ?: 0L) / (1024 * 1024)).toInt(), key in snapshot.downloaded, snapshot.states[key],
+                t, g[t.id], stored ?: est[t.id], stored != null, snapshot.states[key],
                 locked = snapshot.slotHolder != null && snapshot.slotHolder != key,
             )
         }
@@ -272,11 +288,11 @@ class MountainDetailViewModel @Inject constructor(
             val p = catalog.pack(mountainId) ?: return@launch
             pack.value = p
             offline.refresh()
-            for (t in p.pack.trails) {
-                val geometry = catalog.geometryFor(p, t.id)
-                val local = OfflineMapSizeEstimator.estimateForGeometry(geometry, p.pack.offline.minZoom, p.pack.offline.maxZoom).totalBytes
-                estimates.update { it + (t.id to local) }
-                offline.estimateBytes(downloadKeyFor(mountainId, t.id), p, geometry)?.let { real -> estimates.update { it + (t.id to real) } }
+            // Jalur di gunung yang sama berbagi paket ubin, jadi sisa unduhannya dihitung ulang setiap ada peta yang selesai atau dihapus.
+            combine(offline.downloaded, reloads) { _, _ -> }.collectLatest {
+                for (t in p.pack.trails) {
+                    offline.downloadBytes(downloadKeyFor(mountainId, t.id), p, t.id, catalog.geometryFor(p, t.id))?.let { bytes -> estimates.update { it + (t.id to bytes) } }
+                }
             }
         }
         viewModelScope.launch { guides.value = catalog.guides() }
@@ -285,22 +301,23 @@ class MountainDetailViewModel @Inject constructor(
     /** trailId yang menunggu konfirmasi unduh lewat data seluler (setelan "Unduh hanya lewat Wi-Fi"). */
     val mobileDataPrompt = MutableStateFlow<String?>(null)
 
+    /** Dua ketukan cepat pada jalur berbeda diperiksa bergantian, supaya keduanya tidak sama-sama lolos slot gratis. */
+    private val downloadLock = Mutex()
+
+    /** Mengunduh jalur [trailId] saja, dan menjadikannya jalur yang tampil di layar. */
     fun download(trailId: String, allowMobileData: Boolean = false) {
-        val p = pack.value ?: return
         mobileDataPrompt.value = null
+        selectTrail(trailId)
         viewModelScope.launch {
-            if (!allowMobileData && preferences.isWifiOnlyDownload() && context.isOnCellularOnly()) {
-                mobileDataPrompt.value = trailId
-                return@launch
+            val wifiOnly = !allowMobileData && preferences.isWifiOnlyDownload()
+            downloadLock.withLock {
+                val gate = guard.evaluateDownload(downloadKeyFor(mountainId, trailId), offline.downloaded.value + offline.activeKeys())
+                when {
+                    !gate.allowed -> gatePrompt.value = gatePromptFor(gate.blockerKey, download = true)
+                    wifiOnly && context.isOnCellularOnly() -> mobileDataPrompt.value = trailId
+                    else -> offline.download(mountainId, trailId, wifiOnly)
+                }
             }
-            val key = downloadKeyFor(mountainId, trailId)
-            val occupied = offline.downloaded.value + offline.states.value.filterValues { it is OfflineDownloadState.Downloading }.keys
-            val gate = guard.evaluateDownload(key, occupied)
-            if (!gate.allowed) {
-                gatePrompt.value = gatePromptFor(gate.blockerKey, download = true)
-                return@launch
-            }
-            offline.download(p, trailId, catalog.geometryFor(p, trailId), estimates.value[trailId] ?: 0L)
         }
     }
 
@@ -321,7 +338,6 @@ class MountainDetailViewModel @Inject constructor(
         val prompt = gatePrompt.value ?: return
         gatePrompt.value = null
         viewModelScope.launch {
-            if (offline.states.value[prompt.blockerKey] is OfflineDownloadState.Downloading) offline.cancel(prompt.blockerKey)
             offline.delete(prompt.blockerKey)
         }
     }

@@ -25,7 +25,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import id.nama.hiqeo.ui.glass.LocalVisualEffectPolicy
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import kotlin.math.PI
 import kotlin.math.abs
@@ -105,7 +104,7 @@ internal fun pikoFace(expression: PikoExpression, motion: PikoMotion, gaze: Offs
 
 /**
  * Port `PikoCompanion`: digambar di Canvas seperti di Flutter, tanpa aset. Mengambang ±1,4 unit setiap 3,4 detik dan diam
- * saat reduce motion. [gaze] (−1..1) mengarahkan mata pada [PikoExpression.Read]; naikkan [beat] untuk mengulang gelengan
+ * bila [ambientMotion] mati. [gaze] (−1..1) mengarahkan mata pada [PikoExpression.Read]; naikkan [beat] untuk mengulang gelengan
  * atau lompatan saat ekspresinya sama.
  */
 @Composable
@@ -118,7 +117,7 @@ fun Piko(
     beat: Int = 0,
 ) {
     val dark = LocalHiqeoColors.current.isDark
-    val moving = !LocalVisualEffectPolicy.current.reduceMotion
+    val moving = ambientMotion()
     val clock = remember { mutableLongStateOf(0L) }
     LaunchedEffect(moving) {
         while (moving) withInfiniteAnimationFrameMillis { clock.longValue = it }

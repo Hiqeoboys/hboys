@@ -37,7 +37,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.shadow.Shadow
@@ -77,6 +76,7 @@ import id.nama.hiqeo.ui.components.SnackbarEffect
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.theme.HiqeoColors
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
+import id.nama.hiqeo.ui.components.layeredShadow
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import java.time.Duration
 import java.time.Instant
@@ -298,8 +298,11 @@ private fun NotificationCard(item: NotificationDto, onClick: () -> Unit) {
             .then(
                 if (unread) {
                     Modifier
-                        .dropShadow(shape, Shadow(radius = 14.dp, color = category.accent.copy(alpha = if (c.isDark) 0.16f else 0.10f), offset = DpOffset(0.dp, 4.dp)))
-                        .dropShadow(shape, Shadow(radius = 6.dp, color = Color.Black.copy(alpha = if (c.isDark) 0.22f else 0.04f), offset = DpOffset(0.dp, 2.dp)))
+                        .layeredShadow(
+                            shape,
+                            Shadow(radius = 14.dp, color = category.accent.copy(alpha = if (c.isDark) 0.16f else 0.10f), offset = DpOffset(0.dp, 4.dp)),
+                            Shadow(radius = 6.dp, color = Color.Black.copy(alpha = if (c.isDark) 0.22f else 0.04f), offset = DpOffset(0.dp, 2.dp)),
+                        )
                 } else Modifier,
             )
             .clip(shape)

@@ -3,6 +3,7 @@ package id.nama.hiqeo.ui.components
 import android.graphics.Bitmap
 import android.graphics.RuntimeShader
 import android.os.Build
+import android.util.LruCache
 import androidx.annotation.RequiresApi
 import androidx.compose.ui.graphics.Color
 import kotlin.math.PI
@@ -159,3 +160,12 @@ internal fun meshBitmap(roles: List<Color>, width: Float, height: Float): Bitmap
 }
 
 private const val MESH_BITMAP_SIZE = 96
+
+/** Kartu yang sama di tab lain atau saat digulir kembali tidak menghitung ulang ±9.000 piksel di main thread. */
+private val meshCache = LruCache<Pair<List<Color>, Int>, Bitmap>(24)
+
+internal fun cachedMeshBitmap(roles: List<Color>, width: Float, height: Float): Bitmap {
+    // Rasio dibulatkan ke 5%: beda sekecil itu tidak terlihat pada gradasi, dan ukuran kartu yang hampir sama berbagi bitmap.
+    val key = roles to (width / max(height, 1f) * 20).roundToInt()
+    return meshCache[key] ?: meshBitmap(roles, width, height).also { meshCache.put(key, it) }
+}

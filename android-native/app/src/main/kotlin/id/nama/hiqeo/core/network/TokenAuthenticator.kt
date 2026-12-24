@@ -55,8 +55,9 @@ class TokenAuthenticator(
             return null // Offline: sesi dipertahankan, request berikutnya mencoba lagi.
         }
         response.use {
+            val same = { stored: StoredSession -> stored.refreshToken == current.refreshToken }
             if (it.code == 400 || it.code == 401) {
-                tokenStore.clearBlocking()
+                tokenStore.replaceBlocking(same) { null }
                 return null
             }
             if (!it.isSuccessful) return null
@@ -66,8 +67,11 @@ class TokenAuthenticator(
                 return null
             }
             val next = StoredSession(pair.accessToken, pair.refreshToken, pair.user ?: current.user)
-            tokenStore.saveBlocking(next)
-            return next
+            return try {
+                next.takeIf { tokenStore.replaceBlocking(same) { next } }
+            } catch (_: ApiException) {
+                next // Gagal ditulis ke disk, tetapi token baru sudah berlaku di memori.
+            }
         }
     }
 

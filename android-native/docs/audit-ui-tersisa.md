@@ -10,7 +10,9 @@ Lokasi berkas relatif terhadap `app/src/main/kotlin/id/nama/hiqeo/`. Nomor baris
 
 **Status 24 Desember 2026:** Batch 6A (Kelola Langganan dan Verifikasi Pelajar), 6B (peta riwayat layar penuh), dan 6C (video Rekap) selesai di kode, menunggu uji di HP fisik. Dengan ini Batch 6 selesai di kode.
 
-**Status 25 Desember 2026:** Batch 8 (Lacak, Beranda, Analitik, Riwayat, Kartu, Profil publik, dan Cuaca Rute) selesai di kode, menunggu uji di HP fisik.
+**Status 25 Desember 2026:** Batch 7 (login Google, kinerja HP low-end, perpindahan tab, unduhan peta) selesai di kode, menunggu uji di HP fisik.
+
+**Status 25 Desember 2026 (2):** Batch 8 (Lacak, Beranda, Analitik, Riwayat, Kartu, Profil publik, dan Cuaca Rute) selesai di kode, menunggu uji di HP fisik.
 
 ## Ringkasan
 
@@ -510,6 +512,56 @@ Ukuran selesai (terpenuhi di kode): Rekap bisa dibagikan sebagai video, dan loka
 6. Mode pesawat di daerah yang belum pernah dibuka: video tetap jadi dengan bentuk rute, disertai pesannya.
 7. Tahun tanpa titik GPS: tombol nonaktif dan alasannya terbaca.
 8. Skala huruf 0,9 dan 1,3 di layar 360 dp, dan TalkBack pada progres serta pratinjau.
+
+### Batch 7: Masalah dari uji perangkat fisik (Tinggi) — kode selesai, menunggu uji di HP fisik
+
+Empat masalah yang ditemukan di HP: login Google kembali ke tamu, aplikasi berat di HP low-end, pindah tab ±1 detik, dan peta tidak bisa diunduh. Keputusan yang harus dijaga ada di `CLAUDE.md`, bagian "Perbaikan dari uji perangkat fisik".
+
+Akar masalah dan perbaikannya:
+
+| Masalah | Akar masalah | Perbaikan |
+|---|---|---|
+| Login Google tetap tamu | `GetCredentialCancellationException` selalu dianggap "pengguna membatalkan" dan dibuang tanpa pesan. Play Services memakai tipe yang sama saat akun ditolak (misalnya `[16]`), jadi pengguna yang sudah memilih akun kembali ke tamu tanpa penjelasan. Celah lain: "Ganti akun" mengeluarkan akun lama lebih dulu, `GET /v1/profiles/me` tanpa profil menghapus sesi, dan kegagalan Keystore menutup aplikasi. Kode `[16]` belum direproduksi di HP; pemicunya biasanya SHA-1 yang belum terdaftar atau One Tap yang sedang ditahan. | Alur tombol `GetSignInWithGoogleOption`, setiap kegagalan menjadi galat berkode yang tampil di semua layar, dan cadangan "Masuk lewat browser". Akun lama baru dilepas setelah akun baru diterima. |
+| Berat di HP low-end | Blur, ayunan latar, bayangan ganda, dan mesh aktif terus di hampir semua HP. | Mode ringan otomatis (`VisualEffectPolicy.light`). |
+| Pindah tab ±1 detik | `NavHost` membuang dan menyusun ulang layar tab setiap kali pindah, ditambah transisi dan hitung ulang lencana. | Tab tetap terpasang di `TabHost`; tab tujuan langsung tampil. |
+| Peta tidak bisa diunduh | `OfflineManager` dipanggil dari thread latar. Mapbox tidak mengirim callback dan tidak melempar galat. | Dipanggil dari main thread, dan unduhan pindah ke `OfflineMapWorker` per jalur. |
+
+Diukur di emulator (API 37, 4 GB, APK rilis, dari ketukan sampai layar berubah):
+
+| | Tab baru dibuka pertama kali | Tab yang sudah pernah dibuka |
+|---|---|---|
+| Sebelum | 83 sampai 911 ms | 52 sampai 205 ms |
+| Sesudah, APK baru dipasang | 102 sampai 316 ms | 35 sampai 83 ms |
+| Sesudah, setelah kompilasi profil | 44 sampai 234 ms | 34 sampai 41 ms |
+
+Tab yang dibuka pertama kali setelah aplikasi dinyalakan masih bisa melewati 150 ms. APK debug jauh lebih lambat karena Android tidak mengompilasinya.
+
+Peta diuji dengan Gunung Sumbing, Via Gajah Mungkur: hanya jalur itu yang diunduh, tetap berjalan di latar, berlanjut setelah proses dimatikan, selesai pada 110 MB (sama dengan ukuran yang ditampilkan), lalu terbuka di mode pesawat setelah aplikasi dinyalakan ulang. Gunung Merbabu, Via Selo: internet diputus di 10 MB, unduhan berlanjut dari 10 MB setelah internet kembali, dan selesai pada 41 MB.
+
+Ukuran di layar berasal dari Mapbox. Jalur di gunung yang sama berbagi paket ubin, jadi setelah satu jalur terunduh, jalur lain bisa tertulis "< 1 MB".
+
+Ikut diperbaiki: huruf yang hilang saat mengetik cepat di kolom cari tab Peta, dan teks di belakang kaca yang tembus saat blur mati.
+
+**[cek di HP]** untuk Batch 7. Pakai `app-dev-release.apk`, bukan APK debug:
+
+1. Login Google di HP yang dulu gagal. Bila masih gagal, catat pesan dan kodenya di layar.
+2. Batalkan pemilihan akun: tidak ada pesan galat. Matikan internet lalu masuk: ada pesan, dan tetap di layar yang sama.
+3. "Masuk lewat browser" setelah Google gagal, sampai kembali ke aplikasi dalam keadaan masuk.
+4. Ganti akun Google. Akun lama tetap masuk bila akun baru gagal.
+5. Buka aplikasi dalam mode pesawat: akun tetap masuk.
+6. Ketuk kelima tab bergantian dengan cepat, di HP low-end dan HP biasa. Posisi gulir setiap tab tidak berubah.
+7. Nyalakan Penghemat Baterai saat aplikasi terbuka: blur dan gerak latar berhenti, warna dan susunan kartu tetap sama. Matikan lagi: efek kembali.
+8. Buka kolom cari di tab Peta, lalu pindah tab: keyboard tertutup. Tombol Kembali menutup sheet lebih dulu sebelum pindah tab.
+9. Gunung dengan dua jalur: unduh satu jalur. Jalur lain tetap "Unduh", dan daftar menampilkan "1 dari 2 jalur".
+10. Saat mengunduh: keluar dari halaman, geser aplikasi dari daftar aplikasi terbaru, dan matikan layar. Notifikasi terus berjalan sampai selesai.
+11. Matikan internet di tengah unduhan lalu nyalakan lagi: unduhan berlanjut tanpa mulai dari nol.
+12. Mode pesawat: buka peta jalur yang sudah diunduh. Ubin Default, satelit, dan 3D tampil.
+13. Setelan "Unduh hanya lewat Wi-Fi" di Android 8 sampai 9 dan Android 12 ke atas.
+
+Sebelum rilis:
+
+- Pastikan di Google Cloud Console ada klien OAuth Android untuk setiap applicationId (`id.nama.hiqeo.dev`, `.staging`, dan `id.nama.hiqeo`) dengan SHA-1 kunci yang menandatanganinya. Untuk Play Store, pakai SHA-1 Play App Signing.
+- Deklarasikan foreground service `dataSync` di Play Console.
 
 ### Batch 8: Lacak, Beranda, Analitik, Riwayat, Kartu, Profil publik, Cuaca (Sedang) — kode selesai, menunggu uji di HP fisik
 
