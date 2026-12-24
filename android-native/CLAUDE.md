@@ -288,6 +288,8 @@ Windows tanpa `java` di PATH: set `JAVA_HOME` ke JBR Android Studio dulu.
 
 Bila Gradle gagal dengan `Unable to establish loopback connection` (sandbox memblokir socket AF_UNIX `Selector` JDK), set `JAVA_TOOL_OPTIONS="-Djdk.net.unixdomain.tmpdir=C:\nonexistent_uds_dir"`.
 
+APK untuk dipasang manual di HP: `app/build/outputs/apk/dev/debug/app-dev-debug.apk` dari `./gradlew :app:assembleDevDebug`. Jangan kirim berkas dari `app/build/intermediates/` (hasil tombol Run) atau `*-release-unsigned.apk` (belum ditandatangani). `android.injected.testOnly=false` dan `android.buildOnlyTargetAbi=false` di `gradle.properties` menjaga APK jalur Run tetap bisa dipasang; peringatan "experimental" untuk opsi kedua disengaja.
+
 Jangan menulis `/*` di dalam komentar Kotlin (misalnya path `` `/v1/friends/*` ``). Kotlin mendukung komentar blok bersarang sehingga sisa berkas ikut jadi komentar.
 
 ```bash
