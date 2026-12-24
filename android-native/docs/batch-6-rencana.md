@@ -1,6 +1,6 @@
 # Rencana Batch 6: Fitur Plus dan Riwayat
 
-Status: K1 sampai K14 dikonfirmasi (2026-12-24). 6A selesai di kode, menunggu uji di HP fisik. 6B dan 6C belum dikerjakan. Cabang: `feat/android-native`.
+Status: K1 sampai K14 dikonfirmasi (2026-12-24). 6A dan 6B selesai di kode, menunggu uji di HP fisik. 6C belum dikerjakan. Cabang: `feat/android-native`.
 
 ## Context
 
@@ -30,7 +30,7 @@ Hasil yang dituju: keempat fitur berjalan dengan kontrak backend yang ada, ditam
 |---|---|---|
 | K5 | Peta di video memakai **Mapbox Snapshotter**, bukan ubin Esri seperti Flutter. Susunan videonya tetap mengikuti Flutter. | Mapbox sudah terpasang, sudah menerima area peta dari fitur lain, dan bisa membaca paket offline. Esri menambah satu pihak ketiga yang menerima lokasi rute. Ini menyimpang dari Flutter. |
 | K6 | Endpoint rute terpisah, bukan menempelkan titik ke `recent_hikes`. | Satu profil memuat 10 sesi, masing-masing sampai 10.000 titik. Endpoint terpisah juga tidak menyalakan tombol di Flutter tanpa disengaja. |
-| K7 | Potongan privasi: titik dalam radius 300 sampai 600 m dari awal dan akhir rute dibuang. Radius berbeda per sesi, dihitung dari HMAC dengan rahasia server. Berlaku untuk jogging dan pendakian. | Radius tetap bisa ditebak pusatnya dari beberapa rute. Pendakian ikut dipotong karena rekaman sering lupa dihentikan sampai rumah. |
+| K7 | Potongan privasi: titik dalam radius 300 sampai 600 m dari awal dan akhir rute dibuang. Radius berbeda per sesi, dihitung dari HMAC dengan rahasia server. Berlaku untuk jogging dan pendakian. Rute impor Strava tidak dibuka ke orang lain sama sekali (ditambahkan saat 6B dikerjakan: ketentuan API Strava melarangnya). | Radius tetap bisa ditebak pusatnya dari beberapa rute. Pendakian ikut dipotong karena rekaman sering lupa dihentikan sampai rumah. |
 | K8 | Paket Pelajar tidak bisa dibeli sebelum terverifikasi. Tombolnya menjadi "Verifikasi Pelajar", sama seperti Flutter. | Server belum memeriksa status pelajar saat pembelian. Wajib ditambah di server sebelum Play Billing dipasang. |
 | K9 | Sakelar cadangan cloud tetap satu tempat di Pengaturan. Kelola Langganan menampilkan statusnya dan membuka bagian itu. | Flutter punya dua salinan sakelar yang bisa berbeda isi. |
 | K10 | Status riwayat langganan dihitung di HP dari tanggal, bukan dari kolom `status`. | Tabelnya hanya ditulis lewat panel admin, jadi "active" bisa sudah basi. |

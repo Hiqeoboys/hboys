@@ -1,5 +1,6 @@
 package id.nama.hiqeo.core.network
 
+import id.nama.hiqeo.core.network.dto.HikeRouteDto
 import id.nama.hiqeo.core.network.dto.ProfileEnvelope
 import id.nama.hiqeo.core.network.dto.PublicProfileEnvelope
 import id.nama.hiqeo.core.network.dto.RegisterRequest
@@ -42,4 +43,8 @@ interface ProfileApi {
     /** 404 `PROFILE_NOT_FOUND`. */
     @GET("v1/profiles/{userId}")
     suspend fun publicProfile(@Path("userId") userId: String): PublicProfileEnvelope
+
+    /** Selain untuk pemiliknya, awal dan akhir rute sudah dipotong server. 404 `ROUTE_NOT_FOUND` untuk semua penolakan. */
+    @GET("v1/profiles/{userId}/hikes/{hikeId}/route")
+    suspend fun hikeRoute(@Path("userId") userId: String, @Path("hikeId") hikeId: String): HikeRouteDto
 }

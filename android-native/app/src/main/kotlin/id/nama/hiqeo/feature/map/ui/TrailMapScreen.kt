@@ -2,7 +2,6 @@ package id.nama.hiqeo.feature.map.ui
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.graphics.Color as AndroidColor
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -37,7 +36,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -56,14 +54,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -82,27 +78,21 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
-import androidx.core.view.WindowCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mapbox.android.gestures.MoveGestureDetector
 import com.mapbox.maps.CameraOptions
 import com.mapbox.maps.EdgeInsets
-import com.mapbox.maps.MapLoadingErrorType
 import com.mapbox.maps.MapView
-import com.mapbox.maps.Style
 import com.mapbox.maps.plugin.animation.MapAnimationOptions
 import com.mapbox.maps.plugin.animation.easeTo
-import com.mapbox.maps.plugin.attribution.attribution
 import com.mapbox.maps.plugin.gestures.OnMapClickListener
 import com.mapbox.maps.plugin.gestures.OnMoveListener
 import com.mapbox.maps.plugin.gestures.gestures
-import com.mapbox.maps.plugin.logo.logo
 import id.nama.hiqeo.BuildConfig
 import id.nama.hiqeo.R
 import id.nama.hiqeo.core.geo.LatLng
-import id.nama.hiqeo.core.network.internetAvailability
 import id.nama.hiqeo.feature.tracking.service.hasFineLocation
 import id.nama.hiqeo.feature.tracking.service.isLocationEnabled
 import id.nama.hiqeo.feature.tracking.ui.openLocationSettings
@@ -191,7 +181,6 @@ private fun TrailMap(onBack: () -> Unit, onSiapNaik: () -> Unit, onOpenLive: () 
 
     val mapView = remember { trailMapView(context) }
     val bearing = remember { mutableDoubleStateOf(0.0) }
-    var style by remember { mutableStateOf<Style?>(null) }
 
     fun insets(top: Dp = 88.dp, side: Dp = 44.dp, bottom: Dp = 56.dp) = with(density) {
         EdgeInsets(
@@ -218,34 +207,9 @@ private fun TrailMap(onBack: () -> Unit, onSiapNaik: () -> Unit, onOpenLive: () 
     }
 
     // Gaya peta dan isinya.
-    var styleAttempt by remember { mutableIntStateOf(0) }
-    var styleFailed by remember { mutableStateOf(false) }
-    var tilesFailed by remember { mutableStateOf(false) }
-    var issueDismissed by remember { mutableStateOf(false) }
-    val online by remember(context) { context.internetAvailability() }.collectAsStateWithLifecycle(true)
     val saved by viewModel.saved.collectAsStateWithLifecycle()
-    fun onStyleReady(loaded: Style) {
-        loaded.addTrailLayers(route = colors.primary, casing = colors.background, warning = colors.warning)
-        style = loaded
-    }
-    fun useBlankStyle() {
-        if (style != null || styleFailed) return
-        styleFailed = true
-        mapView.loadBlankStyle(::onStyleReady)
-    }
-    LaunchedEffect(satellite, colors.isDark, styleAttempt) {
-        style = null
-        styleFailed = false
-        tilesFailed = false
-        issueDismissed = false
-        mapView.loadTrailStyle(satellite, ::onStyleReady)
-        // Sinyal lemah bisa menggantung lama tanpa galat: jalur tetap harus tampil.
-        delay(STYLE_TIMEOUT_MS)
-        useBlankStyle()
-    }
-    // Internet kembali: peta dasar yang tadi gagal dimuat ulang tanpa menunggu pengguna.
-    LaunchedEffect(online) { if (online && (styleFailed || tilesFailed)) styleAttempt++ }
-    val issue = mapIssue(styleFailed, tilesFailed, online, saved).takeUnless { issueDismissed }
+    val base = rememberMapStyle(mapView, satellite, saved) { it.addTrailLayers(route = colors.primary, casing = colors.background, warning = colors.warning) }
+    val style = base.style
     LaunchedEffect(style, threeD) {
         val s = style ?: return@LaunchedEffect
         s.setDim(colors.isDark && !satellite && !threeD)
@@ -288,34 +252,12 @@ private fun TrailMap(onBack: () -> Unit, onSiapNaik: () -> Unit, onOpenLive: () 
         mapView.fitTo(listOf(at), insets(), pitch = if (threeD) PITCH_3D else 0.0, maxZoom = 14.5, animateMs = animateMs)
         cameraMoved = true
     }
-    // Atribusi Mapbox wajib terlihat, jadi selalu ditaruh tepat di atas panel.
     val lightOrnaments = satellite || (colors.isDark && !threeD)
-    LaunchedEffect(bottomHeight, lightOrnaments) {
-        with(density) {
-            val bottom = safe.getBottom(this) + bottomHeight + 14.dp.toPx()
-            val left = safe.getLeft(this, layoutDirection) + 16.dp.toPx()
-            mapView.logo.updateSettings {
-                marginBottom = bottom
-                marginLeft = left
-            }
-            mapView.attribution.updateSettings {
-                marginBottom = bottom
-                marginLeft = left + 92.dp.toPx()
-                iconColor = if (lightOrnaments) AndroidColor.WHITE else MAPBOX_ATTRIBUTION_BLUE
-            }
-        }
-    }
+    MapOrnaments(mapView, bottomHeight, lightOrnaments)
     LaunchedEffect(directionsOpen) { viewModel.setGuiding(directionsOpen) }
     LaunchedEffect(active) { if (!active) directionsOpen = false }
 
-    MapListeners(mapView, items, onSelect = { selected = it }, onMoved = { cameraMoved = true }, onBearing = { bearing.doubleValue = it }) { error ->
-        when (error) {
-            MapLoadingErrorType.STYLE -> useBlankStyle()
-            MapLoadingErrorType.TILE, MapLoadingErrorType.SOURCE -> tilesFailed = true
-            else -> Unit
-        }
-    }
-    MapStatusBarIcons(darkIcons = !lightOrnaments)
+    MapListeners(mapView, items, onSelect = { selected = it }, onMoved = { cameraMoved = true }, onBearing = { bearing.doubleValue = it })
 
     // Lokasi: izin diminta hanya saat fitur yang membutuhkannya dipakai.
     val activity = LocalActivity.current
@@ -365,10 +307,7 @@ private fun TrailMap(onBack: () -> Unit, onSiapNaik: () -> Unit, onOpenLive: () 
             // MapView memegang konteks GL dan listener; lepas bersih saat composable dibuang.
             onRelease = { it.onDestroy() },
         )
-        // Peta yang diredupkan masih abu-abu sedang dan satelit bisa bersalju: tanpa tirai ini ikon putih hanya ±3:1.
-        if (lightOrnaments) {
-            Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent))).statusBarsPadding().height(20.dp))
-        }
+        if (lightOrnaments) MapStatusBarScrim()
         MapOverlayTheme {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Box(Modifier.weight(1f).fillMaxWidth().padding(start = 14.dp, top = 8.dp, end = 14.dp)) {
@@ -433,7 +372,7 @@ private fun TrailMap(onBack: () -> Unit, onSiapNaik: () -> Unit, onOpenLive: () 
                     }
                 }
                 Column(Modifier.hiqeoContentWidth().onSizeChanged { bottomHeight = it.height }.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 12.dp)) {
-                    if (issue != null) MapIssueCard(issue, onRetry = { styleAttempt++ }, onClose = { issueDismissed = true }, Modifier.padding(bottom = 10.dp))
+                    base.issue?.let { MapIssueCard(it, onRetry = base::retry, onClose = base::dismissIssue, Modifier.padding(bottom = 10.dp)) }
                     selected?.let { WaypointCard(it, onClose = { selected = null }, Modifier.padding(bottom = 10.dp)) }
                     val rise = with(density) { 28.dp.roundToPx() }
                     AnimatedContent(
@@ -529,21 +468,17 @@ private fun TrailMap(onBack: () -> Unit, onSiapNaik: () -> Unit, onOpenLive: () 
     }
 }
 
-private const val PITCH_3D = 60.0
-private const val STYLE_TIMEOUT_MS = 15_000L
-private const val MAPBOX_ATTRIBUTION_BLUE = 0xFF1E8CAB.toInt()
+internal const val PITCH_3D = 60.0
 
 /** Ketukan titik, geseran, dan arah kamera. Plugin disimpan dulu karena MapView bisa sudah dihancurkan saat onDispose. */
 @Composable
-private fun MapListeners(
+internal fun MapListeners(
     mapView: MapView,
     items: List<WaypointItem>,
     onSelect: (WaypointItem?) -> Unit,
     onMoved: () -> Unit,
     onBearing: (Double) -> Unit,
-    onLoadError: (MapLoadingErrorType) -> Unit,
 ) {
-    val loadError by rememberUpdatedState(onLoadError)
     val radius = with(LocalDensity.current) { 38.dp.toPx().toDouble() }
     DisposableEffect(mapView, items) {
         val gestures = mapView.gestures
@@ -566,30 +501,16 @@ private fun MapListeners(
         }
         gestures.addOnMoveListener(move)
         val camera = mapView.mapboxMap.subscribeCameraChanged { onBearing(it.cameraState.bearing) }
-        val errors = mapView.mapboxMap.subscribeMapLoadingError { loadError(it.type) }
         onDispose {
             gestures.removeOnMoveListener(move)
             camera.cancel()
-            errors.cancel()
         }
-    }
-}
-
-/** Ikon status bar mengikuti terang-gelapnya peta, bukan tema aplikasi; dikembalikan saat layar ditutup. */
-@Composable
-private fun MapStatusBarIcons(darkIcons: Boolean) {
-    val window = LocalActivity.current?.window ?: return
-    DisposableEffect(window, darkIcons) {
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
-        val previous = controller.isAppearanceLightStatusBars
-        controller.isAppearanceLightStatusBars = darkIcons
-        onDispose { controller.isAppearanceLightStatusBars = previous }
     }
 }
 
 /** Jarum utara; hanya muncul saat peta diputar. Ketukan meluruskan peta kembali. */
 @Composable
-private fun NorthButton(bearing: () -> Double, onClick: () -> Unit) {
+internal fun NorthButton(bearing: () -> Double, onClick: () -> Unit) {
     val rotated by remember { derivedStateOf { abs(angleDelta(0.0, bearing())) >= 0.8 } }
     AnimatedVisibility(
         rotated,

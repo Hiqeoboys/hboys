@@ -170,6 +170,7 @@ class HistoryDetailViewModel @Inject constructor(
 fun HistoryDetailScreen(
     onBack: () -> Unit,
     onCreateCard: (String) -> Unit,
+    onOpenMap: (String) -> Unit,
     viewModel: HistoryDetailViewModel = hiltViewModel(),
 ) {
     val detail = viewModel.detail.collectAsStateWithLifecycle().value
@@ -187,10 +188,10 @@ fun HistoryDetailScreen(
         val c = LocalHiqeoColors.current
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).hiqeoContentWidth().padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 28.dp)) {
             // Satu angka puncak untuk hero, kotak telemetri, dan ringkasan.
-            val summit = remember(detail) { listOfNotNull(s.maxElevationM, detail.points.mapNotNull { it.altitudeM }.maxOrNull()).maxOrNull()?.takeIf { it >= 1 } }
+            val summit = remember(detail) { summitElevation(s, detail.points) }
             SessionHero(s, summit)
             Spacer(Modifier.height(24.dp))
-            RouteReplaySection(s, detail.points, detail.replay, detail.segments, summit)
+            RouteReplaySection(s, detail.points, detail.replay, detail.segments, summit) { onOpenMap(s.id) }
             OpenCanvasDivider(verticalSpacing = 32.dp)
             Summary(s, detail.report, summit)
             detail.segments?.takeIf { it.segments.isNotEmpty() }?.let {
@@ -221,7 +222,7 @@ fun HistoryDetailScreen(
 
 internal val HISTORY_SECTION_TITLE = hiqeoText(16.0, FontWeight.ExtraBold, height = 1.4, spacing = 0.15)
 
-private val TrackingSession.averagePace: Double? get() = if (distanceM >= 50 && movingSeconds > 0) movingSeconds / (distanceM / 1000) else null
+internal val TrackingSession.averagePace: Double? get() = if (distanceM >= 50 && movingSeconds > 0) movingSeconds / (distanceM / 1000) else null
 
 /** Hero mesh: jarak untuk jogging, elevasi maksimum untuk pendakian; tanpa data elevasi kembali ke jarak. */
 @Composable
@@ -288,7 +289,7 @@ internal fun SummaryCell(label: String, value: String) {
 
 /** Posisi putar ulang: [progress] null = rute penuh tanpa penanda. */
 @Stable
-private class ReplayState {
+internal class ReplayState {
     var progress by mutableStateOf<Float?>(null)
     var playing by mutableStateOf(false)
     var segment by mutableStateOf<Int?>(null)
@@ -300,9 +301,19 @@ private class ReplayState {
     }
 }
 
+/** Menjalankan [ReplayState.playing]; selesai berarti kembali ke rute penuh. */
+@Composable
+internal fun RunReplay(state: ReplayState) = LaunchedEffect(state.playing) {
+    if (!state.playing) return@LaunchedEffect
+    val from = state.progress?.takeIf { it < 1f } ?: 0f
+    animate(from, 1f, animationSpec = tween(((1 - from) * REPLAY_MS).toInt(), easing = LinearEasing)) { value, _ -> state.progress = value }
+    state.playing = false
+    state.progress = null
+}
+
 /** Peta, tombol putar, empat angka, grafik elevasi, dan pil segmen; semuanya membaca [ReplayState] yang sama. */
 @Composable
-private fun RouteReplaySection(s: TrackingSession, points: List<TrackPoint>, replay: RouteReplay, segments: TrailComparisonGroup?, summit: Double?) {
+private fun RouteReplaySection(s: TrackingSession, points: List<TrackPoint>, replay: RouteReplay, segments: TrailComparisonGroup?, summit: Double?, onOpenMap: () -> Unit) {
     val c = LocalHiqeoColors.current
     val accent = if (s.isJogging) c.seriesJogging else c.seriesHiking
     val state = remember { ReplayState() }
@@ -310,13 +321,7 @@ private fun RouteReplaySection(s: TrackingSession, points: List<TrackPoint>, rep
     val ranges = remember(rows) { segmentRanges(rows.map { it.latest.distanceM }) }
     var offline by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state.playing) {
-        if (!state.playing) return@LaunchedEffect
-        val from = state.progress?.takeIf { it < 1f } ?: 0f
-        animate(from, 1f, animationSpec = tween(((1 - from) * REPLAY_MS).toInt(), easing = LinearEasing)) { value, _ -> state.progress = value }
-        state.playing = false
-        state.progress = null
-    }
+    RunReplay(state)
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Peta rute & profil elevasi", Modifier.weight(1f).semantics { heading() }, style = HISTORY_SECTION_TITLE, color = c.textPrimary)
@@ -327,7 +332,7 @@ private fun RouteReplaySection(s: TrackingSession, points: List<TrackPoint>, rep
         Notice(R.drawable.ic_lucide_map_pin_off, "Rute tidak tersedia untuk sesi ini.", 120.dp)
         return
     }
-    RouteMap(points, s.isJogging, state, ranges) { offline = it }
+    RouteMap(points, s.isJogging, state, ranges, onOpenMap) { offline = it }
     ReplayStrip(replay, state, rows, accent)
     TelemetryCells(s, replay, state, accent, summit)
     Spacer(Modifier.height(10.dp))
@@ -341,7 +346,7 @@ private fun RouteReplaySection(s: TrackingSession, points: List<TrackPoint>, rep
 }
 
 @Composable
-private fun Notice(@DrawableRes icon: Int, text: String, height: Dp, onRetry: (() -> Unit)? = null) {
+private fun Notice(@DrawableRes icon: Int, text: String, height: Dp, actionLabel: String = "", onAction: (() -> Unit)? = null) {
     val c = LocalHiqeoColors.current
     Column(
         Modifier.fillMaxWidth().height(height).background(c.secondary.copy(alpha = 0.4f), RoundedCornerShape(18.dp)).padding(16.dp),
@@ -350,7 +355,7 @@ private fun Notice(@DrawableRes icon: Int, text: String, height: Dp, onRetry: ((
     ) {
         Icon(painterResource(icon), contentDescription = null, Modifier.size(24.dp), tint = c.textSecondary)
         Text(text, style = MaterialTheme.typography.bodyMedium, color = c.textSecondary, textAlign = TextAlign.Center)
-        if (onRetry != null) HiqeoPillButton("Coba lagi", onRetry)
+        if (onAction != null) HiqeoPillButton(actionLabel, onAction)
     }
 }
 
@@ -360,7 +365,7 @@ private enum class MapFailure(val text: String) {
 }
 
 @Composable
-private fun RouteMap(points: List<TrackPoint>, jogging: Boolean, state: ReplayState, ranges: List<ClosedFloatingPointRange<Float>>, onOffline: (Boolean) -> Unit) {
+private fun RouteMap(points: List<TrackPoint>, jogging: Boolean, state: ReplayState, ranges: List<ClosedFloatingPointRange<Float>>, onOpenMap: () -> Unit, onOffline: (Boolean) -> Unit) {
     val dark = LocalHiqeoColors.current.isDark
     var failure by remember { mutableStateOf<MapFailure?>(null) }
     var satellite by rememberSaveable { mutableStateOf(false) }
@@ -371,7 +376,12 @@ private fun RouteMap(points: List<TrackPoint>, jogging: Boolean, state: ReplaySt
             satellite = false
             failure = null
         }
-        return Notice(R.drawable.ic_lucide_circle_alert, it.text, 232.dp, retry.takeIf { _ -> it == MapFailure.Stopped })
+        // Peta layar penuh memakai Mapbox, jadi tetap jalan di HP tanpa WebGL.
+        return if (it == MapFailure.Stopped) {
+            Notice(R.drawable.ic_lucide_circle_alert, it.text, 232.dp, "Coba lagi", retry)
+        } else {
+            Notice(R.drawable.ic_lucide_circle_alert, it.text, 232.dp, "Buka layar penuh", onOpenMap)
+        }
     }
     LaunchedEffect(web, ranges) {
         val view = web ?: return@LaunchedEffect
@@ -402,20 +412,22 @@ private fun RouteMap(points: List<TrackPoint>, jogging: Boolean, state: ReplaySt
                 it.release()
             },
         )
-        HiqeoIconButton(
-            if (satellite) R.drawable.ic_lucide_map else R.drawable.ic_lucide_layers,
-            if (satellite) "Tampilkan peta topografi" else "Tampilkan citra satelit",
-            {
-                satellite = !satellite
-                web?.setSatellite(satellite)
-            },
-            Modifier.align(Alignment.TopEnd).padding(6.dp),
-            tier = GlassTier.OverMap,
-        )
+        Row(Modifier.align(Alignment.TopEnd).padding(6.dp)) {
+            HiqeoIconButton(
+                if (satellite) R.drawable.ic_lucide_map else R.drawable.ic_lucide_layers,
+                if (satellite) "Tampilkan peta topografi" else "Tampilkan citra satelit",
+                {
+                    satellite = !satellite
+                    web?.setSatellite(satellite)
+                },
+                tier = GlassTier.OverMap,
+            )
+            HiqeoIconButton(R.drawable.ic_lucide_maximize_2, "Buka peta layar penuh", onOpenMap, tier = GlassTier.OverMap)
+        }
     }
 }
 
-private const val MAP_FRAME_MS = 33L
+internal const val MAP_FRAME_MS = 33L
 
 /** Tombol putar, keterangan posisi, dan "Reset" saat menjelajah. */
 @Composable

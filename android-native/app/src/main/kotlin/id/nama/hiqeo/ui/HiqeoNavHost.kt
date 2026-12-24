@@ -48,6 +48,8 @@ import id.nama.hiqeo.feature.auth.SignInButtons
 import id.nama.hiqeo.feature.guides.ui.BeginnerGuideScreen
 import id.nama.hiqeo.feature.history.ui.HistoryDetailScreen
 import id.nama.hiqeo.feature.history.ui.HistoryListScreen
+import id.nama.hiqeo.feature.history.ui.HistoryMapScreen
+import id.nama.hiqeo.feature.history.ui.PetaRiwayat
 import id.nama.hiqeo.feature.history.ui.RiwayatDetail
 import id.nama.hiqeo.feature.home.ui.BerandaLink
 import id.nama.hiqeo.feature.home.ui.BerandaScreen
@@ -279,8 +281,10 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
                         HistoryDetailScreen(
                             onBack = navController::popBackStack,
                             onCreateCard = { navController.navigate(Kartu(it)) },
+                            onOpenMap = { navController.navigate(PetaRiwayat(it)) },
                         )
                     }
+                    composable<PetaRiwayat> { HistoryMapScreen(onBack = navController::popBackStack) }
                     composable<Kartu> { KartuScreen(onBack = navController::popBackStack) }
                     composable<PencapaianRoute> { AchievementsScreen(onBack = navController::popBackStack, onOpenCard = { navController.navigate(Kartu(badgeId = it)) }) }
                     composable<TemanRoute> {
@@ -297,6 +301,7 @@ fun HiqeoNavHost(authViewModel: AuthViewModel, alerts: SafetyAlerts, shell: Shel
                             onSignIn = { navController.navigate(Akun) },
                             onOpenPlans = { navController.navigate(PaywallRoute(requireFullSocial = true)) },
                             onOpenFriends = { navController.navigate(TemanRoute) { launchSingleTop = true } },
+                            onOpenRoute = { userId, hikeId -> navController.navigate(PetaRiwayat(hikeId, userId)) },
                         )
                     }
                     composable<KomunitasChat> {
@@ -399,7 +404,7 @@ private fun backgroundPageFor(destination: NavDestination?): BackgroundPage {
         on(PetaGraph::class) -> BackgroundPage.PetaDaftar
         on(
             PetaDetail::class, PetaJalur::class, PetaJalur3D::class, LacakLive::class, RiwayatRoute::class,
-            RiwayatDetail::class, PencapaianRoute::class, TemanRoute::class, P3kRoute::class,
+            RiwayatDetail::class, PetaRiwayat::class, PencapaianRoute::class, TemanRoute::class, P3kRoute::class,
             PanduanPemulaRoute::class, Kartu::class, KomunitasChat::class, ProfilPublik::class,
         ) -> BackgroundPage.PetaPenuh
         else -> BackgroundPage.Lainnya

@@ -58,6 +58,15 @@ class RouteReplayTest {
     }
 
     @Test
+    fun positionFollowsDistanceNotPointIndex() {
+        val replay = RouteReplay(session(1000.0, 140), listOf(point(0.0, 0), point(50.0, 5), point(100.0, 9), point(1000.0, 140)))
+        assertEquals(-6.9 + 550 / 111_195.0, replay.positionAt(0.55f)!!.lat, 1e-6)
+        assertEquals(replay.path.first(), replay.positionAt(-1f))
+        assertEquals(replay.path.last().lat, replay.positionAt(1f)!!.lat, 1e-9)
+        assertNull(RouteReplay(session(1000.0, 140), listOf(point(0.0, 0))).positionAt(0.5f))
+    }
+
+    @Test
     fun segmentRangesFollowDistanceAndCloseAtOne() {
         val ranges = segmentRanges(listOf(100.0, 300.0, 600.0))
         assertEquals(listOf(0f, 0.1f, 0.4f), ranges.map { it.start })

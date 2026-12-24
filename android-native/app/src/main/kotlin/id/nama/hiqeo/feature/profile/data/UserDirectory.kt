@@ -2,6 +2,7 @@ package id.nama.hiqeo.feature.profile.data
 
 import id.nama.hiqeo.core.network.ProfileApi
 import id.nama.hiqeo.core.network.apiCall
+import id.nama.hiqeo.core.network.dto.HikeRouteDto
 import id.nama.hiqeo.core.network.dto.PublicProfileDto
 import id.nama.hiqeo.core.network.dto.UserSummaryDto
 import javax.inject.Inject
@@ -19,4 +20,6 @@ class UserDirectory @Inject constructor(private val api: ProfileApi, private val
     }
 
     suspend fun publicProfile(userId: String): PublicProfileDto = apiCall(json) { api.publicProfile(userId) }.profile
+
+    suspend fun hikeRoute(userId: String, hikeId: String): HikeRouteDto = apiCall(json) { api.hikeRoute(userId, hikeId) }
 }

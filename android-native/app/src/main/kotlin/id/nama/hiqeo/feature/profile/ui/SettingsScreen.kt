@@ -140,9 +140,9 @@ import kotlinx.coroutines.withContext
 private const val PRIVACY_POLICY_URL = "https://hiqeo.app/privasi"
 
 private enum class StatsVisibility(val apiValue: String, val label: String, val description: String, @param:DrawableRes val icon: Int) {
-    Everyone("everyone", "Semua orang", "Siapa saja di Hiqeo dapat melihat statistik dan riwayat aktivitasmu.", R.drawable.ic_lucide_globe),
-    Friends("friends", "Teman", "Hanya pengguna di daftar temanmu yang dapat melihat statistik dan riwayat.", R.drawable.ic_lucide_users),
-    None("none", "Tidak ada", "Statistik dan riwayat aktivitas hanya terlihat olehmu.", R.drawable.ic_lucide_lock),
+    Everyone("everyone", "Semua orang", "Siapa saja di Hiqeo dapat melihat statistik, riwayat, dan peta rutemu.", R.drawable.ic_lucide_globe),
+    Friends("friends", "Teman", "Hanya pengguna di daftar temanmu yang dapat melihat statistik, riwayat, dan peta rutemu.", R.drawable.ic_lucide_users),
+    None("none", "Tidak ada", "Statistik, riwayat, dan peta rute hanya terlihat olehmu.", R.drawable.ic_lucide_lock),
 }
 
 private val BACKUP_TIME_FORMAT = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.forLanguageTag("id-ID"))
@@ -371,7 +371,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenPlans: () -> Unit, openBackup: Bool
             PermissionCard(status)
             visibility?.let { value ->
                 val current = StatsVisibility.entries.firstOrNull { it.apiValue == value } ?: StatsVisibility.Everyone
-                SettingsAccordion(current.icon, "Visibilitas statistik & riwayat", current.label, open == SettingsSection.Visibility, { toggle(SettingsSection.Visibility) }, busy = savingVisibility) {
+                SettingsAccordion(current.icon, "Visibilitas statistik & rute", current.label, open == SettingsSection.Visibility, { toggle(SettingsSection.Visibility) }, busy = savingVisibility) {
                     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         StatsVisibility.entries.forEach { option ->
                             VisibilityOption(option, option == current, enabled = !savingVisibility) {
@@ -379,6 +379,12 @@ fun SettingsScreen(onBack: () -> Unit, onOpenPlans: () -> Unit, openBackup: Bool
                                 open = null
                             }
                         }
+                        Text(
+                            "Di peta rutemu, bagian dalam radius 300 sampai 600 m dari titik awal dan akhir tidak ditampilkan ke orang lain. Rute dari Strava hanya terlihat olehmu.",
+                            Modifier.padding(top = 4.dp),
+                            style = type.bodySmall,
+                            color = c.textSecondary,
+                        )
                     }
                 }
             }

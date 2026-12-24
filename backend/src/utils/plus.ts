@@ -161,7 +161,7 @@ export function computeHikeLeaderboardEligibility(
   };
 }
 
-function haversineDistanceM(lat1: number, lon1: number, lat2: number, lon2: number): number {
+export function haversineDistanceM(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const toRad = (deg: number) => (deg * Math.PI) / 180;
   const earthRadiusM = 6_371_008.8;
   const dLat = toRad(lat2 - lat1);

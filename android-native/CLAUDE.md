@@ -8,7 +8,7 @@ Detail implementasi historis Fase 1–5 diarsipkan di `docs/arsip-fase-1-5.md`. 
 
 - Sumber kebenaran hanya dua: kode `../app/lib/` dan kontrak `../backend/src/routes`. `../app/README.md` dan `README.md` di root sudah usang — jangan ubah dan abaikan.
 - Jangan port: `packages/mesh_protocol`, `supabase/`, `features/settings` dan `features/sharing` (folder kosong), dan klaim chat E2E (chat tidak terenkripsi di kode Flutter).
-- Backend tidak diubah. Native mengikuti kontrak backend yang ada.
+- Backend tidak diubah. Native mengikuti kontrak backend yang ada. Satu pengecualian yang disetujui: `GET /v1/profiles/{userId}/hikes/{hikeId}/route` dan `has_route` di `recent_hikes` (Batch 6B).
 - Satu modul Gradle `:app`, paket feature-first: `core/`, `data/`, `feature/<nama>/`, `ui/`. Modul baru hanya bila waktu build menuntut.
 - Logika domain murni (GPS filter, auto-pause, kalori, `geo_utils`, guidance, username policy, Plus, segmen, Kartu) di-port 1:1. Kasus uji Dart dipakai ulang sebagai tes Kotlin.
 - Fase dianggap selesai bila `./gradlew :app:checkDevDebugAarMetadata assembleDevDebug testDevDebugUnitTest lint` hijau, ditambah satu uji manual di emulator.
@@ -224,7 +224,7 @@ Status, preset yang ditunda, dan daftar uji HP ada di `docs/audit-ui-tersisa.md`
 
 ### Fitur Plus dan Riwayat (Batch 6 audit UI)
 
-Rencana dan keputusan K1 sampai K14 ada di `docs/batch-6-rencana.md`; status dan daftar uji HP di `docs/audit-ui-tersisa.md`. 6A selesai di kode; 6B (peta riwayat layar penuh) dan 6C (video Rekap) belum. Room tetap v4.
+Rencana dan keputusan K1 sampai K14 ada di `docs/batch-6-rencana.md`; status dan daftar uji HP di `docs/audit-ui-tersisa.md`. 6A dan 6B selesai di kode; 6C (video Rekap) belum. Room tetap v4.
 
 - Kelola Langganan (`KelolaLanggananRoute`): kartu status dari `subscriptionHero`, riwayat dari `subscriptionEntries`. Status riwayat dihitung dari tanggal, karena kolom `status` di server bisa basi. Tanggal mulai dibaca dari profil, bukan `PlusAccess.issuedAt`.
 - Tautan Google Play hanya ada di Kelola Langganan. Sakelar cadangan cloud hanya ada di Pengaturan, dibuka lewat `PengaturanRoute(openBackup = true)`.
@@ -233,6 +233,10 @@ Rencana dan keputusan K1 sampai K14 ada di `docs/batch-6-rencana.md`; status dan
 - Tahap OTP disimpan di `SavedStateHandle`. Data pengajuan tidak di-cache (nama dan nomor induk).
 - Dokumen kartu hanya di memori: foto di-encode ulang tanpa EXIF, PDF dikirim apa adanya. Unggahnya lewat `R2Uploader.uploadPrivate`, yang mengembalikan `objectKey` dan bukan URL.
 - Paywall, Kelola, dan Verifikasi saling membuka. Pakai `openPlans` di `HiqeoNavHost` supaya tumpukan layar tidak berputar.
+- Peta Riwayat (`PetaRiwayat(sessionId, userId?)`): tanpa `userId` membaca Room, dengan `userId` membaca server. Peta kecil di Detail Riwayat tetap WebView.
+- Gaya peta layar penuh dimuat lewat `rememberMapStyle` (`feature/map/ui/MapStyle.kt`): bidang polos setelah 15 detik atau gagal, dan coba ulang saat internet kembali. Dipakai Peta Jalur dan Peta Riwayat; jangan menyalinnya ke layar lain. Atribusi dan ikon status bar lewat `MapOrnaments`.
+- Garis putar ulang memakai `line-trim-offset` (butuh `lineMetrics`), jadi GeoJSON tidak dikirim ulang setiap frame. `ReplayState` dan `RunReplay` dipakai bersama Detail Riwayat.
+- Rute orang lain dipotong di server (`backend/src/utils/routePrivacy.ts`), tidak pernah di aplikasi. Rute `trimmed` tidak menampilkan titik awal/akhir, kilometer, atau jam. Rute Strava hanya untuk pemiliknya.
 
 ### Inventaris endpoint
 
@@ -244,6 +248,7 @@ Rencana dan keputusan K1 sampai K14 ada di `docs/batch-6-rencana.md`; status dan
 - Fase 8 (sudah): tanpa endpoint baru.
 - Batch 2 audit UI (sudah): `GET /v1/profiles/username-availability` (tanpa auth di backend).
 - Batch 6A audit UI (sudah): `GET /v1/plus/subscription-history`, `GET /v1/plus/student-verification`, dan `POST` `otp/request`, `otp/confirm`, `ktm-upload-url`, `manual` di bawahnya.
+- Batch 6B audit UI (sudah, menunggu backend dipasang): `GET /v1/profiles/{userId}/hikes/{hikeId}/route`.
 
 ## Database lokal
 

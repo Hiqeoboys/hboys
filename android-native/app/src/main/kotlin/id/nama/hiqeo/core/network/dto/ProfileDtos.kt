@@ -97,7 +97,13 @@ data class RecentHikeDto(
     @SerialName("max_elevation_m") val maxElevationM: Double? = null,
     @SerialName("reached_summit") val reachedSummit: Boolean = false,
     @SerialName("started_at") val startedAt: String? = null,
+    /** Server lama tidak mengirimnya. True belum menjamin rute terbuka: rute pendek habis terpotong dan dijawab 404. */
+    @SerialName("has_route") val hasRoute: Boolean = false,
 )
+
+/** `GET /v1/profiles/{userId}/hikes/{hikeId}/route`. [points]: `[lat, lon, ketinggian atau null]`. */
+@Serializable
+data class HikeRouteDto(val hike: RecentHikeDto, val points: List<List<Double?>> = emptyList())
 
 /** `GET /v1/profiles/{id}`. Statistik dan `recent_hikes` nol/kosong bila `can_view_stats` false. */
 @Serializable

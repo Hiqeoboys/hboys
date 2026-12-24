@@ -151,12 +151,7 @@ private const val DEM_SOURCE = "hiqeo-dem"
 
 /** Lapisan `map_page.dart` dari bawah ke atas. Peredup hanya mengenai ubin dasar, jadi rute dan penanda tetap terang. */
 internal fun Style.addTrailLayers(route: Color, casing: Color, warning: Color) {
-    addLayer(
-        backgroundLayer(DIM_LAYER) {
-            backgroundColor(TrailColors.casing.toArgb())
-            backgroundOpacity(0.0)
-        },
-    )
+    addDimLayer()
     listOf(TrailSource.ROUTE, TrailSource.TRACK, TrailSource.GUIDE, TrailSource.DIRECT, TrailSource.RING, TrailSource.POINTS, TrailSource.USER).forEach { putSource(it) }
     putLine("route-casing", TrailSource.ROUTE, casing, 9.0)
     putLine("route-line", TrailSource.ROUTE, route, 4.5)
@@ -229,6 +224,13 @@ internal fun waypointFeatures(items: List<WaypointItem>): FeatureCollection = Fe
             addNumberProperty("order", if (post) 0 else 1)
             addNumberProperty("priority", if (post) 1 else 0)
         }
+    },
+)
+
+internal fun Style.addDimLayer() = addLayer(
+    backgroundLayer(DIM_LAYER) {
+        backgroundColor(TrailColors.casing.toArgb())
+        backgroundOpacity(0.0)
     },
 )
 

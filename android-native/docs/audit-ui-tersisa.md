@@ -8,7 +8,7 @@ Lokasi berkas relatif terhadap `app/src/main/kotlin/id/nama/hiqeo/`. Nomor baris
 
 **Status 23 Desember 2026:** Batch 1 (Keselamatan), Batch 2 (Kesan pertama dan jalan buntu), Batch 3 (Penyeragaman komponen), Batch 4 (Polish layar sekunder), dan Batch 5 (Kartu dan berbagi) selesai di kode, menunggu uji di HP fisik. Baris yang terkait di bawah sudah diperbarui.
 
-**Status 24 Desember 2026:** Batch 6A (Kelola Langganan dan Verifikasi Pelajar) selesai di kode, menunggu uji di HP fisik. 6B dan 6C belum dikerjakan.
+**Status 24 Desember 2026:** Batch 6A (Kelola Langganan dan Verifikasi Pelajar) dan 6B (peta riwayat layar penuh) selesai di kode, menunggu uji di HP fisik. 6C belum dikerjakan.
 
 ## Ringkasan
 
@@ -118,7 +118,8 @@ Status: `Belum Ada UI / Stub`, `Masih Polos`, `Perlu Polish Lanjutan`, `Sudah Ma
 | Layar / komponen | Status | Celah spesifik | Prioritas |
 |---|---|---|---|
 | Daftar Riwayat: `feature/history/ui/HistoryScreens.kt` | Sudah Matang | Batch 4: "Mulai aktivitas" saat kosong. Tombol Strava hilang bagi tamu tanpa penjelasan. | Rendah |
-| Detail Riwayat: `HistoryDetailScreen.kt`, `SessionReportSections.kt` | Sudah Matang | Batch 3: label 11 sp, putar ulang dan pemilih segmen 48 dp. Batch 4: "Kembali" saat sesi tidak ditemukan dan "Coba lagi" saat peta berhenti. Tidak ada peta layar penuh (bagian 2). | Rendah |
+| Detail Riwayat: `HistoryDetailScreen.kt`, `SessionReportSections.kt` | Sudah Matang | Batch 3: label 11 sp, putar ulang dan pemilih segmen 48 dp. Batch 4: "Kembali" saat sesi tidak ditemukan dan "Coba lagi" saat peta berhenti. Batch 6B: tombol perbesar membuka peta layar penuh. | Rendah |
+| Peta Riwayat layar penuh: `HistoryMapScreen.kt` | Baru (Batch 6B) | Mapbox, putar ulang, satelit, 3D, zoom, dan panel ringkas. Dibuka dari Detail Riwayat dan Profil Publik. | Rendah |
 | Segmen jalur: `SegmentSection.kt` | Sudah Matang | Batch 4: tiap angka punya label dan kolom sendiri, `tabular()`. `DeltaBar` tidak dipakai karena bagian ini tidak punya sesi pembanding (K9). | Rendah |
 | Pencapaian: `feature/achievements/ui/AchievementsScreen.kt` | Sudah Matang | Batch 3: sheet kaca, kerangka, dan saringan 48 dp. Batch 4: `HiqeoButton` dan `HiqeoStateView`. Batch 5: "Bagikan Streak" dan "Bagikan Lencana" membuka editor kartu. | Rendah |
 | Editor Kartu: `feature/kartu/ui/KartuScreen.kt`, `KartuTools.kt` | Sudah Matang | Batch 5: 14 preset bergambar kecil dari kartu pengguna, 7 rasio, teks, warna, geser dan zoom foto, simpan ke galeri, serta kartu Streak dan Lencana. Enam preset dan latar video ditunda (lihat Batch 5). **[cek di HP]** | Rendah |
@@ -151,7 +152,6 @@ Ini pekerjaan fitur, bukan polish.
 | Kartu Perangkat dan ekspor GPX | `plus/presentation/manage_subscription_page.dart` | Tidak ikut Batch 6 (K13). Bagian lain halaman ini sudah ada. |
 | 6 preset kartu dan latar video | `kartu/presentation/` | 14 dari 20 preset ada, dengan latar foto, gradien, atau warna polos. Alasannya ada di Batch 5. |
 | Video putar ulang Rekap 9:16 | `plus/application/annual_recap_video_exporter.dart` | Tidak ada; butuh encoder. |
-| Peta riwayat layar penuh | `history/presentation/history_fullscreen_map_page.dart` | Tidak ada. Dipakai juga di profil publik Flutter. |
 | Panduan baterai dari layar rekam | `onboarding/permission_onboarding_page.dart` | Izin sudah dijelaskan di alur rekam (Batch 2). Optimasi baterai hanya ada di Pengaturan. |
 | Impor `.tcx` dan `.fit` | `strava/domain/strava_file_parser.dart` | GPX saja; keputusan K6. |
 | Kamera di dalam chat | `social/presentation/community_camera_page.dart` | Sengaja diganti kamera sistem. |
@@ -426,9 +426,45 @@ Ukuran selesai (terpenuhi di kode): Paket Pelajar punya jalur verifikasi sampai 
 9. Setelah terverifikasi, "Lanjut ke Paket Pelajar" membuka Paywall dengan tab Pelajar terpilih.
 10. Skala huruf 0,9 dan 1,3 di layar 360 dp, dan keyboard terbuka di form kartu.
 
-#### 6B dan 6C
+#### 6B: Peta Riwayat layar penuh — kode selesai, menunggu uji di HP fisik
 
-- [ ] 6B: Peta riwayat layar penuh.
+Berkas: `feature/history/ui/HistoryMapScreen.kt`, `HistoryMapViewModel.kt`, `HistoryDetailScreen.kt`, `feature/history/domain/RouteReplay.kt`, `feature/map/ui/MapStyle.kt` (baru, dipindah dari `TrailMapScreen.kt`), `TrailMapLayers.kt`, `TrailPreviewMap.kt`, `MapPanels.kt`, `ProfileScreens.kt`, `SettingsScreen.kt`, `UserDirectory.kt`, `ProfileApi.kt`, `ProfileDtos.kt`, `HiqeoNavHost.kt`. Backend: `routes/profiles.ts`, `utils/routePrivacy.ts`, `tests/hikeRoute.test.ts`.
+
+- [x] Peta layar penuh dari Detail Riwayat, juga saat peta kecil gagal karena HP tidak mendukung WebGL.
+- [x] Peta rute dari Profil Publik lewat endpoint baru.
+- [x] Teks visibilitas di Pengaturan menyebut peta rute dan bagian yang disembunyikan.
+
+Keputusan:
+
+- **Rute orang lain dipotong di server.** Titik dalam radius 300 sampai 600 m dari awal dan akhir dibuang, juga bila rute melewatinya lagi. Hanya potongan terpanjang yang dikirim, supaya tidak ada garis lurus karangan di lubangnya.
+- **Rute impor Strava hanya untuk pemiliknya**, karena ketentuan API Strava melarang datanya ditampilkan ke pengguna lain.
+- **Semua penolakan dijawab 404 yang sama**: profil tertutup, bukan teman, sesi tidak ada, Strava, dan rute yang habis terpotong.
+- **Rute terpotong tidak menampilkan titik awal, titik akhir, kilometer, atau jam berjalan**, karena garisnya hanya sebagian dan server tidak mengirim waktu per titik. Posisinya berupa persen.
+- **Penggeser posisi menggantikan bilah progres Flutter** yang tidak bisa disentuh. Tombol zoom ditambahkan untuk pemakaian satu tangan dan TalkBack.
+
+Tidak dikerjakan, beserta alasannya:
+
+- Ringkasan sesi Strava (tanpa rute) tetap tampil di Profil Publik seperti sebelumnya. Ketentuan Strava yang sama kemungkinan berlaku; ini perilaku lama yang butuh keputusan sendiri.
+- `has_route` tidak memeriksa apakah rute habis terpotong, karena itu berarti mengurai 10 rute setiap profil dibuka. Rute yang sangat pendek bisa menampilkan "Rute tidak bisa ditampilkan" setelah diketuk.
+- Teks privasi di aplikasi Flutter (iOS) tidak diubah.
+
+**Sebelum memasang backend:** visibilitas bawaan semua akun adalah "Semua orang", jadi rute pengguna lama ikut terbuka, termasuk pengguna Flutter yang teks pengaturannya belum menyebut rute. Rilis aplikasi dengan teks baru lebih dulu. Dengan server lama, baris aktivitas di Profil Publik tidak bisa diketuk.
+
+Ukuran selesai (terpenuhi di kode): rute sesi bisa dilihat layar penuh dari kedua tempat, dan rumah pengguna tidak ikut terkirim ke orang lain.
+
+**[cek di HP]** untuk Batch 6B:
+
+1. Detail Riwayat, lalu tombol perbesar: rute terbingkai penuh, putar ulang berjalan sekali, dan garis yang sudah dilewati lebih terang dari sisanya.
+2. Putar, Jeda, dan geser posisi. Penanda mengikuti garis tanpa tersendat, juga pada sesi berjam-jam.
+3. Satelit, 3D, zoom + dan −, dua jari memutar peta lalu tombol utara, serta pil "Lihat rute".
+4. Ikon status bar dan atribusi Mapbox terbaca di tema terang, tema gelap, dan satelit.
+5. Mode pesawat: garis rute tetap tampil di bidang polos, dan peta dimuat lagi saat internet kembali.
+6. Setelah backend terpasang: rute di profil orang lain tidak memuat titik awal dan akhirnya. Ulangi dengan visibilitas "Teman" dan "Tidak ada".
+7. **Peta Jalur diuji ulang**, termasuk tanpa sinyal, karena kode muat gayanya dipindah.
+8. Skala huruf 0,9 dan 1,3 di layar 360 dp, dan TalkBack pada tombol peta serta penggeser.
+
+#### 6C
+
 - [ ] 6C: Video Rekap 9:16 dengan Media3 Transformer.
 
 Urutan yang disarankan: 1, 2, 3, 4, 5, 6. Batch 3 sebelum 4 supaya layar sekunder langsung memakai komponen yang sudah seragam.

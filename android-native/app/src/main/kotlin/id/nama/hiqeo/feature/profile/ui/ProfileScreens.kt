@@ -579,7 +579,14 @@ class PublicProfileViewModel @Inject constructor(
 
 /** Port `OtherUserProfilePage`. */
 @Composable
-fun PublicProfileScreen(onBack: () -> Unit, onSignIn: () -> Unit, onOpenPlans: () -> Unit, onOpenFriends: () -> Unit, viewModel: PublicProfileViewModel = hiltViewModel()) {
+fun PublicProfileScreen(
+    onBack: () -> Unit,
+    onSignIn: () -> Unit,
+    onOpenPlans: () -> Unit,
+    onOpenFriends: () -> Unit,
+    onOpenRoute: (userId: String, hikeId: String) -> Unit,
+    viewModel: PublicProfileViewModel = hiltViewModel(),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     SnackbarEffect(state.notice, viewModel::noticeShown)
     LifecycleStartEffect(Unit) {
@@ -601,6 +608,7 @@ fun PublicProfileScreen(onBack: () -> Unit, onSignIn: () -> Unit, onOpenPlans: (
         onSignIn = onSignIn,
         onOpenPlans = onOpenPlans,
         onOpenFriends = onOpenFriends,
+        onOpenRoute = onOpenRoute,
     )
 }
 
@@ -618,6 +626,7 @@ internal fun PublicProfileContent(
     onSignIn: () -> Unit,
     onOpenPlans: () -> Unit,
     onOpenFriends: () -> Unit,
+    onOpenRoute: (userId: String, hikeId: String) -> Unit,
 ) {
     val c = LocalHiqeoColors.current
     var viewing by rememberSaveable { mutableStateOf(false) }
@@ -666,7 +675,7 @@ internal fun PublicProfileContent(
                     }
                     p.recentHikes.forEachIndexed { i, hike ->
                         if (i > 0) OpenCanvasDivider(verticalSpacing = 0.dp)
-                        RecentHikeRow(hike)
+                        RecentHikeRow(hike, onOpenRoute = if (hike.hasRoute) ({ onOpenRoute(p.id, hike.id) }) else null)
                     }
                 }
                 if (relation != Relation.None && relation != Relation.Guest) {
@@ -777,11 +786,17 @@ private val NO_PACE = formatPaceValue(null)
 private val RecentHikeDto.isJogging get() = activityType == TrackingSession.ACTIVITY_JOGGING
 
 @Composable
-private fun RecentHikeRow(hike: RecentHikeDto) {
+private fun RecentHikeRow(hike: RecentHikeDto, onOpenRoute: (() -> Unit)?) {
     val c = LocalHiqeoColors.current
     val title = if (hike.isJogging) "Catatan Jogging" else hike.mountainName ?: hike.trailName ?: "Pendakian"
     val date = hike.startedAt?.let { raw -> runCatching { OffsetDateTime.parse(raw).toInstant() }.getOrNull() }
-    Column(Modifier.fillMaxWidth().padding(vertical = 18.dp).semantics(mergeDescendants = true) {}) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .then(if (onOpenRoute != null) Modifier.clickable(onClickLabel = "Lihat peta rute", role = Role.Button, onClick = onOpenRoute) else Modifier)
+            .padding(vertical = 18.dp)
+            .semantics(mergeDescendants = true) {},
+    ) {
         ActivityOverline(hike.isJogging, isStrava = false, date?.let(::formatPlusDate).orEmpty())
         Text(title, Modifier.padding(top = 6.dp), style = hiqeoText(16.5, FontWeight.ExtraBold, height = 1.2, spacing = -0.25), color = c.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
         hike.trailName?.takeIf { it.isNotBlank() && it != title }?.let { Text(it, Modifier.padding(top = 2.dp), style = hiqeoText(13.0), color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -794,6 +809,12 @@ private fun RecentHikeRow(hike: RecentHikeDto) {
                         Text(value, style = hiqeoText(13.5, FontWeight.Bold).tabular(), color = c.textPrimary)
                     }
                 }
+            }
+        }
+        if (onOpenRoute != null) {
+            Row(Modifier.padding(top = 12.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_lucide_map), contentDescription = null, Modifier.size(15.dp), tint = c.primary)
+                Text("Lihat peta rute", style = hiqeoText(13.0, FontWeight.Bold), color = c.primary)
             }
         }
     }

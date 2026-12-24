@@ -1,5 +1,6 @@
 package id.nama.hiqeo.feature.history.domain
 
+import id.nama.hiqeo.core.geo.LatLng
 import id.nama.hiqeo.core.geo.distanceMeters
 import id.nama.hiqeo.feature.tracking.domain.TrackingSession
 import id.nama.hiqeo.feature.tracking.domain.isUsableCoordinate
@@ -16,6 +17,7 @@ class RouteReplay(private val session: TrackingSession, points: List<TrackPoint>
     private val meters = DoubleArray(track.size)
     private val moving = DoubleArray(track.size)
     private val altitudes: DoubleArray?
+    val path: List<LatLng> = track.map { it.position }
 
     init {
         for (i in 1 until track.size) {
@@ -37,6 +39,15 @@ class RouteReplay(private val session: TrackingSession, points: List<TrackPoint>
     val hasElevation: Boolean get() = isPlayable && altitudes != null
 
     fun distanceM(t: Float): Double = (if (session.distanceM > 0) session.distanceM else meters.lastOrNull() ?: 0.0) * t
+
+    /** Titik di bagian jarak [t]; null bila rute tidak bisa diputar. */
+    fun positionAt(t: Float): LatLng? {
+        if (!isPlayable) return null
+        val (i, fraction) = locate(t)
+        val a = path[i]
+        val b = path[i + 1]
+        return LatLng(a.lat + (b.lat - a.lat) * fraction, a.lon + (b.lon - a.lon) * fraction)
+    }
 
     fun movingSeconds(t: Float): Int = (session.movingSeconds * if (isPlayable && moving.last() > 0) at(moving, t) / moving.last() else t.toDouble()).toInt()
 
@@ -70,11 +81,17 @@ class RouteReplay(private val session: TrackingSession, points: List<TrackPoint>
     }
 
     private fun at(values: DoubleArray, t: Float): Double {
+        val (i, fraction) = locate(t)
+        return values[i] + (values[i + 1] - values[i]) * fraction
+    }
+
+    /** Indeks titik sebelum [t] dan bagian jarak menuju titik berikutnya. */
+    private fun locate(t: Float): Pair<Int, Double> {
         val target = meters.last() * t.coerceIn(0f, 1f)
         val found = meters.binarySearch(target)
         val i = (if (found >= 0) found else -found - 2).coerceIn(0, meters.size - 2)
         val span = meters[i + 1] - meters[i]
-        return if (span <= 0) values[i] else values[i] + (values[i + 1] - values[i]) * ((target - meters[i]) / span)
+        return i to if (span <= 0) 0.0 else (target - meters[i]) / span
     }
 }
 

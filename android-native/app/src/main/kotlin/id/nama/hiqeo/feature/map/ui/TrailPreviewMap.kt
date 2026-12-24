@@ -146,6 +146,11 @@ private fun Style.drawPreviewRoute(points: List<LatLng>) {
     putSource("route", lineFeatures(listOf(points)))
     putLine("route-casing", "route", TrailColors.casing.copy(alpha = 0.85f), 7.0)
     putLine("route-line", "route", TrailColors.preview, 3.8)
+    putEnds(points)
+}
+
+/** Titik hijau di awal dan merah di akhir rute. */
+internal fun Style.putEnds(points: List<LatLng>) {
     listOf(Triple("start", points.firstOrNull(), TrailColors.start), Triple("end", points.lastOrNull(), TrailColors.summit)).forEach { (id, point, color) ->
         putSource(id, pointFeature(point))
         addLayer(

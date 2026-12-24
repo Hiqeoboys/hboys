@@ -1,9 +1,33 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { hasFullPlusSocial, normalizeUsername, USERNAME_REGEX } from '../utils/plus.js';
+import { privacyRadiusM, readRoute, trimRouteForPrivacy } from '../utils/routePrivacy.js';
 import type { AppDeps } from './deps.js';
 
 const X25519_B64_REGEX = /^[A-Za-z0-9+/]{43}=$/;
+
+const RECENT_HIKE_COLUMNS = `id, mountain_name, trail_name, activity_type, distance_m,
+                  moving_seconds, elevation_gain_m, max_elevation_m, reached_summit,
+                  started_at, ended_at`;
+
+/** Satu aturan untuk statistik, riwayat, dan rute di profil publik. */
+async function canViewStatsOf(
+  deps: AppDeps,
+  viewerId: string,
+  target: { id: string; stats_visibility: 'everyone' | 'friends' | 'none' },
+): Promise<boolean> {
+  if (target.id === viewerId || target.stats_visibility === 'everyone') return true;
+  if (target.stats_visibility !== 'friends') return false;
+  const fr = await deps.db.query<{ status: string }>(
+    `SELECT status FROM public.friendships
+     WHERE least(requester_id, addressee_id) = least($1::uuid, $2::uuid)
+       AND greatest(requester_id, addressee_id) = greatest($1::uuid, $2::uuid)
+       AND status = 'accepted'
+     LIMIT 1`,
+    [viewerId, target.id],
+  );
+  return fr.rows.length > 0;
+}
 
 async function checkUsernameBlockedOrTaken(
   deps: AppDeps,
@@ -386,18 +410,7 @@ export async function registerProfileRoutes(
       const profile = pRes.rows[0];
       if (!profile) return reply.code(404).send({ code: 'PROFILE_NOT_FOUND' });
 
-      let canViewStats = targetId === viewerId || profile.stats_visibility === 'everyone';
-      if (!canViewStats && profile.stats_visibility === 'friends') {
-        const fr = await deps.db.query<{ status: string }>(
-          `SELECT status FROM public.friendships
-           WHERE least(requester_id, addressee_id) = least($1::uuid, $2::uuid)
-             AND greatest(requester_id, addressee_id) = greatest($1::uuid, $2::uuid)
-             AND status = 'accepted'
-           LIMIT 1`,
-          [viewerId, targetId],
-        );
-        canViewStats = fr.rows.length > 0;
-      }
+      const canViewStats = await canViewStatsOf(deps, viewerId, profile);
 
       let stats = {
         mountains_climbed: 0,
@@ -421,14 +434,15 @@ export async function registerProfileRoutes(
           [targetId],
         );
         const recentRes = await deps.db.query(
-          `SELECT id, mountain_name, trail_name, activity_type, distance_m,
-                  moving_seconds, elevation_gain_m, max_elevation_m, reached_summit,
-                  started_at, ended_at
+          // Ketentuan API Strava melarang aktivitasnya ditampilkan ke pengguna lain.
+          `SELECT ${RECENT_HIKE_COLUMNS},
+                  COALESCE((route_polyline_b64 IS NOT NULL OR jsonb_array_length(route_points) >= 2)
+                    AND ($2::boolean OR source <> 'strava'), false) AS has_route
            FROM public.hike_sessions
            WHERE user_id = $1
            ORDER BY started_at DESC
            LIMIT 10`,
-          [targetId],
+          [targetId, targetId === viewerId],
         );
         if (aggRes.rows[0]) {
           stats = { ...aggRes.rows[0], recent_hikes: recentRes.rows };
@@ -444,6 +458,54 @@ export async function registerProfileRoutes(
           ...stats,
         },
       };
+    },
+  );
+
+  // Semua penolakan dijawab 404 yang sama supaya keberadaan sesi orang lain tidak bisa ditebak.
+  app.get(
+    '/v1/profiles/:userId/hikes/:hikeId/route',
+    { preHandler: deps.guards.requireAuth },
+    async (request, reply) => {
+      const params = z
+        .object({ userId: z.string().uuid(), hikeId: z.string().min(1).max(128) })
+        .strict()
+        .safeParse(request.params);
+      if (!params.success) return reply.code(400).send({ code: 'INVALID_ROUTE_ID' });
+
+      const { userId, hikeId } = params.data;
+      const viewerId = request.authUser!.id;
+      const isOwner = userId === viewerId;
+      const notFound = () => reply.code(404).send({ code: 'ROUTE_NOT_FOUND' });
+
+      const target = await deps.db.query<{
+        id: string;
+        stats_visibility: 'everyone' | 'friends' | 'none';
+      }>(`SELECT id, stats_visibility FROM public.profiles WHERE id = $1 LIMIT 1`, [userId]);
+      if (!target.rows[0] || !(await canViewStatsOf(deps, viewerId, target.rows[0]))) {
+        return notFound();
+      }
+
+      const res = await deps.db.query<{
+        source: string;
+        route_points: unknown;
+        route_polyline_b64: string | null;
+      }>(
+        `SELECT ${RECENT_HIKE_COLUMNS}, source, route_points, route_polyline_b64
+         FROM public.hike_sessions
+         WHERE id = $1 AND user_id = $2
+         LIMIT 1`,
+        [hikeId, userId],
+      );
+      if (!res.rows[0]) return notFound();
+      const { source, route_points, route_polyline_b64, ...hike } = res.rows[0];
+      if (!isOwner && source === 'strava') return notFound();
+
+      const route = readRoute(route_points, route_polyline_b64);
+      const points = isOwner
+        ? route
+        : trimRouteForPrivacy(route, privacyRadiusM(deps.env.JWT_ACCESS_SECRET, hikeId));
+      if (points.length < 2) return notFound();
+      return { hike, points };
     },
   );
 }

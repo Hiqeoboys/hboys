@@ -7,6 +7,7 @@ import id.nama.hiqeo.core.network.dto.FriendRequestBody
 import id.nama.hiqeo.core.network.dto.GoogleLoginRequest
 import id.nama.hiqeo.core.network.dto.PresignRequest
 import id.nama.hiqeo.core.network.dto.PublicProfileEnvelope
+import id.nama.hiqeo.core.network.dto.RecentHikeDto
 import id.nama.hiqeo.core.network.dto.ReportRequest
 import id.nama.hiqeo.core.network.dto.StreakDto
 import id.nama.hiqeo.core.network.dto.UnlockedBadgeDto
@@ -119,6 +120,13 @@ class DtoContractTest {
         assertFalse(dto.canViewStats)
         assertTrue(dto.hasPlusRim)
         assertEquals("@rani", dto.label)
+    }
+
+    @Test
+    fun hasRouteStaysOffForServersWithoutTheColumn() {
+        fun hike(extra: String) = hiqeoJson.decodeFromString<RecentHikeDto>("{\"id\":\"h\",\"distance_m\":1200$extra}")
+        assertFalse(hike("").hasRoute)
+        assertTrue(hike(",\"has_route\":true").hasRoute)
     }
 
     @Test
