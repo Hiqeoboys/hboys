@@ -55,7 +55,7 @@ data class ClimbStep(val date: LocalDate, val totalM: Double)
 
 data class HighestPoint(val altitudeM: Double, val date: LocalDate, val place: String?)
 
-data class HardestSession(val date: LocalDate, val distanceM: Double, val gainM: Double, val movingSeconds: Int, val place: String?, val route: List<NormalizedPoint>)
+data class HardestSession(val sessionId: String, val date: LocalDate, val distanceM: Double, val gainM: Double, val movingSeconds: Int, val place: String?, val route: List<NormalizedPoint>)
 
 data class RecapDestination(val name: String, val visits: Int, val maxElevationM: Double?, val reachedSummit: Boolean)
 
@@ -204,7 +204,7 @@ data class AnnualRecap(
                 landmark = landmarkStat(climbed, climb),
                 highest = highest,
                 hardest = hardest.let { (session, points) ->
-                    HardestSession(dayOf(session), session.distanceM, canonicalSessionElevationGain(session), session.movingSeconds, placeOf(session), KartuData.fromSession(session, points).route)
+                    HardestSession(session.id, dayOf(session), session.distanceM, canonicalSessionElevationGain(session), session.movingSeconds, placeOf(session), KartuData.fromSession(session, points).route)
                 },
                 destinations = visits.values.sortedWith(compareByDescending<RecapDestination> { it.maxElevationM ?: 0.0 }.thenByDescending { it.visits }),
                 previous = previous,

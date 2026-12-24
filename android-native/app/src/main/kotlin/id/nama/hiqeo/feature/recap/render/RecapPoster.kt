@@ -46,9 +46,9 @@ internal val Archetype.palette: MeshPalette
 
 internal val RECAP_COVER = MeshPalette.TwilightCitrus
 
-private const val INK = 0xFF0B1020.toInt()
-private const val INK_SOFT = 0xFF1E293B.toInt()
-private const val EDGE = 84f
+internal const val INK = 0xFF0B1020.toInt()
+internal const val INK_SOFT = 0xFF1E293B.toInt()
+internal const val EDGE = 84f
 
 /**
  * Poster 9:16 untuk story. Pratinjau di layar adalah bitmap yang sama dengan berkas yang dibagikan. Isi penting berada di
@@ -64,9 +64,7 @@ internal fun renderRecapPoster(context: Context, recap: AnnualRecap, variant: Re
         RecapPosterVariant.Archetype -> recap.archetype.palette
         RecapPosterVariant.Hardest -> MeshPalette.AlpenglowRose
     }
-    val mesh = meshBitmap(liftMeshRoles(palette.spec().roles), POSTER_WIDTH.toFloat(), POSTER_HEIGHT.toFloat())
-    canvas.drawBitmap(mesh, null, RectF(0f, 0f, POSTER_WIDTH.toFloat(), POSTER_HEIGHT.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG))
-    mesh.recycle()
+    drawMesh(canvas, palette)
 
     val ridgeTop = if (variant == RecapPosterVariant.Hardest) 1400f else 1180f
     drawRidge(canvas, recap, ridgeTop, bold)
@@ -110,19 +108,25 @@ internal fun renderRecapPoster(context: Context, recap: AnnualRecap, variant: Re
     return bitmap
 }
 
-private fun font(context: Context, id: Int): Typeface = ResourcesCompat.getFont(context, id) ?: Typeface.DEFAULT_BOLD
+internal fun drawMesh(canvas: Canvas, palette: MeshPalette) {
+    val mesh = meshBitmap(liftMeshRoles(palette.spec().roles), POSTER_WIDTH.toFloat(), POSTER_HEIGHT.toFloat())
+    canvas.drawBitmap(mesh, null, RectF(0f, 0f, POSTER_WIDTH.toFloat(), POSTER_HEIGHT.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG))
+    mesh.recycle()
+}
 
-private fun paint(face: Typeface, size: Float, color: Int = INK) = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+internal fun font(context: Context, id: Int): Typeface = ResourcesCompat.getFont(context, id) ?: Typeface.DEFAULT_BOLD
+
+internal fun paint(face: Typeface, size: Float, color: Int = INK) = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
     typeface = face
     textSize = size
     this.color = color
     letterSpacing = if (size >= 60f) -0.025f else 0f
 }
 
-private fun fill(color: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+internal fun fill(color: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
 
-private fun stroke(width: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    color = INK
+internal fun stroke(width: Float, color: Int = INK) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    this.color = color
     style = Paint.Style.STROKE
     strokeWidth = width
     strokeCap = Paint.Cap.ROUND
@@ -130,8 +134,7 @@ private fun stroke(width: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 }
 
 /** Satu baris yang mengecil sampai muat, bukan terpotong. */
-private fun drawLine(canvas: Canvas, text: String, x: Float, baseline: Float, paint: TextPaint) {
-    val room = POSTER_WIDTH - x - EDGE
+internal fun drawLine(canvas: Canvas, text: String, x: Float, baseline: Float, paint: TextPaint, room: Float = POSTER_WIDTH - x - EDGE) {
     val width = paint.measureText(text)
     if (width > room) paint.textSize *= (room / width).coerceAtLeast(0.6f)
     canvas.drawText(TextUtils.ellipsize(text, paint, room, TextUtils.TruncateAt.END).toString(), x, baseline, paint)
@@ -158,7 +161,7 @@ private fun drawDots(canvas: Canvas, text: String, left: Float, top: Float, dot:
     }
 }
 
-private fun drawRidge(canvas: Canvas, recap: AnnualRecap, top: Float, face: Typeface) {
+internal fun drawRidge(canvas: Canvas, recap: AnnualRecap, top: Float, face: Typeface) {
     val ground = 1720f
     val width = POSTER_WIDTH.toFloat()
     val heights = ridgeHeights(recap.weeks)

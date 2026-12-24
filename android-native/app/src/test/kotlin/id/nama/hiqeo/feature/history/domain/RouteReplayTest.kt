@@ -39,11 +39,22 @@ class RouteReplayTest {
     }
 
     @Test
+    fun climbFractionCountsOnlyTheUphillParts() {
+        // Naik 30 m, turun 20 m, lalu naik 10 m.
+        val replay = RouteReplay(session(300.0, 300), listOf(point(0.0, 0, 100.0), point(100.0, 100, 130.0), point(200.0, 200, 110.0), point(300.0, 300, 120.0)))
+        assertEquals(0.0, replay.climbFraction(0f)!!, 1e-6)
+        assertEquals(0.75, replay.climbFraction(0.5f)!!, 0.01)
+        assertEquals(1.0, replay.climbFraction(1f)!!, 1e-6)
+        assertNull(RouteReplay(session(100.0, 100), listOf(point(0.0, 0, 100.0), point(100.0, 100, 90.0))).climbFraction(0.5f))
+    }
+
+    @Test
     fun missingDataStaysEmptyInsteadOfZero() {
         val flat = RouteReplay(session(200.0, 100), listOf(point(0.0, 0), point(200.0, 60)))
         assertTrue(flat.isPlayable)
         assertFalse(flat.hasElevation)
         assertNull(flat.altitudeM(0.5f))
+        assertNull(flat.climbFraction(0.5f))
         assertNull(flat.gradePercent(0.5f))
         assertNull(flat.maxGradePercent)
         assertTrue(flat.elevationProfile().isEmpty())

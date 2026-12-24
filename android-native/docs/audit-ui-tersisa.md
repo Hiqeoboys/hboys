@@ -8,7 +8,7 @@ Lokasi berkas relatif terhadap `app/src/main/kotlin/id/nama/hiqeo/`. Nomor baris
 
 **Status 23 Desember 2026:** Batch 1 (Keselamatan), Batch 2 (Kesan pertama dan jalan buntu), Batch 3 (Penyeragaman komponen), Batch 4 (Polish layar sekunder), dan Batch 5 (Kartu dan berbagi) selesai di kode, menunggu uji di HP fisik. Baris yang terkait di bawah sudah diperbarui.
 
-**Status 24 Desember 2026:** Batch 6A (Kelola Langganan dan Verifikasi Pelajar) dan 6B (peta riwayat layar penuh) selesai di kode, menunggu uji di HP fisik. 6C belum dikerjakan.
+**Status 24 Desember 2026:** Batch 6A (Kelola Langganan dan Verifikasi Pelajar), 6B (peta riwayat layar penuh), dan 6C (video Rekap) selesai di kode, menunggu uji di HP fisik. Dengan ini Batch 6 selesai di kode.
 
 ## Ringkasan
 
@@ -78,7 +78,7 @@ Status: `Belum Ada UI / Stub`, `Masih Polos`, `Perlu Polish Lanjutan`, `Sudah Ma
 | Lacak Live: `LiveTrackingScreen.kt`, `LiveGauges.kt` | Sudah Matang | Pil SOS kini 6,17:1 dan 48 dp (K-3 selesai). | Rendah |
 | Alur izin rekam: `TrackingPermissions.kt` | Sudah Matang | Batch 2: alasan sebelum dialog sistem, "Buka pengaturan" saat ditolak permanen, dan penjelasan langkah perkiraan. Optimasi baterai masih hanya ada di Pengaturan. | Rendah |
 | Analitik Lanjutan: `feature/analytics/ui/` | Sudah Matang | Batch 3: Bandingkan segmen memakai sheet kaca. | Rendah |
-| Rekap Tahunan: `feature/recap/ui/RecapScreen.kt` | Sudah Matang | Video 9:16 belum di-port (bagian 2). | Rendah |
+| Rekap Tahunan: `feature/recap/ui/RecapScreen.kt` | Sudah Matang | Batch 6C: video 9:16 dari hari terberat, dengan peta Topo atau Satelit. | Rendah |
 
 ### 1.5 Keselamatan
 
@@ -151,7 +151,6 @@ Ini pekerjaan fitur, bukan polish.
 |---|---|---|
 | Kartu Perangkat dan ekspor GPX | `plus/presentation/manage_subscription_page.dart` | Tidak ikut Batch 6 (K13). Bagian lain halaman ini sudah ada. |
 | 6 preset kartu dan latar video | `kartu/presentation/` | 14 dari 20 preset ada, dengan latar foto, gradien, atau warna polos. Alasannya ada di Batch 5. |
-| Video putar ulang Rekap 9:16 | `plus/application/annual_recap_video_exporter.dart` | Tidak ada; butuh encoder. |
 | Panduan baterai dari layar rekam | `onboarding/permission_onboarding_page.dart` | Izin sudah dijelaskan di alur rekam (Batch 2). Optimasi baterai hanya ada di Pengaturan. |
 | Impor `.tcx` dan `.fit` | `strava/domain/strava_file_parser.dart` | GPX saja; keputusan K6. |
 | Kamera di dalam chat | `social/presentation/community_camera_page.dart` | Sengaja diganti kamera sistem. |
@@ -358,7 +357,7 @@ Tidak dikerjakan, beserta alasannya:
 
 - Preset `SpikyTrend`, `SplitAxisStats`, `MicroEditorial`, dan `HairlineLog`: susunan teks dan angkanya mirip preset yang sudah ada.
 - Preset `SmokedPanel` dan `PaceDualWave`: kurva "pace" di Flutter diturunkan dari ketinggian, bukan data kecepatan. Porting berarti menampilkan data yang salah.
-- Latar video: butuh encoder sendiri, sama seperti video Rekap 9:16.
+- Latar video: butuh ekspor video sendiri untuk kartu. Encodernya sudah ada sejak Batch 6C.
 - Latar transparan: di Flutter hanya dipakai di dalam ekspor video, tidak bisa dipilih pengguna.
 - Matriks 12 × 10 warna, menggeser tulisan, dan mengingat preset terakhir.
 
@@ -463,9 +462,52 @@ Ukuran selesai (terpenuhi di kode): rute sesi bisa dilihat layar penuh dari kedu
 7. **Peta Jalur diuji ulang**, termasuk tanpa sinyal, karena kode muat gayanya dipindah.
 8. Skala huruf 0,9 dan 1,3 di layar 360 dp, dan TalkBack pada tombol peta serta penggeser.
 
-#### 6C
+#### 6C: Video Rekap 9:16 — kode selesai, menunggu uji di HP fisik
 
-- [ ] 6C: Video Rekap 9:16 dengan Media3 Transformer.
+Berkas baru: `feature/recap/data/RecapVideoExporter.kt`, `feature/recap/render/RecapVideoFrame.kt`, `RecapRouteMap.kt`. Berkas diubah: `RecapScreen.kt`, `RecapViewModel.kt`, `RecapPoster.kt`, `AnnualRecap.kt`, `RouteReplay.kt`, `KartuSharer.kt`, `TrailMapLayers.kt`. Dependensi baru: `media3-transformer` dan `media3-effect` 1.9.2.
+
+- [x] Video 1080 × 1920, 30 fps, 6 detik, H.264, tanpa suara: rute hari terberat digambar di atas peta.
+- [x] Pilihan Topo atau Satelit, sakelar "Sembunyikan lokasi", progres, dan Batalkan.
+- [x] Pratinjau hasil, simpan ke `Movies/Hiqeo`, dan bagikan.
+
+Keputusan:
+
+- **Peta dari Mapbox Snapshotter** (K5), bukan ubin Esri seperti Flutter. Daerah yang pernah dibuka bisa dibuat videonya tanpa internet.
+- **Teks atribusi digambar sendiri.** Di gambar sesempit ini, kotak atribusi bawaan Mapbox menutupi logonya. Logo tetap digambar oleh Mapbox.
+- **Setiap frame digambar pekat.** Media3 mengalikan alfa lapisan dua kali, sehingga tepi garis yang tembus pandang akan menggelap.
+- **"Sembunyikan lokasi" menghapus peta, nama tempat, dan ketinggian**, tetapi bentuk rute tetap terlihat seperti di Flutter. Sakelarnya menjelaskan hal ini, dan nilainya sama dengan sakelar poster.
+- **Peta gagal dimuat tidak menggagalkan video.** Hasilnya memakai bentuk rute saja, beserta pesannya. Batas tunggu peta 20 detik.
+- **Layar dijaga menyala selama ekspor**, dan "Bagikan poster" nonaktif karena membersihkan folder yang sedang ditulisi.
+- **Label pembanding, arketipe, dan waktu bergerak di video Flutter tidak dibawa.** Tempatnya dipakai punggungan tahunan, sama dengan poster.
+
+Sudah dicoba di emulator (Android 37, 1344 × 2992) dengan sesi buatan di Gunung Merbabu:
+
+- Topo, Satelit, tersembunyi, batal di tengah, layar mati saat ekspor, dan mode pesawat dengan serta tanpa peta tersimpan.
+- Titik rute cocok dengan koordinat Mapbox dengan selisih di bawah 0,1 piksel.
+- Berkasnya 180 frame, 6 detik, 2,4 sampai 4,5 MB. Encoder menyimpannya lanskap dengan tanda putar 90°, seperti yang direncanakan.
+- Ekspor memakan 13 sampai 80 detik di emulator. Angka ini tidak mewakili HP.
+
+Tidak dikerjakan, beserta alasannya:
+
+- Musik: tidak ada musik berlisensi di aset (K12).
+- `setPortraitEncodingEnabled`: lebih sering gagal di HP tertentu daripada tanda putar.
+
+Ukuran APK debug: 126.512.234 byte sebelum, 125.687.355 byte sesudah. Kedua angka tidak bisa dibandingkan langsung, karena yang pertama dikemas bertahap (menyisakan ruang kosong) dan yang kedua dikemas dari awal. Tambahan sebenarnya kecil: AAR yang ditambahkan (`transformer`, `effect`, `muxer`, dan Lottie bawaan `effect`) berjumlah 1,26 MB sebelum diubah menjadi dex.
+
+**Sebelum rilis:** periksa ketentuan Mapbox untuk membagikan gambar peta di dalam video. Dokumentasinya mewajibkan logo dan atribusi pada peta statis; aturan khusus untuk video tidak ditemukan.
+
+Ukuran selesai (terpenuhi di kode): Rekap bisa dibagikan sebagai video, dan lokasi bisa disembunyikan.
+
+**[cek di HP]** untuk Batch 6C:
+
+1. Ekspor Topo, Satelit, dan "Sembunyikan lokasi". Catat lamanya dan apakah HP menjadi panas.
+2. Batalkan di tengah, lalu buat lagi. Tidak ada video rusak yang tertinggal.
+3. Matikan layar dan pindah aplikasi saat ekspor berjalan.
+4. Simpan ke galeri, lalu putar dari galeri. Di Android 8 sampai 9, pemilih berkas sistem yang terbuka.
+5. Kirim ke WhatsApp dan Instagram Story: posisi tegak, tepi garis bersih, dan tidak ada teks yang tertutup.
+6. Mode pesawat di daerah yang belum pernah dibuka: video tetap jadi dengan bentuk rute, disertai pesannya.
+7. Tahun tanpa titik GPS: tombol nonaktif dan alasannya terbaca.
+8. Skala huruf 0,9 dan 1,3 di layar 360 dp, dan TalkBack pada progres serta pratinjau.
 
 Urutan yang disarankan: 1, 2, 3, 4, 5, 6. Batch 3 sebelum 4 supaya layar sekunder langsung memakai komponen yang sudah seragam.
 

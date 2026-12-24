@@ -35,6 +35,10 @@ class RouteReplay(private val session: TrackingSession, points: List<TrackPoint>
         }
     }
 
+    private val climbed: DoubleArray? by lazy {
+        altitudes?.let { a -> DoubleArray(a.size).also { sum -> for (i in 1 until a.size) sum[i] = sum[i - 1] + (a[i] - a[i - 1]).coerceAtLeast(0.0) } }
+    }
+
     val isPlayable: Boolean = track.size >= 2 && meters.last() > 0
     val hasElevation: Boolean get() = isPlayable && altitudes != null
 
@@ -52,6 +56,9 @@ class RouteReplay(private val session: TrackingSession, points: List<TrackPoint>
     fun movingSeconds(t: Float): Int = (session.movingSeconds * if (isPlayable && moving.last() > 0) at(moving, t) / moving.last() else t.toDouble()).toInt()
 
     fun altitudeM(t: Float): Double? = altitudes?.takeIf { isPlayable }?.let { at(it, t) }
+
+    /** Bagian tanjakan yang sudah dilewati di [t] (0..1); null bila ketinggian tidak direkam atau rutenya tidak menanjak. */
+    fun climbFraction(t: Float): Double? = climbed?.takeIf { isPlayable && it.last() > 0 }?.let { at(it, t) / it.last() }
 
     /** Kemiringan di jendela ±2,5% rute, dibatasi ±45%. */
     fun gradePercent(t: Float): Double? = grade(t - 0.025f, t + 0.025f, minMeters = 8.0)?.coerceIn(-45.0, 45.0)

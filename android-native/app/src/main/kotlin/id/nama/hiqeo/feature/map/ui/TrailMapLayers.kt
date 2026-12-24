@@ -65,10 +65,11 @@ internal fun trailMapView(context: Context, textureView: Boolean = false): MapVi
 
 private fun localLabels(context: Context): MapOptions =
     MapInitOptions.getDefaultMapOptions(context).toBuilder()
-        .glyphsRasterizationOptions(
-            GlyphsRasterizationOptions.Builder().rasterizationMode(GlyphsRasterizationMode.ALL_GLYPHS_RASTERIZED_LOCALLY).fontFamily("sans-serif-condensed-medium").build(),
-        )
+        .glyphsRasterizationOptions(localGlyphs())
         .build()
+
+internal fun localGlyphs(): GlyphsRasterizationOptions =
+    GlyphsRasterizationOptions.Builder().rasterizationMode(GlyphsRasterizationMode.ALL_GLYPHS_RASTERIZED_LOCALLY).fontFamily("sans-serif-condensed-medium").build()
 
 internal fun MapView.loadTrailStyle(satellite: Boolean, onLoaded: (Style) -> Unit) {
     mapboxMap.loadStyle(if (satellite) Style.SATELLITE_STREETS else Style.OUTDOORS) { style ->

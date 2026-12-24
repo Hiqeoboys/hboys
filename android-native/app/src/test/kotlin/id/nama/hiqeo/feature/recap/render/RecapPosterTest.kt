@@ -34,7 +34,7 @@ class RecapPosterTest {
         landmark = AnnualRecap.landmarkStat(14_230.0, emptyList()),
         tagline = "Setiap sesi di 2026 membangun fondasi kebugaran jalurmu.",
         evidences = listOf("12 dari 38 sesi dimulai sebelum pukul 07.00", "Rata-rata menanjak 374 m per sesi"),
-        hardest = HardestSession(day, 18_200.0, 1_640.0, 31_000, place, listOf(NormalizedPoint(0.1f, 0.9f), NormalizedPoint(0.4f, 0.5f), NormalizedPoint(0.5f, 0.6f), NormalizedPoint(0.9f, 0.1f))),
+        hardest = HardestSession("s1", day, 18_200.0, 1_640.0, 31_000, place, listOf(NormalizedPoint(0.1f, 0.9f), NormalizedPoint(0.4f, 0.5f), NormalizedPoint(0.5f, 0.6f), NormalizedPoint(0.9f, 0.1f))),
     )
 
     @Test

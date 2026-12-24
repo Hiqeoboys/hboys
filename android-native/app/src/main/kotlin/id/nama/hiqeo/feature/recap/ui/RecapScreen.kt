@@ -2,11 +2,15 @@ package id.nama.hiqeo.feature.recap.ui
 
 import android.content.ActivityNotFoundException
 import android.graphics.Bitmap
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -26,10 +30,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -53,6 +60,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -70,11 +78,13 @@ import id.nama.hiqeo.core.format.formatDayMonth
 import id.nama.hiqeo.core.format.formatDurationShort
 import id.nama.hiqeo.core.format.formatKm
 import id.nama.hiqeo.core.format.groupDigits
+import id.nama.hiqeo.core.media.canSaveToGallery
 import id.nama.hiqeo.feature.analytics.ui.Bar
 import id.nama.hiqeo.feature.analytics.ui.BarChart
 import id.nama.hiqeo.feature.analytics.ui.ComparisonBar
 import id.nama.hiqeo.feature.kartu.domain.KartuData
 import id.nama.hiqeo.feature.kartu.domain.NormalizedPoint
+import id.nama.hiqeo.feature.kartu.ui.KartuSharer
 import id.nama.hiqeo.feature.plus.ui.PlusEmptyState
 import id.nama.hiqeo.feature.plus.ui.PlusLockedPage
 import id.nama.hiqeo.feature.plus.ui.PlusPage
@@ -96,10 +106,15 @@ import id.nama.hiqeo.feature.recap.render.nearRidge
 import id.nama.hiqeo.feature.recap.render.palette
 import id.nama.hiqeo.feature.recap.render.ridgeHeights
 import id.nama.hiqeo.feature.recap.render.ridgePoints
+import id.nama.hiqeo.feature.social.ui.ChatPlayerSurface
+import id.nama.hiqeo.feature.social.ui.rememberChatPlayer
 import id.nama.hiqeo.ui.components.DotMatrixText
+import id.nama.hiqeo.ui.components.GlassSheetHost
 import id.nama.hiqeo.ui.components.GradientCard
 import id.nama.hiqeo.ui.components.HiqeoButton
+import id.nama.hiqeo.ui.components.HiqeoButtonVariant
 import id.nama.hiqeo.ui.components.HiqeoChip
+import id.nama.hiqeo.ui.components.HiqeoSheet
 import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoSwitch
 import id.nama.hiqeo.ui.components.MeshInk
@@ -116,6 +131,7 @@ import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.chart
 import id.nama.hiqeo.ui.theme.hiqeoText
 import id.nama.hiqeo.ui.theme.tabular
+import java.io.File
 import java.time.LocalDate
 import kotlin.math.abs
 import kotlin.math.max
@@ -132,7 +148,16 @@ private const val TITLE = "Rekap tahunan"
 fun RecapScreen(onBack: () -> Unit, onStartActivity: () -> Unit, onOpenPlans: () -> Unit, viewModel: RecapViewModel = hiltViewModel()) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
+    val video by viewModel.video.collectAsStateWithLifecycle()
     SnackbarEffect(message) { viewModel.message.value = null }
+    val done = video as? RecapVideoUi.Done
+    GlassSheetHost(done?.let { { VideoSheet(it, viewModel) } }, "Video rekap siap", viewModel::closeVideo) {
+        RecapPage(ui, onBack, onStartActivity, onOpenPlans, viewModel)
+    }
+}
+
+@Composable
+private fun RecapPage(ui: RecapUi, onBack: () -> Unit, onStartActivity: () -> Unit, onOpenPlans: () -> Unit, viewModel: RecapViewModel) {
     when (val state = ui) {
         RecapUi.Locked -> PlusLockedPage(TITLE, "Lihat setahun langkahmu sebagai punggungan gunung, dari hari terberat sampai titik tertinggi, lalu bagikan posternya.", onBack, onOpenPlans)
         RecapUi.Loading -> PlusPage(TITLE, onBack) { HiqeoSkeleton(rows = 3, rowHeight = 220.dp) }
@@ -193,6 +218,10 @@ private fun Story(recap: AnnualRecap, viewModel: RecapViewModel) {
     TotalsChapter(recap)
     ChapterBreak()
     PosterChapter(viewModel)
+    recap.hardest?.let {
+        ChapterBreak()
+        VideoChapter(hasRoute = it.route.size >= 2, viewModel)
+    }
 }
 
 @Composable
@@ -504,26 +533,17 @@ private fun TotalsChapter(recap: AnnualRecap) {
 
 @Composable
 private fun PosterChapter(viewModel: RecapViewModel) {
-    val c = LocalHiqeoColors.current
     val context = LocalContext.current
     val choice by viewModel.posterChoice.collectAsStateWithLifecycle()
     val poster by viewModel.poster.collectAsStateWithLifecycle()
     val sharing by viewModel.sharing.collectAsStateWithLifecycle()
+    val video by viewModel.video.collectAsStateWithLifecycle()
     Chapter("Bawa pulang tahunmu", "Poster 9:16, pas untuk story.") {
         Spacer(Modifier.height(18.dp))
         SegmentedSelector(RecapPosterVariant.entries, choice.variant, viewModel::setVariant, { it.label })
         PosterPreview(poster, Modifier.padding(vertical = 22.dp).align(Alignment.CenterHorizontally))
         if (choice.variant == RecapPosterVariant.Hardest) {
-            Row(
-                Modifier.fillMaxWidth().toggleable(choice.hideLocation, role = Role.Switch, onValueChange = viewModel::setHideLocation).padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f).padding(end = 16.dp)) {
-                    Text("Sembunyikan lokasi", style = hiqeoText(15.0, FontWeight.Bold, 1.3, 0.0), color = c.textPrimary)
-                    Text("Nama tempat dan bentuk rute dihapus dari poster. Riwayat di HP ini tetap utuh.", style = hiqeoText(13.0, height = 1.4, spacing = 0.1), color = c.textSecondary)
-                }
-                HiqeoSwitch(choice.hideLocation, null)
-            }
+            HideLocationRow(choice.hideLocation, "Nama tempat dan bentuk rute dihapus dari poster. Riwayat di HP ini tetap utuh.", viewModel::setHideLocation)
             Spacer(Modifier.height(14.dp))
         }
         HiqeoButton(
@@ -538,10 +558,140 @@ private fun PosterChapter(viewModel: RecapViewModel) {
                 }
             },
             Modifier.fillMaxWidth(),
-            enabled = poster != null,
+            enabled = poster != null && video !is RecapVideoUi.Exporting,
             loading = sharing,
             leading = { Icon(painterResource(R.drawable.ic_lucide_share_2), null, Modifier.size(18.dp)) },
         )
+    }
+}
+
+@Composable
+private fun HideLocationRow(hidden: Boolean, explanation: String, onChange: (Boolean) -> Unit) {
+    val c = LocalHiqeoColors.current
+    Row(Modifier.fillMaxWidth().toggleable(hidden, role = Role.Switch, onValueChange = onChange).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 16.dp)) {
+            Text("Sembunyikan lokasi", style = hiqeoText(15.0, FontWeight.Bold, 1.3, 0.0), color = c.textPrimary)
+            Text(explanation, style = hiqeoText(13.0, height = 1.4, spacing = 0.1), color = c.textSecondary)
+        }
+        HiqeoSwitch(hidden, null)
+    }
+}
+
+@Composable
+private fun VideoChapter(hasRoute: Boolean, viewModel: RecapViewModel) {
+    val choice by viewModel.posterChoice.collectAsStateWithLifecycle()
+    val satellite by viewModel.videoSatellite.collectAsStateWithLifecycle()
+    val video by viewModel.video.collectAsStateWithLifecycle()
+    VideoChapterContent(hasRoute, choice.hideLocation, satellite, video, viewModel::setHideLocation, { viewModel.videoSatellite.value = it }, viewModel::exportVideo, viewModel::closeVideo)
+}
+
+@Composable
+internal fun VideoChapterContent(
+    hasRoute: Boolean,
+    hideLocation: Boolean,
+    satellite: Boolean,
+    video: RecapVideoUi,
+    onHideLocation: (Boolean) -> Unit,
+    onSatellite: (Boolean) -> Unit,
+    onExport: () -> Unit,
+    onCancel: () -> Unit,
+) = Chapter("Putar ulang hari terberatmu", "Video 9:16 berdurasi 6 detik tanpa suara. Rutenya digambar dari awal sampai akhir.") {
+    val c = LocalHiqeoColors.current
+    Spacer(Modifier.height(18.dp))
+    if (video is RecapVideoUi.Exporting) {
+        ExportProgress(video.progress, onCancel)
+        return@Chapter
+    }
+    if (hasRoute) {
+        if (!hideLocation) {
+            SegmentedSelector(listOf(false, true), satellite, onSatellite, { if (it) "Satelit" else "Topo" })
+            Text("Peta dimuat dari internet, kecuali sudah tersimpan di HP ini.", Modifier.padding(top = 10.dp, bottom = 6.dp), style = hiqeoText(13.0, height = 1.4, spacing = 0.1), color = c.textSecondary)
+        }
+        HideLocationRow(hideLocation, "Peta, nama tempat, dan ketinggian dihapus dari video. Bentuk rutenya tetap terlihat.", onHideLocation)
+        Spacer(Modifier.height(14.dp))
+    }
+    HiqeoButton("Buat video", onExport, Modifier.fillMaxWidth(), enabled = hasRoute, leading = { Icon(painterResource(R.drawable.ic_lucide_video), null, Modifier.size(18.dp)) })
+    if (!hasRoute) Text("Hari terberat tahun ini tidak punya titik GPS, jadi rutenya tidak bisa digambar.", Modifier.padding(top = 10.dp), style = hiqeoText(13.0, height = 1.4, spacing = 0.1), color = c.textSecondary)
+}
+
+/** Layar dijaga menyala: ekspor bisa lebih lama dari batas mati layar, dan aplikasi di latar belakang diperlambat sistem. */
+@Composable
+private fun ExportProgress(progress: Float?, onCancel: () -> Unit) {
+    val c = LocalHiqeoColors.current
+    val view = LocalView.current
+    DisposableEffect(view) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
+    val label = if (progress == null) "Menyiapkan peta dan gambar…" else "Membuat video, ${(progress * 100).roundToInt()}%"
+    Text(label, style = hiqeoText(15.0, FontWeight.Bold, 1.3, 0.0).tabular(), color = c.textPrimary)
+    val bar = Modifier.padding(top = 12.dp, bottom = 18.dp).fillMaxWidth().height(6.dp).semantics { contentDescription = "Kemajuan video" }
+    if (progress == null) {
+        LinearProgressIndicator(bar, color = c.primary, trackColor = c.secondary, strokeCap = StrokeCap.Round)
+    } else {
+        LinearProgressIndicator({ progress }, bar, color = c.primary, trackColor = c.secondary, strokeCap = StrokeCap.Round, drawStopIndicator = {})
+    }
+    HiqeoButton("Batalkan", onCancel, Modifier.fillMaxWidth(), HiqeoButtonVariant.Secondary)
+}
+
+@Composable
+private fun VideoSheet(state: RecapVideoUi.Done, viewModel: RecapViewModel) {
+    val context = LocalContext.current
+    // API 26-28 tidak bisa menulis ke galeri tanpa izin penyimpanan, jadi pengguna memilih foldernya lewat pemilih sistem.
+    val document = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(KartuSharer.MIME_MP4)) { uri -> uri?.let(viewModel::saveVideoToDocument) }
+    val note = if (state.video.mapMissing) "Peta belum bisa dimuat, jadi video ini hanya memakai bentuk rute. Periksa internet, lalu buat lagi." else "9:16, 6 detik, tanpa suara"
+    HiqeoSheet("Video rekap siap", note) {
+        VideoPreview(state.video.file, Modifier.align(Alignment.CenterHorizontally))
+        Spacer(Modifier.height(18.dp))
+        HiqeoButton(
+            "Bagikan video",
+            {
+                try {
+                    context.startActivity(viewModel.videoShareIntent(state.video))
+                } catch (_: ActivityNotFoundException) {
+                    viewModel.message.value = "Tidak ada aplikasi untuk membagikan video."
+                }
+            },
+            Modifier.fillMaxWidth(),
+            leading = { Icon(painterResource(R.drawable.ic_lucide_share_2), null, Modifier.size(18.dp)) },
+        )
+        Spacer(Modifier.height(10.dp))
+        HiqeoButton(
+            if (state.saving) "Menyimpan…" else "Simpan ke galeri",
+            {
+                if (canSaveToGallery) {
+                    viewModel.saveVideoToGallery()
+                } else {
+                    try {
+                        document.launch(viewModel.videoFileName())
+                    } catch (_: ActivityNotFoundException) {
+                        viewModel.message.value = "HP ini tidak punya pemilih berkas. Pakai Bagikan untuk menyimpan video."
+                    }
+                }
+            },
+            Modifier.fillMaxWidth(),
+            HiqeoButtonVariant.Secondary,
+            loading = state.saving,
+            leading = { Icon(painterResource(R.drawable.ic_lucide_download), null, Modifier.size(18.dp)) },
+        )
+    }
+}
+
+@Composable
+private fun VideoPreview(file: File, modifier: Modifier) {
+    val player = rememberChatPlayer(Uri.fromFile(file).toString(), fallbackSec = null)
+    Box(
+        modifier.width(200.dp).aspectRatio(POSTER_WIDTH.toFloat() / POSTER_HEIGHT).clip(RoundedCornerShape(20.dp)).background(Color.Black)
+            .clickable(onClickLabel = if (player.playing) "Jeda" else "Putar", role = Role.Button, onClick = player::toggle)
+            .semantics { contentDescription = "Pratinjau video rekap" },
+        Alignment.Center,
+    ) {
+        ChatPlayerSurface(player, Modifier.fillMaxSize())
+        if (!player.playing) {
+            Box(Modifier.size(56.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape), Alignment.Center) {
+                Icon(painterResource(R.drawable.ic_lucide_play), null, Modifier.size(24.dp), tint = Color.White)
+            }
+        }
     }
 }
 

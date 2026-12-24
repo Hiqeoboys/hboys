@@ -122,4 +122,19 @@ class KartuSharerTest {
         @Suppress("DEPRECATION")
         assertEquals(uri, inner.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
     }
+
+    @Test
+    fun videoMemakaiFolderDanIntentYangSama() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sharer = createSharer(context)
+        val stale = File(context.cacheDir, KartuSharer.SHARE_DIR_NAME).apply { mkdirs() }.resolve("rekap_2025.mp4").apply { writeText("lama") }
+
+        val video = sharer.newFile("rekap_2026.mp4")
+        assertFalse(stale.exists())
+        assertEquals("rekap_2026.mp4", video.file.name)
+
+        @Suppress("DEPRECATION")
+        val inner = sharer.createShareIntent(video.uri, "Bagikan video Rekap", KartuSharer.MIME_MP4).getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+        assertEquals("video/mp4", inner.type)
+    }
 }

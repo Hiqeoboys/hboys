@@ -48,6 +48,7 @@ class AnnualRecapTest {
 
         assertEquals(HighestPoint(2200.0, LocalDate.of(2026, 6, 1), "Gunung Prau"), r.highest)
         assertEquals(LocalDate.of(2026, 6, 1), r.hardest!!.date)
+        assertEquals("b", r.hardest.sessionId)
         assertEquals(3, r.hardest.route.size)
         assertEquals(listOf(RecapDestination("Gunung Prau", 2, 2200.0, true)), r.destinations)
         assertEquals("", r.statusLabel)

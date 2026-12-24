@@ -34,7 +34,7 @@ Detail implementasi historis Fase 1–5 diarsipkan di `docs/arsip-fase-1-5.md`. 
 
 ## Stack
 
-Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation Compose (type-safe), Hilt + KSP, Retrofit 3 + OkHttp 5 + kotlinx.serialization, Room 2.8, DataStore Preferences, Tink, Credential Manager + `googleid`, AndroidX Browser (Custom Tabs), Mapbox Maps 11, Haze 1.7.2, AndroidX WebKit 1.18.0, Play Services Location 21.3, WorkManager 2.11 + `hilt-work`, Firebase Messaging (BOM 35.3.0, tanpa plugin `google-services`), Coil 3.5.0, ExifInterface 1.4.2, `lifecycle-process` 2.10.0, Media3 1.9.2. Tes: JUnit4, Robolectric, OkHttp MockWebServer. Versi di `gradle/libs.versions.toml`.
+Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation Compose (type-safe), Hilt + KSP, Retrofit 3 + OkHttp 5 + kotlinx.serialization, Room 2.8, DataStore Preferences, Tink, Credential Manager + `googleid`, AndroidX Browser (Custom Tabs), Mapbox Maps 11, Haze 1.7.2, AndroidX WebKit 1.18.0, Play Services Location 21.3, WorkManager 2.11 + `hilt-work`, Firebase Messaging (BOM 35.3.0, tanpa plugin `google-services`), Coil 3.5.0, ExifInterface 1.4.2, `lifecycle-process` 2.10.0, Media3 1.9.2 (ExoPlayer, `transformer`, `effect`). Tes: JUnit4, Robolectric, OkHttp MockWebServer. Versi di `gradle/libs.versions.toml`.
 
 ## Kontrak jaringan (wajib sama dengan `../backend`)
 
@@ -131,7 +131,7 @@ Tanpa endpoint, tabel, atau dependensi baru; `TrackingController`, `TrackingServ
 - Analitik Lanjutan (`feature/analytics/`): `HikeAnalytics.build` + `SportScienceReport.build` (port Dart), grafik Canvas di `AnalyticsCharts.kt`. Warna grafik lewat `HiqeoColors.chart` (urutan tetap, lolos uji jarak warna di kedua tema), bukan token `zone*`. Beda dari Flutter: ACWR butuh beban di tiga minggu sebelumnya; tanpa itu rasionya selalu tepat 4 dan memicu peringatan cedera palsu.
 - Rekap Tahunan (`feature/recap/`): hanya angka dan aturan akses yang berasal dari Flutter; tampilannya baru dan tidak mengikuti Flutter. Tahun digambar sebagai punggungan (`render/RecapRidge.kt`), satu puncak per minggu aktif, dipakai layar dan poster. Setiap bab hanya tampil bila datanya ada.
 - Poster 9:16 (`render/RecapPoster.kt`): pratinjau adalah bitmap yang dibagikan lewat `KartuSharer`. "Sembunyikan lokasi" menghapus nama tempat dan bentuk rute. Tes piksel butuh `@GraphicsMode(NATIVE)`.
-- Belum di-port: ekspor video replay 9:16 milik Rekap Flutter (butuh encoder sendiri; Media3 di proyek ini hanya pemutar).
+- Video 9:16 dari hari terberat: lihat Batch 6 audit UI.
 
 ### Paritas Flutter: Sosial & sub-halaman
 
@@ -224,7 +224,7 @@ Status, preset yang ditunda, dan daftar uji HP ada di `docs/audit-ui-tersisa.md`
 
 ### Fitur Plus dan Riwayat (Batch 6 audit UI)
 
-Rencana dan keputusan K1 sampai K14 ada di `docs/batch-6-rencana.md`; status dan daftar uji HP di `docs/audit-ui-tersisa.md`. 6A dan 6B selesai di kode; 6C (video Rekap) belum. Room tetap v4.
+Rencana dan keputusan K1 sampai K14 ada di `docs/batch-6-rencana.md`; status dan daftar uji HP di `docs/audit-ui-tersisa.md`. 6A, 6B, dan 6C selesai di kode. Room tetap v4.
 
 - Kelola Langganan (`KelolaLanggananRoute`): kartu status dari `subscriptionHero`, riwayat dari `subscriptionEntries`. Status riwayat dihitung dari tanggal, karena kolom `status` di server bisa basi. Tanggal mulai dibaca dari profil, bukan `PlusAccess.issuedAt`.
 - Tautan Google Play hanya ada di Kelola Langganan. Sakelar cadangan cloud hanya ada di Pengaturan, dibuka lewat `PengaturanRoute(openBackup = true)`.
@@ -237,6 +237,10 @@ Rencana dan keputusan K1 sampai K14 ada di `docs/batch-6-rencana.md`; status dan
 - Gaya peta layar penuh dimuat lewat `rememberMapStyle` (`feature/map/ui/MapStyle.kt`): bidang polos setelah 15 detik atau gagal, dan coba ulang saat internet kembali. Dipakai Peta Jalur dan Peta Riwayat; jangan menyalinnya ke layar lain. Atribusi dan ikon status bar lewat `MapOrnaments`.
 - Garis putar ulang memakai `line-trim-offset` (butuh `lineMetrics`), jadi GeoJSON tidak dikirim ulang setiap frame. `ReplayState` dan `RunReplay` dipakai bersama Detail Riwayat.
 - Rute orang lain dipotong di server (`backend/src/utils/routePrivacy.ts`), tidak pernah di aplikasi. Rute `trimmed` tidak menampilkan titik awal/akhir, kilometer, atau jam. Rute Strava hanya untuk pemiliknya.
+- Video Rekap: `RecapVideoScene.draw` menggambar satu frame utuh dan selalu pekat, karena Media3 mengalikan alfa `CanvasOverlay` dua kali. API `@UnstableApi` Transformer hanya ada di `feature/recap/data/RecapVideoExporter.kt`.
+- `MapSnapshotOptions.size` memakai piksel gambar, bukan titik logis; salah satuan membuat rute tidak sejajar dengan peta. `RouteCamera` menghitung kamera dan posisi titik dengan rumus yang sama.
+- Atribusi peta di video digambar `drawAttribution`, dan 80 px terbawah bingkai peta harus tetap kosong untuknya dan untuk logo Mapbox.
+- `KartuSharer.newFile` dan `exportPng` membersihkan `cacheDir/share/`. Jangan memanggilnya selama ekspor video berjalan.
 
 ### Inventaris endpoint
 
@@ -249,6 +253,7 @@ Rencana dan keputusan K1 sampai K14 ada di `docs/batch-6-rencana.md`; status dan
 - Batch 2 audit UI (sudah): `GET /v1/profiles/username-availability` (tanpa auth di backend).
 - Batch 6A audit UI (sudah): `GET /v1/plus/subscription-history`, `GET /v1/plus/student-verification`, dan `POST` `otp/request`, `otp/confirm`, `ktm-upload-url`, `manual` di bawahnya.
 - Batch 6B audit UI (sudah, menunggu backend dipasang): `GET /v1/profiles/{userId}/hikes/{hikeId}/route`.
+- Batch 6C audit UI (sudah): tanpa endpoint baru.
 
 ## Database lokal
 
