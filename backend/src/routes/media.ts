@@ -11,6 +11,7 @@ import {
   type UploadKind,
 } from '../services/r2.js';
 import { hasFullPlusSocial, isActivePlus } from '../utils/plus.js';
+import { canSeeJejakSql } from '../utils/visibility.js';
 import type { AppDeps } from './deps.js';
 
 const AVATAR_READ_RE =
@@ -101,19 +102,11 @@ async function authorizeMediaReadKey(
       `SELECT 1
        FROM public.jejak_post_media jpm
        JOIN public.jejak_posts jp ON jp.id = jpm.post_id
+       JOIN public.profiles p ON p.id = jp.author_id
        WHERE jpm.object_key = $1
          AND jp.deleted_at IS NULL
          AND jp.is_hidden = false
-         AND (
-           jp.visibility = 'public'
-           OR jp.author_id = $2
-           OR EXISTS (
-             SELECT 1 FROM public.friendships f
-             WHERE f.status = 'accepted'
-               AND ((f.requester_id = $2 AND f.addressee_id = jp.author_id)
-                 OR (f.addressee_id = $2 AND f.requester_id = jp.author_id))
-           )
-         )
+         AND ${canSeeJejakSql('$2')}
        LIMIT 1`,
       [key, userId],
     );

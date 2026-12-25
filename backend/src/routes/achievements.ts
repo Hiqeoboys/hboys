@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { withTransaction } from '../db/pool.js';
+import { blockBetween, canView } from '../utils/visibility.js';
 import type { AppDeps } from './deps.js';
 
 export const VALID_BADGE_IDS = [
@@ -370,21 +371,13 @@ export async function registerAchievementRoutes(
           return reply.code(404).send({ code: 'PROFILE_NOT_FOUND' });
         }
 
-        const visibility = target.stats_visibility ?? 'everyone';
-        let canView = targetId === viewerId || visibility === 'everyone';
-        if (!canView && visibility === 'friends') {
-          const fr = await deps.db.query<{ status: string }>(
-            `SELECT status FROM public.friendships
-             WHERE least(requester_id, addressee_id) = least($1::uuid, $2::uuid)
-               AND greatest(requester_id, addressee_id) = greatest($1::uuid, $2::uuid)
-               AND status = 'accepted'
-             LIMIT 1`,
-            [viewerId, targetId],
-          );
-          canView = fr.rows.length > 0;
-        }
+        const block = await blockBetween(deps.db, viewerId, targetId);
+        const allowed =
+          !block.byViewer &&
+          !block.byOther &&
+          (await canView(deps.db, viewerId, targetId, target.stats_visibility ?? 'everyone'));
 
-        if (!canView) {
+        if (!allowed) {
           return {
             can_view: false,
             server_time: new Date().toISOString(),

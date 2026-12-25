@@ -35,7 +35,7 @@ grant usage on schema public to hiqeo_admin_panel;
 grant select (
   id, username, full_name, avatar_url, email, birth_date, role,
   is_plus, plus_plan_id, plus_started_at, plus_expires_at, is_official,
-  last_seen_at, stats_visibility, student_verified_at,
+  last_seen_at, stats_visibility, jejak_visibility, student_verified_at,
   student_verification_method, student_institution_domain,
   strava_import_count, created_at, updated_at
 ) on public.profiles to hiqeo_admin_panel;

@@ -1,7 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { cacheDelPrefix } from '../redis/client.js';
 import { hasFullPlusSocial, normalizeUsername, USERNAME_REGEX } from '../utils/plus.js';
 import { privacyRadiusM, readRoute, trimRouteForPrivacy } from '../utils/routePrivacy.js';
+import { blockBetween, blockedSql, canView, type Visibility } from '../utils/visibility.js';
 import type { AppDeps } from './deps.js';
 
 const X25519_B64_REGEX = /^[A-Za-z0-9+/]{43}=$/;
@@ -9,25 +11,6 @@ const X25519_B64_REGEX = /^[A-Za-z0-9+/]{43}=$/;
 const RECENT_HIKE_COLUMNS = `id, mountain_name, trail_name, activity_type, distance_m,
                   moving_seconds, elevation_gain_m, max_elevation_m, reached_summit,
                   started_at, ended_at`;
-
-/** Satu aturan untuk statistik, riwayat, dan rute di profil publik. */
-async function canViewStatsOf(
-  deps: AppDeps,
-  viewerId: string,
-  target: { id: string; stats_visibility: 'everyone' | 'friends' | 'none' },
-): Promise<boolean> {
-  if (target.id === viewerId || target.stats_visibility === 'everyone') return true;
-  if (target.stats_visibility !== 'friends') return false;
-  const fr = await deps.db.query<{ status: string }>(
-    `SELECT status FROM public.friendships
-     WHERE least(requester_id, addressee_id) = least($1::uuid, $2::uuid)
-       AND greatest(requester_id, addressee_id) = greatest($1::uuid, $2::uuid)
-       AND status = 'accepted'
-     LIMIT 1`,
-    [viewerId, target.id],
-  );
-  return fr.rows.length > 0;
-}
 
 async function checkUsernameBlockedOrTaken(
   deps: AppDeps,
@@ -89,7 +72,7 @@ export async function registerProfileRoutes(
       const res = await deps.db.query(
         `SELECT id, username, public_key, full_name, avatar_url, email, birth_date::text,
                 role, is_plus, plus_plan_id, plus_started_at, plus_expires_at,
-                is_official, last_seen_at, username_changed_at, stats_visibility,
+                is_official, last_seen_at, username_changed_at, stats_visibility, jejak_visibility,
                 student_verified_at, student_verification_method,
                 student_institution_domain, created_at, updated_at
          FROM public.profiles WHERE id = $1 LIMIT 1`,
@@ -114,6 +97,7 @@ export async function registerProfileRoutes(
           avatar_url: z.string().url().max(512).refine((u) => u.startsWith('https://')).optional(),
           birth_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
           stats_visibility: z.enum(['everyone', 'friends', 'none']).optional(),
+          jejak_visibility: z.enum(['everyone', 'friends', 'none']).optional(),
           public_key: z.string().regex(X25519_B64_REGEX).optional(),
         })
         .strict();
@@ -132,11 +116,12 @@ export async function registerProfileRoutes(
            birth_date = CASE WHEN $4::boolean THEN $5::date ELSE birth_date END,
            stats_visibility = coalesce($6, stats_visibility),
            public_key = coalesce($7, public_key),
+           jejak_visibility = coalesce($8, jejak_visibility),
            updated_at = now()
          WHERE id = $1
          RETURNING id, username, public_key, full_name, avatar_url, email, birth_date::text,
                    role, is_plus, plus_plan_id, plus_started_at, plus_expires_at,
-                   is_official, last_seen_at, username_changed_at, stats_visibility,
+                   is_official, last_seen_at, username_changed_at, stats_visibility, jejak_visibility,
                    student_verified_at, student_verification_method,
                    student_institution_domain, created_at, updated_at`,
         [
@@ -147,9 +132,11 @@ export async function registerProfileRoutes(
           d.birth_date ?? null,
           d.stats_visibility ?? null,
           d.public_key ?? null,
+          d.jejak_visibility ?? null,
         ],
       );
       await deps.guards.invalidateUserCache(uid);
+      if (d.jejak_visibility) await cacheDelPrefix(deps.redis, 'jejak:feed:');
       const row = updated.rows[0];
       if (!row) return { profile: row };
       const { password_hash: _pw, ...safeRow } = row as Record<string, unknown>;
@@ -208,7 +195,7 @@ export async function registerProfileRoutes(
          WHERE id = $1
          RETURNING id, username, public_key, full_name, avatar_url, email, birth_date::text,
                    role, is_plus, plus_plan_id, plus_started_at, plus_expires_at,
-                   is_official, last_seen_at, username_changed_at, stats_visibility,
+                   is_official, last_seen_at, username_changed_at, stats_visibility, jejak_visibility,
                    student_verified_at, student_verification_method,
                    student_institution_domain, created_at, updated_at`,
         [uid, clean, body.data.publicKeyBase64],
@@ -260,7 +247,7 @@ export async function registerProfileRoutes(
          WHERE id = $1
          RETURNING id, username, public_key, full_name, avatar_url, email, birth_date::text,
                    role, is_plus, plus_plan_id, plus_started_at, plus_expires_at,
-                   is_official, last_seen_at, username_changed_at, stats_visibility,
+                   is_official, last_seen_at, username_changed_at, stats_visibility, jejak_visibility,
                    student_verified_at, student_verification_method,
                    student_institution_domain, created_at, updated_at`,
         [uid, clean],
@@ -366,6 +353,7 @@ export async function registerProfileRoutes(
          WHERE username IS NOT NULL
            AND lower(username) LIKE $1
            AND id <> $2
+           AND NOT ${blockedSql('$2', 'profiles.id')}
          ORDER BY lower(username) ASC
          LIMIT $3`,
         [pattern, request.authUser!.id, q.data.limit],
@@ -399,18 +387,24 @@ export async function registerProfileRoutes(
         is_plus: boolean;
         plus_plan_id: string;
         plus_expires_at: string | null;
-        stats_visibility: 'everyone' | 'friends' | 'none';
+        stats_visibility: Visibility;
+        jejak_visibility: Visibility;
         last_seen_at: string | null;
       }>(
         `SELECT id, username, full_name, avatar_url, role, is_official,
-                is_plus, plus_plan_id, plus_expires_at, stats_visibility, last_seen_at
+                is_plus, plus_plan_id, plus_expires_at, stats_visibility, jejak_visibility, last_seen_at
          FROM public.profiles WHERE id = $1 LIMIT 1`,
         [targetId],
       );
       const profile = pRes.rows[0];
-      if (!profile) return reply.code(404).send({ code: 'PROFILE_NOT_FOUND' });
+      const block = await blockBetween(deps.db, viewerId, targetId);
+      // Yang memblokir tetap melihat nama supaya bisa membuka blokir; yang diblokir tidak diberi tahu.
+      if (!profile || (block.byOther && !block.byViewer)) {
+        return reply.code(404).send({ code: 'PROFILE_NOT_FOUND' });
+      }
 
-      const canViewStats = await canViewStatsOf(deps, viewerId, profile);
+      const canViewStats =
+        !block.byViewer && (await canView(deps.db, viewerId, targetId, profile.stats_visibility));
 
       let stats = {
         mountains_climbed: 0,
@@ -455,6 +449,7 @@ export async function registerProfileRoutes(
           is_official: Boolean(profile.is_official || profile.role === 'admin'),
           has_plus_rim: hasFullPlusSocial(profile),
           can_view_stats: canViewStats,
+          blocked_by_me: block.byViewer,
           ...stats,
         },
       };
@@ -477,13 +472,14 @@ export async function registerProfileRoutes(
       const isOwner = userId === viewerId;
       const notFound = () => reply.code(404).send({ code: 'ROUTE_NOT_FOUND' });
 
-      const target = await deps.db.query<{
-        id: string;
-        stats_visibility: 'everyone' | 'friends' | 'none';
-      }>(`SELECT id, stats_visibility FROM public.profiles WHERE id = $1 LIMIT 1`, [userId]);
-      if (!target.rows[0] || !(await canViewStatsOf(deps, viewerId, target.rows[0]))) {
-        return notFound();
-      }
+      const target = await deps.db.query<{ id: string; stats_visibility: Visibility }>(
+        `SELECT id, stats_visibility FROM public.profiles WHERE id = $1 LIMIT 1`,
+        [userId],
+      );
+      if (!target.rows[0]) return notFound();
+      const block = await blockBetween(deps.db, viewerId, userId);
+      if (block.byViewer || block.byOther) return notFound();
+      if (!(await canView(deps.db, viewerId, userId, target.rows[0].stats_visibility))) return notFound();
 
       const res = await deps.db.query<{
         source: string;

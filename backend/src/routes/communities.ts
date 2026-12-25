@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { withTransaction } from '../db/pool.js';
 import { cacheDelPrefix, enqueueJob, publishEvent } from '../redis/client.js';
 import { hasFullPlusSocial } from '../utils/plus.js';
+import { blockedBy } from '../utils/visibility.js';
 import type { AppDeps } from './deps.js';
 
 export async function registerCommunityRoutes(
@@ -327,12 +328,14 @@ export async function registerCommunityRoutes(
            ON rm.id = m.reply_to_message_id
           AND rm.community_id = m.community_id
           AND rm.created_at >= $2::timestamptz
+          AND NOT ${blockedBy('$5', 'rm.sender_id')}
          WHERE m.community_id = $1
            AND m.created_at >= $2::timestamptz
            AND ($3::timestamptz IS NULL OR m.created_at < $3::timestamptz)
+           AND NOT ${blockedBy('$5', 'm.sender_id')}
          ORDER BY m.created_at DESC, m.id DESC
          LIMIT $4`,
-        [cid, cutoff, q.data.before ?? null, q.data.limit],
+        [cid, cutoff, q.data.before ?? null, q.data.limit, uid],
       );
 
       const messages = res.rows.reverse().map((m) => ({

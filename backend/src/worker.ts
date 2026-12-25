@@ -5,6 +5,7 @@ import { sendModerationWebhook } from './services/email.js';
 import { loadUserTokens, sendFcmMessage } from './services/fcm.js';
 import { createR2Service, type R2Service } from './services/r2.js';
 import { dispatchSosWhatsApp } from './services/whatsapp.js';
+import { blockedBy } from './utils/visibility.js';
 
 async function handleCommunityMessageFcm(
   db: DbPoolLike,
@@ -37,7 +38,8 @@ async function handleCommunityMessageFcm(
            AND m.room_id = $1
            AND m.is_muted = true
            AND (m.muted_until IS NULL OR m.muted_until > now())
-       )`,
+       )
+       AND NOT ${blockedBy('cm.user_id', '$2')}`,
     [job.communityId, job.senderId],
   );
   const eligibleUserIds = eligibleRes.rows

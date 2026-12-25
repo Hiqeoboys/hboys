@@ -30,6 +30,7 @@ interface ProfileDbRow {
   last_seen_at: string | null;
   username_changed_at: string | null;
   stats_visibility: string;
+  jejak_visibility: string;
   student_verified_at: string | null;
   student_verification_method: string | null;
   student_institution_domain: string | null;
@@ -116,7 +117,7 @@ async function upsertOAuthUser(
        RETURNING id, username, public_key, full_name, avatar_url, email, birth_date::text,
                  role, password_hash, is_plus, plus_plan_id, plus_started_at,
                  plus_expires_at, is_official, last_seen_at, username_changed_at,
-                 stats_visibility, student_verified_at, student_verification_method,
+                 stats_visibility, jejak_visibility, student_verified_at, student_verification_method,
                  student_institution_domain, created_at, updated_at`,
       [userId, identity.email, identity.fullName, identity.avatarUrl],
     );
@@ -326,7 +327,7 @@ export async function registerAuthRoutes(
       `SELECT id, username, public_key, full_name, avatar_url, email, birth_date::text,
               role, password_hash, is_plus, plus_plan_id, plus_started_at,
               plus_expires_at, is_official, last_seen_at, username_changed_at,
-              stats_visibility, student_verified_at, student_verification_method,
+              stats_visibility, jejak_visibility, student_verified_at, student_verification_method,
               student_institution_domain, created_at, updated_at
        FROM public.profiles WHERE id = $1 LIMIT 1`,
       [userId],
@@ -370,7 +371,7 @@ export async function registerAuthRoutes(
       `SELECT id, username, public_key, full_name, avatar_url, email, birth_date::text,
               role, password_hash, is_plus, plus_plan_id, plus_started_at,
               plus_expires_at, is_official, last_seen_at, username_changed_at,
-              stats_visibility, student_verified_at, student_verification_method,
+              stats_visibility, jejak_visibility, student_verified_at, student_verification_method,
               student_institution_domain, created_at, updated_at
        FROM public.profiles
        WHERE lower(email) = lower($1)
@@ -432,7 +433,7 @@ export async function registerAuthRoutes(
       `SELECT id, username, public_key, full_name, avatar_url, email, birth_date::text,
               role, password_hash, is_plus, plus_plan_id, plus_started_at,
               plus_expires_at, is_official, last_seen_at, username_changed_at,
-              stats_visibility, student_verified_at, student_verification_method,
+              stats_visibility, jejak_visibility, student_verified_at, student_verification_method,
               student_institution_domain, created_at, updated_at
        FROM public.profiles WHERE id = $1 LIMIT 1`,
       [rotated.user.id],

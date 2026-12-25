@@ -143,6 +143,7 @@ create table if not exists public.profiles (
   last_seen_at                 timestamptz,
   username_changed_at          timestamptz,
   stats_visibility             text not null default 'everyone' check (stats_visibility in ('everyone', 'friends', 'none')),
+  jejak_visibility             text not null default 'everyone' check (jejak_visibility in ('everyone', 'friends', 'none')),
   verified_academic_email_hash text unique,
   student_verified_at          timestamptz,
   student_verification_method  text,
@@ -694,6 +695,17 @@ create trigger trg_friendships_touch_updated
   before update on public.friendships
   for each row
   execute function public.hiqeo_touch_updated_at();
+
+create table if not exists public.user_blocks (
+  blocker_id uuid not null references public.profiles (id) on delete cascade,
+  blocked_id uuid not null references public.profiles (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (blocker_id, blocked_id),
+  constraint user_blocks_no_self check (blocker_id <> blocked_id)
+);
+
+create index if not exists idx_user_blocks_blocked
+  on public.user_blocks (blocked_id, blocker_id);
 
 -- ----------------------------------------------------------------------------
 -- 7. Emergency Contacts, PostGIS 5km Device Locations, SOS & Push/Inbox
@@ -1261,6 +1273,7 @@ create table if not exists public.jejak_post_comments (
   author_id  uuid not null references public.profiles (id) on delete cascade,
   content    text not null check (char_length(btrim(content)) between 1 and 500),
   deleted_at timestamptz,
+  hidden_at  timestamptz,
   created_at timestamptz not null default now()
 );
 
@@ -1275,13 +1288,26 @@ create or replace function public.sync_jejak_comments_count()
 returns trigger
 language plpgsql
 as $$
+declare
+  target uuid;
+  delta  integer := 0;
 begin
-  if tg_op = 'INSERT' and new.deleted_at is null then
-    update public.jejak_posts set comments_count = comments_count + 1 where id = new.post_id;
-  elsif tg_op = 'UPDATE' and old.deleted_at is null and new.deleted_at is not null then
-    update public.jejak_posts set comments_count = greatest(0, comments_count - 1) where id = new.post_id;
-  elsif tg_op = 'DELETE' and old.deleted_at is null then
-    update public.jejak_posts set comments_count = greatest(0, comments_count - 1) where id = old.post_id;
+  if tg_op <> 'INSERT' then
+    target := old.post_id;
+    if old.deleted_at is null and old.hidden_at is null then
+      delta := delta - 1;
+    end if;
+  end if;
+  if tg_op <> 'DELETE' then
+    target := new.post_id;
+    if new.deleted_at is null and new.hidden_at is null then
+      delta := delta + 1;
+    end if;
+  end if;
+  if delta <> 0 then
+    update public.jejak_posts
+    set comments_count = greatest(0, comments_count + delta)
+    where id = target;
   end if;
   return null;
 end;
@@ -1289,7 +1315,7 @@ $$;
 
 drop trigger if exists trg_sync_jejak_comments_count on public.jejak_post_comments;
 create trigger trg_sync_jejak_comments_count
-  after insert or update of deleted_at or delete on public.jejak_post_comments
+  after insert or update of deleted_at, hidden_at or delete on public.jejak_post_comments
   for each row
   execute function public.sync_jejak_comments_count();
 

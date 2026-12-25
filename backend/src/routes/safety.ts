@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { enqueueJob, incrementRateCounter, publishEvent } from '../redis/client.js';
+import { blockBetween } from '../utils/visibility.js';
 import type { AppDeps } from './deps.js';
 
 export async function registerSafetyRoutes(
@@ -58,6 +59,13 @@ export async function registerSafetyRoutes(
       if (d.contact_kind === 'hiqeo_account') {
         if (!d.contact_user_id || d.contact_user_id === uid) {
           return reply.code(400).send({ code: 'INVALID_HIQEO_CONTACT' });
+        }
+        const block = await blockBetween(deps.db, uid, d.contact_user_id);
+        if (block.byViewer || block.byOther) {
+          return reply.code(403).send({
+            code: 'USER_UNAVAILABLE',
+            message: 'Pengguna ini tidak bisa dijadikan kontak darurat.',
+          });
         }
         const existingContact = await deps.db.query<{ id: string }>(
           `SELECT id FROM public.emergency_contacts

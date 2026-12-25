@@ -6,6 +6,7 @@ import {
   cacheGetJson,
   cacheSetJson,
   enqueueJob,
+  incrementRateCounter,
 } from '../redis/client.js';
 import { decodeJejakCursor, rankJejakCandidates } from '../services/jejakRanker.js';
 import {
@@ -19,6 +20,15 @@ import {
   isActivePlus,
   MAX_JEJAK_CAPTION_WORDS,
 } from '../utils/plus.js';
+import {
+  blockBetween,
+  blockedSql,
+  canSeeJejakSql,
+  canView,
+  friendsSql,
+  isoUtcSql,
+  type Visibility,
+} from '../utils/visibility.js';
 import type { AppDeps } from './deps.js';
 
 async function assertCanAccessJejakPost(
@@ -29,23 +39,105 @@ async function assertCanAccessJejakPost(
   const res = await db.query(
     `SELECT 1
      FROM public.jejak_posts jp
+     JOIN public.profiles p ON p.id = jp.author_id
      WHERE jp.id = $1
        AND jp.deleted_at IS NULL
        AND jp.is_hidden = false
-       AND (
-         jp.visibility = 'public'
-         OR jp.author_id = $2
-         OR EXISTS (
-           SELECT 1 FROM public.friendships f
-           WHERE f.status = 'accepted'
-             AND ((f.requester_id = $2 AND f.addressee_id = jp.author_id)
-               OR (f.addressee_id = $2 AND f.requester_id = jp.author_id))
-         )
-       )
+       AND ${canSeeJejakSql('$2')}
      LIMIT 1`,
     [postId, viewerId],
   );
   return res.rows.length > 0;
+}
+
+interface JejakPostRow extends Record<string, unknown> {
+  id: string;
+  author_id: string;
+  mountain_id: string | null;
+  likes_count: number;
+  comments_count: number;
+  created_at: string;
+  is_plus: boolean;
+  plus_plan_id: string | null;
+  plus_expires_at: string | null;
+}
+
+// $1 selalu id pengunjung. Ketentuan API Strava melarang aktivitasnya ditampilkan ke pengguna lain.
+const POST_SELECT = `
+  SELECT
+    jp.id, jp.author_id, jp.caption, jp.mountain_id, jp.mountain_name,
+    jp.trail_name, jp.hike_session_id, jp.visibility, jp.is_hidden,
+    jp.likes_count, jp.comments_count, ${isoUtcSql('jp.created_at')} AS created_at,
+    p.username, p.full_name, p.avatar_url, p.is_official,
+    p.is_plus, p.plus_plan_id, p.plus_expires_at::text,
+    CASE WHEN hs.id IS NULL THEN NULL ELSE jsonb_build_object(
+      'activity_type', hs.activity_type,
+      'distance_m', hs.distance_m,
+      'moving_seconds', hs.moving_seconds,
+      'elevation_gain_m', hs.elevation_gain_m,
+      'max_elevation_m', hs.max_elevation_m,
+      'reached_summit', hs.reached_summit
+    ) END AS session,
+    EXISTS (
+      SELECT 1 FROM public.jejak_post_likes jpl
+      WHERE jpl.post_id = jp.id AND jpl.user_id = $1
+    ) AS viewer_liked
+  FROM public.jejak_posts jp
+  JOIN public.profiles p ON p.id = jp.author_id
+  LEFT JOIN public.hike_sessions hs
+    ON hs.id = jp.hike_session_id AND hs.user_id = jp.author_id AND hs.source <> 'strava'
+  WHERE jp.deleted_at IS NULL
+    AND ${canSeeJejakSql('$1')}
+    AND NOT EXISTS (
+      SELECT 1 FROM public.jejak_post_reports jpr
+      WHERE jpr.post_id = jp.id AND jpr.reporter_id = $1
+    )`;
+
+async function mediaByPost(db: AppDeps['db'], postIds: string[]): Promise<Map<string, unknown[]>> {
+  const byPost = new Map<string, unknown[]>();
+  if (postIds.length === 0) return byPost;
+  const res = await db.query<{ post_id: string }>(
+    `SELECT id, post_id, public_url, media_type, content_type, width, height, duration_sec, thumbnail_url, sort_order
+     FROM public.jejak_post_media
+     WHERE post_id = ANY($1::uuid[])
+     ORDER BY sort_order ASC`,
+    [postIds],
+  );
+  for (const m of res.rows) {
+    const list = byPost.get(m.post_id) ?? [];
+    list.push(m);
+    byPost.set(m.post_id, list);
+  }
+  return byPost;
+}
+
+interface CommentRow extends Record<string, unknown> {
+  is_plus: boolean;
+  plus_plan_id: string | null;
+  plus_expires_at: string | null;
+}
+
+const COMMENT_COLUMNS = `
+  c.id, c.post_id, c.author_id, c.content, ${isoUtcSql('c.created_at')} AS created_at,
+  (c.hidden_at IS NOT NULL) AS is_hidden,
+  p.username, p.full_name, p.avatar_url, p.is_official,
+  p.is_plus, p.plus_plan_id, p.plus_expires_at::text`;
+
+const toComment = (c: CommentRow) => ({ ...c, has_plus_rim: hasFullPlusSocial(c) });
+
+const listCursorSchema = z.object({ at: z.string().datetime(), id: z.string().uuid() }).strict();
+
+/** `undefined` berarti kursor rusak, `null` berarti halaman pertama. */
+function decodeListCursor(raw: string | undefined): z.infer<typeof listCursorSchema> | null | undefined {
+  if (!raw) return null;
+  try {
+    const parsed = listCursorSchema.safeParse(
+      JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')),
+    );
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function registerJejakRoutes(
@@ -153,14 +245,26 @@ export async function registerJejakRoutes(
         m.objectKey = cleanKey;
       }
 
+      let hikeSessionId: string | null = null;
       if (d.hikeSessionId) {
-        const hikeCheck = await deps.db.query(
-          `SELECT 1 FROM public.hike_sessions WHERE id = $1 AND user_id = $2 LIMIT 1`,
+        // Aplikasi hanya tahu id lokal sesi; server bisa menyimpannya di bawah id lain.
+        const hikeCheck = await deps.db.query<{ id: string; source: string }>(
+          `SELECT id, source FROM public.hike_sessions
+           WHERE user_id = $2 AND (id = $1 OR local_uuid = $1)
+           LIMIT 1`,
           [d.hikeSessionId, uid],
         );
-        if (hikeCheck.rows.length === 0) {
+        const session = hikeCheck.rows[0];
+        if (!session) {
           return reply.code(403).send({ code: 'INVALID_HIKE_SESSION_OWNERSHIP' });
         }
+        if (session.source === 'strava') {
+          return reply.code(400).send({
+            code: 'STRAVA_SESSION_NOT_SHAREABLE',
+            message: 'Aktivitas dari Strava tidak bisa dibagikan ke Jejak.',
+          });
+        }
+        hikeSessionId = session.id;
       }
 
       const post = await withTransaction(deps.db, async (tx) => {
@@ -175,7 +279,7 @@ export async function registerJejakRoutes(
             d.mountainId ?? null,
             d.mountainName ?? null,
             d.trailName ?? null,
-            d.hikeSessionId ?? null,
+            hikeSessionId,
             d.visibility,
           ],
         );
@@ -247,68 +351,11 @@ export async function registerJejakRoutes(
            WHERE cm1.user_id = $1`,
           [uid],
         ),
-        deps.db.query<{
-          id: string;
-          author_id: string;
-          caption: string;
-          mountain_id: string | null;
-          mountain_name: string | null;
-          trail_name: string | null;
-          hike_session_id: string | null;
-          visibility: string;
-          likes_count: number;
-          comments_count: number;
-          created_at: string;
-          username: string | null;
-          full_name: string | null;
-          avatar_url: string | null;
-          is_official: boolean;
-          is_plus: boolean;
-          plus_plan_id: string | null;
-          plus_expires_at: string | null;
-          viewer_liked: boolean;
-        }>(
-          `SELECT
-             jp.id, jp.author_id, jp.caption, jp.mountain_id, jp.mountain_name,
-             jp.trail_name, jp.hike_session_id, jp.visibility,
-             jp.likes_count, jp.comments_count, jp.created_at::text,
-             p.username, p.full_name, p.avatar_url, p.is_official,
-             p.is_plus, p.plus_plan_id, p.plus_expires_at::text,
-             EXISTS (
-               SELECT 1 FROM public.jejak_post_likes jpl
-               WHERE jpl.post_id = jp.id AND jpl.user_id = $1
-             ) AS viewer_liked
-           FROM public.jejak_posts jp
-           JOIN public.profiles p ON p.id = jp.author_id
-           WHERE jp.deleted_at IS NULL
+        deps.db.query<JejakPostRow>(
+          `${POST_SELECT}
              AND jp.is_hidden = false
-             AND NOT EXISTS (
-               SELECT 1 FROM public.jejak_post_reports jpr
-               WHERE jpr.post_id = jp.id AND jpr.reporter_id = $1
-             )
              AND ($2::text IS NULL OR jp.mountain_id = $2)
-             AND (
-               jp.author_id = $1
-               OR (
-                 $3::text = 'all' AND (
-                   jp.visibility = 'public'
-                   OR EXISTS (
-                     SELECT 1 FROM public.friendships f
-                     WHERE f.status = 'accepted'
-                       AND ((f.requester_id = $1 AND f.addressee_id = jp.author_id)
-                         OR (f.addressee_id = $1 AND f.requester_id = jp.author_id))
-                   )
-                 )
-               )
-               OR (
-                 $3::text = 'friends' AND EXISTS (
-                   SELECT 1 FROM public.friendships f
-                   WHERE f.status = 'accepted'
-                     AND ((f.requester_id = $1 AND f.addressee_id = jp.author_id)
-                       OR (f.addressee_id = $1 AND f.requester_id = jp.author_id))
-                 )
-               )
-             )
+             AND ($3::text = 'all' OR jp.author_id = $1 OR ${friendsSql('$1', 'jp.author_id')})
            ORDER BY jp.created_at DESC
            LIMIT 120`,
           [uid, opts.mountainId ?? null, opts.scope],
@@ -318,22 +365,7 @@ export async function registerJejakRoutes(
       const friendSet = new Set(friendsRes.rows.map((r) => r.friend_id));
       const commPeerSet = new Set(sharedCommRes.rows.map((r) => r.peer_id));
 
-      const postIds = postsRes.rows.map((p) => p.id);
-      const mediaByPost = new Map<string, unknown[]>();
-      if (postIds.length > 0) {
-        const mediaRes = await deps.db.query<{ post_id: string }>(
-          `SELECT id, post_id, public_url, media_type, content_type, width, height, duration_sec, thumbnail_url, sort_order
-           FROM public.jejak_post_media
-           WHERE post_id = ANY($1::uuid[])
-           ORDER BY sort_order ASC`,
-          [postIds],
-        );
-        for (const m of mediaRes.rows) {
-          const list = mediaByPost.get(m.post_id) ?? [];
-          list.push(m);
-          mediaByPost.set(m.post_id, list);
-        }
-      }
+      const media = await mediaByPost(deps.db, postsRes.rows.map((p) => p.id));
 
       const candidates = postsRes.rows.map((row) => {
         const plusRim = hasFullPlusSocial(row);
@@ -348,7 +380,7 @@ export async function registerJejakRoutes(
           authorHasPlus: isActivePlus(row),
           has_plus_rim: plusRim,
           matchesMountain: Boolean(opts.mountainId && row.mountain_id === opts.mountainId),
-          media: mediaByPost.get(row.id) ?? [],
+          media: media.get(row.id) ?? [],
         };
       });
 
@@ -374,6 +406,64 @@ export async function registerJejakRoutes(
 
       await cacheSetJson(deps.redis, cacheKey, { items, nextCursor }, 25);
       return { items, nextCursor, cached: false };
+    },
+  );
+
+  app.get(
+    '/v1/profiles/:userId/jejak',
+    { preHandler: deps.guards.requireAuth },
+    async (request, reply) => {
+      const params = z.object({ userId: z.string().uuid() }).strict().safeParse(request.params);
+      const q = z
+        .object({
+          limit: z.coerce.number().int().min(1).max(40).default(20),
+          cursor: z.string().max(300).optional(),
+        })
+        .strict()
+        .safeParse(request.query);
+      const cursor = q.success ? decodeListCursor(q.data.cursor) : undefined;
+      if (!params.success || !q.success || cursor === undefined) {
+        return reply.code(400).send({ code: 'INVALID_QUERY' });
+      }
+
+      const uid = request.authUser!.id;
+      const ownerId = params.data.userId;
+      const owner = await deps.db.query<{ id: string; jejak_visibility: Visibility }>(
+        `SELECT id, jejak_visibility FROM public.profiles WHERE id = $1 LIMIT 1`,
+        [ownerId],
+      );
+      const block = await blockBetween(deps.db, uid, ownerId);
+      if (!owner.rows[0] || (block.byOther && !block.byViewer)) {
+        return reply.code(404).send({ code: 'PROFILE_NOT_FOUND' });
+      }
+      if (block.byViewer || !(await canView(deps.db, uid, ownerId, owner.rows[0].jejak_visibility))) {
+        return { can_view_jejak: false, items: [], nextCursor: null };
+      }
+
+      const res = await deps.db.query<JejakPostRow>(
+        `${POST_SELECT}
+           AND jp.author_id = $2
+           AND (jp.is_hidden = false OR jp.author_id = $1)
+           AND ($3::timestamptz IS NULL OR (jp.created_at, jp.id) < ($3::timestamptz, $4::uuid))
+         ORDER BY jp.created_at DESC, jp.id DESC
+         LIMIT $5`,
+        [uid, ownerId, cursor?.at ?? null, cursor?.id ?? null, q.data.limit + 1],
+      );
+      const rows = res.rows.slice(0, q.data.limit);
+      const media = await mediaByPost(deps.db, rows.map((p) => p.id));
+      const last = rows[rows.length - 1];
+      return {
+        can_view_jejak: true,
+        items: rows.map((row) => ({
+          ...row,
+          has_plus_rim: hasFullPlusSocial(row),
+          media: media.get(row.id) ?? [],
+        })),
+        nextCursor:
+          res.rows.length > rows.length
+            ? Buffer.from(JSON.stringify({ at: last.created_at, id: last.id })).toString('base64url')
+            : null,
+      };
     },
   );
 
@@ -430,7 +520,7 @@ export async function registerJejakRoutes(
       const params = z.object({ id: z.string().uuid() }).strict().safeParse(request.params);
       const q = z
         .object({
-          before: z.string().optional(),
+          before: z.string().datetime().optional(),
           limit: z.coerce.number().int().min(1).max(50).default(25),
         })
         .strict()
@@ -442,38 +532,22 @@ export async function registerJejakRoutes(
         return reply.code(404).send({ code: 'POST_NOT_FOUND' });
       }
 
-      const res = await deps.db.query<{
-        id: string;
-        post_id: string;
-        author_id: string;
-        content: string;
-        created_at: string;
-        username: string | null;
-        full_name: string | null;
-        avatar_url: string | null;
-        is_official: boolean;
-        is_plus: boolean;
-        plus_plan_id: string | null;
-        plus_expires_at: string | null;
-      }>(
-        `SELECT c.id, c.post_id, c.author_id, c.content, c.created_at::text,
-                p.username, p.full_name, p.avatar_url, p.is_official,
-                p.is_plus, p.plus_plan_id, p.plus_expires_at::text
+      // Yang disembunyikan tetap terlihat (bertanda) oleh penulisnya dan pemilik Jejak.
+      const res = await deps.db.query<CommentRow>(
+        `SELECT ${COMMENT_COLUMNS}
          FROM public.jejak_post_comments c
          JOIN public.profiles p ON p.id = c.author_id
+         JOIN public.jejak_posts jp ON jp.id = c.post_id
          WHERE c.post_id = $1
            AND c.deleted_at IS NULL
+           AND (c.hidden_at IS NULL OR c.author_id = $4 OR jp.author_id = $4)
+           AND NOT ${blockedSql('$4', 'c.author_id')}
            AND ($2::timestamptz IS NULL OR c.created_at < $2::timestamptz)
-         ORDER BY c.created_at ASC, c.id ASC
+         ORDER BY c.created_at DESC, c.id DESC
          LIMIT $3`,
-        [params.data.id, q.data.before ?? null, q.data.limit],
+        [params.data.id, q.data.before ?? null, q.data.limit, request.authUser!.id],
       );
-      return {
-        comments: res.rows.map((c) => ({
-          ...c,
-          has_plus_rim: hasFullPlusSocial(c),
-        })),
-      };
+      return { comments: res.rows.reverse().map(toComment) };
     },
   );
 
@@ -491,14 +565,80 @@ export async function registerJejakRoutes(
         return reply.code(404).send({ code: 'POST_NOT_FOUND' });
       }
 
-      const res = await deps.db.query(
-        `INSERT INTO public.jejak_post_comments (post_id, author_id, content)
-         VALUES ($1, $2, $3)
-         RETURNING id, post_id, author_id, content, created_at`,
+      const hits = await incrementRateCounter(deps.redis, `jejak:comment:${uid}`, 600);
+      if (hits > 30) {
+        return reply.code(429).send({
+          code: 'JEJAK_COMMENT_RATE_LIMITED',
+          message: 'Terlalu banyak komentar. Coba lagi beberapa menit lagi.',
+        });
+      }
+
+      const res = await deps.db.query<CommentRow>(
+        `WITH c AS (
+           INSERT INTO public.jejak_post_comments (post_id, author_id, content)
+           VALUES ($1, $2, $3)
+           RETURNING *
+         )
+         SELECT ${COMMENT_COLUMNS}
+         FROM c
+         JOIN public.profiles p ON p.id = c.author_id`,
         [params.data.id, uid, body.data.content],
       );
       await cacheDelPrefix(deps.redis, 'jejak:feed:');
-      return reply.code(201).send({ comment: res.rows[0] });
+      return reply.code(201).send({ comment: toComment(res.rows[0]) });
+    },
+  );
+
+  const commentParams = z.object({ id: z.string().uuid(), commentId: z.string().uuid() }).strict();
+
+  // Hanya penulis komentar (atau moderator). Pemilik Jejak menyembunyikan, tidak menghapus.
+  app.delete(
+    '/v1/jejak/posts/:id/comments/:commentId',
+    { preHandler: deps.guards.requireAuth },
+    async (request, reply) => {
+      const params = commentParams.safeParse(request.params);
+      if (!params.success) return reply.code(400).send({ code: 'INVALID_COMMENT_ID' });
+
+      const role = request.authUser!.role;
+      const res = await deps.db.query(
+        `UPDATE public.jejak_post_comments
+         SET deleted_at = now()
+         WHERE id = $1 AND post_id = $2 AND deleted_at IS NULL
+           AND (author_id = $3 OR $4::boolean)
+         RETURNING id`,
+        [
+          params.data.commentId,
+          params.data.id,
+          request.authUser!.id,
+          role === 'admin' || role === 'moderator',
+        ],
+      );
+      if (!res.rows[0]) return reply.code(404).send({ code: 'COMMENT_NOT_FOUND' });
+      await cacheDelPrefix(deps.redis, 'jejak:feed:');
+      return { ok: true };
+    },
+  );
+
+  app.put(
+    '/v1/jejak/posts/:id/comments/:commentId/hidden',
+    { preHandler: deps.guards.requireAuth },
+    async (request, reply) => {
+      const params = commentParams.safeParse(request.params);
+      const body = z.object({ hidden: z.boolean() }).strict().safeParse(request.body);
+      if (!params.success || !body.success) return reply.code(400).send({ code: 'INVALID_COMMENT_HIDE' });
+
+      const res = await deps.db.query(
+        `UPDATE public.jejak_post_comments c
+         SET hidden_at = CASE WHEN $4::boolean THEN coalesce(c.hidden_at, now()) ELSE NULL END
+         FROM public.jejak_posts jp
+         WHERE c.id = $1 AND c.post_id = $2 AND c.deleted_at IS NULL
+           AND jp.id = c.post_id AND jp.deleted_at IS NULL AND jp.author_id = $3
+         RETURNING c.id`,
+        [params.data.commentId, params.data.id, request.authUser!.id, body.data.hidden],
+      );
+      if (!res.rows[0]) return reply.code(404).send({ code: 'COMMENT_NOT_FOUND' });
+      await cacheDelPrefix(deps.redis, 'jejak:feed:');
+      return { ok: true, hidden: body.data.hidden };
     },
   );
 

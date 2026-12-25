@@ -1,8 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { withTransaction } from '../db/pool.js';
-import { enqueueJob, publishEvent } from '../redis/client.js';
+import { cacheDelPrefix, enqueueJob, publishEvent } from '../redis/client.js';
 import { hasFullPlusSocial } from '../utils/plus.js';
+import { blockBetween } from '../utils/visibility.js';
 import type { AppDeps } from './deps.js';
 
 export async function registerFriendAndReportRoutes(
@@ -64,6 +65,13 @@ export async function registerFriendAndReportRoutes(
       const targetId = body.data.targetUserId;
       if (targetId === uid) {
         return reply.code(400).send({ code: 'CANNOT_ADD_SELF' });
+      }
+      const block = await blockBetween(deps.db, uid, targetId);
+      if (block.byViewer || block.byOther) {
+        return reply.code(403).send({
+          code: 'USER_UNAVAILABLE',
+          message: 'Pengguna ini tidak bisa diajak berteman.',
+        });
       }
 
       const existing = await deps.db.query<{ id: string; status: string }>(
@@ -148,6 +156,88 @@ export async function registerFriendAndReportRoutes(
          WHERE id = $1 AND (requester_id = $2 OR addressee_id = $2)`,
         [params.data.id, request.authUser!.id],
       );
+      return { ok: true };
+    },
+  );
+
+  app.get(
+    '/v1/blocks',
+    { preHandler: deps.guards.requireAuth },
+    async (request) => {
+      const res = await deps.db.query<{
+        id: string;
+        username: string | null;
+        full_name: string | null;
+        avatar_url: string | null;
+        is_official: boolean;
+        is_plus: boolean;
+        plus_plan_id: string | null;
+        plus_expires_at: string | null;
+      }>(
+        `SELECT p.id, p.username, p.full_name, p.avatar_url, p.is_official,
+                p.is_plus, p.plus_plan_id, p.plus_expires_at::text
+         FROM public.user_blocks ub
+         JOIN public.profiles p ON p.id = ub.blocked_id
+         WHERE ub.blocker_id = $1
+         ORDER BY ub.created_at DESC`,
+        [request.authUser!.id],
+      );
+      return { users: res.rows.map((u) => ({ ...u, has_plus_rim: hasFullPlusSocial(u) })) };
+    },
+  );
+
+  // Kontak darurat dan SOS sengaja tidak disentuh: keselamatan tidak boleh bergantung pada blokir.
+  app.put(
+    '/v1/blocks/:userId',
+    { preHandler: deps.guards.requireAuth },
+    async (request, reply) => {
+      const params = z.object({ userId: z.string().uuid() }).strict().safeParse(request.params);
+      const uid = request.authUser!.id;
+      if (!params.success || params.data.userId === uid) {
+        return reply.code(400).send({ code: 'INVALID_TARGET_USER' });
+      }
+      const targetId = params.data.userId;
+
+      await withTransaction(deps.db, async (tx) => {
+        await tx.query(
+          `INSERT INTO public.user_blocks (blocker_id, blocked_id)
+           SELECT $1::uuid, id FROM public.profiles WHERE id = $2
+           ON CONFLICT DO NOTHING`,
+          [uid, targetId],
+        );
+        await tx.query(
+          `DELETE FROM public.friendships
+           WHERE (requester_id = $1 AND addressee_id = $2)
+              OR (requester_id = $2 AND addressee_id = $1)`,
+          [uid, targetId],
+        );
+        await tx.query(
+          `DELETE FROM public.user_notifications
+           WHERE type = 'friend_request'
+             AND ((user_id = $1 AND actor_id = $2) OR (user_id = $2 AND actor_id = $1))`,
+          [uid, targetId],
+        );
+      });
+      await cacheDelPrefix(deps.redis, `jejak:feed:${uid}:`);
+      await cacheDelPrefix(deps.redis, `jejak:feed:${targetId}:`);
+      return { ok: true };
+    },
+  );
+
+  app.delete(
+    '/v1/blocks/:userId',
+    { preHandler: deps.guards.requireAuth },
+    async (request, reply) => {
+      const params = z.object({ userId: z.string().uuid() }).strict().safeParse(request.params);
+      if (!params.success) return reply.code(400).send({ code: 'INVALID_TARGET_USER' });
+
+      const uid = request.authUser!.id;
+      await deps.db.query(
+        `DELETE FROM public.user_blocks WHERE blocker_id = $1 AND blocked_id = $2`,
+        [uid, params.data.userId],
+      );
+      await cacheDelPrefix(deps.redis, `jejak:feed:${uid}:`);
+      await cacheDelPrefix(deps.redis, `jejak:feed:${params.data.userId}:`);
       return { ok: true };
     },
   );
