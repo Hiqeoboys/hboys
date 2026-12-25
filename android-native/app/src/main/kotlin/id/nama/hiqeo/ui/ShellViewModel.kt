@@ -6,6 +6,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import id.nama.hiqeo.core.auth.TokenStore
 import id.nama.hiqeo.core.network.ApiException
 import id.nama.hiqeo.data.AppPreferences
+import id.nama.hiqeo.feature.social.data.BlockRepository
 import id.nama.hiqeo.feature.social.data.CommunityRepository
 import id.nama.hiqeo.feature.tracking.application.TrackingPhase
 import id.nama.hiqeo.feature.tracking.application.TrackingUiState
@@ -45,10 +46,19 @@ internal class LiveRestore {
 @HiltViewModel
 class ShellViewModel @Inject constructor(
     private val communities: CommunityRepository,
+    private val blocks: BlockRepository,
     private val tokenStore: TokenStore,
     private val preferences: AppPreferences,
 ) : ViewModel() {
     internal val liveRestore = LiveRestore()
+
+    /** Permintaan sekali pakai dari tab Lacak: Profil dibuka di tab Riwayat. Layar tab tidak menerima argumen rute. */
+    private val mutableHistoryRequested = MutableStateFlow(false)
+    val historyRequested: StateFlow<Boolean> = mutableHistoryRequested.asStateFlow()
+
+    fun requestHistory(open: Boolean) {
+        mutableHistoryRequested.value = open
+    }
 
     /** Dianggap sudah sampai preferensinya terbaca, supaya dialognya tidak sempat berkedip. */
     val notificationOffered: StateFlow<Boolean> = preferences.notificationOffered.stateIn(viewModelScope, SharingStarted.Eagerly, true)
@@ -63,9 +73,15 @@ class ShellViewModel @Inject constructor(
     val userId: StateFlow<String?> = tokenStore.session.map { it?.user?.id }
         .stateIn(viewModelScope, SharingStarted.Eagerly, tokenStore.current()?.user?.id)
 
-    /** Saat aplikasi ke depan atau akun masuk. Galat diabaikan: badge tetap dari data terakhir. */
+    /** Saat aplikasi ke depan atau akun masuk. Galat diabaikan: badge dan daftar blokir tetap dari data terakhir. */
     fun refresh() {
         if (tokenStore.current()?.user == null) return
+        viewModelScope.launch {
+            try {
+                blocks.load()
+            } catch (_: ApiException) {
+            }
+        }
         viewModelScope.launch {
             try {
                 communities.refresh()

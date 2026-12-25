@@ -27,6 +27,8 @@ data class ProfileDto(
     @SerialName("last_seen_at") val lastSeenAt: String? = null,
     @SerialName("username_changed_at") val usernameChangedAt: String? = null,
     @SerialName("stats_visibility") val statsVisibility: String? = null,
+    /** Null: server belum mengenal setelan ini, jadi pilihannya tidak ditampilkan. */
+    @SerialName("jejak_visibility") val jejakVisibility: String? = null,
     @SerialName("student_verified_at") val studentVerifiedAt: String? = null,
     @SerialName("student_verification_method") val studentVerificationMethod: String? = null,
     @SerialName("student_institution_domain") val studentInstitutionDomain: String? = null,
@@ -65,6 +67,9 @@ class ProfilePatch {
 
     /** `everyone|friends|none`. */
     fun statsVisibility(value: String) = apply { fields["stats_visibility"] = JsonPrimitive(value) }
+
+    /** `everyone|friends|none`. */
+    fun jejakVisibility(value: String) = apply { fields["jejak_visibility"] = JsonPrimitive(value) }
 
     fun toJson(): JsonObject = JsonObject(fields)
 }
@@ -116,6 +121,8 @@ data class PublicProfileDto(
     @SerialName("has_plus_rim") val hasPlusRim: Boolean = false,
     @SerialName("stats_visibility") val statsVisibility: String? = null,
     @SerialName("can_view_stats") val canViewStats: Boolean = false,
+    @SerialName("blocked_by_me") val blockedByMe: Boolean = false,
+    @SerialName("jejak_visibility") val jejakVisibility: String? = null,
     @SerialName("mountains_climbed") val mountainsClimbed: Int = 0,
     @SerialName("total_distance_m") val totalDistanceM: Double = 0.0,
     @SerialName("total_moving_seconds") val totalMovingSeconds: Long = 0,

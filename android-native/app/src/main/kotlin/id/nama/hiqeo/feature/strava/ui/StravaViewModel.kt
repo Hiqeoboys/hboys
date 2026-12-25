@@ -131,7 +131,7 @@ class StravaViewModel @Inject constructor(
     }
 
     fun consumeImportedSession() {
-        mutable.update { it.copy(importedSessionId = null) }
+        mutable.update { it.copy(importedSessionId = null, infoMessage = null) }
     }
 
     fun importActivity(activityId: String) {

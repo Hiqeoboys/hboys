@@ -13,7 +13,6 @@ import android.webkit.WebView
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,9 +23,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -50,9 +49,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewClientCompat
@@ -65,8 +62,6 @@ import id.nama.hiqeo.feature.achievements.domain.estimateStepsForSession
 import id.nama.hiqeo.feature.history.data.HistoryHydrator
 import id.nama.hiqeo.feature.plus.ui.formatPlusDate
 import id.nama.hiqeo.feature.profile.domain.isMeaningfulCompletedSession
-import id.nama.hiqeo.feature.strava.ui.STRAVA_SHEET_TITLE
-import id.nama.hiqeo.feature.strava.ui.StravaImportSheet
 import id.nama.hiqeo.feature.tracking.domain.TrackingRepository
 import id.nama.hiqeo.feature.tracking.domain.TrackingSession
 import id.nama.hiqeo.feature.tracking.domain.formatDistanceValue
@@ -75,14 +70,10 @@ import id.nama.hiqeo.feature.tracking.domain.formatPaceValue
 import id.nama.hiqeo.feature.tracking.domain.formatTimer
 import id.nama.hiqeo.feature.tracking.domain.isUsableCoordinate
 import id.nama.hiqeo.feature.trails.domain.TrackPoint
-import id.nama.hiqeo.ui.BackTopBar
-import id.nama.hiqeo.ui.components.GlassSheetHost
 import id.nama.hiqeo.ui.components.HiqeoChip
-import id.nama.hiqeo.ui.components.HiqeoPullToRefresh
 import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
-import id.nama.hiqeo.ui.components.SnackbarEffect
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.components.insetBorder
 import id.nama.hiqeo.ui.theme.HiqeoColors
@@ -90,10 +81,13 @@ import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.hiqeoText
 import id.nama.hiqeo.ui.theme.tabular
 import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -141,14 +135,15 @@ private enum class HistoryFilter(val label: String) { All("Semua"), Hiking("Pend
 
 data class HistoryUiState(val refreshing: Boolean = false, val message: String? = null)
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class HistoryViewModel @Inject constructor(
     private val repository: TrackingRepository,
     private val hydrator: HistoryHydrator,
     tokenStore: TokenStore,
 ) : ViewModel() {
-    /** Null selama Room belum menjawab, supaya keadaan kosong tidak sempat berkedip. */
-    val sessions: StateFlow<List<TrackingSession>?> = repository.watchSessions()
+    /** Null selama Room belum menjawab, supaya keadaan kosong tidak sempat berkedip. Dibaca ulang saat akun berganti, karena sesi disaring menurut pemiliknya. */
+    val sessions: StateFlow<List<TrackingSession>?> = tokenStore.session.map { it?.user?.id }.distinctUntilChanged().flatMapLatest { repository.watchSessions() }
         .map { list -> list.filter(::isMeaningfulCompletedSession).sortedByDescending { it.startedAtUtc } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -177,36 +172,49 @@ class HistoryViewModel @Inject constructor(
     }
 }
 
+/** Isi tab Riwayat di Profil. [onImportStrava] null untuk tamu, karena impornya butuh akun. */
 @Composable
-fun HistoryListScreen(
-    onBack: () -> Unit,
-    onOpen: (String) -> Unit,
-    onOpenPaywall: () -> Unit,
-    onStartActivity: () -> Unit,
-    viewModel: HistoryViewModel = hiltViewModel(),
-) {
-    val all by viewModel.sessions.collectAsStateWithLifecycle()
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    val signedIn by viewModel.signedIn.collectAsStateWithLifecycle()
-    var showStravaSheet by rememberSaveable { mutableStateOf(false) }
+fun HistoryTab(all: List<TrackingSession>?, list: LazyListState, padding: PaddingValues, onOpen: (String) -> Unit, onStartActivity: () -> Unit, onImportStrava: (() -> Unit)?) {
     var filter by rememberSaveable { mutableStateOf(HistoryFilter.All) }
-    SnackbarEffect(state.message, viewModel::messageShown)
-    val closeStrava = { showStravaSheet = false }
-    GlassSheetHost(
-        sheet = if (showStravaSheet) ({ StravaImportSheet(closeStrava, onOpen, onOpenPaywall) }) else null,
-        title = STRAVA_SHEET_TITLE,
-        onDismiss = closeStrava,
-    ) {
-        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            BackTopBar("Riwayat", onBack, trailing = if (signedIn) ({ StravaPill { showStravaSheet = true } }) else null)
-            Row(Modifier.hiqeoContentWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
+    val sessions = when (filter) {
+        HistoryFilter.All -> all
+        HistoryFilter.Hiking -> all?.filter { !it.isJogging }
+        HistoryFilter.Jogging -> all?.filter { it.isJogging }
+    }
+    LazyColumn(Modifier.fillMaxSize().hiqeoContentWidth(), list, padding) {
+        item(key = "filter") {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp), Arrangement.spacedBy(8.dp)) {
                 HistoryFilter.entries.forEach { HiqeoChip(it.label, filter == it, { filter = it }, large = true) }
             }
-            if (signedIn) {
-                HiqeoPullToRefresh(state.refreshing, viewModel::refresh, Modifier.weight(1f)) { SessionList(all, filter, onOpen, onStartActivity) }
-            } else {
-                Box(Modifier.weight(1f)) { SessionList(all, filter, onOpen, onStartActivity) }
+        }
+        if (sessions == null) {
+            item(key = "loading") { HiqeoSkeleton(Modifier.padding(top = 12.dp), rows = 4, rowHeight = 84.dp) }
+            return@LazyColumn
+        }
+        if (sessions.isNotEmpty() || onImportStrava != null) item(key = "total") {
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Text(
+                    if (sessions.isEmpty()) "" else "${sessions.size} aktivitas · ${formatDistanceValue(sessions.sumOf { it.distanceM })} km",
+                    Modifier.weight(1f).padding(vertical = 4.dp),
+                    style = hiqeoText(12.5, FontWeight.Medium).tabular(),
+                    color = LocalHiqeoColors.current.textSecondary,
+                )
+                if (onImportStrava != null) StravaPill(onImportStrava)
             }
+        }
+        if (sessions.isEmpty()) item(key = "empty") {
+            val jogging = filter == HistoryFilter.Jogging
+            HiqeoStateView(
+                if (jogging) R.drawable.ic_lucide_footprints else R.drawable.ic_lucide_mountain,
+                if (jogging) "Belum ada riwayat jogging" else "Belum ada riwayat aktivitas",
+                "Semua sesi selesai tersimpan langsung di HP ini tanpa butuh internet.",
+                actionLabel = "Mulai aktivitas",
+                onAction = onStartActivity,
+            )
+        }
+        itemsIndexed(sessions, key = { _, it -> it.id }) { i, s ->
+            if (i > 0) OpenCanvasDivider(verticalSpacing = 0.dp)
+            SessionRow(s, onClick = { onOpen(s.id) })
         }
     }
 }
@@ -232,44 +240,6 @@ private fun StravaPill(onClick: () -> Unit) {
 }
 
 internal val HiqeoColors.stravaInk: Color get() = if (isDark) Color(0xFFFF8A5B) else Color(0xFFC23800)
-
-@Composable
-private fun SessionList(all: List<TrackingSession>?, filter: HistoryFilter, onOpen: (String) -> Unit, onStartActivity: () -> Unit) {
-    val sessions = when (filter) {
-        HistoryFilter.All -> all
-        HistoryFilter.Hiking -> all?.filter { !it.isJogging }
-        HistoryFilter.Jogging -> all?.filter { it.isJogging }
-    }
-    LazyColumn(Modifier.fillMaxSize().hiqeoContentWidth(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp)) {
-        if (sessions == null) {
-            item(key = "loading") { HiqeoSkeleton(rows = 4, rowHeight = 84.dp) }
-        } else if (sessions.isEmpty()) {
-            item(key = "empty") {
-                val jogging = filter == HistoryFilter.Jogging
-                HiqeoStateView(
-                    if (jogging) R.drawable.ic_lucide_footprints else R.drawable.ic_lucide_mountain,
-                    if (jogging) "Belum ada riwayat jogging" else "Belum ada riwayat aktivitas",
-                    "Semua sesi selesai tersimpan langsung di HP ini tanpa butuh internet.",
-                    actionLabel = "Mulai aktivitas",
-                    onAction = onStartActivity,
-                )
-            }
-        } else {
-            item(key = "total") {
-                Text(
-                    "${sessions.size} aktivitas · ${formatDistanceValue(sessions.sumOf { it.distanceM })} km",
-                    Modifier.padding(vertical = 4.dp),
-                    style = hiqeoText(12.5, FontWeight.Medium).tabular(),
-                    color = LocalHiqeoColors.current.textSecondary,
-                )
-            }
-            itemsIndexed(sessions, key = { _, it -> it.id }) { i, s ->
-                if (i > 0) OpenCanvasDivider(verticalSpacing = 0.dp)
-                SessionRow(s, onClick = { onOpen(s.id) })
-            }
-        }
-    }
-}
 
 /** "PENDAKIAN · STRAVA" di kiri dan tanggal di kanan; dipakai Riwayat dan Profil pendaki. */
 @Composable

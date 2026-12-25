@@ -1,5 +1,5 @@
 // Mengubah SVG Lucide (paket npm lucide-static, lisensi ISC) menjadi VectorDrawable res/drawable/ic_lucide_*.xml.
-// Daftar ikon = semua `LucideIcons.<nama>` di ../app/lib.
+// Daftar ikon = semua `LucideIcons.<nama>` di ../app/lib, ditambah NATIVE_ONLY.
 // Unduh paket sekali ke folder sementara, lalu jalankan:
 //   node tools/sync-lucide-icons.mjs <folder>/package/icons
 // Gagal bila ada ikon yang tidak ditemukan atau SVG memakai elemen/atribut yang tidak didukung.
@@ -30,7 +30,10 @@ const dartFiles = (dir) =>
 const kebab = (camel) =>
   camel.replace(/([a-z0-9])([A-Z])/g, '$1-$2').replace(/([a-zA-Z])([0-9])/g, '$1-$2').toLowerCase();
 
-const names = new Set();
+/** Dipakai fitur yang tidak ada di Flutter: suka di Jejak. */
+const NATIVE_ONLY = ['heart'];
+
+const names = new Set(NATIVE_ONLY);
 for (const file of dartFiles(flutterLib)) {
   for (const m of readFileSync(file, 'utf8').matchAll(/LucideIcons\.([a-zA-Z0-9]+)/g)) names.add(kebab(m[1]));
 }

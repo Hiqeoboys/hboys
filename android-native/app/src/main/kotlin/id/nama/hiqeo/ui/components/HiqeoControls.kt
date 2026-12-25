@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.nama.hiqeo.R
@@ -182,7 +183,7 @@ fun HiqeoSearchField(value: String, onValueChange: (String) -> Unit, placeholder
 
 /**
  * Baris menu (K13, pengganti `FoldedPaperMenuRow`): ubin ikon, judul 17 sp tebal, subjudul 13 sp, lalu [trailing] atau
- * chevron kanan. Tinggi minimal 56 dp.
+ * chevron kanan. Tinggi minimal 56 dp. [inset] 0 dp: ikonnya sejajar dengan isi lain di kanvas terbuka.
  */
 @Composable
 fun MenuRow(
@@ -191,6 +192,7 @@ fun MenuRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    inset: Dp = 12.dp,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val c = LocalHiqeoColors.current
@@ -200,7 +202,7 @@ fun MenuRow(
             .clip(RoundedCornerShape(16.dp))
             .clickable(role = Role.Button, onClick = onClick)
             .heightIn(min = 56.dp)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = inset, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {

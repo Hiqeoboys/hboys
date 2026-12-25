@@ -23,8 +23,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -95,24 +95,22 @@ fun HiqeoTabColumn(
     }
 }
 
-/** Tarik-untuk-segarkan dengan warna Hiqeo; [indicatorTop] = ruang di atas indikator (inset status bar). */
+/**
+ * Tarik-untuk-segarkan dengan warna Hiqeo; [indicatorTop] = ruang di atas indikator (inset status bar). [enabled] false
+ * mematikan tarikannya tanpa membongkar isinya, untuk layar yang tidak punya data server (tamu).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HiqeoPullToRefresh(refreshing: Boolean, onRefresh: () -> Unit, modifier: Modifier = Modifier, indicatorTop: Dp = 0.dp, content: @Composable () -> Unit) {
+fun HiqeoPullToRefresh(refreshing: Boolean, onRefresh: () -> Unit, modifier: Modifier = Modifier, indicatorTop: Dp = 0.dp, enabled: Boolean = true, content: @Composable () -> Unit) {
     val pull = rememberPullToRefreshState()
-    PullToRefreshBox(
-        refreshing,
-        onRefresh,
-        modifier,
-        state = pull,
-        indicator = {
-            PullToRefreshDefaults.Indicator(
-                state = pull,
-                isRefreshing = refreshing,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = indicatorTop),
-                containerColor = LocalHiqeoColors.current.surface,
-                color = LocalHiqeoColors.current.primary,
-            )
-        },
-    ) { content() }
+    Box(modifier.pullToRefresh(refreshing, pull, enabled, onRefresh = onRefresh)) {
+        content()
+        PullToRefreshDefaults.Indicator(
+            state = pull,
+            isRefreshing = refreshing,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = indicatorTop),
+            containerColor = LocalHiqeoColors.current.surface,
+            color = LocalHiqeoColors.current.primary,
+        )
+    }
 }

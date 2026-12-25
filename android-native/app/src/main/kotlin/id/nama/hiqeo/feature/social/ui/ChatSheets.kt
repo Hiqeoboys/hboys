@@ -201,7 +201,7 @@ internal fun ChatMuteSheet(roomName: String, current: MuteChoice, onPick: (MuteC
 
 /** Sheet pengirim pesan: profil, pertemanan (paket penuh), dan laporan. [friendships] null = status belum diketahui. */
 @Composable
-internal fun ChatSenderSheet(sender: ChatSender, myUserId: String?, friendships: List<FriendshipDto>?, canAddFriend: Boolean, onProfile: () -> Unit, onAddFriend: () -> Unit, onOpenFriends: () -> Unit, onReport: () -> Unit) {
+internal fun ChatSenderSheet(sender: ChatSender, myUserId: String?, friendships: List<FriendshipDto>?, canAddFriend: Boolean, onProfile: () -> Unit, onAddFriend: () -> Unit, onOpenFriends: () -> Unit, onReport: () -> Unit, onBlock: () -> Unit) {
     val c = LocalHiqeoColors.current
     val relation = friendships?.firstOrNull { it.otherId == sender.id || setOf(it.requesterId, it.addresseeId) == setOf(myUserId, sender.id) }
     val isFriend = relation?.status == "accepted"
@@ -236,6 +236,7 @@ internal fun ChatSenderSheet(sender: ChatSender, myUserId: String?, friendships:
             )
         }
         SheetAction(R.drawable.ic_material_flag, "Laporkan pesan", onReport, c.warningText)
+        SheetAction(R.drawable.ic_material_block, "Blokir ${sender.name}", onBlock, c.warningText)
     }
 }
 

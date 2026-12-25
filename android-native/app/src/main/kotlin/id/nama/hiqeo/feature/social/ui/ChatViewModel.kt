@@ -29,6 +29,8 @@ import id.nama.hiqeo.core.plus.requiresPlusSocial
 import id.nama.hiqeo.core.push.SafetyAlerts
 import id.nama.hiqeo.core.realtime.RealtimeClient
 import id.nama.hiqeo.core.realtime.RealtimeEvent
+import id.nama.hiqeo.feature.jejak.ui.blockAfterReport
+import id.nama.hiqeo.feature.social.data.BlockRepository
 import id.nama.hiqeo.feature.social.data.ChatMuteRepository
 import id.nama.hiqeo.feature.social.data.CommunityRepository
 import id.nama.hiqeo.feature.social.data.CommunityRepository.Companion.LOCAL_ID_PREFIX
@@ -112,6 +114,7 @@ class ChatViewModel @Inject constructor(
     private val alerts: SafetyAlerts,
     private val tokenStore: TokenStore,
     private val sharer: ChatMediaSharer,
+    private val blocks: BlockRepository,
     plus: PlusRepository,
 ) : ViewModel() {
     val communityId = savedState.toRoute<KomunitasChat>().communityId
@@ -138,6 +141,7 @@ class ChatViewModel @Inject constructor(
 
     init {
         viewModelScope.launch { realtime.events.collect(::onEvent) }
+        viewModelScope.launch { blocks.ids.collect { ids -> mutable.update { s -> s.copy(messages = s.messages.filterNot { it.dto.senderId in ids }) } } }
         viewModelScope.launch {
             repository.firstEntry(communityId)
             // Server baru mau men-subscribe setelah kunjungan tercatat.
@@ -238,7 +242,8 @@ class ChatViewModel @Inject constructor(
     private fun merge(current: List<ChatMessage>, incoming: List<CommunityMessageDto>): List<ChatMessage> {
         val byId = LinkedHashMap<String, ChatMessage>()
         current.forEach { byId[it.dto.id] = it }
-        incoming.forEach { byId[it.id] = ChatMessage(it) }
+        // Server menyaring halaman pesan, tetapi tidak pesan realtime dan cache.
+        incoming.filterNot { it.senderId in blocks.ids.value }.forEach { byId[it.id] = ChatMessage(it) }
         val (local, server) = byId.values.partition { it.dto.id.startsWith(LOCAL_ID_PREFIX) }
         return server.sortedBy { parseServerInstant(it.dto.createdAt) ?: Instant.MAX } + local
     }
@@ -413,7 +418,7 @@ class ChatViewModel @Inject constructor(
         markDeleted(message.id)
     }
 
-    suspend fun report(message: CommunityMessageDto, reason: String, details: String?): Boolean = submitReport {
+    suspend fun report(message: CommunityMessageDto, reason: String, details: String?, alsoBlock: Boolean, senderName: String): Boolean = submitReport(message.senderId.takeIf { alsoBlock }, senderName) {
         social.report(
             ReportTarget.CommunityMessage, message.id, reason, details,
             reportedUserId = message.senderId, communityId = communityId, excerpt = message.content?.takeIf { it.isNotBlank() } ?: "[${message.messageType}]",
@@ -425,9 +430,15 @@ class ChatViewModel @Inject constructor(
         social.report(ReportTarget.Community, communityId, reason, details, reportedUserId = community?.ownerId, communityId = communityId, excerpt = community?.name)
     }
 
-    private suspend fun submitReport(send: suspend () -> Unit): Boolean = try {
+    fun block(userId: String, name: String) = perform("$name belum bisa diblokir. Periksa sinyal lalu coba lagi.", inDialog = false) {
+        blocks.block(userId)
+        mutable.update { it.copy(notice = ChatNotice("$name diblokir.", isError = false)) }
+    }
+
+    private suspend fun submitReport(blockUserId: String? = null, name: String = "", send: suspend () -> Unit): Boolean = try {
         send()
-        mutable.update { it.copy(notice = ChatNotice("Laporan dikirim ke tim moderasi.", isError = false)) }
+        val text = blockAfterReport(blocks, blockUserId, name)
+        mutable.update { it.copy(notice = ChatNotice(text, isError = false)) }
         true
     } catch (_: ApiException) {
         false

@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,6 +53,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,6 +78,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.core.app.NotificationManagerCompat
@@ -96,6 +99,9 @@ import id.nama.hiqeo.core.format.formatDecimal
 import id.nama.hiqeo.core.network.ApiException
 import id.nama.hiqeo.core.network.OfflineGetCache
 import id.nama.hiqeo.core.network.dto.ProfilePatch
+import id.nama.hiqeo.core.network.dto.UserSummaryDto
+import id.nama.hiqeo.core.plus.PlusAccess
+import id.nama.hiqeo.core.plus.PlusRepository
 import id.nama.hiqeo.core.plus.isActivePlus
 import id.nama.hiqeo.data.AccountPrefs
 import id.nama.hiqeo.data.AppPreferences
@@ -104,15 +110,20 @@ import id.nama.hiqeo.feature.auth.AuthRepository
 import id.nama.hiqeo.feature.history.data.BackupNowResult
 import id.nama.hiqeo.feature.history.data.CloudBackupSyncer
 import id.nama.hiqeo.feature.plus.ui.PlusNotice
+import id.nama.hiqeo.feature.social.data.BlockRepository
 import id.nama.hiqeo.feature.tracking.service.hasFineLocation
 import id.nama.hiqeo.ui.BackTopBar
+import id.nama.hiqeo.ui.components.Avatar
 import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoButtonVariant
 import id.nama.hiqeo.ui.components.HiqeoDialog
 import id.nama.hiqeo.ui.components.HiqeoLogo
+import id.nama.hiqeo.ui.components.HiqeoPillButton
+import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoSwitch
 import id.nama.hiqeo.ui.components.LocalHiqeoSnackbar
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
+import id.nama.hiqeo.ui.components.SkeletonRow
 import id.nama.hiqeo.ui.components.SnackbarEffect
 import id.nama.hiqeo.ui.components.TelemetrySurface
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
@@ -139,11 +150,17 @@ import kotlinx.coroutines.withContext
 /** Sama dengan default `HIQEO_PRIVACY_POLICY_URL` Flutter. */
 private const val PRIVACY_POLICY_URL = "https://hiqeo.app/privasi"
 
-private enum class StatsVisibility(val apiValue: String, val label: String, val description: String, @param:DrawableRes val icon: Int) {
-    Everyone("everyone", "Semua orang", "Siapa saja di Hiqeo dapat melihat statistik, riwayat, dan peta rutemu.", R.drawable.ic_lucide_globe),
-    Friends("friends", "Teman", "Hanya pengguna di daftar temanmu yang dapat melihat statistik, riwayat, dan peta rutemu.", R.drawable.ic_lucide_users),
-    None("none", "Tidak ada", "Statistik, riwayat, dan peta rute hanya terlihat olehmu.", R.drawable.ic_lucide_lock),
+/** Setelan privasi akun yang memakai pilihan [Audience]. */
+enum class PrivacySetting { Stats, Jejak }
+
+private enum class Audience(val apiValue: String, val label: String, val stats: String, val jejak: String, @param:DrawableRes val icon: Int) {
+    Everyone("everyone", "Semua orang", "Siapa saja di Hiqeo dapat melihat statistik, riwayat, dan peta rutemu.", "Siapa saja di Hiqeo dapat melihat Jejakmu, kecuali yang kamu bagikan khusus teman.", R.drawable.ic_lucide_globe),
+    Friends("friends", "Teman", "Hanya pengguna di daftar temanmu yang dapat melihat statistik, riwayat, dan peta rutemu.", "Hanya pengguna di daftar temanmu yang dapat melihat Jejakmu.", R.drawable.ic_lucide_users),
+    None("none", "Tidak ada", "Statistik, riwayat, dan peta rute hanya terlihat olehmu.", "Jejakmu hanya terlihat olehmu.", R.drawable.ic_lucide_lock),
 }
+
+/** [users] null: belum termuat. [failed]: gagal dimuat. [busy]: id yang sedang dibuka blokirnya. */
+data class BlockedUsersState(val users: List<UserSummaryDto>? = null, val failed: Boolean = false, val busy: String? = null)
 
 private val BACKUP_TIME_FORMAT = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.forLanguageTag("id-ID"))
 
@@ -169,12 +186,22 @@ class SettingsViewModel @Inject constructor(
     private val auth: AuthRepository,
     private val tokenStore: TokenStore,
     private val apiCache: OfflineGetCache,
+    private val blocks: BlockRepository,
+    plus: PlusRepository,
 ) : ViewModel() {
+    val access: StateFlow<PlusAccess> = plus.access
+    val managesPlus: Boolean get() = managesPlus(access.value, hadPlus = tokenStore.current()?.user?.plusStartedAt != null)
+
     val theme: StateFlow<ThemeMode> = preferences.themeMode.stateIn(viewModelScope, SharingStarted.Eagerly, ThemeMode.System)
     val wifiOnly: StateFlow<Boolean> = preferences.wifiOnlyDownload.stateIn(viewModelScope, SharingStarted.Eagerly, true)
     /** null berarti tamu: privasi statistik hanya untuk akun. */
     val statsVisibility: StateFlow<String?> = tokenStore.session.map { s -> s?.user?.let { it.statsVisibility ?: "everyone" } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    /** null: tamu, atau server belum mengenal setelan ini. */
+    val jejakVisibility: StateFlow<String?> = tokenStore.session.map { it?.user?.jejakVisibility }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val mutableBlocked = MutableStateFlow(BlockedUsersState())
+    val blocked: StateFlow<BlockedUsersState> = mutableBlocked.asStateFlow()
 
     private val mutableBackup = MutableStateFlow(CloudBackupUiState())
     val backupState: StateFlow<CloudBackupUiState> = mutableBackup.asStateFlow()
@@ -182,8 +209,8 @@ class SettingsViewModel @Inject constructor(
     private val mutableMessage = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = mutableMessage.asStateFlow()
 
-    private val mutableSavingVisibility = MutableStateFlow(false)
-    val savingVisibility: StateFlow<Boolean> = mutableSavingVisibility.asStateFlow()
+    private val mutableSavingVisibility = MutableStateFlow<PrivacySetting?>(null)
+    val savingVisibility: StateFlow<PrivacySetting?> = mutableSavingVisibility.asStateFlow()
 
     /** Ukuran `cacheDir`, yaitu isi yang dihapus [clearCache]; null selama dihitung atau dibersihkan. */
     private val mutableCacheBytes = MutableStateFlow<Long?>(null)
@@ -265,17 +292,43 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun setStatsVisibility(value: String) {
-        if (mutableSavingVisibility.value) return
+    fun loadBlocked() {
+        mutableBlocked.value = mutableBlocked.value.copy(failed = false)
         viewModelScope.launch {
-            mutableSavingVisibility.value = true
+            mutableBlocked.value = try {
+                mutableBlocked.value.copy(users = blocks.load())
+            } catch (_: ApiException) {
+                mutableBlocked.value.copy(failed = true)
+            }
+        }
+    }
+
+    fun unblock(user: UserSummaryDto) {
+        if (mutableBlocked.value.busy != null) return
+        mutableBlocked.value = mutableBlocked.value.copy(busy = user.id)
+        viewModelScope.launch {
             mutableMessage.value = try {
-                auth.patchProfile(ProfilePatch().statsVisibility(value))
+                blocks.unblock(user.id)
+                mutableBlocked.value = mutableBlocked.value.let { it.copy(users = it.users?.minus(user)) }
+                "Blokir ${user.label} dibuka."
+            } catch (e: ApiException) {
+                if (e.statusCode == 0) "Butuh koneksi internet untuk membuka blokir." else e.message
+            }
+            mutableBlocked.value = mutableBlocked.value.copy(busy = null)
+        }
+    }
+
+    fun setVisibility(setting: PrivacySetting, value: String) {
+        if (mutableSavingVisibility.value != null) return
+        viewModelScope.launch {
+            mutableSavingVisibility.value = setting
+            mutableMessage.value = try {
+                auth.patchProfile(if (setting == PrivacySetting.Stats) ProfilePatch().statsVisibility(value) else ProfilePatch().jejakVisibility(value))
                 "Pengaturan privasi disimpan."
             } catch (e: ApiException) {
                 if (e.statusCode == 0) "Butuh koneksi internet untuk mengubah privasi." else e.message
             } finally {
-                mutableSavingVisibility.value = false
+                mutableSavingVisibility.value = null
             }
         }
     }
@@ -330,11 +383,18 @@ internal fun Context.openPrivacyPolicy(): Boolean = try {
     false
 }
 
-private enum class SettingsSection { Visibility, Theme, Backup, Privacy, Storage }
+private enum class SettingsSection { Visibility, Jejak, Blocked, Theme, Backup, Privacy, Storage }
 
 /** Port `SettingsPage`: kartu izin, lalu kartu lipat; hanya satu yang terbuka. */
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onOpenPlans: () -> Unit, openBackup: Boolean = false, viewModel: SettingsViewModel = hiltViewModel()) {
+fun SettingsScreen(
+    onBack: () -> Unit,
+    onOpenPlans: () -> Unit,
+    onManagePlus: () -> Unit,
+    onOpenContacts: () -> Unit,
+    openBackup: Boolean = false,
+    viewModel: SettingsViewModel = hiltViewModel(),
+) {
     val context = LocalContext.current
     val snackbar = LocalHiqeoSnackbar.current
     val scope = rememberCoroutineScope()
@@ -343,7 +403,10 @@ fun SettingsScreen(onBack: () -> Unit, onOpenPlans: () -> Unit, openBackup: Bool
     val theme by viewModel.theme.collectAsStateWithLifecycle()
     val wifiOnly by viewModel.wifiOnly.collectAsStateWithLifecycle()
     val visibility by viewModel.statsVisibility.collectAsStateWithLifecycle()
+    val jejakVisibility by viewModel.jejakVisibility.collectAsStateWithLifecycle()
     val savingVisibility by viewModel.savingVisibility.collectAsStateWithLifecycle()
+    val access by viewModel.access.collectAsStateWithLifecycle()
+    val blocked by viewModel.blocked.collectAsStateWithLifecycle()
     val backup by viewModel.backupState.collectAsStateWithLifecycle()
     val cacheBytes by viewModel.cacheBytes.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
@@ -369,23 +432,42 @@ fun SettingsScreen(onBack: () -> Unit, onOpenPlans: () -> Unit, openBackup: Bool
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             PermissionCard(status)
+            SettingsLink(R.drawable.ic_lucide_crown, "Hiqeo Plus", plusMenuSubtitle(access), if (viewModel.managesPlus) onManagePlus else onOpenPlans)
+            SettingsLink(R.drawable.ic_lucide_phone, "Kontak darurat", "Yang dihubungi saat kamu mengirim SOS", onOpenContacts)
+            val pick = { setting: PrivacySetting, value: String ->
+                viewModel.setVisibility(setting, value)
+                open = null
+            }
             visibility?.let { value ->
-                val current = StatsVisibility.entries.firstOrNull { it.apiValue == value } ?: StatsVisibility.Everyone
-                SettingsAccordion(current.icon, "Visibilitas statistik & rute", current.label, open == SettingsSection.Visibility, { toggle(SettingsSection.Visibility) }, busy = savingVisibility) {
-                    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        StatsVisibility.entries.forEach { option ->
-                            VisibilityOption(option, option == current, enabled = !savingVisibility) {
-                                if (option != current) viewModel.setStatsVisibility(option.apiValue)
-                                open = null
-                            }
-                        }
-                        Text(
-                            "Di peta rutemu, bagian dalam radius 300 sampai 600 m dari titik awal dan akhir tidak ditampilkan ke orang lain. Rute dari Strava hanya terlihat olehmu.",
-                            Modifier.padding(top = 4.dp),
-                            style = type.bodySmall,
-                            color = c.textSecondary,
-                        )
-                    }
+                VisibilityAccordion(
+                    "Visibilitas statistik & rute",
+                    value,
+                    Audience::stats,
+                    "Di peta rutemu, bagian dalam radius 300 sampai 600 m dari titik awal dan akhir tidak ditampilkan ke orang lain. Rute dari Strava hanya terlihat olehmu.",
+                    open == SettingsSection.Visibility,
+                    { toggle(SettingsSection.Visibility) },
+                    enabled = savingVisibility == null,
+                    busy = savingVisibility == PrivacySetting.Stats,
+                    onSame = { open = null },
+                ) { pick(PrivacySetting.Stats, it) }
+            }
+            jejakVisibility?.let { value ->
+                VisibilityAccordion(
+                    "Visibilitas Jejak",
+                    value,
+                    Audience::jejak,
+                    "Berlaku untuk semua Jejak, termasuk yang sudah dibagikan.",
+                    open == SettingsSection.Jejak,
+                    { toggle(SettingsSection.Jejak) },
+                    enabled = savingVisibility == null,
+                    busy = savingVisibility == PrivacySetting.Jejak,
+                    onSame = { open = null },
+                ) { pick(PrivacySetting.Jejak, it) }
+            }
+            if (visibility != null) {
+                SettingsAccordion(R.drawable.ic_material_block, "Pengguna yang diblokir", "Lihat daftarnya dan buka blokir", open == SettingsSection.Blocked, { toggle(SettingsSection.Blocked) }) {
+                    LaunchedEffect(Unit) { viewModel.loadBlocked() }
+                    BlockedUsers(blocked, viewModel::loadBlocked, viewModel::unblock)
                 }
             }
             SettingsAccordion(R.drawable.ic_lucide_palette, "Tema aplikasi", theme.settingsLabel, open == SettingsSection.Theme, { toggle(SettingsSection.Theme) }) {
@@ -412,9 +494,10 @@ fun SettingsScreen(onBack: () -> Unit, onOpenPlans: () -> Unit, openBackup: Bool
             }
             SettingsAccordion(R.drawable.ic_lucide_shield_check, "Kebijakan privasi", "Penyimpanan lokal & kendali data", open == SettingsSection.Privacy, { toggle(SettingsSection.Privacy) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Bullet("Jejak pendakian, statistik, dan peta offline tersimpan lokal di HP ini.")
+                    Bullet("Rekaman pendakian, statistik, dan peta offline tersimpan di HP ini.")
+                    Bullet("Jejak yang kamu bagikan tersimpan di server Hiqeo dan tampil sesuai Visibilitas Jejak.")
                     Bullet("Koordinat SOS darurat hanya dibagikan saat kamu menggeser pemicu SOS ke kontak darurat dan pendaki terdekat (radius 5 km).")
-                    Bullet("Keluar, ganti akun, dan hapus data akun tersedia penuh melalui halaman Akun.")
+                    Bullet("Keluar, ganti akun, dan hapus data akun tersedia lewat Edit Profil di halaman Profil.")
                 }
                 Spacer(Modifier.height(12.dp))
                 HiqeoButton("Buka kebijakan privasi lengkap", {
@@ -534,7 +617,6 @@ private fun SettingsAccordion(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = LocalHiqeoColors.current
-    val type = MaterialTheme.typography
     val ms = if (LocalVisualEffectPolicy.current.reduceMotion) 0 else ACCORDION_MS
     val turn by animateFloatAsState(if (expanded) 180f else 0f, tween(ms, easing = HiqeoMotion.easeInOutCubic), label = "chevron")
     TelemetrySurface(Modifier.fillMaxWidth(), framed = true, padding = PaddingValues(0.dp)) {
@@ -547,15 +629,7 @@ private fun SettingsAccordion(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(36.dp).background(c.primary.copy(alpha = 0.10f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                Icon(painterResource(icon), contentDescription = null, Modifier.size(18.dp), tint = c.primary)
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, style = type.titleMedium, color = c.textPrimary)
-                Text(value, Modifier.padding(top = 2.dp), style = type.bodySmall, color = c.textSecondary)
-            }
-            Spacer(Modifier.width(8.dp))
+            SettingsLabel(icon, title, value)
             if (busy) {
                 CircularProgressIndicator(Modifier.size(16.dp), color = c.primary, strokeWidth = 2.dp)
             } else {
@@ -575,8 +649,81 @@ private fun SettingsAccordion(
     }
 }
 
+/** Baris yang membuka layar lain, dengan bentuk kartu yang sama dengan [SettingsAccordion]. */
 @Composable
-private fun VisibilityOption(option: StatsVisibility, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun SettingsLink(@DrawableRes icon: Int, title: String, value: String, onClick: () -> Unit) {
+    TelemetrySurface(Modifier.fillMaxWidth(), framed = true, padding = PaddingValues(0.dp)) {
+        Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            SettingsLabel(icon, title, value)
+            Icon(painterResource(R.drawable.ic_lucide_chevron_right), contentDescription = null, Modifier.size(20.dp), tint = LocalHiqeoColors.current.textSecondary)
+        }
+    }
+}
+
+@Composable
+private fun RowScope.SettingsLabel(@DrawableRes icon: Int, title: String, value: String) {
+    val c = LocalHiqeoColors.current
+    val type = MaterialTheme.typography
+    Box(Modifier.size(36.dp).background(c.primary.copy(alpha = 0.10f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+        Icon(painterResource(icon), contentDescription = null, Modifier.size(18.dp), tint = c.primary)
+    }
+    Spacer(Modifier.width(12.dp))
+    Column(Modifier.weight(1f)) {
+        Text(title, style = type.titleMedium, color = c.textPrimary)
+        Text(value, Modifier.padding(top = 2.dp), style = type.bodySmall, color = c.textSecondary)
+    }
+    Spacer(Modifier.width(8.dp))
+}
+
+/** [value] = nilai API yang sedang berlaku. [onSame]: pilihan yang sama diketuk lagi. */
+@Composable
+private fun VisibilityAccordion(
+    title: String,
+    value: String,
+    description: (Audience) -> String,
+    note: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    enabled: Boolean,
+    busy: Boolean,
+    onSame: () -> Unit,
+    onPick: (String) -> Unit,
+) {
+    val current = Audience.entries.firstOrNull { it.apiValue == value } ?: Audience.Everyone
+    SettingsAccordion(current.icon, title, current.label, expanded, onToggle, busy = busy) {
+        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Audience.entries.forEach { option ->
+                VisibilityOption(option, description(option), option == current, enabled) { if (option == current) onSame() else onPick(option.apiValue) }
+            }
+            Text(note, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = LocalHiqeoColors.current.textSecondary)
+        }
+    }
+}
+
+@Composable
+private fun BlockedUsers(state: BlockedUsersState, onRetry: () -> Unit, onUnblock: (UserSummaryDto) -> Unit) {
+    val c = LocalHiqeoColors.current
+    val note = @Composable { text: String -> Text(text, style = MaterialTheme.typography.bodySmall, color = c.textSecondary) }
+    val users = state.users
+    when {
+        users == null && state.failed -> {
+            note("Daftarnya belum bisa dimuat. Periksa sinyal lalu coba lagi.")
+            HiqeoPillButton("Coba lagi", onRetry, Modifier.padding(top = 8.dp))
+        }
+        users == null -> HiqeoSkeleton { SkeletonRow(36.dp) }
+        users.isEmpty() -> note("Belum ada yang diblokir. Kamu bisa memblokir pendaki dari menu titik tiga di profil, Jejak, atau komentarnya.")
+        else -> users.forEach { user ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Avatar(user.avatarUrl, user.label, 36.dp)
+                Text(user.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                HiqeoPillButton("Buka blokir", { onUnblock(user) }, enabled = state.busy == null)
+            }
+        }
+    }
+}
+
+@Composable
+private fun VisibilityOption(option: Audience, description: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val c = LocalHiqeoColors.current
     val shape = RoundedCornerShape(14.dp)
     Row(
@@ -593,7 +740,7 @@ private fun VisibilityOption(option: StatsVisibility, selected: Boolean, enabled
         Icon(painterResource(option.icon), contentDescription = null, Modifier.size(18.dp), tint = if (selected) c.primary else c.textSecondary)
         Column(Modifier.weight(1f)) {
             Text(option.label, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold), color = c.textPrimary)
-            Text(option.description, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall.copy(lineHeight = 1.3.em), color = c.textSecondary)
+            Text(description, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall.copy(lineHeight = 1.3.em), color = c.textSecondary)
         }
         // Tempat centang selalu dipesan supaya teks tidak bergeser saat pilihan berpindah.
         Box(Modifier.size(18.dp)) { if (selected) Icon(painterResource(R.drawable.ic_lucide_check), contentDescription = null, tint = c.primary) }

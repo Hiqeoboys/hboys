@@ -21,6 +21,9 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 
+/** Berkas publik yang sudah terunggah; [objectKey] diminta endpoint yang memeriksa kepemilikan media (Jejak). */
+class UploadedMedia(val objectKey: String, val publicUrl: String)
+
 /**
  * Unggah ke R2 lewat URL PUT bertanda tangan dari `POST /v1/media/presign` (klien ber-token).
  * PUT memakai klien bersih: header `Authorization` Hiqeo akan merusak signature R2, dan token tidak boleh keluar
@@ -35,18 +38,21 @@ class R2Uploader @Inject constructor(
 ) {
     /** Mengembalikan URL publik https berkas. */
     suspend fun upload(kind: String, bytes: ByteArray, contentType: String, communityId: String? = null): String =
-        put(kind, contentType, bytes.size.toLong(), communityId) { bytes.toRequestBody(it) }
+        put(kind, contentType, bytes.size.toLong(), communityId) { bytes.toRequestBody(it) }.publicUrl
+
+    suspend fun uploadMedia(kind: String, bytes: ByteArray, contentType: String): UploadedMedia =
+        put(kind, contentType, bytes.size.toLong(), communityId = null) { bytes.toRequestBody(it) }
 
     /** Video chat (sampai 25 MiB) dialirkan dari berkas, tidak dimuat ke memori. */
     suspend fun upload(kind: String, file: File, contentType: String, communityId: String? = null): String =
-        put(kind, contentType, file.length(), communityId) { file.asRequestBody(it) }
+        put(kind, contentType, file.length(), communityId) { file.asRequestBody(it) }.publicUrl
 
-    private suspend fun put(kind: String, contentType: String, size: Long, communityId: String?, body: (MediaType) -> RequestBody): String {
+    private suspend fun put(kind: String, contentType: String, size: Long, communityId: String?, body: (MediaType) -> RequestBody): UploadedMedia {
         val grant = apiCall(json) { api.presign(PresignRequest(kind, contentType, size, communityId)) }
         val publicUrl = grant.publicUrl?.takeIf { it.startsWith("https://") && !it.contains("X-Amz-", ignoreCase = true) }
             ?: throw ApiException(0, "INVALID_PUBLIC_URL", "URL publik media tidak valid.")
         put(grant, contentType, body)
-        return publicUrl
+        return UploadedMedia(grant.objectKey, publicUrl)
     }
 
     /** Bucket privat (kartu pelajar): izinnya berasal dari endpoint lain dan hasilnya `objectKey`, bukan URL publik. */

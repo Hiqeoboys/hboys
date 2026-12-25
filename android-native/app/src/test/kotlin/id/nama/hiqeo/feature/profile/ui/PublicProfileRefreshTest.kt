@@ -2,26 +2,16 @@ package id.nama.hiqeo.feature.profile.ui
 
 import android.os.Looper
 import androidx.lifecycle.SavedStateHandle
-import id.nama.hiqeo.core.auth.StoredSession
-import id.nama.hiqeo.core.auth.TokenStore
 import id.nama.hiqeo.core.network.AchievementApi
-import id.nama.hiqeo.core.network.FriendApi
-import id.nama.hiqeo.core.network.OfflineGetCache
 import id.nama.hiqeo.core.network.ProfileApi
-import id.nama.hiqeo.core.network.ReportApi
-import id.nama.hiqeo.core.network.buildApiClient
-import id.nama.hiqeo.core.network.buildRetrofit
-import id.nama.hiqeo.core.network.dto.ProfileDto
 import id.nama.hiqeo.core.network.hiqeoJson
+import id.nama.hiqeo.feature.jejak.ui.JejakServer
+import id.nama.hiqeo.feature.jejak.ui.ME
+import id.nama.hiqeo.feature.jejak.ui.OTHER
+import id.nama.hiqeo.feature.jejak.ui.json
+import id.nama.hiqeo.feature.jejak.ui.page
+import id.nama.hiqeo.feature.jejak.ui.post
 import id.nama.hiqeo.feature.profile.data.UserDirectory
-import id.nama.hiqeo.feature.social.data.SocialRepository
-import id.nama.hiqeo.testAead
-import id.nama.hiqeo.testDataStore
-import okhttp3.mockwebserver.Dispatcher
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
-import okhttp3.mockwebserver.RecordedRequest
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -29,7 +19,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -38,46 +27,41 @@ import org.robolectric.Shadows.shadowOf
 @RunWith(RobolectricTestRunner::class)
 class PublicProfileRefreshTest {
     @get:Rule
-    val tmp = TemporaryFolder()
-
-    private val server = MockWebServer()
-    private val me = "11111111-1111-1111-1111-111111111111"
-    private val other = "22222222-2222-2222-2222-222222222222"
+    val server = JejakServer()
 
     @Volatile
     private var profileStatus = 200
 
+    @Volatile
+    private var blockedByMe = false
+
     @Before
     fun setUp() {
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse = when {
-                request.path == "/v1/profiles/$other" ->
-                    if (profileStatus == 200) MockResponse().setBody("""{"profile":{"id":"$other","username":"rani"}}""") else MockResponse().setResponseCode(profileStatus)
-                request.path!!.startsWith("/v1/friends") ->
-                    MockResponse().setBody("""{"friendships":[{"id":"f","requester_id":"$other","addressee_id":"$me","status":"pending"}]}""")
-                else -> MockResponse().setResponseCode(404)
+        server.answer = { call, _ ->
+            when {
+                call == "GET /v1/profiles/$OTHER" ->
+                    if (profileStatus == 200) json("""{"profile":{"id":"$OTHER","username":"rani","blocked_by_me":$blockedByMe}}""") else json("{}", profileStatus)
+                call.startsWith("GET /v1/friends") -> json("""{"friendships":[{"id":"f","requester_id":"$OTHER","addressee_id":"$ME","status":"pending"}]}""")
+                "/v1/blocks/" in call -> {
+                    blockedByMe = call.startsWith("PUT")
+                    json("""{"ok":true}""")
+                }
+                "/jejak" in call -> page(post("a"))
+                else -> json("{}", 404)
             }
         }
-        server.start()
     }
 
-    @After
-    fun tearDown() = server.shutdown()
-
-    private fun viewModel(): PublicProfileViewModel {
-        val base = server.url("/").toString().trimEnd('/')
-        val tokens = TokenStore(testDataStore(tmp.newFolder()), testAead(), hiqeoJson)
-        tokens.saveBlocking(StoredSession("a", "r", ProfileDto(id = me)))
-        val retrofit = buildRetrofit(base, buildApiClient(base, tokens, hiqeoJson, sleep = {}), hiqeoJson)
-        return PublicProfileViewModel(
-            SavedStateHandle(mapOf("userId" to other)),
-            UserDirectory(retrofit.create(ProfileApi::class.java), hiqeoJson),
-            retrofit.create(AchievementApi::class.java),
-            SocialRepository(retrofit.create(FriendApi::class.java), retrofit.create(ReportApi::class.java), OfflineGetCache(tmp.newFolder(), hiqeoJson), tokens, hiqeoJson),
-            tokens,
-            hiqeoJson,
-        )
-    }
+    private fun viewModel() = PublicProfileViewModel(
+        SavedStateHandle(mapOf("userId" to OTHER)),
+        UserDirectory(server.retrofit.create(ProfileApi::class.java), hiqeoJson),
+        server.retrofit.create(AchievementApi::class.java),
+        server.social,
+        server.blocks,
+        server.jejak,
+        server.tokens,
+        hiqeoJson,
+    )
 
     private fun PublicProfileViewModel.settle(done: (PublicProfileState) -> Boolean): PublicProfileState {
         val deadline = System.nanoTime() + 10_000_000_000
@@ -108,5 +92,20 @@ class PublicProfileRefreshTest {
         assertEquals("rani", state.profile?.username)
         assertNull(state.error)
         assertNotNull(state.notice)
+    }
+
+    @Test
+    fun blokirMenutupProfilDanMembukanyaMemuatUlang() {
+        val viewModel = viewModel()
+        viewModel.settle { it.profile != null }
+        viewModel.jejak.open()
+        viewModel.settle { viewModel.jejak.state.value.posts?.size == 1 }
+        viewModel.block()
+        assertEquals("@rani diblokir.", viewModel.settle { it.notice != null }.notice)
+        assertTrue(viewModel.settle { it.profile!!.blockedByMe }.profile!!.blockedByMe)
+        assertEquals(0, viewModel.jejak.state.value.posts!!.size)
+        viewModel.unblock()
+        viewModel.settle { !it.profile!!.blockedByMe && !it.refreshing }
+        viewModel.settle { viewModel.jejak.state.value.posts?.size == 1 }
     }
 }

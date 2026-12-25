@@ -8,7 +8,7 @@ Detail implementasi historis Fase 1–5 diarsipkan di `docs/arsip-fase-1-5.md`. 
 
 - Sumber kebenaran hanya dua: kode `../app/lib/` dan kontrak `../backend/src/routes`. `../app/README.md` dan `README.md` di root sudah usang — jangan ubah dan abaikan.
 - Jangan port: `packages/mesh_protocol`, `supabase/`, `features/settings` dan `features/sharing` (folder kosong), dan klaim chat E2E (chat tidak terenkripsi di kode Flutter).
-- Backend tidak diubah. Native mengikuti kontrak backend yang ada. Satu pengecualian yang disetujui: `GET /v1/profiles/{userId}/hikes/{hikeId}/route` dan `has_route` di `recent_hikes` (Batch 6B).
+- Backend tidak diubah. Native mengikuti kontrak backend yang ada. Pengecualian yang disetujui: `GET /v1/profiles/{userId}/hikes/{hikeId}/route` dan `has_route` di `recent_hikes` (Batch 6B), serta migrasi `0027` dan endpoint Jejak, komentar, dan blokir (lihat "Jejak dan Profil baru").
 - Satu modul Gradle `:app`, paket feature-first: `core/`, `data/`, `feature/<nama>/`, `ui/`. Modul baru hanya bila waktu build menuntut.
 - Logika domain murni (GPS filter, auto-pause, kalori, `geo_utils`, guidance, username policy, Plus, segmen, Kartu) di-port 1:1. Kasus uji Dart dipakai ulang sebagai tes Kotlin.
 - Fase dianggap selesai bila `./gradlew :app:checkDevDebugAarMetadata assembleDevDebug testDevDebugUnitTest lint` hijau, ditambah satu uji manual di emulator.
@@ -43,7 +43,7 @@ Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation
 - Body request divalidasi zod `.strict()`: `Json` global memakai `explicitNulls = false` dan `ignoreUnknownKeys = true`. Kirim `null` eksplisit hanya lewat `JsonObject` (`ProfilePatch`).
 - Token camelCase (`accessToken`, `refreshToken`, `expiresIn`, `tokenType`); objek profil snake_case.
 - Refresh token diputar tiap `POST /v1/auth/refresh`; memakai token lama mencabut semua sesi user. `TokenAuthenticator` memutar refresh di bawah lock lewat `@BareHttpClient`, maksimal 1 percobaan per request, dan menghapus sesi hanya pada 400/401.
-- Retry hanya GET dan PUT (408/429/502/503/504/IOException, maks 3x, 250 ms lalu 1000 ms), kecuali header `X-Hiqeo-No-Retry` (dipakai `PUT /v1/backups/sessions/{sessionId}`, `GET /v1/strava/oauth/start`, `GET /v1/strava/activities`). POST/PATCH/DELETE tidak pernah diulang oleh `RetryInterceptor`, tetapi OkHttp sendiri bisa mengirim ulang saat koneksi putus. Untuk endpoint yang tidak mencegah pengajuan ganda, pakai `retrofit.withoutSilentRetry()` (kini hanya `PlusApi`).
+- Retry hanya GET dan PUT (408/429/502/503/504/IOException, maks 3x, 250 ms lalu 1000 ms), kecuali header `X-Hiqeo-No-Retry` (dipakai `PUT /v1/backups/sessions/{sessionId}`, `GET /v1/strava/oauth/start`, `GET /v1/strava/activities`). POST/PATCH/DELETE tidak pernah diulang oleh `RetryInterceptor`, tetapi OkHttp sendiri bisa mengirim ulang saat koneksi putus. Untuk endpoint yang tidak mencegah pengajuan ganda, pakai `retrofit.withoutSilentRetry()` (kini `PlusApi` dan `JejakApi`).
 - `401 STRAVA_NOT_CONNECTED` berasal dari OAuth Strava (bukan JWT Hiqeo), jadi tidak memutar refresh token dan mempertahankan kode `STRAVA_NOT_CONNECTED`.
 - Endpoint publik ditandai `X-Hiqeo-No-Auth` (dihapus `AuthInterceptor`).
 - Cache GET (`OfflineGetCache`): namespace publik `api_cache/<key>.json` (bertahan saat logout) dan privat `api_cache/users/<userId>/<key>.json` (dihapus saat keluar/ganti akun).
@@ -72,7 +72,7 @@ Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation
 - Render `Canvas`/`Bitmap` tunggal (K15, `feature/kartu/render/KartuRenderer.kt` + `presets/*.kt`): pratinjau, thumbnail, ekspor PNG, dan tes memakai jalur `android.graphics.Canvas` yang sama dengan polyline Canvas (tanpa Mapbox Static). Preset, rasio, dan editor: lihat "Kartu dan berbagi (Batch 5 audit UI)".
 - Foto latar opsional via Photo Picker (`PickVisualMedia`, tanpa izin media): `decodeBackdropBitmap` menerapkan `inSampleSize` aman (`computeBackdropSampleSize`) sesuai dimensi target + rotasi `androidx.exifinterface.media.ExifInterface` agar foto besar tidak memicu OOM.
 - Berbagi PNG (`KartuSharer`): menulis `cacheDir/share/kartu_<sessionId>.png` (nama file disanitasi, berkas lama di `share/` dihapus setiap ekspor), dibagikan lewat `FileProvider` (`${applicationId}.fileprovider`, `<cache-path name="share" path="share/" />` di `res/xml/file_paths.xml`) dengan `Intent.ACTION_SEND` (`image/png`, `EXTRA_STREAM`, `FLAG_GRANT_READ_URI_PERMISSION`) via `Intent.createChooser`.
-- Navigasi: `StubRoute.Kartu` diganti rute `Kartu(sessionId)` dari `HistoryDetailScreen` ("Buat Kartu Bagikan"); menu "Kartu Pendakian" di Profil membuka sesi selesai terbaru bila ada atau mengarahkan ke `RiwayatRoute` bila belum ada sesi.
+- Navigasi: `StubRoute.Kartu` diganti rute `Kartu(sessionId)` dari `HistoryDetailScreen` ("Buat Kartu Bagikan"). Pintu lainnya ada di Beranda.
 
 ### Fase 7: Polish & Panduan Pemula
 
@@ -137,7 +137,7 @@ Tanpa endpoint, tabel, atau dependensi baru; `TrackingController`, `TrackingServ
 
 Tanpa endpoint, tabel, atau dependensi baru. Berkas ada di `feature/social/ui/`.
 
-- Tab Sosial (`SocialScreen.kt`): judul dan `GooeySelector` (Komunitas/Leaderboard, titik unread lewat `dot`) tetap di atas, isi bergulir di bawahnya. Tombol Teman dan Notifikasi tidak ada di sini (Teman dari Profil, Notifikasi dari Beranda). Gerbang Plus lewat sheet Piko di `GlassSheetHost`.
+- Tab Sosial (`SocialScreen.kt`): judul dan `GooeySelector` (Jejak/Komunitas/Peringkat, titik unread lewat `dot`) tetap di atas, isi bergulir di bawahnya. Tombol Teman dan Notifikasi tidak ada di sini (Teman dari Profil, Notifikasi dari Beranda). Gerbang Plus lewat sheet Piko di `GlassSheetHost`.
 - Ruang chat: `CommunityChatScreen.kt` (susunan, posisi gulir, sheet, dialog), `ChatRoomChrome.kt` (`ChatRoomColors`, header kaca, dropdown, pil tanggal/unread, toast), `ChatBubbles.kt`, `ChatComposer.kt`, `ChatSheets.kt`, `ChatMedia.kt`. Daftar mengalir di belakang header dan composer; `ChatSlot` (`domain/ChatTimeline.kt`) menentukan klaster, sudut gelembung, dan pemisah hari.
 - Dua sumber blur: `roomHaze` (daftar) untuk header dan composer, `screenHaze` (seluruh ruang) untuk dropdown.
 - Rute `KomunitasInfo` dihapus. Info komunitas adalah sheet tanpa daftar anggota, sama seperti Flutter; anggota tetap dimuat untuk nama, bingkai avatar, dan panel sebutan.
@@ -151,10 +151,10 @@ Tanpa endpoint, tabel, atau dependensi baru. Berkas ada di `feature/social/ui/`.
 
 Tanpa endpoint, tabel, atau dependensi baru.
 
-- Profil (`ProfileScreens.kt`): identitas di tengah, tiga kartu mesh, ritme dan lencana, lalu menu garis tipis. Ringkasan dan ritme dihitung ulang saat akun berganti atau keluar, karena sesi disaring menurut pemiliknya.
+- Profil (`ProfileScreens.kt`): identitas di tengah, tiga kartu mesh, tombol Edit Profil dan Daftar Teman, satu baris ritme dan lencana, lalu tab Jejak dan Riwayat (lihat "Jejak dan Profil baru"). Ringkasan dan ritme dihitung ulang saat akun berganti atau keluar, karena sesi disaring menurut pemiliknya.
 - Akun (`feature/auth/`): `AccountScreen.kt` (susunan), `AccountSheets.kt` (nama, username, sumber foto lewat `GlassSheetHost`), `AccountViewModel.kt`, `BirthDateDialog.kt` (kalender M3 berbahasa Indonesia; kepadatannya dikecilkan supaya tetap berjarak 16 dp di layar 360 dp).
 - Foto profil dan media chat memakai kerangka penampil yang sama (`ui/components/MediaViewer.kt`).
-- Riwayat: daftar di `HistoryScreens.kt` (`SessionRow`, berdiri sendiri supaya bisa dipakai di Profil; tanpa gambar rute seperti Flutter), detail di `HistoryDetailScreen.kt` dan `SessionReportSections.kt`. Hitungannya murni di `history/domain/`: `RouteReplay` (posisi putar ulang menurut jarak, bukan indeks titik) dan `SessionReport` (port `SessionSportScienceReport`).
+- Riwayat: daftar di `HistoryScreens.kt` (`HistoryTab`, isi tab Riwayat di Profil; `SessionRow` tanpa gambar rute seperti Flutter), detail di `HistoryDetailScreen.kt` dan `SessionReportSections.kt`. Hitungannya murni di `history/domain/`: `RouteReplay` (posisi putar ulang menurut jarak, bukan indeks titik) dan `SessionReport` (port `SessionSportScienceReport`).
 - Peta detail riwayat 232 dp dikendalikan native lewat `showHistoryRoute(from, to, withHead)` di `history_map.html`. Rute digambar pada `style.load`, bukan `load`: tanpa sinyal ubin gagal dimuat dan `load` tidak pernah datang. Satu jari menggulir halaman, dua jari menggeser peta.
 - `scaleDownToWidth()` (`DotMatrixText.kt`) melaporkan tinggi intrinsik yang sudah diperkecil; tanpa itu label di bawah angka hilang di dalam baris `IntrinsicSize.Min`.
 - Angka desimal `DotMatrixText` memakai koma. Tepi isi sub-halaman 16 dp (sejajar tombol kembali), tab utama 20 dp.
@@ -279,6 +279,26 @@ Peta offline:
 - Ukuran dan persen hanya dari Mapbox (`OfflineMapStore.estimate`), dihitung per byte. Jangan menampilkan `OfflineMapSizeEstimator`: hasilnya 9 MB untuk unduhan 110 MB. Jalur di gunung yang sama berbagi paket ubin, jadi sisa unduhan jalur lain dihitung ulang setelah satu jalur selesai atau dihapus.
 - Tipe `dataSync` harus dideklarasikan di Play Console sebelum rilis.
 
+### Jejak dan Profil baru (Desember 2026)
+
+Rencana dan keputusan K1 sampai K16 ada di `docs/rencana-jejak-profil.md`; daftar uji HP di `docs/audit-ui-tersisa.md` (Batch 9). Tanpa dependensi atau izin baru. Room tetap v4.
+
+Urutan pemasangan: migrasi `0027_jejak_privacy_comments_and_blocks.sql`, lalu backend, lalu aplikasi. Login dan `/v1/profiles/me` membaca kolom `jejak_visibility`, jadi backend baru tanpa migrasi membuat login gagal. Aplikasi baru dengan backend lama tetap jalan: `ApiException.isRouteMissing` mengenali endpoint yang belum ada, dan `ProfileDto.jejakVisibility` null menyembunyikan setelannya.
+
+- Riwayat tidak punya layar sendiri. Pintu lain memanggil `ShellViewModel.requestHistory(true)` lalu pindah ke tab Profil, karena layar tab tidak menerima argumen rute.
+- Akses yang dulu ada di menu Profil: Hiqeo Plus lewat lencana paket di Profil dan Pengaturan; Kontak Darurat lewat Beranda, SOS, dan Pengaturan; Kartu Pendakian lewat Beranda dan Detail Riwayat; akun lewat Edit Profil.
+- `CollapsingPager` (`ui/components/`): kepala yang terlipat, tab tetap, dan satu halaman geser per tab. Setiap halaman wajib memakai `LazyListState` yang diberikan. Dipakai Profil dan Profil publik.
+- `JejakList` memegang satu daftar Jejak (linimasa, milik sendiri, atau milik orang lain) dan mendengarkan `JejakRepository.changes`, jadi suka, hapus, komentar, dan blokir di satu layar langsung terlihat di layar lain. Pemuatan ulang otomatis hanya bila isinya lebih tua dari 5 menit.
+- Daftar hanya menampilkan foto pertama. Geseran foto di dalam daftar akan berebut dengan geseran antar-tab; sisanya dibuka di `PhotoPagerViewer`.
+- Membuat Jejak: sesi dikirim ke server dulu, karena server menolak sesi yang tidak dikenalnya. Jawaban yang hilang diperiksa lewat daftar milik sendiri sebelum mengirim ulang (`wasPosted`); komentar memakai cara yang sama (`arrived`). Foto yang sudah terunggah tidak diulang. Draf ada di `SavedStateHandle`.
+- Sesi impor Strava tidak bisa dibagikan ke Jejak (`isShareableToJejak`), dan server menolaknya juga. Peta rute tidak ikut dibagikan.
+- Foto butuh Plus aktif; cerita dan sesi tidak.
+- Komentar: penulisnya bisa menghapus, pemilik Jejak bisa menyembunyikan dan menampilkan lagi. Komentar tersembunyi tetap terlihat oleh penulis dan pemilik Jejak.
+- Blokir (`BlockRepository`, `/v1/blocks`): server menyaring profil, Jejak, komentar, dan pesan komunitas, serta mengakhiri pertemanan. `BlockRepository.ids` menyaring yang tidak lewat server, yaitu pesan realtime dan cache chat. SOS dan kontak darurat tidak pernah membaca blokir.
+- Setiap `ReportDialog` untuk seorang pengguna memberi `blockName`, sehingga dialognya menawarkan "Blokir juga". Laporan yang sudah diterima tidak diulang bila blokirnya gagal (`blockAfterReport`).
+- `jejak_visibility` (`everyone`, `friends`, `none`) berlaku untuk semua Jejak akun, termasuk yang lama. Nilai per Jejak (`public`, `friends`) hanya bisa mempersempitnya.
+- Belum disaring: pratinjau pesan terakhir di daftar komunitas, titik unread, dan Peringkat masih bisa menampilkan pengguna yang diblokir. Suka dan komentar tidak mengirim notifikasi.
+
 ### Inventaris endpoint
 
 - Fase 1–5 (sudah; detail di `docs/arsip-fase-1-5.md`): `/v1/auth/*`, `/v1/profiles/*` (kecuali `batch`/`lookup`), `/v1/catalog/mountains`, `/v1/catalog/gpx/{trailId}`, `/v1/hikes/sync`, `GET /v1/hikes`, `/v1/sos/*`, `/v1/safety/contacts/*`, `/v1/notifications/*`, `/v1/presence/*`, `/v1/friends/*`, `/v1/reports`, `/v1/media/presign`, `/v1/achievements/*`, `/v1/users/{id}/achievements`, `/v1/communities/*`, `GET /v1/ws`, `/v1/mutes`.
@@ -291,6 +311,7 @@ Peta offline:
 - Batch 6A audit UI (sudah): `GET /v1/plus/subscription-history`, `GET /v1/plus/student-verification`, dan `POST` `otp/request`, `otp/confirm`, `ktm-upload-url`, `manual` di bawahnya.
 - Batch 6B audit UI (sudah, menunggu backend dipasang): `GET /v1/profiles/{userId}/hikes/{hikeId}/route`.
 - Batch 6C audit UI (sudah): tanpa endpoint baru.
+- Jejak dan Profil baru (sudah; migrasi `0027` sudah jalan di produksi, menunggu backend dipasang): `GET /v1/jejak/feed`, `POST` dan `DELETE /v1/jejak/posts`, `like`, `report`, dan `comments` di bawahnya (termasuk `DELETE …/comments/{commentId}` dan `PUT …/comments/{commentId}/hidden`), `GET /v1/profiles/{userId}/jejak`, serta `/v1/blocks`.
 
 ## Database lokal
 

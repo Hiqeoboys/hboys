@@ -168,10 +168,11 @@ fun GlassSheetPanel(modifier: Modifier = Modifier, content: @Composable BoxScope
 
 /**
  * Isi sheet berjudul untuk [GlassSheetHost]: gagang dan judul tetap di tempat, isi di bawahnya bergulir. Panel mengambang
- * 12 dp dari tepi dan di atas bilah gestur, jadi baris terakhir selalu terjangkau di layar pendek.
+ * 12 dp dari tepi dan di atas bilah gestur, jadi baris terakhir selalu terjangkau di layar pendek. [bottomInset] = ruang
+ * navbar bila sheet dibuka dari layar tab.
  */
 @Composable
-fun HiqeoSheet(title: String, subtitle: String? = null, content: @Composable ColumnScope.() -> Unit) {
+fun HiqeoSheet(title: String, subtitle: String? = null, bottomInset: Dp = 0.dp, content: @Composable ColumnScope.() -> Unit) {
     GlassSheetPanel(Modifier.navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
         Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
             SheetHandle(Modifier.align(Alignment.CenterHorizontally))
@@ -180,7 +181,7 @@ fun HiqeoSheet(title: String, subtitle: String? = null, content: @Composable Col
                 if (subtitle != null) Text(subtitle, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall, color = LocalHiqeoColors.current.textSecondary)
             }
             Column(
-                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 20.dp + bottomInset),
                 content = content,
             )
         }

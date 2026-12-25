@@ -40,7 +40,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -50,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -74,8 +74,14 @@ import id.nama.hiqeo.R
 import id.nama.hiqeo.core.auth.TokenStore
 import id.nama.hiqeo.core.media.compressAvatarWebp
 import id.nama.hiqeo.core.network.ApiException
+import id.nama.hiqeo.core.network.dto.JejakPostDto
 import id.nama.hiqeo.core.plus.hasFullPlusSocial
 import id.nama.hiqeo.core.plus.requiresPlusSocial
+import id.nama.hiqeo.feature.jejak.ui.JejakFeedViewModel
+import id.nama.hiqeo.feature.jejak.ui.JejakLinks
+import id.nama.hiqeo.feature.jejak.ui.JejakPromptHost
+import id.nama.hiqeo.feature.jejak.ui.JejakPrompts
+import id.nama.hiqeo.feature.jejak.ui.jejakFeedItems
 import id.nama.hiqeo.feature.plus.ui.FULL_PLAN_LABEL
 import id.nama.hiqeo.feature.plus.ui.GATEWAY_PIKO_OFFSET
 import id.nama.hiqeo.feature.plus.ui.PlusGatewaySheet
@@ -119,8 +125,10 @@ data class SocialUiState(val loading: Boolean = false, val message: String? = nu
 /** Fitur Sosial yang butuh paket penuh dan kalimatnya di sheet Piko. */
 private enum class SocialGate(val feature: String, val summary: String) {
     Create("Buat Komunitas & Obrolan", "Buat komunitas baru dan kirim pesan di ruang komunitas dengan Hiqeo Plus Mahasiswa atau Tahunan."),
-    Leaderboard("Peringkat Leaderboard", "Masuk ke papan peringkat pendaki bersama pelanggan Hiqeo Plus Mahasiswa atau Tahunan."),
+    Leaderboard("Peringkat", "Masuk ke papan peringkat pendaki bersama pelanggan Hiqeo Plus Mahasiswa atau Tahunan."),
 }
+
+private enum class SocialTab(val label: String) { Jejak("Jejak"), Komunitas("Komunitas"), Peringkat("Peringkat") }
 
 @HiltViewModel
 class SocialViewModel @Inject constructor(
@@ -195,24 +203,38 @@ fun SocialScreen(
     onOpenPaywall: () -> Unit,
     onOpenProfile: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    onShareJejak: (String?) -> Unit,
+    onOpenComments: (JejakPostDto) -> Unit,
+    onOpenMountain: (String) -> Unit,
     viewModel: SocialViewModel = hiltViewModel(),
     leaderboard: LeaderboardViewModel = hiltViewModel(),
+    feed: JejakFeedViewModel = hiltViewModel(),
 ) {
     val signedIn by viewModel.signedIn.collectAsStateWithLifecycle()
     val list by viewModel.list.collectAsStateWithLifecycle()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val lbState by leaderboard.state.collectAsStateWithLifecycle()
     val access by leaderboard.access.collectAsStateWithLifecycle()
+    val jejak by feed.jejak.state.collectAsStateWithLifecycle()
+    val myId by feed.userId.collectAsStateWithLifecycle()
+    val latest by feed.latest.collectAsStateWithLifecycle()
+    val prompts = remember { JejakPrompts() }
     val c = LocalHiqeoColors.current
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableStateOf(SocialTab.Jejak) }
     var creating by rememberSaveable { mutableStateOf(false) }
     var gate by rememberSaveable { mutableStateOf<SocialGate?>(null) }
     LifecycleResumeEffect(signedIn, tab) {
-        if (tab == 1) leaderboard.load(force = false) else viewModel.refresh(manual = false)
+        when (tab) {
+            SocialTab.Jejak -> if (signedIn) feed.jejak.open()
+            SocialTab.Komunitas -> viewModel.refresh(manual = false)
+            SocialTab.Peringkat -> leaderboard.load(force = false)
+        }
         onPauseOrDispose {}
     }
     // Tanpa daftar, pesannya tampil sebagai layar galat di tempat.
     SnackbarEffect(state.message.takeIf { list != null }, viewModel::messageShown)
+    SnackbarEffect(jejak.message, feed.jejak::messageShown)
+    JejakPromptHost(prompts, feed.jejak)
     val insets = WindowInsets.safeDrawing.asPaddingValues()
     GlassSheetHost(
         sheet = gate?.let { open ->
@@ -236,11 +258,13 @@ fun SocialScreen(
         // Judul dan pemilih tab tetap di tempat; hanya daftar di bawahnya yang bergulir.
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).hiqeoContentWidth()) {
             HiqeoTabHeader("Sosial")
+            // Tiga label dan titik unread hanya muat berbagi rata sampai skala teks ini; di atasnya barisnya bergulir.
+            val large = LocalDensity.current.fontScale > 1.15f
             GooeySelector(
-                options = listOf(0, 1),
+                options = SocialTab.entries,
                 selected = tab,
                 onSelect = { tab = it },
-                label = { if (it == 0) "Komunitas" else "Leaderboard" },
+                label = SocialTab::label,
                 modifier = Modifier
                     .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
                     .background(c.surface.copy(alpha = 0.72f), CircleShape)
@@ -248,13 +272,25 @@ fun SocialScreen(
                     .padding(4.dp),
                 gap = 4.dp,
                 textStyle = hiqeoText(13.5, FontWeight.Bold),
-                itemPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                dot = { it == 0 && list?.hasAnyUnread == true },
+                itemPadding = PaddingValues(horizontal = if (large) 14.dp else 4.dp, vertical = 10.dp),
+                scrollable = large,
+                dot = { it == SocialTab.Komunitas && list?.hasAnyUnread == true },
             )
             HiqeoPullToRefresh(
                 // Muat pertama memakai kerangka; mencoba lagi dari layar galat memakai indikator ini.
-                refreshing = if (tab == 1) lbState.refreshing else state.loading && (list != null || state.message != null),
-                onRefresh = { if (tab == 1) leaderboard.load(force = true) else viewModel.refresh() },
+                refreshing = when (tab) {
+                    SocialTab.Jejak -> jejak.refreshing
+                    SocialTab.Komunitas -> state.loading && (list != null || state.message != null)
+                    SocialTab.Peringkat -> lbState.refreshing
+                },
+                onRefresh = {
+                    when (tab) {
+                        SocialTab.Jejak -> feed.jejak.refresh()
+                        SocialTab.Komunitas -> viewModel.refresh()
+                        SocialTab.Peringkat -> leaderboard.load(force = true)
+                    }
+                },
+                enabled = signedIn || tab != SocialTab.Jejak,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) {
                 LazyColumn(
@@ -262,10 +298,10 @@ fun SocialScreen(
                     state = rememberSaveable(tab, saver = LazyListState.Saver) { LazyListState() },
                     contentPadding = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = insets.calculateBottomPadding() + NavBarReservedHeight + 24.dp),
                 ) {
-                    if (tab == 1) {
-                        leaderboardItems(lbState, leaderboard, access, onSignIn, onOpenPaywall, onUpgrade = { gate = SocialGate.Leaderboard }, onOpenProfile, onOpenSettings)
-                    } else {
-                        communityItems(list, state, signedIn, viewModel.canCreate, onSignIn, viewModel::refresh, onCreate = { creating = true }, onUpgrade = { gate = SocialGate.Create }, onOpenCommunity)
+                    when (tab) {
+                        SocialTab.Jejak -> jejakFeedItems(jejak, feed.jejak, latest, myId, prompts, JejakLinks(onOpenProfile, onOpenMountain, onOpenComments), onSignIn, onShareJejak)
+                        SocialTab.Komunitas -> communityItems(list, state, signedIn, viewModel.canCreate, onSignIn, viewModel::refresh, onCreate = { creating = true }, onUpgrade = { gate = SocialGate.Create }, onOpenCommunity)
+                        SocialTab.Peringkat -> leaderboardItems(lbState, leaderboard, access, onSignIn, onOpenPaywall, onUpgrade = { gate = SocialGate.Leaderboard }, onOpenProfile, onOpenSettings)
                     }
                 }
             }

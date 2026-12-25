@@ -153,6 +153,10 @@ object NetworkModule {
 
     @Provides
     @Singleton
+    fun jejakApi(retrofit: Retrofit): JejakApi = retrofit.withoutSilentRetry().create(JejakApi::class.java)
+
+    @Provides
+    @Singleton
     fun leaderboardApi(retrofit: Retrofit): LeaderboardApi = retrofit.create(LeaderboardApi::class.java)
 
     @Provides

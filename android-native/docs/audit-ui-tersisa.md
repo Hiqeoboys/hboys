@@ -589,6 +589,38 @@ Tanpa endpoint, tabel, atau dependensi baru.
 8. Cuaca Rute: semua hari punya label di tema gelap dan terang, bisa digeser, dan isinya berganti saat dipilih.
 9. Skala huruf 1,3 di layar 360 dp untuk semua layar di atas.
 
+### Batch 9: Jejak, Profil baru, dan blokir (fitur baru) — kode selesai, menunggu backend dipasang dan uji di HP fisik
+
+Rencana, keputusan, dan kontraknya ada di `docs/rencana-jejak-profil.md`.
+
+- [x] Sosial: tab Jejak (bawaan), Komunitas, dan Peringkat.
+- [x] Buat Jejak dari sesi atau galeri, dengan pilihan Semua orang atau Teman.
+- [x] Suka, komentar (hapus oleh penulisnya, sembunyikan oleh pemilik Jejak), dan laporan.
+- [x] Blokir pengguna dari Jejak, komentar, chat, dan profil, juga sebagai pilihan saat melapor.
+- [x] Profil: enam tombol menu dihapus, Edit Profil dan Daftar Teman, tab Jejak dan Riwayat yang bisa digeser.
+- [x] Profil publik dengan susunan tab yang sama.
+- [x] Pengaturan: Visibilitas Jejak, Pengguna yang diblokir, Hiqeo Plus, dan Kontak darurat.
+
+Sebelum uji:
+
+1. Jalankan migrasi `../backend/migrations/0027_jejak_privacy_comments_and_blocks.sql`, lalu pasang backend. Urutannya tidak boleh dibalik: backend baru tanpa migrasi membuat login gagal.
+2. Migrasi dan kueri barunya sudah diuji di PostgreSQL lokal sementara (PGlite 0.6.4, PostgreSQL 19, tanpa PostGIS): data lama utuh, aman dijalankan ulang, dan hasilnya sama dengan `postgres/init/`. Migrasi sudah dijalankan di database produksi (PostgreSQL 16) pada 25 Desember 2026; backend baru belum dipasang.
+
+**[cek di HP]** untuk Batch 9, dengan dua akun (A dan B):
+
+1. Profil: geser antara Jejak dan Riwayat, gulir sampai kepalanya terlipat, lalu kembali ke atas. Tarik-untuk-segarkan hanya bekerja saat daftar di puncak.
+2. Lacak, lalu Riwayat: Profil terbuka di tab Riwayat dengan kepala terlipat. Impor Strava, saringan, dan Detail Riwayat tetap berfungsi.
+3. A membagikan sesi pendakian tanpa foto, lalu satu Jejak dengan 5 foto (akun Plus). Akun gratis melihat sheet Plus saat menambah foto.
+4. Matikan internet tepat setelah menekan Bagikan, nyalakan lagi, lalu tekan Bagikan sekali lagi. Jejaknya hanya satu.
+5. B menyukai dan mengomentari Jejak A. Jumlahnya sama di Sosial, Profil publik, dan Komentar.
+6. B menghapus komentarnya. A menyembunyikan komentar B, dan akun ketiga tidak melihatnya.
+7. A mengubah Visibilitas Jejak ke Teman, lalu Tidak ada. Jejak lama A hilang dari linimasa dan profil di akun B.
+8. B melaporkan Jejak A dengan "Blokir juga" menyala. Jejak, komentar, dan pesan chat A hilang di B, dan pertemanannya berakhir. A tidak bisa membuka profil B.
+9. B membuka blokir dari Pengaturan, lalu dari profil A.
+10. SOS dari A tetap sampai ke B bila B kontak daruratnya, walaupun keduanya saling blokir.
+11. Papan ketik di layar Komentar dan Jejak baru tidak menutup kolom isian.
+12. Skala huruf 1,3 dan 1,5, tema terang dan gelap, dan TalkBack di tab Profil dan menu titik tiga.
+
 Urutan yang disarankan: 1, 2, 3, 4, 5, 6. Batch 3 sebelum 4 supaya layar sekunder langsung memakai komponen yang sudah seragam.
 
 ## 5. Batas audit

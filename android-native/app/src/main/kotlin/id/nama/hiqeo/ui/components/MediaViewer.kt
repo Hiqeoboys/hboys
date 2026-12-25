@@ -13,6 +13,7 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -216,6 +219,66 @@ internal fun ViewerPhoto(url: String, description: String, modifier: Modifier) {
  */
 @Composable
 fun AvatarViewer(url: String, name: String, official: Boolean, onDismiss: () -> Unit) {
+    ViewerDialog(onDismiss) {
+        var chrome by remember { mutableStateOf(true) }
+        MediaViewerFrame(
+            zoomable = true,
+            onClose = onDismiss,
+            onTap = { chrome = !chrome },
+            media = { zoom -> ViewerPhoto(url, "Foto profil $name", zoom.fillMaxSize()) },
+            overlay = {
+                AnimatedVisibility(chrome, enter = fadeIn(tween(220)), exit = fadeOut(tween(220))) {
+                    Row(Modifier.fillMaxWidth().safeDrawingPadding().padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        HiqeoIconButton(R.drawable.ic_lucide_chevron_left, "Tutup foto", onDismiss)
+                        Spacer(Modifier.width(8.dp))
+                        LiquidGlassSurface(Modifier, 28.dp) {
+                            Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(name, Modifier.weight(1f, fill = false), style = hiqeoText(15.0, FontWeight.Bold), color = LocalHiqeoColors.current.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (official) {
+                                    Spacer(Modifier.width(6.dp))
+                                    OfficialBadge(size = 17.dp)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        )
+    }
+}
+
+/**
+ * Foto Jejak penuh layar, digeser ke samping bila lebih dari satu. Saat foto diperbesar, geseran menggerakkan fotonya dulu.
+ */
+@Composable
+internal fun PhotoPagerViewer(urls: List<String>, description: String, onDismiss: () -> Unit) {
+    ViewerDialog(onDismiss) {
+        val pager = rememberPagerState { urls.size }
+        HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
+            MediaViewerFrame(
+                zoomable = true,
+                onClose = onDismiss,
+                onTap = {},
+                media = { zoom -> ViewerPhoto(urls[page], "$description, foto ${page + 1} dari ${urls.size}", zoom.fillMaxSize()) },
+                overlay = {},
+            )
+        }
+        Row(Modifier.fillMaxWidth().safeDrawingPadding().padding(horizontal = 14.dp, vertical = 6.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            HiqeoIconButton(R.drawable.ic_lucide_chevron_left, "Tutup foto", onDismiss)
+            if (urls.size > 1) PhotoCounter(pager.currentPage + 1, urls.size)
+        }
+    }
+}
+
+/** "1/3" di atas foto; alas gelap menjaga keterbacaannya di foto terang. */
+@Composable
+internal fun PhotoCounter(current: Int, total: Int, modifier: Modifier = Modifier) {
+    Text("$current/$total", modifier.background(Color(0x99000000), CircleShape).padding(horizontal = 10.dp, vertical = 5.dp), style = hiqeoText(12.0, FontWeight.Bold), color = Color.White)
+}
+
+/** Jendela penampil foto: latar gelap dan ikon status bar terang di kedua tema, muncul dengan memudar. */
+@Composable
+private fun ViewerDialog(onDismiss: () -> Unit, content: @Composable BoxScope.() -> Unit) {
     if (!LocalTabActive.current) return
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
@@ -224,35 +287,10 @@ fun AvatarViewer(url: String, name: String, official: Boolean, onDismiss: () -> 
             window.setDimAmount(0f)
             WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = false
         }
-        var chrome by remember { mutableStateOf(true) }
         val appear = remember { Animatable(0f) }
         LaunchedEffect(Unit) { appear.animateTo(1f, tween(240)) }
         CompositionLocalProvider(LocalHiqeoColors provides HiqeoColors.Dark) {
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = appear.value }) {
-                MediaViewerFrame(
-                    zoomable = true,
-                    onClose = onDismiss,
-                    onTap = { chrome = !chrome },
-                    media = { zoom -> ViewerPhoto(url, "Foto profil $name", zoom.fillMaxSize()) },
-                    overlay = {
-                        AnimatedVisibility(chrome, enter = fadeIn(tween(220)), exit = fadeOut(tween(220))) {
-                            Row(Modifier.fillMaxWidth().safeDrawingPadding().padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                HiqeoIconButton(R.drawable.ic_lucide_chevron_left, "Tutup foto", onDismiss)
-                                Spacer(Modifier.width(8.dp))
-                                LiquidGlassSurface(Modifier, 28.dp) {
-                                    Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(name, Modifier.weight(1f, fill = false), style = hiqeoText(15.0, FontWeight.Bold), color = LocalHiqeoColors.current.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        if (official) {
-                                            Spacer(Modifier.width(6.dp))
-                                            OfficialBadge(size = 17.dp)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    },
-                )
-            }
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = appear.value }, content = content)
         }
     }
 }

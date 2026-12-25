@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -73,6 +74,7 @@ fun StravaImportSheet(
     onDismiss: () -> Unit,
     onOpenSession: (String) -> Unit,
     onOpenPaywall: () -> Unit,
+    bottomInset: Dp = 0.dp,
     viewModel: StravaViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -110,7 +112,7 @@ fun StravaImportSheet(
 
     HiqeoSheet(STRAVA_SHEET_TITLE, subtitle = state.quota?.let { q ->
         if (q.isUnlimited) "Kuota impor tanpa batas (Hiqeo Plus)" else "Sisa kuota impor: ${q.remaining ?: 0} dari ${q.limit ?: 3}"
-    } ?: "Simpan ke Riwayat dan buat Kartu Pendakian") {
+    } ?: "Simpan ke Riwayat dan buat Kartu Pendakian", bottomInset) {
         Column(
             Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(HiqeoSpacing.md),

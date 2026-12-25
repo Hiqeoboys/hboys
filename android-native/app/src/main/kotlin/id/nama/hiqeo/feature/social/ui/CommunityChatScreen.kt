@@ -116,6 +116,7 @@ private enum class ChatPanel(val title: String, val isSheet: Boolean) {
     ReportRoom("Laporkan komunitas", false),
     ReportMessage("Laporkan pesan", false),
     ReportMedia("Laporkan media", false),
+    Block("Blokir pengguna", false),
 }
 
 private fun senderOf(dto: CommunityMessageDto, member: CommunityMemberDto?) = ChatSender(
@@ -525,6 +526,7 @@ private fun BoxScope.ChatSheet(
                 onAddFriend = { close(); viewModel.addFriend(sender.id, sender.name) },
                 onOpenFriends = { close(); onOpenFriends() },
                 onReport = { open(ChatPanel.ReportMessage, targetId) },
+                onBlock = { open(ChatPanel.Block, targetId) },
             )
         }
         ChatPanel.DeleteMessage -> ChatDeleteSheet { open(ChatPanel.ConfirmDelete, targetId) }
@@ -550,11 +552,12 @@ private fun ChatDialogs(panel: ChatPanel?, roomName: String, target: CommunityMe
                 viewModel.delete(target)
             }
         }
-        ChatPanel.ReportRoom -> ReportDialog(panel.title, "Pilih alasan pelaporan untuk komunitas \"$roomName\".", close, viewModel::reportCommunity)
+        ChatPanel.ReportRoom -> ReportDialog(panel.title, "Pilih alasan pelaporan untuk komunitas \"$roomName\".", close) { reason, details, _ -> viewModel.reportCommunity(reason, details) }
         ChatPanel.ReportMessage, ChatPanel.ReportMedia -> if (target != null) {
             val what = if (panel == ChatPanel.ReportMedia) "media" else "pesan"
-            ReportDialog(panel.title, "Laporkan $what dari $senderName ke tim moderasi.", close) { reason, details -> viewModel.report(target, reason, details) }
+            ReportDialog(panel.title, "Laporkan $what dari $senderName ke tim moderasi.", close, blockName = senderName) { reason, details, alsoBlock -> viewModel.report(target, reason, details, alsoBlock, senderName.orEmpty()) }
         }
+        ChatPanel.Block -> if (target != null) BlockDialog(senderName ?: "Pendaki", close) { viewModel.block(target.senderId, senderName ?: "Pendaki") }
         else -> Unit
     }
 }

@@ -12,25 +12,35 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,7 +54,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -64,6 +73,7 @@ import id.nama.hiqeo.core.network.AchievementApi
 import id.nama.hiqeo.core.network.ApiException
 import id.nama.hiqeo.core.network.apiCall
 import id.nama.hiqeo.core.network.dto.FriendshipDto
+import id.nama.hiqeo.core.network.dto.JejakPostDto
 import id.nama.hiqeo.core.network.dto.ProfileDto
 import id.nama.hiqeo.core.network.dto.PublicProfileDto
 import id.nama.hiqeo.core.network.dto.RecentHikeDto
@@ -81,15 +91,27 @@ import id.nama.hiqeo.feature.achievements.domain.MAX_PINNED_BADGES
 import id.nama.hiqeo.feature.achievements.ui.HexagonBadge
 import id.nama.hiqeo.feature.auth.showsOfficialBadge
 import id.nama.hiqeo.feature.history.ui.ActivityOverline
+import id.nama.hiqeo.feature.history.ui.HistoryTab
+import id.nama.hiqeo.feature.history.ui.HistoryViewModel
+import id.nama.hiqeo.feature.jejak.data.JejakRepository
+import id.nama.hiqeo.feature.jejak.ui.JejakLinks
+import id.nama.hiqeo.feature.jejak.ui.JejakList
+import id.nama.hiqeo.feature.jejak.ui.JejakPromptHost
+import id.nama.hiqeo.feature.jejak.ui.JejakPrompts
+import id.nama.hiqeo.feature.jejak.ui.blockAfterReport
+import id.nama.hiqeo.feature.jejak.ui.jejakItems
 import id.nama.hiqeo.feature.plus.ui.PlanKind
 import id.nama.hiqeo.feature.plus.ui.formatPlusDate
 import id.nama.hiqeo.feature.plus.ui.planKind
 import id.nama.hiqeo.feature.profile.data.UserDirectory
 import id.nama.hiqeo.feature.profile.domain.ProfileSummary
-import id.nama.hiqeo.feature.profile.domain.isMeaningfulCompletedSession
+import id.nama.hiqeo.feature.social.data.BlockRepository
 import id.nama.hiqeo.feature.social.data.ReportTarget
 import id.nama.hiqeo.feature.social.data.SocialRepository
+import id.nama.hiqeo.feature.social.ui.BlockDialog
 import id.nama.hiqeo.feature.social.ui.ReportDialog
+import id.nama.hiqeo.feature.strava.ui.STRAVA_SHEET_TITLE
+import id.nama.hiqeo.feature.strava.ui.StravaImportSheet
 import id.nama.hiqeo.feature.tracking.domain.TrackingRepository
 import id.nama.hiqeo.feature.tracking.domain.TrackingSession
 import id.nama.hiqeo.feature.tracking.domain.formatDistanceValue
@@ -99,20 +121,24 @@ import id.nama.hiqeo.ui.BackTopBar
 import id.nama.hiqeo.ui.components.Avatar
 import id.nama.hiqeo.ui.components.AvatarViewer
 import id.nama.hiqeo.ui.components.CenteredName
+import id.nama.hiqeo.ui.components.CollapsingPager
 import id.nama.hiqeo.ui.components.DotMatrixText
+import id.nama.hiqeo.ui.components.GlassSheetHost
 import id.nama.hiqeo.ui.components.GradientCard
 import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoButtonVariant
-import id.nama.hiqeo.ui.components.HiqeoDialog
 import id.nama.hiqeo.ui.components.HiqeoIconButton
 import id.nama.hiqeo.ui.components.HiqeoPillButton
 import id.nama.hiqeo.ui.components.HiqeoPullToRefresh
 import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
-import id.nama.hiqeo.ui.components.HiqeoTabColumn
+import id.nama.hiqeo.ui.components.HiqeoTabHeader
+import id.nama.hiqeo.ui.components.HiqeoTextButton
+import id.nama.hiqeo.ui.components.MenuAction
 import id.nama.hiqeo.ui.components.MeshInk
 import id.nama.hiqeo.ui.components.MeshPalette
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
+import id.nama.hiqeo.ui.components.OverflowMenu
 import id.nama.hiqeo.ui.components.PlusTierBadge
 import id.nama.hiqeo.ui.components.ScaleDownText
 import id.nama.hiqeo.ui.components.SnackbarEffect
@@ -121,7 +147,9 @@ import id.nama.hiqeo.ui.components.UltimaBadge
 import id.nama.hiqeo.ui.components.avatarFrameOverflow
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.components.insetBorder
+import id.nama.hiqeo.ui.components.rememberCollapseState
 import id.nama.hiqeo.ui.components.scaleDownToWidth
+import id.nama.hiqeo.ui.nav.NavBarReservedHeight
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.hiqeoText
 import id.nama.hiqeo.ui.theme.tabular
@@ -135,11 +163,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -151,9 +180,11 @@ data class ProfilPublik(val userId: String)
 @HiltViewModel
 class ProfileViewModel @Inject constructor(
     tokenStore: TokenStore,
-    private val repository: TrackingRepository,
+    repository: TrackingRepository,
     achievements: AchievementSyncer,
     plus: PlusRepository,
+    jejakRepository: JejakRepository,
+    blocks: BlockRepository,
 ) : ViewModel() {
     val user: StateFlow<ProfileDto?> = tokenStore.session.map { it?.user }.stateIn(viewModelScope, SharingStarted.Eagerly, tokenStore.current()?.user)
     private val userId = user.map { it?.id }.distinctUntilChanged()
@@ -163,104 +194,139 @@ class ProfileViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ProfileSummary.EMPTY)
     val achievements: StateFlow<AchievementSnapshot?> = achievements.snapshot
     val access: StateFlow<PlusAccess> = plus.access
-
-    /** Buka Kartu sesi selesai terbaru, atau [onEmpty] bila belum ada sesi. */
-    fun openKartu(onSession: (String) -> Unit, onEmpty: () -> Unit) {
-        viewModelScope.launch {
-            val latest = repository.watchSessions().first()
-                .filter(::isMeaningfulCompletedSession)
-                .maxByOrNull { it.startedAtUtc }
-            if (latest != null) onSession(latest.id) else onEmpty()
-        }
-    }
+    val jejak = JejakList(viewModelScope, jejakRepository, blocks) { jejakRepository.mine(it) }
 
     init {
         viewModelScope.launch { userId.collect { achievements.recomputeIfStale() } }
+        viewModelScope.launch { userId.drop(1).collect { jejak.reset(signedIn = it != null) } }
     }
 }
 
-/** Tujuan menu Profil; dipetakan ke rute oleh `HiqeoNavHost`. */
-enum class ProfileLink { Akun, Lacak, Riwayat, Teman, Pencapaian, Kontak, Plus, Langganan, Pengaturan }
+/** Tujuan dari Profil; dipetakan ke rute oleh `HiqeoNavHost`. */
+enum class ProfileLink { Akun, Lacak, Teman, Pencapaian, Plus, Langganan, Pengaturan, JejakBaru }
 
-/** Port `ProfilPage`: identitas di tengah, tiga kartu mesh, ritme dan lencana, lalu menu Open Canvas. [signIn] = tombol masuk untuk tamu. */
+private const val TAB_JEJAK = 0
+private const val TAB_HISTORY = 1
+
+/**
+ * Identitas, tiga kartu mesh, dan satu baris ritme di kepala yang terlipat, lalu tab Jejak dan Riwayat. [showHistory] =
+ * permintaan sekali pakai dari tab Lacak untuk membuka Riwayat. [signIn] = tombol masuk untuk tamu.
+ */
 @Composable
 fun ProfileScreen(
+    showHistory: Boolean,
+    onHistoryShown: () -> Unit,
     onOpen: (ProfileLink) -> Unit,
-    onOpenKartu: (String) -> Unit,
+    onOpenSession: (String) -> Unit,
+    onOpenMountain: (String) -> Unit,
+    onOpenComments: (JejakPostDto) -> Unit,
     signIn: @Composable () -> Unit,
     viewModel: ProfileViewModel = hiltViewModel(),
+    history: HistoryViewModel = hiltViewModel(),
 ) {
     val user = viewModel.user.collectAsStateWithLifecycle().value
     val summary by viewModel.summary.collectAsStateWithLifecycle()
     val achievements by viewModel.achievements.collectAsStateWithLifecycle()
     val access by viewModel.access.collectAsStateWithLifecycle()
+    val jejak by viewModel.jejak.state.collectAsStateWithLifecycle()
+    val sessions by history.sessions.collectAsStateWithLifecycle()
+    val historyState by history.state.collectAsStateWithLifecycle()
+    val pager = rememberPagerState { 2 }
+    val collapse = rememberCollapseState()
+    val prompts = remember { JejakPrompts() }
     var viewing by rememberSaveable { mutableStateOf(false) }
-    var noKartu by rememberSaveable { mutableStateOf(false) }
+    var importing by rememberSaveable { mutableStateOf(false) }
     val name = user?.fullName?.takeIf { it.isNotBlank() } ?: user?.username?.let { "@$it" } ?: "Pendaki"
-    HiqeoTabColumn(
-        "Profil",
-        trailing = { HiqeoIconButton(R.drawable.ic_lucide_settings, "Pengaturan", onClick = { onOpen(ProfileLink.Pengaturan) }) },
-        itemSpacing = 0.dp,
+    val onJejak = pager.currentPage == TAB_JEJAK
+    LaunchedEffect(showHistory) {
+        if (!showHistory) return@LaunchedEffect
+        pager.scrollToPage(TAB_HISTORY)
+        collapse.collapse()
+        onHistoryShown()
+    }
+    LifecycleStartEffect(user?.id, onJejak) {
+        if (user != null && onJejak) viewModel.jejak.open()
+        onStopOrDispose {}
+    }
+    SnackbarEffect(jejak.message, viewModel.jejak::messageShown)
+    SnackbarEffect(historyState.message, history::messageShown)
+    val bottom = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding() + NavBarReservedHeight
+    val padding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottom + 16.dp)
+    val closeImport = { importing = false }
+    GlassSheetHost(
+        // Model impornya per akun: daftar aktivitas Strava akun lama tidak boleh tampil di akun berikutnya.
+        sheet = if (importing && user != null) ({ StravaImportSheet(closeImport, onOpenSession, { onOpen(ProfileLink.Plus) }, NavBarReservedHeight - 16.dp, hiltViewModel(key = "strava_${user.id}")) }) else null,
+        title = STRAVA_SHEET_TITLE,
+        onDismiss = closeImport,
     ) {
-        item(key = "identity") {
-            if (user == null) {
-                GuestIdentity()
-            } else {
-                Identity(
-                    url = user.avatarUrl,
-                    name = name,
-                    handle = user.username?.let { "@$it" } ?: "Username belum dibuat",
-                    official = user.showsOfficialBadge,
-                    plusRim = access.hasFullSocialAccess,
-                    planId = access.planId,
-                    size = 84.dp,
-                    onView = { viewing = true },
-                ) { if (access.hasPlus) PlanBadge(access.planId) }
-            }
-        }
-        if (user == null) item(key = "guest") { GuestInvite(signIn) }
-        item(key = "stats") {
-            MeshStats(
-                Modifier.padding(top = 20.dp),
-                MeshStat(MeshPalette.IrisSilk, summary.hikeCountLabel, "Pendakian"),
-                MeshStat(MeshPalette.PeachSunrise, summary.distanceKmDigits, "Km Jarak"),
-                MeshStat(MeshPalette.AuroraOrchid, summary.maxElevationDigits, "Maks mdpl"),
-            )
-        }
-        item(key = "achievements") {
-            // Garis Flutter jatuh di dalam pendar kartu; di sini diberi jarak supaya bersih.
-            OpenCanvasDivider(Modifier.padding(top = 10.dp), verticalSpacing = 28.dp)
-            Showcase(achievements) { onOpen(ProfileLink.Pencapaian) }
-        }
-        item(key = "menu") {
-            Column(Modifier.padding(top = 14.dp)) {
-                ProfileMenuRow(R.drawable.ic_lucide_crown, "Hiqeo Plus", plusMenuSubtitle(access)) {
-                    onOpen(if (access.state != PlusAccessState.Free || user?.plusStartedAt != null) ProfileLink.Langganan else ProfileLink.Plus)
+        HiqeoPullToRefresh(
+            refreshing = if (onJejak) jejak.refreshing else historyState.refreshing,
+            onRefresh = { if (onJejak) viewModel.jejak.refresh() else history.refresh() },
+            modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+            enabled = user != null,
+        ) {
+            CollapsingPager(
+                listOf("Jejak", "Riwayat"),
+                pager,
+                collapse,
+                Modifier.fillMaxSize(),
+                header = {
+                    // Judul 20 dp seperti tab lain, isinya sejajar dengan kedua halaman di bawahnya.
+                    Column(Modifier.hiqeoContentWidth().padding(horizontal = 16.dp)) {
+                        HiqeoTabHeader("Profil", horizontalPadding = 4.dp) { HiqeoIconButton(R.drawable.ic_lucide_settings, "Pengaturan", onClick = { onOpen(ProfileLink.Pengaturan) }) }
+                        if (user == null) {
+                            GuestIdentity()
+                        } else {
+                            Identity(
+                                url = user.avatarUrl,
+                                name = name,
+                                handle = user.username?.let { "@$it" } ?: "Username belum dibuat",
+                                official = user.showsOfficialBadge,
+                                plusRim = access.hasFullSocialAccess,
+                                planId = access.planId,
+                                size = 84.dp,
+                                onView = { viewing = true },
+                            ) { PlanEntry(access, hadPlus = user.plusStartedAt != null, onOpen) }
+                        }
+                        MeshStats(
+                            Modifier.padding(top = 12.dp),
+                            MeshStat(MeshPalette.IrisSilk, summary.hikeCountLabel, "Pendakian"),
+                            MeshStat(MeshPalette.PeachSunrise, summary.distanceKmDigits, "Km Jarak"),
+                            MeshStat(MeshPalette.AuroraOrchid, summary.maxElevationDigits, "Maks mdpl"),
+                        )
+                        if (user == null) {
+                            Text("Masuk untuk membagikan Jejak, ikut komunitas, dan mencadangkan riwayatmu.", Modifier.padding(top = 18.dp, bottom = 12.dp), style = MaterialTheme.typography.bodyMedium, color = LocalHiqeoColors.current.textSecondary)
+                            signIn()
+                        } else {
+                            FlowRow(Modifier.fillMaxWidth().padding(top = 14.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = if (LocalDensity.current.fontScale > 1.3f) 1 else 2) {
+                                HiqeoPillButton("Edit Profil", { onOpen(ProfileLink.Akun) }, Modifier.weight(1f))
+                                HiqeoPillButton("Daftar Teman", { onOpen(ProfileLink.Teman) }, Modifier.weight(1f))
+                            }
+                        }
+                        Rhythm(achievements) { onOpen(ProfileLink.Pencapaian) }
+                    }
+                },
+            ) { page, list ->
+                if (page == TAB_HISTORY) {
+                    HistoryTab(sessions, list, padding, onOpenSession, onStartActivity = { onOpen(ProfileLink.Lacak) }, onImportStrava = if (user != null) ({ importing = true }) else null)
+                } else {
+                    LazyColumn(Modifier.fillMaxSize().hiqeoContentWidth(), list, padding) {
+                        if (user == null) {
+                            item(key = "guest") { HiqeoStateView(R.drawable.ic_lucide_footprints, "Jejakmu tampil di sini", "Masuk lewat tombol di atas untuk membagikan cerita dan sesi pendakianmu.", Modifier.padding(top = 12.dp)) }
+                            return@LazyColumn
+                        }
+                        if (!jejak.posts.isNullOrEmpty()) item(key = "share") {
+                            HiqeoButton("Bagikan Jejak", { onOpen(ProfileLink.JejakBaru) }, Modifier.padding(top = 14.dp, bottom = 6.dp), HiqeoButtonVariant.Secondary)
+                        }
+                        jejakItems(jejak, viewModel.jejak, prompts, user.id, JejakLinks(onProfile = null, onOpenMountain, onOpenComments)) {
+                            HiqeoStateView(R.drawable.ic_lucide_footprints, "Belum ada Jejak", "Bagikan cerita atau sesi pendakianmu. Semua Jejakmu terkumpul di sini.", Modifier.padding(top = 12.dp), actionLabel = "Bagikan Jejak", onAction = { onOpen(ProfileLink.JejakBaru) })
+                        }
+                    }
                 }
-                if (user != null) ProfileMenuRow(R.drawable.ic_lucide_user, "Akun", "Foto, nama, username, dan keluar") { onOpen(ProfileLink.Akun) }
-                ProfileMenuRow(R.drawable.ic_lucide_history, "Riwayat", "Catatan & detail") { onOpen(ProfileLink.Riwayat) }
-                if (user != null) ProfileMenuRow(R.drawable.ic_lucide_users, "Daftar Teman", "Teman dan permintaan pertemanan") { onOpen(ProfileLink.Teman) }
-                ProfileMenuRow(R.drawable.ic_lucide_image, "Kartu Pendakian", "Bagikan ringkasan pendakian terakhir") {
-                    viewModel.openKartu(onSession = onOpenKartu, onEmpty = { noKartu = true })
-                }
-                ProfileMenuRow(R.drawable.ic_lucide_phone, "Kontak Darurat", "Orang yang dihubungi saat SOS") { onOpen(ProfileLink.Kontak) }
-                OpenCanvasDivider(verticalSpacing = 0.dp)
             }
         }
     }
-    if (noKartu) {
-        HiqeoDialog(
-            "Belum ada Kartu Pendakian",
-            "Kartu dibuat dari pendakian atau jogging yang sudah selesai. Rekam satu aktivitas dulu, lalu kartunya bisa dibuka dan dibagikan dari sini.",
-            confirmLabel = "Mulai aktivitas",
-            onConfirm = {
-                noKartu = false
-                onOpen(ProfileLink.Lacak)
-            },
-            onDismiss = { noKartu = false },
-            dismissLabel = "Nanti saja",
-        )
-    }
+    JejakPromptHost(prompts, viewModel.jejak)
     if (viewing) user?.avatarUrl?.let { AvatarViewer(it, name, user.showsOfficialBadge) { viewing = false } }
 }
 
@@ -311,41 +377,38 @@ private fun PlanBadge(planId: String?) {
     )
 }
 
+/** Pintu Hiqeo Plus di bawah nama: lencana paket membuka Kelola Langganan, akun gratis melihat tautan ke daftar paket. */
+@Composable
+private fun PlanEntry(access: PlusAccess, hadPlus: Boolean, onOpen: (ProfileLink) -> Unit) {
+    if (!access.hasPlus) {
+        val managed = managesPlus(access, hadPlus)
+        return HiqeoTextButton(if (managed) "Kelola Hiqeo Plus" else "Lihat Hiqeo Plus", { onOpen(if (managed) ProfileLink.Langganan else ProfileLink.Plus) })
+    }
+    Box(
+        Modifier.clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Kelola langganan") { onOpen(ProfileLink.Langganan) }.heightIn(min = 48.dp).padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) { PlanBadge(access.planId) }
+}
+
 @Composable
 private fun GuestIdentity() {
     val c = LocalHiqeoColors.current
     val type = MaterialTheme.typography
-    Column(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(84.dp).background(c.surface, CircleShape).insetBorder(1.5.dp, c.glassBorder, CircleShape), contentAlignment = Alignment.Center) {
             Icon(painterResource(R.drawable.ic_lucide_user), contentDescription = null, Modifier.size(36.dp), tint = c.textSecondary)
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
         Text("Pendaki tamu", Modifier.semantics { heading() }, style = type.headlineSmall, color = c.textPrimary)
         Spacer(Modifier.height(4.dp))
         Text("Data pendakian tersimpan di HP ini", style = type.bodyMedium, color = c.textSecondary)
     }
 }
 
-/** Ajakan masuk untuk tamu, tepat di bawah identitas. Flutter menaruhnya di bawah semua menu, jadi baru terlihat setelah digulir. */
-@Composable
-private fun GuestInvite(signIn: @Composable () -> Unit) {
-    val c = LocalHiqeoColors.current
-    val type = MaterialTheme.typography
-    TelemetrySurface(Modifier.fillMaxWidth().padding(top = 20.dp), framed = true, radius = 24.dp, padding = PaddingValues(18.dp)) {
-        Text("Masuk untuk membuka", Modifier.semantics { heading() }, style = type.titleMedium, color = c.textPrimary)
-        Spacer(Modifier.height(12.dp))
-        listOf("Komunitas pendaki & leaderboard", "Pencadangan riwayat pendakian", "Undang teman lewat username").forEach { benefit ->
-            Row(Modifier.padding(bottom = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                Icon(painterResource(R.drawable.ic_lucide_check), contentDescription = null, Modifier.size(18.dp), tint = c.primary)
-                Text(benefit, style = type.bodyMedium, color = c.textPrimary)
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        signIn()
-    }
-}
+/** Yang pernah berlangganan masuk ke Kelola Langganan, sisanya ke daftar paket. */
+internal fun managesPlus(access: PlusAccess, hadPlus: Boolean) = hadPlus || access.state != PlusAccessState.Free
 
-/** Subjudul baris Hiqeo Plus. */
+/** Subjudul baris Hiqeo Plus di Pengaturan. */
 internal fun plusMenuSubtitle(access: PlusAccess): String {
     val plan = if (isLifetimePlan(access.planId)) "Ultima" else planKind(access.planId)?.let { "Paket ${it.label}" } ?: "Plus"
     return when (access.state) {
@@ -353,26 +416,6 @@ internal fun plusMenuSubtitle(access: PlusAccess): String {
         PlusAccessState.Grace -> "$plan · masa tenggang"
         PlusAccessState.Expired -> "$plan · berakhir"
         PlusAccessState.Free -> "Cuaca rute, estimasi, analitik, dan rekap"
-    }
-}
-
-/** Baris menu Open Canvas: garis tipis di atas, ikon 20 dp tanpa ubin, tinggi minimal 64 dp. */
-@Composable
-private fun ProfileMenuRow(@DrawableRes icon: Int, title: String, subtitle: String, onClick: () -> Unit) {
-    val c = LocalHiqeoColors.current
-    OpenCanvasDivider(verticalSpacing = 0.dp)
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onClick).heightIn(min = 64.dp).padding(horizontal = 4.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) { Icon(painterResource(icon), contentDescription = null, Modifier.size(20.dp), tint = c.textPrimary) }
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = hiqeoText(15.5, FontWeight.Bold, height = 1.4), color = c.textPrimary)
-            Text(subtitle, Modifier.padding(top = 2.dp), style = hiqeoText(12.5, height = 1.4), color = c.textSecondary)
-        }
-        Spacer(Modifier.width(8.dp))
-        Icon(painterResource(R.drawable.ic_lucide_chevron_right), contentDescription = null, Modifier.size(18.dp), tint = c.textSecondary)
     }
 }
 
@@ -406,45 +449,30 @@ private fun MeshStats(modifier: Modifier, vararg stats: MeshStat) {
     }
 }
 
-private const val SHOWCASE_TITLE = "Ritme & Lencana Pilihan"
-
-/** Port `_AchievementsShowcase`: seluruh blok membuka Pencapaian. */
+/** Satu baris ke Pencapaian: ritme mingguan di kiri, lencana yang disematkan di kanan. */
 @Composable
-private fun Showcase(snapshot: AchievementSnapshot?, onOpen: () -> Unit) {
-    val c = LocalHiqeoColors.current
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClickLabel = "Buka Pencapaian", role = Role.Button, onClick = onOpen).padding(vertical = 6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(SHOWCASE_TITLE, Modifier.weight(1f), style = hiqeoText(15.5, FontWeight.ExtraBold), color = c.textPrimary)
-            Text("Lihat semua", style = hiqeoText(12.5, FontWeight.Bold), color = c.textSecondary)
-            Spacer(Modifier.width(2.dp))
-            Icon(painterResource(R.drawable.ic_lucide_chevron_right), contentDescription = null, Modifier.size(15.dp), tint = c.textSecondary)
-        }
-        Spacer(Modifier.height(12.dp))
-        val streak = hiqeoText(13.5, FontWeight.Bold).tabular()
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("${snapshot?.streak?.weeklyCurrent ?: 0} Minggu Beruntun", style = streak, color = c.textPrimary)
-            Text("${snapshot?.streak?.monthlyCurrent ?: 0} Bulan Puncak", style = streak, color = c.textSecondary)
-        }
-        PinnedBadges(snapshot?.pinnedBadges.orEmpty(), 48.dp)
-    }
+private fun Rhythm(snapshot: AchievementSnapshot?, onOpen: () -> Unit) {
+    val weeks = snapshot?.streak?.weeklyCurrent ?: 0
+    RhythmRow(
+        if (weeks > 0) "$weeks minggu beruntun" else "Pencapaian",
+        if (weeks > 0) "Ritme dan lencana pilihan" else "Mulai ritme mingguan dan kumpulkan lencana",
+        snapshot?.pinnedBadges.orEmpty(),
+        Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClickLabel = "Buka Pencapaian", role = Role.Button, onClick = onOpen),
+    ) { Icon(painterResource(R.drawable.ic_lucide_chevron_right), contentDescription = null, Modifier.size(18.dp), tint = LocalHiqeoColors.current.textSecondary) }
 }
 
-/** Sampai tiga lencana heksagon sama lebar, atau keterangan bila belum ada. */
 @Composable
-private fun PinnedBadges(badges: List<EvaluatedBadge>, size: Dp) {
+private fun RhythmRow(title: String, note: String?, badges: List<EvaluatedBadge>, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
     val c = LocalHiqeoColors.current
-    if (badges.isEmpty()) {
-        Text("Belum ada lencana yang disematkan.", Modifier.padding(top = 10.dp), style = hiqeoText(12.5), color = c.textSecondary)
-        return
-    }
-    Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        badges.take(MAX_PINNED_BADGES).forEach { badge ->
-            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) {
-                HexagonBadge(badge, size)
-                Spacer(Modifier.height(6.dp))
-                Text(badge.definition.name, style = hiqeoText(11.5, FontWeight.Bold, height = 1.25), color = c.textPrimary, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
+    Row(Modifier.padding(top = 8.dp, bottom = 4.dp).fillMaxWidth().then(modifier).heightIn(min = 56.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = hiqeoText(15.0, FontWeight.ExtraBold).tabular(), color = c.textPrimary)
+            if (note != null) Text(note, style = hiqeoText(12.0), color = c.textSecondary)
         }
+        badges.take(MAX_PINNED_BADGES).forEach { badge ->
+            Box(Modifier.semantics { contentDescription = "Lencana ${badge.definition.name}" }) { HexagonBadge(badge, 34.dp) }
+        }
+        trailing()
     }
 }
 
@@ -484,20 +512,26 @@ class PublicProfileViewModel @Inject constructor(
     private val directory: UserDirectory,
     private val achievementApi: AchievementApi,
     private val social: SocialRepository,
+    private val blocks: BlockRepository,
+    jejakRepository: JejakRepository,
     private val tokenStore: TokenStore,
     private val json: Json,
 ) : ViewModel() {
     val userId = savedStateHandle.toRoute<ProfilPublik>().userId
     private val mutable = MutableStateFlow(PublicProfileState())
     val state: StateFlow<PublicProfileState> = mutable.asStateFlow()
+    val jejak = JejakList(viewModelScope, jejakRepository, blocks) { jejakRepository.ofUser(userId, it) }
 
     private val me get() = tokenStore.current()?.user
+    val myId: String? get() = me?.id
     val isSelf: Boolean get() = me?.id == userId
     val signedIn: Boolean get() = me != null
     val canAddFriend: Boolean get() = me?.let { hasFullPlusSocial(it.isPlus, it.plusPlanId, it.plusExpiresAt) } == true
 
     init {
         load()
+        // Blokir bisa datang dari menu di atas, dialog laporan, atau menu salah satu Jejaknya.
+        viewModelScope.launch { blocks.ids.collect { ids -> if (userId in ids) mutable.update { it.copy(profile = it.profile?.copy(blockedByMe = true)) } } }
     }
 
     private var loading: Job? = null
@@ -555,14 +589,30 @@ class PublicProfileViewModel @Inject constructor(
     }
 
     /** true bila terkirim; false membiarkan dialog laporan tetap terbuka dengan galatnya. */
-    suspend fun report(reason: String, details: String?): Boolean {
+    suspend fun report(reason: String, details: String?, alsoBlock: Boolean): Boolean {
         try {
             social.report(ReportTarget.UserAccount, userId, reason, details, reportedUserId = userId)
         } catch (_: ApiException) {
             return false
         }
-        mutable.value = mutable.value.copy(notice = "Laporan akun berhasil dikirim.")
+        val notice = blockAfterReport(blocks, userId.takeIf { alsoBlock }, name)
+        mutable.value = mutable.value.copy(notice = notice)
         return true
+    }
+
+    private val name get() = mutable.value.profile?.label.orEmpty()
+
+    fun block() = launchNotice {
+        blocks.block(userId)
+        "$name diblokir."
+    }
+
+    fun unblock() = launchNotice {
+        blocks.unblock(userId)
+        loading?.cancel()
+        load()
+        jejak.reset(signedIn = true)
+        "Blokir $name dibuka."
     }
 
     private fun launchNotice(block: suspend () -> String) {
@@ -577,7 +627,10 @@ class PublicProfileViewModel @Inject constructor(
     }
 }
 
-/** Port `OtherUserProfilePage`. */
+/** Hubungan pembuka profil dengan pemiliknya: diri sendiri tidak melihat aksi teman, tamu tidak bisa melapor. */
+private enum class Relation { None, Guest, CanAdd, NeedsPlus }
+
+/** Kepala yang sama dengan Profil sendiri, lalu tab Jejak dan Riwayat. */
 @Composable
 fun PublicProfileScreen(
     onBack: () -> Unit,
@@ -585,128 +638,135 @@ fun PublicProfileScreen(
     onOpenPlans: () -> Unit,
     onOpenFriends: () -> Unit,
     onOpenRoute: (userId: String, hikeId: String) -> Unit,
+    onOpenMountain: (String) -> Unit,
+    onOpenComments: (JejakPostDto) -> Unit,
     viewModel: PublicProfileViewModel = hiltViewModel(),
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    SnackbarEffect(state.notice, viewModel::noticeShown)
-    LifecycleStartEffect(Unit) {
-        viewModel.refreshFriendStatus()
-        onStopOrDispose {}
-    }
-    PublicProfileContent(
-        state,
-        relation = when {
-            !viewModel.signedIn -> Relation.Guest
-            viewModel.isSelf -> Relation.None
-            viewModel.canAddFriend -> Relation.CanAdd
-            else -> Relation.NeedsPlus
-        },
-        onBack = onBack,
-        onRetry = viewModel::load,
-        onAddFriend = viewModel::addFriend,
-        onReport = viewModel::report,
-        onSignIn = onSignIn,
-        onOpenPlans = onOpenPlans,
-        onOpenFriends = onOpenFriends,
-        onOpenRoute = onOpenRoute,
-    )
-}
-
-/** Hubungan pembuka profil dengan pemiliknya: diri sendiri tidak melihat aksi teman, tamu tidak bisa melapor. */
-internal enum class Relation { None, Guest, CanAdd, NeedsPlus }
-
-@Composable
-internal fun PublicProfileContent(
-    state: PublicProfileState,
-    relation: Relation,
-    onBack: () -> Unit,
-    onRetry: () -> Unit,
-    onAddFriend: () -> Unit,
-    onReport: suspend (String, String?) -> Boolean,
-    onSignIn: () -> Unit,
-    onOpenPlans: () -> Unit,
-    onOpenFriends: () -> Unit,
-    onOpenRoute: (userId: String, hikeId: String) -> Unit,
-) {
     val c = LocalHiqeoColors.current
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val jejak by viewModel.jejak.state.collectAsStateWithLifecycle()
+    val relation = when {
+        !viewModel.signedIn -> Relation.Guest
+        viewModel.isSelf -> Relation.None
+        viewModel.canAddFriend -> Relation.CanAdd
+        else -> Relation.NeedsPlus
+    }
+    val canModerate = relation != Relation.None && relation != Relation.Guest
     var viewing by rememberSaveable { mutableStateOf(false) }
     var reporting by rememberSaveable { mutableStateOf(false) }
+    var blocking by rememberSaveable { mutableStateOf(false) }
+    val pager = rememberPagerState { 2 }
+    val collapse = rememberCollapseState()
+    val prompts = remember { JejakPrompts() }
     val p = state.profile
+    val visible = p != null && !p.blockedByMe
+    SnackbarEffect(state.notice, viewModel::noticeShown)
+    SnackbarEffect(jejak.message, viewModel.jejak::messageShown)
+    LifecycleStartEffect(visible) {
+        viewModel.refreshFriendStatus()
+        if (visible) viewModel.jejak.open()
+        onStopOrDispose {}
+    }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        BackTopBar("Profil pendaki", onBack, trailing = friendIcon(state.friendStatus)?.let { icon ->
-            {
+        BackTopBar("Profil pendaki", onBack, trailing = {
+            if (visible) friendIcon(state.friendStatus)?.let { icon ->
                 val tint = if (state.friendStatus == FRIEND_ACCEPTED) c.successText else c.textSecondary
                 HiqeoIconButton(icon, "${state.friendStatus}. Buka daftar teman", onOpenFriends, tint = tint)
             }
+            if (visible && canModerate) {
+                OverflowMenu("Menu profil ${p.label}", listOf(MenuAction("Laporkan akun") { reporting = true }, MenuAction("Blokir ${p.label}", destructive = true) { blocking = true }))
+            }
         })
-        if (p == null) {
-            val area = Modifier.hiqeoContentWidth().padding(horizontal = 16.dp, vertical = 12.dp)
-            when (state.error) {
+        val area = Modifier.hiqeoContentWidth().padding(horizontal = 16.dp, vertical = 12.dp)
+        when {
+            p == null -> when (state.error) {
                 null -> HiqeoSkeleton(area, rows = 4, rowHeight = 96.dp)
                 PublicProfileError.NotFound -> HiqeoStateView(R.drawable.ic_lucide_user, "Profil tidak ditemukan", "Akun ini mungkin sudah dihapus pemiliknya.", area, actionLabel = "Kembali", onAction = onBack)
-                PublicProfileError.Unreachable -> HiqeoStateView(R.drawable.ic_lucide_wifi_off, "Profil belum bisa dimuat", "Periksa sinyal lalu coba lagi.", area, actionLabel = "Coba lagi", onAction = onRetry, isError = true)
+                PublicProfileError.Unreachable -> HiqeoStateView(R.drawable.ic_lucide_wifi_off, "Profil belum bisa dimuat", "Periksa sinyal lalu coba lagi.", area, actionLabel = "Coba lagi", onAction = viewModel::load, isError = true)
             }
-            return@Column
-        }
-        HiqeoPullToRefresh(state.refreshing, onRetry, Modifier.weight(1f)) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).hiqeoContentWidth().padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 28.dp)) {
-                Identity(p.avatarUrl, p.label, p.username?.let { "@$it" }, p.isOfficial, p.hasPlusRim, null, 92.dp, { viewing = true }) {
-                    if (p.hasPlusRim) PlanBadge(null)
-                }
-                if (relation != Relation.None) FriendAction(state.friendStatus, relation, onAddFriend, onSignIn, onOpenPlans, onOpenFriends)
-                if (p.canViewStats) {
-                    val (time, timeUnit) = profileTime(p.totalMovingSeconds)
-                    val distance = formatDistanceValue(p.totalDistanceM)
-                    MeshStats(
-                        Modifier.padding(top = 24.dp),
-                        MeshStat(MeshPalette.GlacierSapphire, "${p.mountainsClimbed}", "Puncak", "Gunung didaki ${p.mountainsClimbed} puncak"),
-                        MeshStat(MeshPalette.CoralBlossom, distance, "Km", "Total jarak $distance km"),
-                        MeshStat(MeshPalette.EmeraldBreeze, time, timeUnit.replaceFirstChar(Char::uppercase), "Total waktu $time $timeUnit"),
-                    )
-                } else {
-                    PrivateNotice(friendsOnly = p.statsVisibility == "friends")
-                }
-                state.achievements?.let {
-                    OpenCanvasDivider(Modifier.padding(top = 10.dp), verticalSpacing = 32.dp)
-                    PublicAchievements(it)
-                }
-                if (p.canViewStats) {
-                    OpenCanvasDivider(verticalSpacing = 32.dp)
-                    SectionTitle("Riwayat Aktivitas")
-                    if (p.recentHikes.isEmpty()) {
-                        Row(Modifier.padding(vertical = 14.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                            Icon(painterResource(R.drawable.ic_lucide_footprints), contentDescription = null, Modifier.size(18.dp), tint = c.textSecondary)
-                            Text("Belum ada riwayat aktivitas", style = hiqeoText(13.5), color = c.textSecondary)
+            p.blockedByMe -> HiqeoStateView(R.drawable.ic_lucide_lock, "Kamu memblokir ${p.label}", "Kalian tidak bisa saling melihat profil dan Jejak selama blokir ini aktif.", area, actionLabel = "Buka blokir", onAction = viewModel::unblock)
+            else -> HiqeoPullToRefresh(
+                state.refreshing || jejak.refreshing,
+                {
+                    viewModel.load()
+                    viewModel.jejak.refresh()
+                },
+                Modifier.weight(1f),
+            ) {
+                CollapsingPager(
+                    listOf("Jejak", "Riwayat"),
+                    pager,
+                    collapse,
+                    Modifier.fillMaxSize(),
+                    header = {
+                        Column(Modifier.hiqeoContentWidth().padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 8.dp)) {
+                            Identity(p.avatarUrl, p.label, p.username?.let { "@$it" }, p.isOfficial, p.hasPlusRim, null, 84.dp, { viewing = true }) {
+                                if (p.hasPlusRim) PlanBadge(null)
+                            }
+                            if (relation != Relation.None) FriendAction(state.friendStatus, relation, viewModel::addFriend, onSignIn, onOpenPlans, onOpenFriends)
+                            if (p.canViewStats) {
+                                val (time, timeUnit) = profileTime(p.totalMovingSeconds)
+                                val distance = formatDistanceValue(p.totalDistanceM)
+                                MeshStats(
+                                    Modifier.padding(top = 18.dp),
+                                    MeshStat(MeshPalette.GlacierSapphire, "${p.mountainsClimbed}", "Puncak", "Gunung didaki ${p.mountainsClimbed} puncak"),
+                                    MeshStat(MeshPalette.CoralBlossom, distance, "Km", "Total jarak $distance km"),
+                                    MeshStat(MeshPalette.EmeraldBreeze, time, timeUnit.replaceFirstChar(Char::uppercase), "Total waktu $time $timeUnit"),
+                                )
+                            }
+                            state.achievements?.let { PublicRhythm(it) }
+                        }
+                    },
+                ) { page, list ->
+                    LazyColumn(Modifier.fillMaxSize().hiqeoContentWidth(), list, PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp)) {
+                        when {
+                            page == TAB_HISTORY -> publicHistory(p, onOpenRoute)
+                            !jejak.canView -> item(key = "closed") {
+                                if (p.jejakVisibility == "friends") PrivateNotice("Jejak pengguna ini hanya untuk teman", "Tambahkan sebagai teman untuk melihatnya") else PrivateNotice("Jejak pengguna ini disembunyikan")
+                            }
+                            else -> jejakItems(jejak, viewModel.jejak, prompts, viewModel.myId, JejakLinks(onProfile = null, onOpenMountain, onOpenComments)) {
+                                HiqeoStateView(R.drawable.ic_lucide_footprints, "Belum ada Jejak", "Cerita dan sesi yang dibagikan ${p.label} tampil di sini.", Modifier.padding(top = 12.dp))
+                            }
                         }
                     }
-                    p.recentHikes.forEachIndexed { i, hike ->
-                        if (i > 0) OpenCanvasDivider(verticalSpacing = 0.dp)
-                        RecentHikeRow(hike, onOpenRoute = if (hike.hasRoute) ({ onOpenRoute(p.id, hike.id) }) else null)
-                    }
-                }
-                if (relation != Relation.None && relation != Relation.Guest) {
-                    Spacer(Modifier.height(24.dp))
-                    HiqeoButton("Laporkan akun", { reporting = true }, variant = HiqeoButtonVariant.Secondary, leading = {
-                        Icon(painterResource(R.drawable.ic_lucide_triangle_alert), contentDescription = null, Modifier.size(18.dp), tint = c.warningText)
-                    })
                 }
             }
         }
     }
+    JejakPromptHost(prompts, viewModel.jejak)
     if (viewing) p?.avatarUrl?.let { AvatarViewer(it, p.label, p.isOfficial) { viewing = false } }
-    if (reporting) {
-        ReportDialog(
-            "Laporkan akun",
-            "Pilih alasan pelaporan akun ini untuk ditinjau tim moderasi.",
-            onDismiss = { reporting = false },
-            onSubmit = onReport,
-        )
+    if (reporting && p != null) {
+        ReportDialog("Laporkan akun", "Pilih alasan pelaporan akun ini untuk ditinjau tim moderasi.", onDismiss = { reporting = false }, blockName = p.label, onSubmit = viewModel::report)
     }
+    if (blocking && p != null) BlockDialog(p.label, onDismiss = { blocking = false }, viewModel::block)
 }
 
-@Composable
-private fun SectionTitle(text: String) =
-    Text(text, Modifier.semantics { heading() }, style = hiqeoText(16.0, FontWeight.ExtraBold, spacing = -0.2), color = LocalHiqeoColors.current.textPrimary)
+/** Server mengirim paling banyak [PUBLIC_HISTORY_LIMIT] aktivitas terakhir. */
+private const val PUBLIC_HISTORY_LIMIT = 10
+
+private fun LazyListScope.publicHistory(p: PublicProfileDto, onOpenRoute: (userId: String, hikeId: String) -> Unit) {
+    if (!p.canViewStats) {
+        item(key = "closed") {
+            if (p.statsVisibility == "friends") {
+                PrivateNotice("Statistik & riwayat hanya untuk teman", "Tambahkan sebagai teman untuk melihat aktivitasnya")
+            } else {
+                PrivateNotice("Statistik & riwayat disembunyikan oleh pengguna ini")
+            }
+        }
+        return
+    }
+    if (p.recentHikes.isEmpty()) {
+        item(key = "empty") { HiqeoStateView(R.drawable.ic_lucide_history, "Belum ada aktivitas", "Pendakian dan jogging ${p.label} tampil di sini setelah tersimpan.", Modifier.padding(top = 12.dp)) }
+        return
+    }
+    if (p.recentHikes.size >= PUBLIC_HISTORY_LIMIT) item(key = "limit") {
+        Text("$PUBLIC_HISTORY_LIMIT aktivitas terbaru", Modifier.padding(top = 14.dp), style = hiqeoText(12.5, FontWeight.SemiBold), color = LocalHiqeoColors.current.textSecondary)
+    }
+    itemsIndexed(p.recentHikes, key = { _, hike -> hike.id }) { i, hike ->
+        if (i > 0) OpenCanvasDivider(verticalSpacing = 0.dp)
+        RecentHikeRow(hike, onOpenRoute = if (hike.hasRoute) ({ onOpenRoute(p.id, hike.id) }) else null)
+    }
+}
 
 /** Status yang tidak menunggu tindakan pembuka profil tampil sebagai ikon di bilah atas; sisanya ditangani [FriendAction]. */
 @DrawableRes
@@ -741,39 +801,30 @@ private fun ColumnScope.FriendAction(status: String?, relation: Relation, onAdd:
 }
 
 @Composable
-private fun PrivateNotice(friendsOnly: Boolean) {
+private fun PrivateNotice(title: String, hint: String? = null) {
     val c = LocalHiqeoColors.current
-    TelemetrySurface(Modifier.fillMaxWidth().padding(top = 24.dp), framed = true, radius = 22.dp, padding = PaddingValues(horizontal = 18.dp, vertical = 20.dp)) {
+    TelemetrySurface(Modifier.fillMaxWidth().padding(top = 18.dp), framed = true, radius = 22.dp, padding = PaddingValues(horizontal = 18.dp, vertical = 20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(40.dp).background(c.secondary.copy(alpha = 0.5f), CircleShape), contentAlignment = Alignment.Center) {
-                Icon(painterResource(R.drawable.ic_lucide_lock), contentDescription = null, Modifier.size(18.dp), tint = c.textPrimary)
-            }
+            Icon(painterResource(R.drawable.ic_lucide_lock), contentDescription = null, Modifier.size(20.dp), tint = c.textPrimary)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(if (friendsOnly) "Statistik & riwayat hanya untuk teman" else "Statistik & riwayat disembunyikan oleh pengguna ini", style = hiqeoText(14.5, FontWeight.Bold, height = 1.35), color = c.textPrimary)
-                if (friendsOnly) Text("Tambahkan sebagai teman untuk melihat aktivitasnya", Modifier.padding(top = 4.dp), style = hiqeoText(12.5, height = 1.35), color = c.textSecondary)
+                Text(title, style = hiqeoText(14.5, FontWeight.Bold, height = 1.35), color = c.textPrimary)
+                if (hint != null) Text(hint, Modifier.padding(top = 4.dp), style = hiqeoText(12.5, height = 1.35), color = c.textSecondary)
             }
         }
     }
 }
 
+/** Ritme dan lencana pilihan pemiliknya; tidak ditampilkan bila keduanya kosong. */
 @Composable
-private fun PublicAchievements(achievements: UserAchievementsDto) {
-    val c = LocalHiqeoColors.current
-    SectionTitle(SHOWCASE_TITLE)
-    Spacer(Modifier.height(14.dp))
-    Row(Modifier.fillMaxWidth()) {
-        listOf((achievements.streak?.weeklyCurrent ?: 0) to "Minggu Beruntun", (achievements.streak?.monthlyCurrent ?: 0) to "Bulan Puncak").forEach { (count, label) ->
-            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
-                Text("$count", style = hiqeoText(22.0, FontWeight.ExtraBold, height = 1.2).tabular(), color = c.textPrimary)
-                Text(label, Modifier.padding(top = 2.dp), style = hiqeoText(12.0, FontWeight.Bold), color = c.textSecondary)
-            }
-        }
-    }
+private fun PublicRhythm(achievements: UserAchievementsDto) {
+    val weeks = achievements.streak?.weeklyCurrent ?: 0
+    val months = achievements.streak?.monthlyCurrent ?: 0
     val badges = achievements.pinnedBadges.mapNotNull { remote ->
         HIQEO_BADGE_BY_ID[remote.badgeId]?.let { EvaluatedBadge(it, isUnlocked = true, progressCurrent = 1.0, progressTarget = 1.0, progressLabel = "") }
     }
-    PinnedBadges(badges, 52.dp)
+    if (weeks == 0 && months == 0 && badges.isEmpty()) return
+    RhythmRow(if (weeks > 0) "$weeks minggu beruntun" else "Lencana pilihan", "$months bulan puncak".takeIf { months > 0 }, badges)
 }
 
 /** Total waktu gerak untuk kartu: menit di bawah satu jam, "h:mm" sampai 100 jam, lalu jam bulat. */

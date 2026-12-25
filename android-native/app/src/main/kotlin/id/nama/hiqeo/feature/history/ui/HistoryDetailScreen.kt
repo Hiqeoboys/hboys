@@ -93,6 +93,7 @@ import id.nama.hiqeo.feature.history.domain.SessionReport
 import id.nama.hiqeo.feature.history.domain.TrailComparisonGroup
 import id.nama.hiqeo.feature.history.domain.TrailSegmentComparisonBuilder
 import id.nama.hiqeo.feature.history.domain.segmentRanges
+import id.nama.hiqeo.feature.jejak.ui.isShareableToJejak
 import id.nama.hiqeo.feature.map.ui.MapPillButton
 import id.nama.hiqeo.feature.plus.ui.formatPlusDate
 import id.nama.hiqeo.feature.profile.domain.canonicalSessionElevationGain
@@ -108,6 +109,7 @@ import id.nama.hiqeo.ui.BackTopBar
 import id.nama.hiqeo.ui.components.DotMatrixText
 import id.nama.hiqeo.ui.components.GradientCard
 import id.nama.hiqeo.ui.components.HiqeoButton
+import id.nama.hiqeo.ui.components.HiqeoButtonVariant
 import id.nama.hiqeo.ui.components.HiqeoPillButton
 import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
@@ -171,6 +173,7 @@ fun HistoryDetailScreen(
     onBack: () -> Unit,
     onCreateCard: (String) -> Unit,
     onOpenMap: (String) -> Unit,
+    onShareJejak: (String) -> Unit,
     viewModel: HistoryDetailViewModel = hiltViewModel(),
 ) {
     val detail = viewModel.detail.collectAsStateWithLifecycle().value
@@ -215,6 +218,7 @@ fun HistoryDetailScreen(
             }
             Spacer(Modifier.height(18.dp))
             HiqeoButton("Buat Kartu Bagikan", { onCreateCard(s.id) }, minHeight = 52.dp)
+            if (isShareableToJejak(s)) HiqeoButton("Bagikan ke Jejak", { onShareJejak(s.id) }, Modifier.padding(top = 10.dp), HiqeoButtonVariant.Secondary, minHeight = 52.dp)
         }
     }
 }
