@@ -52,14 +52,6 @@ class ShellViewModel @Inject constructor(
 ) : ViewModel() {
     internal val liveRestore = LiveRestore()
 
-    /** Permintaan sekali pakai dari tab Lacak: Profil dibuka di tab Riwayat. Layar tab tidak menerima argumen rute. */
-    private val mutableHistoryRequested = MutableStateFlow(false)
-    val historyRequested: StateFlow<Boolean> = mutableHistoryRequested.asStateFlow()
-
-    fun requestHistory(open: Boolean) {
-        mutableHistoryRequested.value = open
-    }
-
     /** Dianggap sudah sampai preferensinya terbaca, supaya dialognya tidak sempat berkedip. */
     val notificationOffered: StateFlow<Boolean> = preferences.notificationOffered.stateIn(viewModelScope, SharingStarted.Eagerly, true)
 

@@ -39,6 +39,9 @@ internal class TabFades {
     /** Perpindahan terakhir berasal dari tab lain. */
     var betweenTabs by mutableStateOf(false)
 
+    /** Tab terpilih sudah berganti satu frame sebelum `NavHost` memasang [TabFade]-nya; sampai saat itu tab belum terlihat. */
+    fun alpha(tab: Int) = if (betweenTabs) 1f else alphas[tab]?.value ?: 0f
+
     /** Tab yang diukur dan digambar: yang terpilih, dan yang sedang memudar karena layar penuh terbuka di atasnya. */
     fun shows(tab: Int, selected: Int?) = tab == selected || (tab in alphas && !betweenTabs)
 }
@@ -59,7 +62,7 @@ internal fun TabHost(selected: Int?, fades: TabFades, modifier: Modifier = Modif
         val shown = slots.zip(opened).filter { (_, tab) -> fades.shows(tab, selected) }
         val placeables = shown.map { (slot, tab) -> slot.measure(constraints) to tab }
         layout(constraints.maxWidth, constraints.maxHeight) {
-            placeables.forEach { (slot, tab) -> slot.placeWithLayer(0, 0) { alpha = if (fades.betweenTabs) 1f else fades.alphas[tab]?.value ?: 1f } }
+            placeables.forEach { (slot, tab) -> slot.placeWithLayer(0, 0) { alpha = fades.alpha(tab) } }
         }
     }
 }

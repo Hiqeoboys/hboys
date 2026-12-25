@@ -67,6 +67,21 @@ class JejakListTest {
         assertFalse(list.state.value.refreshing)
     }
 
+    /** Tanpa Jejak, layar menampilkan "Belum ada Jejak". Server yang belum punya endpointnya (404 tanpa kode) tetap galat. */
+    @Test
+    fun akunTanpaJejakBukanGalat() {
+        server.answer = { _, _ -> page() }
+        list.open()
+        until { it.posts != null }
+        assertEquals(emptyList<String>(), ids)
+        assertNull(list.state.value.error)
+        list.reset(signedIn = false)
+        server.answer = { _, _ -> MockResponse().setResponseCode(404).setBody("""{"message":"Route GET:/x not found"}""") }
+        list.open()
+        until { it.error != null }
+        assertNull(list.state.value.posts)
+    }
+
     @Test
     fun ketukGandaPadaSukaHanyaSatuPermintaan() {
         server.answer = { call, _ -> if ("/feed" in call) page(post("a", more = ""","likes_count":4""")) else json("""{"ok":true}""") }

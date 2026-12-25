@@ -39,12 +39,14 @@ Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation
 ## Kontrak jaringan (wajib sama dengan `../backend`)
 
 - Base URL dari `HIQEO_API_BASE_URL`. Bila kosong, panggilan gagal dengan `API_NOT_CONFIGURED` dan aplikasi tetap jalan offline.
-- Galat backend `{code, message}`. Klien memetakan jaringan ke `NETWORK_UNREACHABLE` (0), `REQUEST_TIMEOUT` (504), dan 401 tak pulih ke `SESSION_EXPIRED`.
+- Galat backend `{code, message}`. Klien memetakan jaringan ke `NETWORK_UNREACHABLE` (0), kegagalan TLS ke `SECURE_CONNECTION_FAILED` (0), `REQUEST_TIMEOUT` (504), dan 401 tak pulih ke `SESSION_EXPIRED`.
+- `../backend/Caddyfile` wajib menerima TLS 1.2 dan 1.3. Android 8 dan 9 tidak punya TLS 1.3; tanpa TLS 1.2 semua permintaannya gagal sebelum sampai ke API.
 - Body request divalidasi zod `.strict()`: `Json` global memakai `explicitNulls = false` dan `ignoreUnknownKeys = true`. Kirim `null` eksplisit hanya lewat `JsonObject` (`ProfilePatch`).
 - Token camelCase (`accessToken`, `refreshToken`, `expiresIn`, `tokenType`); objek profil snake_case.
 - Refresh token diputar tiap `POST /v1/auth/refresh`; memakai token lama mencabut semua sesi user. `TokenAuthenticator` memutar refresh di bawah lock lewat `@BareHttpClient`, maksimal 1 percobaan per request, dan menghapus sesi hanya pada 400/401.
 - Retry hanya GET dan PUT (408/429/502/503/504/IOException, maks 3x, 250 ms lalu 1000 ms), kecuali header `X-Hiqeo-No-Retry` (dipakai `PUT /v1/backups/sessions/{sessionId}`, `GET /v1/strava/oauth/start`, `GET /v1/strava/activities`). POST/PATCH/DELETE tidak pernah diulang oleh `RetryInterceptor`, tetapi OkHttp sendiri bisa mengirim ulang saat koneksi putus. Untuk endpoint yang tidak mencegah pengajuan ganda, pakai `retrofit.withoutSilentRetry()` (kini `PlusApi` dan `JejakApi`).
 - `401 STRAVA_NOT_CONNECTED` berasal dari OAuth Strava (bukan JWT Hiqeo), jadi tidak memutar refresh token dan mempertahankan kode `STRAVA_NOT_CONNECTED`.
+- Media publik dibuka dari `R2_PUBLIC_BASE_URL` milik server. Jangan memakai alamat `r2.dev`: DNS Telkomsel membelokkannya ke `internetbaik.telkomsel.com`, jadi foto terunggah tetapi tidak tampil. Pakai domain sendiri yang terhubung ke bucket.
 - Endpoint publik ditandai `X-Hiqeo-No-Auth` (dihapus `AuthInterceptor`).
 - Cache GET (`OfflineGetCache`): namespace publik `api_cache/<key>.json` (bertahan saat logout) dan privat `api_cache/users/<userId>/<key>.json` (dihapus saat keluar/ganti akun).
 
@@ -124,11 +126,11 @@ Berkas ada di `feature/map/ui/`. ViewModel hanya membaca katalog, GPX, cuaca, da
 
 Tanpa endpoint, tabel, atau dependensi baru; `TrackingController`, `TrackingService`, checkpoint, dan sinkronisasi tidak berubah.
 
-- Hub Lacak (`feature/tracking/ui/LacakHomeScreen.kt`): dua kartu mode, pintasan Analitik dan Rekap (ikon gembok bila tanpa paket penuh), Riwayat. Memilih mode lain saat sesi berjalan hanya memunculkan pesan; sesi tidak diganti.
+- Hub Lacak (`feature/tracking/ui/LacakHomeScreen.kt`): dua kartu mode, pintasan Analitik dan Rekap (ikon gembok bila tanpa paket penuh). Riwayat dibuka dari Profil. Memilih mode lain saat sesi berjalan hanya memunculkan pesan; sesi tidak diganti.
 - Live (`LiveTrackingScreen.kt`, `LiveGauges.kt`): rute `LacakLive(prepareJogging)`. `prepareJogging = true` membuka layar siap jogging; hub memanggil `controller.reset()` dulu agar hasil sesi sebelumnya tidak menutup layar. Skala gauge murni ada di `domain/TrackingGaugeScale.kt`.
 - Gerbang Analitik dan Rekap: `PlusAccess.hasFullPlanIncludingGrace` (Mahasiswa/Tahunan, termasuk tenggang; Starter tidak). Yang tidak berhak melihat `PlusLockedPage`.
 - Sumber data: sesi selesai yang lolos `isMeaningfulCompletedSession` di HP ini. Titik GPS dimuat hanya untuk sesi dalam rentang/tahun yang tampil. Belum ada penyimpanan data tubuh, jadi langkah dan kalori memakai 170 cm / 65 kg.
-- Analitik Lanjutan (`feature/analytics/`): `HikeAnalytics.build` + `SportScienceReport.build` (port Dart), grafik Canvas di `AnalyticsCharts.kt`. Susunan, warna, dan jarak mengikuti Flutter: grafik memakai token `analytics.zone*` dan `highRisk`. `HiqeoColors.chart` tinggal untuk Rekap dan perbandingan segmen. Beda dari Flutter: ACWR butuh beban di tiga minggu sebelumnya; tanpa itu rasionya selalu tepat 4 dan memicu peringatan cedera palsu.
+- Analitik Lanjutan (`feature/analytics/`): `HikeAnalytics.build` + `SportScienceReport.build` (port Dart), grafik Canvas di `AnalyticsCharts.kt`. Susunan, warna, dan jarak mengikuti Flutter, kecuali blok "Catatan modul" yang dihapus karena catatannya sudah ada di lembar bawah: grafik memakai token `analytics.zone*` dan `highRisk`. `HiqeoColors.chart` tinggal untuk Rekap dan perbandingan segmen. Beda dari Flutter: ACWR butuh beban di tiga minggu sebelumnya; tanpa itu rasionya selalu tepat 4 dan memicu peringatan cedera palsu.
 - Rekap Tahunan (`feature/recap/`): hanya angka dan aturan akses yang berasal dari Flutter; tampilannya baru dan tidak mengikuti Flutter. Tahun digambar sebagai punggungan (`render/RecapRidge.kt`), satu puncak per minggu aktif, dipakai layar dan poster. Setiap bab hanya tampil bila datanya ada.
 - Poster 9:16 (`render/RecapPoster.kt`): pratinjau adalah bitmap yang dibagikan lewat `KartuSharer`. "Sembunyikan lokasi" menghapus nama tempat dan bentuk rute. Tes piksel butuh `@GraphicsMode(NATIVE)`.
 - Video 9:16 dari hari terberat: lihat Batch 6 audit UI.
@@ -258,7 +260,7 @@ Login:
 
 Tab utama:
 
-- Kelima tab hidup di `ui/TabHost.kt`, di bawah `NavHost`. Rute tab di `NavHost` kosong dan hanya meneruskan transisinya lewat `TabFade`. Tab yang pernah dibuka tetap tersusun; saat tersembunyi ia tidak diukur, tidak digambar, dan siklus hidupnya CREATED. ViewModel tab milik Activity.
+- Kelima tab hidup di `ui/TabHost.kt`, di bawah `NavHost`. Rute tab di `NavHost` kosong dan hanya meneruskan transisinya lewat `TabFade`. Tab yang pernah dibuka tetap tersusun; saat tersembunyi ia tidak diukur, tidak digambar, dan siklus hidupnya CREATED. ViewModel tab milik Activity. Tab terpilih berganti satu frame sebelum `TabFade` terpasang, jadi `TabFades.alpha` harus 0 sampai saat itu; `BackTransitionTest` memeriksa pikselnya per frame.
 - Jendela (`Dialog`) dan animasi tanpa akhir di layar tab wajib memeriksa `LocalTabActive`; `HiqeoDialog`, `MediaViewer`, dan `ambientMotion()` sudah melakukannya. Flow cukup memakai `collectAsStateWithLifecycle`.
 - `AchievementSyncer.recomputeIfStale()` dipakai saat membuka tab; `recompute()` memuat titik GPS semua sesi.
 - Nilai kolom teks harus berasal dari state yang berubah seketika (`MountainListViewModel.query`), bukan dari hasil `combine`. Nilai yang terlambat membuat huruf hilang saat mengetik cepat.
@@ -285,7 +287,7 @@ Rencana dan keputusan K1 sampai K16 ada di `docs/rencana-jejak-profil.md`; dafta
 
 Urutan pemasangan: migrasi `0027_jejak_privacy_comments_and_blocks.sql`, lalu backend, lalu aplikasi. Login dan `/v1/profiles/me` membaca kolom `jejak_visibility`, jadi backend baru tanpa migrasi membuat login gagal. Aplikasi baru dengan backend lama tetap jalan: `ApiException.isRouteMissing` mengenali endpoint yang belum ada, dan `ProfileDto.jejakVisibility` null menyembunyikan setelannya.
 
-- Riwayat tidak punya layar sendiri. Pintu lain memanggil `ShellViewModel.requestHistory(true)` lalu pindah ke tab Profil, karena layar tab tidak menerima argumen rute.
+- Riwayat tidak punya layar sendiri dan hanya dibuka dari tab Riwayat di Profil.
 - Akses yang dulu ada di menu Profil: Hiqeo Plus lewat lencana paket di Profil dan Pengaturan; Kontak Darurat lewat Beranda, SOS, dan Pengaturan; Kartu Pendakian lewat Beranda dan Detail Riwayat; akun lewat Edit Profil.
 - `CollapsingPager` (`ui/components/`): kepala yang terlipat, tab tetap, dan satu halaman geser per tab. Setiap halaman wajib memakai `LazyListState` yang diberikan. Dipakai Profil dan Profil publik.
 - `JejakList` memegang satu daftar Jejak (linimasa, milik sendiri, atau milik orang lain) dan mendengarkan `JejakRepository.changes`, jadi suka, hapus, komentar, dan blokir di satu layar langsung terlihat di layar lain. Pemuatan ulang otomatis hanya bila isinya lebih tua dari 5 menit.
@@ -309,9 +311,9 @@ Urutan pemasangan: migrasi `0027_jejak_privacy_comments_and_blocks.sql`, lalu ba
 - Fase 8 (sudah): tanpa endpoint baru.
 - Batch 2 audit UI (sudah): `GET /v1/profiles/username-availability` (tanpa auth di backend).
 - Batch 6A audit UI (sudah): `GET /v1/plus/subscription-history`, `GET /v1/plus/student-verification`, dan `POST` `otp/request`, `otp/confirm`, `ktm-upload-url`, `manual` di bawahnya.
-- Batch 6B audit UI (sudah, menunggu backend dipasang): `GET /v1/profiles/{userId}/hikes/{hikeId}/route`.
+- Batch 6B audit UI (sudah; di produksi sejak 25 Desember 2026): `GET /v1/profiles/{userId}/hikes/{hikeId}/route`.
 - Batch 6C audit UI (sudah): tanpa endpoint baru.
-- Jejak dan Profil baru (sudah; migrasi `0027` sudah jalan di produksi, menunggu backend dipasang): `GET /v1/jejak/feed`, `POST` dan `DELETE /v1/jejak/posts`, `like`, `report`, dan `comments` di bawahnya (termasuk `DELETE …/comments/{commentId}` dan `PUT …/comments/{commentId}/hidden`), `GET /v1/profiles/{userId}/jejak`, serta `/v1/blocks`.
+- Jejak dan Profil baru (sudah; migrasi `0027` dan backend di produksi sejak 25 Desember 2026): `GET /v1/jejak/feed`, `POST` dan `DELETE /v1/jejak/posts`, `like`, `report`, dan `comments` di bawahnya (termasuk `DELETE …/comments/{commentId}` dan `PUT …/comments/{commentId}/hidden`), `GET /v1/profiles/{userId}/jejak`, serta `/v1/blocks`.
 
 ## Database lokal
 

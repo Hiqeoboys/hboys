@@ -663,7 +663,7 @@ private fun WeatherPage(page: HomeWeatherPage) {
             Spacer(Modifier.height(6.dp))
             Text(
                 when {
-                    reading != null -> "${reading.condition.label} · Peluang ${reading.rainPercent}%"
+                    reading != null -> reading.condition.label
                     page.failed -> "Belum tersedia, coba lagi"
                     else -> "Memuat cuaca…"
                 },

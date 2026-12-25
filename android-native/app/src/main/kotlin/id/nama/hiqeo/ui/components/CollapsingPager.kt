@@ -69,11 +69,6 @@ class CollapseState internal constructor(initial: Float = 0f) {
         return used
     }
 
-    /** Lipat penuh; bila kepalanya belum diukur, dibatasi saat pengukuran pertama. */
-    fun collapse() {
-        offset = if (height > 0) height.toFloat() else Float.MAX_VALUE
-    }
-
     internal companion object {
         val Saver = Saver<CollapseState, Float>({ it.offset }, { CollapseState(it) })
     }

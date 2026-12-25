@@ -37,7 +37,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -209,13 +208,11 @@ private const val TAB_JEJAK = 0
 private const val TAB_HISTORY = 1
 
 /**
- * Identitas, tiga kartu mesh, dan satu baris ritme di kepala yang terlipat, lalu tab Jejak dan Riwayat. [showHistory] =
- * permintaan sekali pakai dari tab Lacak untuk membuka Riwayat. [signIn] = tombol masuk untuk tamu.
+ * Identitas, tiga kartu mesh, dan satu baris ritme di kepala yang terlipat, lalu tab Jejak dan Riwayat. [signIn] = tombol
+ * masuk untuk tamu.
  */
 @Composable
 fun ProfileScreen(
-    showHistory: Boolean,
-    onHistoryShown: () -> Unit,
     onOpen: (ProfileLink) -> Unit,
     onOpenSession: (String) -> Unit,
     onOpenMountain: (String) -> Unit,
@@ -238,12 +235,6 @@ fun ProfileScreen(
     var importing by rememberSaveable { mutableStateOf(false) }
     val name = user?.fullName?.takeIf { it.isNotBlank() } ?: user?.username?.let { "@$it" } ?: "Pendaki"
     val onJejak = pager.currentPage == TAB_JEJAK
-    LaunchedEffect(showHistory) {
-        if (!showHistory) return@LaunchedEffect
-        pager.scrollToPage(TAB_HISTORY)
-        collapse.collapse()
-        onHistoryShown()
-    }
     LifecycleStartEffect(user?.id, onJejak) {
         if (user != null && onJejak) viewModel.jejak.open()
         onStopOrDispose {}

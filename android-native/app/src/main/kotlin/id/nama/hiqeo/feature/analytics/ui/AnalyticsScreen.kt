@@ -1,12 +1,8 @@
 package id.nama.hiqeo.feature.analytics.ui
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -59,7 +55,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import id.nama.hiqeo.R
@@ -111,7 +106,7 @@ private const val COMPARE_TITLE = "Bandingkan segmen jalur"
 
 /**
  * Analitik lanjutan (port `advanced_analytics_page.dart`): modul Open Canvas dalam baris dua kolom. Mengetuk modul membuka
- * catatannya; modul terakhir yang diketuk bergaris di atas dan catatannya ikut tertulis di blok "Catatan modul".
+ * catatannya di lembar bawah; modul terakhir yang diketuk bergaris di atas.
  */
 @Composable
 fun AnalyticsScreen(onBack: () -> Unit, onStartActivity: () -> Unit, onOpenPlans: () -> Unit, viewModel: AnalyticsViewModel = hiltViewModel()) {
@@ -173,7 +168,7 @@ internal fun AnalyticsContent(
                     }
                 }
                 AnalyticsUi.Failed -> PlusEmptyState("Analitik belum bisa dibuka", "Riwayat aktivitas belum dapat dibaca.", R.drawable.ic_lucide_circle_alert, "Coba lagi", onRetry)
-                is AnalyticsUi.Ready -> ReadyContent(ui, chosen.shownIn(ui.filter.activity), note, onStartActivity, onCompare) {
+                is AnalyticsUi.Ready -> ReadyContent(ui, chosen.shownIn(ui.filter.activity), onStartActivity, onCompare) {
                     chosen = it
                     noteOpen = true
                 }
@@ -288,7 +283,6 @@ private fun ActivityFilter(selected: AnalyticsActivity, onSelect: (AnalyticsActi
 private fun ReadyContent(
     state: AnalyticsUi.Ready,
     selected: AnalyticsModule,
-    note: ModuleNote?,
     onStartActivity: () -> Unit,
     onCompare: () -> Unit,
     onModule: (AnalyticsModule) -> Unit,
@@ -324,8 +318,6 @@ private fun ReadyContent(
     } else {
         TwoColumnRow(gap = 22.dp, right = { VamModule(state.science.altitudeVam, a.verticalSpeedMPerHour, selected == AnalyticsModule.Vam) { onModule(AnalyticsModule.Vam) } }, left = slope)
     }
-    OpenCanvasDivider(verticalSpacing = 26.dp)
-    if (note != null) NoteBlock(note)
     OpenCanvasDivider(verticalSpacing = 26.dp)
     Records(a.records)
     if (!jogging && state.canCompare) {
@@ -546,25 +538,6 @@ private fun PaceZoneModule(summary: JoggingSummary, selected: Boolean, onClick: 
                 }
                 ShareBar(share, colors[i], Modifier.padding(top = 4.dp))
             }
-        }
-    }
-}
-
-/** `_InteractiveModuleNoteBlock`: catatan modul terpilih, berganti dengan pudar singkat. */
-@Composable
-private fun NoteBlock(note: ModuleNote) {
-    val c = LocalHiqeoColors.current
-    val reduce = LocalVisualEffectPolicy.current.reduceMotion
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Icon(painterResource(R.drawable.ic_lucide_book_open), contentDescription = null, Modifier.size(14.dp), tint = c.textSecondary)
-        Text("CATATAN MODUL", Modifier.weight(1f).padding(start = 8.dp).semantics { heading() }, style = hiqeoText(11.0, FontWeight.ExtraBold, 1.3, 1.0), color = c.textSecondary)
-        Text("Ketuk modul di atas", style = hiqeoText(11.0, height = 1.3), color = c.textSecondary)
-    }
-    Spacer(Modifier.height(8.dp))
-    AnimatedContent(note, transitionSpec = { fadeIn(if (reduce) snap() else tween(160)) togetherWith fadeOut(if (reduce) snap() else tween(160)) }, label = "moduleNote") { shown ->
-        Column(Modifier.fillMaxWidth()) {
-            Text(shown.title, style = hiqeoText(15.0, FontWeight.ExtraBold, 1.3, 0.0), color = c.textPrimary)
-            Text(shown.body, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall.copy(lineHeight = 1.45.em), color = c.textSecondary)
         }
     }
 }

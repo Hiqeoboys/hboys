@@ -1,6 +1,6 @@
 # Rencana: Jejak di Sosial dan Profil baru
 
-Status: dikonfirmasi 2026-12-25; kode selesai, migrasi 0027 sudah jalan di produksi, menunggu backend dipasang dan uji HP. K1 sampai K8 sesuai rekomendasi, kecuali **K5** (komentar ikut, dengan hapus dan sembunyikan) dan **K7** (blokir dikerjakan sekarang, juga lewat laporan). Cabang: `feat/android-native`.
+Status: dikonfirmasi 2026-12-25; kode selesai, migrasi 0027 dan backend sudah jalan di produksi, menunggu uji HP. K1 sampai K8 sesuai rekomendasi, kecuali **K5** (komentar ikut, dengan hapus dan sembunyikan) dan **K7** (blokir dikerjakan sekarang, juga lewat laporan). Cabang: `feat/android-native`.
 
 ## 0. Ringkasan
 

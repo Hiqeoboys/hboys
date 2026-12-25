@@ -53,7 +53,6 @@ import id.nama.hiqeo.feature.tracking.domain.formatTimer
 import id.nama.hiqeo.ui.components.GlassSheetHost
 import id.nama.hiqeo.ui.components.LocalTabActive
 import id.nama.hiqeo.ui.components.GradientCard
-import id.nama.hiqeo.ui.components.MenuRow
 import id.nama.hiqeo.ui.components.MeshInk
 import id.nama.hiqeo.ui.components.MeshPalette
 import id.nama.hiqeo.ui.components.SnackbarEffect
@@ -78,7 +77,6 @@ private enum class HubFeature(val feature: String, val summary: String) {
 fun LacakHomeScreen(
     onHiking: () -> Unit,
     onOpenLive: (prepareJogging: Boolean) -> Unit,
-    onRiwayat: () -> Unit,
     onAnalytics: () -> Unit,
     onRecap: () -> Unit,
     onSignIn: () -> Unit,
@@ -156,8 +154,6 @@ fun LacakHomeScreen(
                     { ShortcutCard(R.drawable.ic_lucide_chart_column, "Analitik", "VAM & ACWR", !access.fullPlan, it) { open(HubFeature.Analytics) } },
                     { ShortcutCard(R.drawable.ic_lucide_calendar, "Rekap ${LocalDate.now().year}", "Tahunan", !access.fullPlan, it) { open(HubFeature.Recap) } },
                 )
-                Spacer(Modifier.height(8.dp))
-                MenuRow(R.drawable.ic_lucide_history, "Riwayat", onRiwayat, subtitle = "Semua sesi hiking dan jogging")
             }
         }
     }

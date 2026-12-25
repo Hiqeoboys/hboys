@@ -17,16 +17,15 @@ class CollapseStateTest {
     @Test
     fun kepalaYangMemendekTidakMeninggalkanCelah() {
         val state = CollapseState().apply { height = 300 }
-        state.collapse()
+        state.drag(-300f)
         assertEquals(300f, state.offset, 0f)
         state.height = 120
         assertEquals(120f, state.offset, 0f)
     }
 
     @Test
-    fun lipatanSebelumKepalanyaDiukur() {
-        val state = CollapseState()
-        state.collapse()
+    fun lipatanYangDipulihkanDibatasiTinggiKepala() {
+        val state = CollapseState(400f)
         state.height = 250
         assertEquals(250f, state.offset, 0f)
     }

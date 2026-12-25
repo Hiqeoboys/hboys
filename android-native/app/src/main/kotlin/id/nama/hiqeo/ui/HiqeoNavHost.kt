@@ -503,10 +503,6 @@ private fun TabScreen(graph: Any, nav: NavHostController, authViewModel: AuthVie
         LacakGraph -> LacakHomeScreen(
             onHiking = { nav.navigate(SiapNaikRoute) },
             onOpenLive = { nav.navigate(LacakLive(it)) },
-            onRiwayat = {
-                shell.requestHistory(true)
-                nav.switchTab(ProfilGraph)
-            },
             onAnalytics = { nav.navigate(AnalitikRoute) },
             onRecap = { nav.navigate(RekapRoute) },
             onSignIn = { nav.navigate(Akun) },
@@ -523,8 +519,6 @@ private fun TabScreen(graph: Any, nav: NavHostController, authViewModel: AuthVie
             onOpenMountain = { nav.navigate(PetaDetail(it)) },
         )
         ProfilGraph -> ProfileScreen(
-            showHistory = shell.historyRequested.collectAsStateWithLifecycle().value,
-            onHistoryShown = { shell.requestHistory(false) },
             onOpen = { link ->
                 when (link) {
                     ProfileLink.Akun -> nav.navigate(Akun)

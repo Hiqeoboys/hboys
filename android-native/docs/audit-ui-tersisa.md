@@ -589,7 +589,7 @@ Tanpa endpoint, tabel, atau dependensi baru.
 8. Cuaca Rute: semua hari punya label di tema gelap dan terang, bisa digeser, dan isinya berganti saat dipilih.
 9. Skala huruf 1,3 di layar 360 dp untuk semua layar di atas.
 
-### Batch 9: Jejak, Profil baru, dan blokir (fitur baru) — kode selesai, menunggu backend dipasang dan uji di HP fisik
+### Batch 9: Jejak, Profil baru, dan blokir (fitur baru) — kode dan backend selesai, menunggu uji di HP fisik
 
 Rencana, keputusan, dan kontraknya ada di `docs/rencana-jejak-profil.md`.
 
@@ -604,12 +604,13 @@ Rencana, keputusan, dan kontraknya ada di `docs/rencana-jejak-profil.md`.
 Sebelum uji:
 
 1. Jalankan migrasi `../backend/migrations/0027_jejak_privacy_comments_and_blocks.sql`, lalu pasang backend. Urutannya tidak boleh dibalik: backend baru tanpa migrasi membuat login gagal.
-2. Migrasi dan kueri barunya sudah diuji di PostgreSQL lokal sementara (PGlite 0.6.4, PostgreSQL 19, tanpa PostGIS): data lama utuh, aman dijalankan ulang, dan hasilnya sama dengan `postgres/init/`. Migrasi sudah dijalankan di database produksi (PostgreSQL 16) pada 25 Desember 2026; backend baru belum dipasang.
+2. Migrasi dan kueri barunya sudah diuji di PostgreSQL lokal sementara (PGlite 0.6.4, PostgreSQL 19, tanpa PostGIS): data lama utuh, aman dijalankan ulang, dan hasilnya sama dengan `postgres/init/`. Migrasi sudah dijalankan di database produksi (PostgreSQL 16) pada 25 Desember 2026, dan backend baru dipasang pada hari yang sama.
+3. Sejak 25 Desember 2026 foto di produksi dibuka dari `https://cdn.hiqeo.com` (bucket `hiqeo`), dan alamat `r2.dev` lama di database sudah diganti. Domain itu wajib menerima TLS 1.2, karena Android 8 dan 9 tidak punya TLS 1.3.
 
 **[cek di HP]** untuk Batch 9, dengan dua akun (A dan B):
 
 1. Profil: geser antara Jejak dan Riwayat, gulir sampai kepalanya terlipat, lalu kembali ke atas. Tarik-untuk-segarkan hanya bekerja saat daftar di puncak.
-2. Lacak, lalu Riwayat: Profil terbuka di tab Riwayat dengan kepala terlipat. Impor Strava, saringan, dan Detail Riwayat tetap berfungsi.
+2. Profil, lalu tab Riwayat: impor Strava, saringan, dan Detail Riwayat tetap berfungsi. Hub Lacak tidak lagi punya tombol Riwayat.
 3. A membagikan sesi pendakian tanpa foto, lalu satu Jejak dengan 5 foto (akun Plus). Akun gratis melihat sheet Plus saat menambah foto.
 4. Matikan internet tepat setelah menekan Bagikan, nyalakan lagi, lalu tekan Bagikan sekali lagi. Jejaknya hanya satu.
 5. B menyukai dan mengomentari Jejak A. Jumlahnya sama di Sosial, Profil publik, dan Komentar.
@@ -620,6 +621,7 @@ Sebelum uji:
 10. SOS dari A tetap sampai ke B bila B kontak daruratnya, walaupun keduanya saling blokir.
 11. Papan ketik di layar Komentar dan Jejak baru tidak menutup kolom isian.
 12. Skala huruf 1,3 dan 1,5, tema terang dan gelap, dan TalkBack di tab Profil dan menu titik tiga.
+13. Kembali dari layar penuh ke setiap tab, lewat tombol di layar dan tombol Kembali HP: tab tujuan memudar masuk sekali, tanpa berkedip.
 
 Urutan yang disarankan: 1, 2, 3, 4, 5, 6. Batch 3 sebelum 4 supaya layar sekunder langsung memakai komponen yang sudah seragam.
 

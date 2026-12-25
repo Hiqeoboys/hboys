@@ -2,6 +2,7 @@ package id.nama.hiqeo.core.network
 
 import java.io.IOException
 import java.io.InterruptedIOException
+import javax.net.ssl.SSLException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -22,8 +23,11 @@ suspend fun <T> apiCall(json: Json, block: suspend () -> T): T = try {
     throw e.toApiException(json)
 } catch (e: InterruptedIOException) {
     throw ApiException(504, "REQUEST_TIMEOUT", "Koneksi ke server habis waktu.")
+} catch (e: SSLException) {
+    // Server terjangkau tetapi TLS-nya gagal: versi TLS tidak cocok, jam HP salah, atau jaringan mencegat sambungan.
+    throw ApiException(0, "SECURE_CONNECTION_FAILED", "Sambungan aman ke server Hiqeo gagal. Periksa tanggal dan jam HP, atau coba jaringan lain.")
 } catch (e: IOException) {
-    throw ApiException(0, "NETWORK_UNREACHABLE", "Tidak ada koneksi internet.")
+    throw ApiException(0, "NETWORK_UNREACHABLE", "Server Hiqeo tidak bisa dihubungi. Periksa koneksi internetmu, lalu coba lagi.")
 } catch (_: SerializationException) {
     throw ApiException(502, "INVALID_RESPONSE", "Jawaban server tidak bisa dibaca. Coba lagi sebentar lagi.")
 }

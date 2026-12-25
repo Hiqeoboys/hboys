@@ -17,7 +17,10 @@ import id.nama.hiqeo.core.network.dto.RegisterRequest
 import id.nama.hiqeo.core.network.dto.TokenPairResponse
 import id.nama.hiqeo.testAead
 import id.nama.hiqeo.testDataStore
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.time.LocalDate
+import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import okhttp3.mockwebserver.MockResponse
@@ -191,6 +194,29 @@ class DtoContractTest {
             runBlocking { apiCall(hiqeoJson) { profileApi.me() } }
         }
         assertEquals("NETWORK_UNREACHABLE", error.code)
+    }
+
+    @Test
+    fun failedTlsHandshakeIsNotReportedAsMissingInternet() {
+        // Alert fatal `protocol_version` (70), jawaban server yang hanya menerima TLS 1.3 kepada Android 8 dan 9.
+        val alert = byteArrayOf(21, 3, 3, 0, 2, 2, 70)
+        ServerSocket(0, 50, InetAddress.getLoopbackAddress()).use { tls ->
+            thread(isDaemon = true) {
+                while (!tls.isClosed) {
+                    runCatching {
+                        tls.accept().use { client ->
+                            client.getInputStream().read(ByteArray(4096))
+                            client.getOutputStream().write(alert)
+                        }
+                    }
+                }
+            }
+            val url = "https://127.0.0.1:${tls.localPort}"
+            val api = buildRetrofit(url, buildApiClient(url, store, hiqeoJson, sleep = {}), hiqeoJson).create(ProfileApi::class.java)
+            val error = assertThrows(ApiException::class.java) { runBlocking { apiCall(hiqeoJson) { api.me() } } }
+            assertEquals("SECURE_CONNECTION_FAILED", error.code)
+            assertEquals(0, error.statusCode)
+        }
     }
 
     private companion object {
