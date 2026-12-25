@@ -456,6 +456,18 @@ test('R2 bucket separation, UUID key generation, magic-bytes verification, and P
   assert.equal(r2.isSafePublicUrl(`https://cdn.hiqeo.app/${ktmKey}`), false);
   assert.equal(r2.isSafePublicUrl(`https://cdn.hiqeo.app/avatars/${uid}/photo.webp`), true);
 
+  // Presigned PUT URLs must not carry a checksum: the server never sees the bytes the client uploads
+  const signer = createR2Service({
+    ...defaultEnv,
+    R2_ACCOUNT_ID: 'account',
+    R2_ACCESS_KEY_ID: 'key',
+    R2_SECRET_ACCESS_KEY: 'secret',
+    R2_PUBLIC_BUCKET: 'media',
+  });
+  const grant = await signer.presignPut({ kind: 'jejak-media', userId: uid, contentType: 'image/webp', bytes: 9 });
+  assert.equal(/checksum/i.test(new URL(grant.uploadUrl).search), false);
+  assert.equal(new URL(grant.uploadUrl).searchParams.get('X-Amz-SignedHeaders'), 'content-length;host');
+
   // 4. Magic bytes validation catches spoofed SVG/HTML disguised as JPEG/PDF and accepts valid binary headers
   const fakeSvgAsJpg = Buffer.from('<svg onload="alert(1)"></svg>', 'utf8');
   assert.equal(detectFileTypeFromMagicBytes(fakeSvgAsJpg), null);

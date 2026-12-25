@@ -379,6 +379,8 @@ export function createR2Service(env: AppEnv): R2Service {
           secretAccessKey: env.R2_SECRET_ACCESS_KEY,
         },
         forcePathStyle: true,
+        // The default signs the CRC32 of an empty body into presigned PUT URLs, which never matches the uploaded file.
+        requestChecksumCalculation: 'WHEN_REQUIRED',
       })
     : null;
 
