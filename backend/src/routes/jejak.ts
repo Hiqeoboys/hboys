@@ -27,6 +27,7 @@ import {
   canView,
   friendsSql,
   isoUtcSql,
+  officialSql,
   type Visibility,
 } from '../utils/visibility.js';
 import type { AppDeps } from './deps.js';
@@ -68,7 +69,7 @@ const POST_SELECT = `
     jp.id, jp.author_id, jp.caption, jp.mountain_id, jp.mountain_name,
     jp.trail_name, jp.hike_session_id, jp.visibility, jp.is_hidden,
     jp.likes_count, jp.comments_count, ${isoUtcSql('jp.created_at')} AS created_at,
-    p.username, p.full_name, p.avatar_url, p.is_official,
+    p.username, p.full_name, p.avatar_url, ${officialSql('p')} AS is_official,
     p.is_plus, p.plus_plan_id, p.plus_expires_at::text,
     CASE WHEN hs.id IS NULL THEN NULL ELSE jsonb_build_object(
       'activity_type', hs.activity_type,
@@ -120,7 +121,7 @@ interface CommentRow extends Record<string, unknown> {
 const COMMENT_COLUMNS = `
   c.id, c.post_id, c.author_id, c.content, ${isoUtcSql('c.created_at')} AS created_at,
   (c.hidden_at IS NOT NULL) AS is_hidden,
-  p.username, p.full_name, p.avatar_url, p.is_official,
+  p.username, p.full_name, p.avatar_url, ${officialSql('p')} AS is_official,
   p.is_plus, p.plus_plan_id, p.plus_expires_at::text`;
 
 const toComment = (c: CommentRow) => ({ ...c, has_plus_rim: hasFullPlusSocial(c) });

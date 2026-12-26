@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { withTransaction } from '../db/pool.js';
 import { cacheDelPrefix, enqueueJob, publishEvent } from '../redis/client.js';
 import { hasFullPlusSocial } from '../utils/plus.js';
-import { blockedBy } from '../utils/visibility.js';
+import { blockedBy, officialSql } from '../utils/visibility.js';
 import type { AppDeps } from './deps.js';
 
 export async function registerCommunityRoutes(
@@ -222,7 +222,7 @@ export async function registerCommunityRoutes(
         plus_expires_at: string | null;
       }>(
         `SELECT cm.user_id, cm.role, cm.joined_at, p.username, p.full_name,
-                p.avatar_url, p.last_seen_at, p.is_official,
+                p.avatar_url, p.last_seen_at, ${officialSql('p')} AS is_official,
                 p.is_plus, p.plus_plan_id, p.plus_expires_at::text
          FROM public.community_members cm
          JOIN public.profiles p ON p.id = cm.user_id
@@ -315,7 +315,7 @@ export async function registerCommunityRoutes(
       }>(
         `SELECT
            m.*,
-           p.is_official AS sender_is_official,
+           ${officialSql('p')} AS sender_is_official,
            p.is_plus AS sender_is_plus,
            p.plus_plan_id AS sender_plus_plan_id,
            p.plus_expires_at::text AS sender_plus_expires_at,

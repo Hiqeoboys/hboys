@@ -14,6 +14,7 @@ import {
   MIN_HIKING_DISTANCE_EXCLUSIVE_M,
   SESSION_DISTANCE_TOO_SHORT_CODE,
 } from '../utils/sessionDistance.js';
+import { officialSql } from '../utils/visibility.js';
 import type { AppDeps } from './deps.js';
 import { FREE_STRAVA_IMPORT_LIMIT } from './strava.js';
 
@@ -671,7 +672,7 @@ export async function registerHikeRoutes(
            )::text AS mountains_count,
            coalesce(sum(hs.distance_m), 0)::double precision AS total_distance_m,
            coalesce(max(CASE WHEN coalesce(hs.max_elevation_m, 0) > 0 THEN hs.max_elevation_m ELSE hs.elevation_gain_m END), 0)::double precision AS max_elevation_m,
-           p.is_official,
+           ${officialSql('p')} AS is_official,
            p.is_plus,
            p.plus_plan_id,
            p.plus_expires_at::text
@@ -701,7 +702,7 @@ export async function registerHikeRoutes(
              OR p.plus_expires_at IS NULL
              OR p.plus_expires_at > now()
            )
-         GROUP BY p.id, p.username, p.full_name, p.avatar_url, p.is_official,
+         GROUP BY p.id, p.username, p.full_name, p.avatar_url, p.is_official, p.role,
                   p.is_plus, p.plus_plan_id, p.plus_expires_at
          ${havingExpr}
          ORDER BY ${orderExpr}

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { withTransaction } from '../db/pool.js';
 import { cacheDelPrefix, enqueueJob, publishEvent } from '../redis/client.js';
 import { hasFullPlusSocial } from '../utils/plus.js';
-import { blockBetween } from '../utils/visibility.js';
+import { blockBetween, officialSql } from '../utils/visibility.js';
 import type { AppDeps } from './deps.js';
 
 export async function registerFriendAndReportRoutes(
@@ -35,7 +35,7 @@ export async function registerFriendAndReportRoutes(
         `SELECT
            f.id, f.requester_id, f.addressee_id, f.status, f.created_at, f.updated_at,
            p.id AS other_id, p.username, p.full_name, p.avatar_url, p.last_seen_at,
-           p.is_official, p.is_plus, p.plus_plan_id, p.plus_expires_at::text
+           ${officialSql('p')} AS is_official, p.is_plus, p.plus_plan_id, p.plus_expires_at::text
          FROM public.friendships f
          JOIN public.profiles p
            ON p.id = CASE WHEN f.requester_id = $1 THEN f.addressee_id ELSE f.requester_id END
@@ -174,7 +174,7 @@ export async function registerFriendAndReportRoutes(
         plus_plan_id: string | null;
         plus_expires_at: string | null;
       }>(
-        `SELECT p.id, p.username, p.full_name, p.avatar_url, p.is_official,
+        `SELECT p.id, p.username, p.full_name, p.avatar_url, ${officialSql('p')} AS is_official,
                 p.is_plus, p.plus_plan_id, p.plus_expires_at::text
          FROM public.user_blocks ub
          JOIN public.profiles p ON p.id = ub.blocked_id

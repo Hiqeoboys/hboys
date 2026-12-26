@@ -337,3 +337,27 @@ test('Jejak setting: PATCH stores it and drops every cached feed', async () => {
   assert.equal([...res.kv.keys()].some((k) => k.startsWith('jejak:feed:')), false);
   assert.equal((await call({}, 'PATCH', '/v1/profiles/me', { jejak_visibility: 'semua' })).status, 400);
 });
+
+test('Official badge: every list that names a user also marks admins, not only is_official', async () => {
+  const lists: Array<['GET' | 'POST', string, object?]> = [
+    ['GET', '/v1/jejak/feed?limit=10'],
+    ['GET', listUrl],
+    ['GET', `/v1/jejak/posts/${POST}/comments`],
+    ['GET', `/v1/communities/${POST}/members`],
+    ['GET', `/v1/communities/${POST}/messages`],
+    ['GET', '/v1/leaderboard?category=mountains&period=yearly'],
+    ['GET', '/v1/friends'],
+    ['GET', '/v1/blocks'],
+    ['GET', '/v1/profiles/search?q=kal'],
+    ['POST', '/v1/profiles/batch', { userIds: [OWNER] }],
+  ];
+  for (const [method, url, payload] of lists) {
+    const res = await call({ posts: 1 }, method, url, payload);
+    assert.equal(res.status, 200, url);
+    const badge = res.queries.filter((q) => /AS (sender_)?is_official/.test(q.sql));
+    assert.equal(badge.length, 1, url);
+    assert.match(badge[0].sql, /\((p|profiles)\.is_official OR \1\.role = 'admin'\) AS (sender_)?is_official/, url);
+  }
+  const profile = await call({ role: 'admin' }, 'GET', `/v1/profiles/${OWNER}`);
+  assert.equal(profile.body.profile.is_official, true);
+});

@@ -8,6 +8,10 @@ export type Visibility = 'everyone' | 'friends' | 'none';
 export const isoUtcSql = (column: string): string =>
   `to_char(${column} AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
+/** Centang resmi: akun resmi atau admin. Setiap baris profil yang dikirim ke aplikasi wajib memakainya, bukan `is_official` mentah. */
+export const officialSql = (profile: string): string =>
+  `(${profile}.is_official OR ${profile}.role = 'admin')`;
+
 /** Blokir berlaku dua arah: keduanya tidak saling melihat, siapa pun yang memblokir. */
 export const blockedSql = (a: string, b: string): string =>
   `EXISTS (

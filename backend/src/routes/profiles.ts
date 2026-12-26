@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { cacheDelPrefix } from '../redis/client.js';
 import { hasFullPlusSocial, normalizeUsername, USERNAME_REGEX } from '../utils/plus.js';
 import { privacyRadiusM, readRoute, trimRouteForPrivacy } from '../utils/routePrivacy.js';
-import { blockBetween, blockedSql, canView, type Visibility } from '../utils/visibility.js';
+import { blockBetween, blockedSql, canView, officialSql, type Visibility } from '../utils/visibility.js';
 import type { AppDeps } from './deps.js';
 
 const X25519_B64_REGEX = /^[A-Za-z0-9+/]{43}=$/;
@@ -195,7 +195,7 @@ export async function registerProfileRoutes(
          WHERE id = $1
          RETURNING id, username, public_key, full_name, avatar_url, email, birth_date::text,
                    role, is_plus, plus_plan_id, plus_started_at, plus_expires_at,
-                   is_official, last_seen_at, username_changed_at, stats_visibility, jejak_visibility,
+                   ${officialSql('profiles')} AS is_official, last_seen_at, username_changed_at, stats_visibility, jejak_visibility,
                    student_verified_at, student_verification_method,
                    student_institution_domain, created_at, updated_at`,
         [uid, clean, body.data.publicKeyBase64],
@@ -247,7 +247,7 @@ export async function registerProfileRoutes(
          WHERE id = $1
          RETURNING id, username, public_key, full_name, avatar_url, email, birth_date::text,
                    role, is_plus, plus_plan_id, plus_started_at, plus_expires_at,
-                   is_official, last_seen_at, username_changed_at, stats_visibility, jejak_visibility,
+                   ${officialSql('profiles')} AS is_official, last_seen_at, username_changed_at, stats_visibility, jejak_visibility,
                    student_verified_at, student_verification_method,
                    student_institution_domain, created_at, updated_at`,
         [uid, clean],
@@ -309,7 +309,7 @@ export async function registerProfileRoutes(
         plus_expires_at: string | null;
       }>(
         `SELECT id, username, full_name, avatar_url, last_seen_at,
-                is_official, is_plus, plus_plan_id, plus_expires_at
+                ${officialSql('profiles')} AS is_official, is_plus, plus_plan_id, plus_expires_at
          FROM public.profiles
          WHERE id = ANY($1::uuid[])`,
         [body.data.userIds],
@@ -347,7 +347,7 @@ export async function registerProfileRoutes(
         plus_plan_id: string;
         plus_expires_at: string | null;
       }>(
-        `SELECT id, username, full_name, avatar_url, is_official,
+        `SELECT id, username, full_name, avatar_url, ${officialSql('profiles')} AS is_official,
                 is_plus, plus_plan_id, plus_expires_at
          FROM public.profiles
          WHERE username IS NOT NULL
