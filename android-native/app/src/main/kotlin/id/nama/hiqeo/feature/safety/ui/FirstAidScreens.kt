@@ -60,12 +60,10 @@ import id.nama.hiqeo.feature.safety.domain.FirstAidGuide
 import id.nama.hiqeo.feature.safety.domain.FirstAidTopic
 import id.nama.hiqeo.ui.BackTopBar
 import id.nama.hiqeo.ui.components.HiqeoChip
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.components.HiqeoSearchField
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
-import id.nama.hiqeo.ui.components.SkeletonBlock
-import id.nama.hiqeo.ui.components.SkeletonLines
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.accentTeal
@@ -75,7 +73,8 @@ import kotlinx.coroutines.withContext
 
 /** Data P3K dibaca sekali per proses dari aset (±60 KB JSON). */
 private object FirstAidData {
-    @Volatile private var cached: FirstAidGuide? = null
+    @Volatile var cached: FirstAidGuide? = null
+        private set
 
     suspend fun load(context: Context): FirstAidGuide = cached ?: withContext(Dispatchers.IO) {
         FirstAidGuide.parse(context.assets.open(FirstAidGuide.ASSET).use { it.readBytes().decodeToString() }).also { cached = it }
@@ -94,7 +93,7 @@ internal fun FirstAidGuide.search(category: String?, query: String): List<FirstA
 @Composable
 fun FirstAidScreen(onBack: () -> Unit, onOpenSos: () -> Unit) {
     val context = LocalContext.current
-    val guide by produceState<FirstAidGuide?>(null) { value = FirstAidData.load(context.applicationContext) }
+    val guide by produceState(FirstAidData.cached) { value = FirstAidData.load(context.applicationContext) }
     FirstAidContent(guide, onBack, onOpenSos)
 }
 
@@ -121,11 +120,7 @@ internal fun FirstAidContent(guide: FirstAidGuide?, onBack: () -> Unit, onOpenSo
             },
         )
         if (guide == null) {
-            HiqeoSkeleton(Modifier.hiqeoContentWidth().padding(horizontal = 20.dp, vertical = 4.dp), spacing = 30.dp) {
-                SkeletonBlock(Modifier.fillMaxWidth().height(48.dp), 24.dp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { repeat(3) { SkeletonBlock(Modifier.weight(1f).height(36.dp)) } }
-                repeat(6) { SkeletonLines() }
-            }
+            HiqeoLoading("Memuat panduan…", Modifier.weight(1f))
             return@Column
         }
         HiqeoSearchField(

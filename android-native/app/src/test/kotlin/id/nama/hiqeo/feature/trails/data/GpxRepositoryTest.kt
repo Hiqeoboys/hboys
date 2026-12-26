@@ -16,7 +16,9 @@ import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -28,6 +30,7 @@ class GpxRepositoryTest {
     val tmp = TemporaryFolder()
 
     private val server = MockWebServer()
+    private lateinit var api: CatalogApi
     private lateinit var repo: GpxRepository
     private lateinit var cacheDir: File
 
@@ -36,7 +39,7 @@ class GpxRepositoryTest {
         server.start()
         val base = server.url("/").toString().trimEnd('/')
         val store = TokenStore(testDataStore(tmp.newFolder()), testAead(), hiqeoJson)
-        val api = buildRetrofit(base, buildApiClient(base, store, hiqeoJson, sleep = {}), hiqeoJson).create(CatalogApi::class.java)
+        api = buildRetrofit(base, buildApiClient(base, store, hiqeoJson, sleep = {}), hiqeoJson).create(CatalogApi::class.java)
         cacheDir = tmp.newFolder("gpx_cache")
         repo = GpxRepository(api, cacheDir)
     }
@@ -91,5 +94,21 @@ class GpxRepositoryTest {
 <trkpt lat="-8.3600" lon="115.4600"><ele>1600</ele></trkpt>
 <trkpt lat="-8.3420" lon="115.5080"><ele>3031</ele></trkpt>
 </trkseg></trk></gpx>"""
+    }
+
+    @Test
+    fun cacheMemoriMengikutiUnduhanTerbaru() = runBlocking {
+        assertNull("Belum ada berkas", repo.loadCached("agung_besakih"))
+        server.enqueue(MockResponse().setBody(SAMPLE))
+        val fresh = repo.load("agung_besakih")
+        assertSame("Hasil unduhan menggantikan catatan kosong", fresh, repo.loadCached("agung_besakih"))
+        // Proses baru membaca disk sekali, lalu memakai memori.
+        val restarted = GpxRepository(api, cacheDir)
+        val stored = restarted.loadCached("agung_besakih")
+        assertEquals(3, stored?.points?.size)
+        assertTrue(File(cacheDir, "agung_besakih.gpx").delete())
+        assertSame(stored, restarted.loadCached("agung_besakih"))
+        assertEquals("loadCached tidak pernah memanggil server", 1, server.requestCount)
+        assertNull(restarted.loadCached("../etc"))
     }
 }

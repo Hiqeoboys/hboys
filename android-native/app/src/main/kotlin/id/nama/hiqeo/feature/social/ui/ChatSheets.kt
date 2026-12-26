@@ -211,7 +211,10 @@ internal fun ChatSenderSheet(sender: ChatSender, myUserId: String?, friendships:
             Avatar(sender.avatarUrl, sender.name, 40.dp, plusRim = sender.plusRim, planId = sender.planId, fill = c.hairline)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(sender.name, Modifier.semantics { heading() }, style = hiqeoText(15.0, FontWeight.Bold), color = c.textPrimary)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(sender.name, Modifier.weight(1f, fill = false).semantics { heading() }, style = hiqeoText(15.0, FontWeight.Bold), color = c.textPrimary)
+                    if (sender.official) OfficialBadge(Modifier.padding(start = 5.dp), 15.dp)
+                }
                 if (sender.username != null) Text("@${sender.username}", style = hiqeoText(12.5), color = c.textSecondary)
             }
         }

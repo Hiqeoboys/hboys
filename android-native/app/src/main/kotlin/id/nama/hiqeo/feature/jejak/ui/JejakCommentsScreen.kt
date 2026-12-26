@@ -54,13 +54,13 @@ import id.nama.hiqeo.feature.social.ui.ReportDialog
 import id.nama.hiqeo.ui.BackTopBar
 import id.nama.hiqeo.ui.components.Avatar
 import id.nama.hiqeo.ui.components.HiqeoDialog
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
+import id.nama.hiqeo.ui.components.HiqeoLoading
+import id.nama.hiqeo.ui.components.HiqeoLoadingRow
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.HiqeoTextButton
 import id.nama.hiqeo.ui.components.MenuAction
 import id.nama.hiqeo.ui.components.OfficialBadge
 import id.nama.hiqeo.ui.components.OverflowMenu
-import id.nama.hiqeo.ui.components.SkeletonRow
 import id.nama.hiqeo.ui.components.SnackbarEffect
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
@@ -249,7 +249,7 @@ fun JejakCommentsScreen(onBack: () -> Unit, onOpenProfile: (String) -> Unit, vie
             when {
                 state.gone -> HiqeoStateView(R.drawable.ic_lucide_message_square, "Jejak tidak tersedia", state.error.orEmpty(), area, actionLabel = "Kembali", onAction = onBack)
                 comments == null && state.error != null -> HiqeoStateView(R.drawable.ic_lucide_wifi_off, "Komentar belum bisa dimuat", state.error.orEmpty(), area, actionLabel = "Coba lagi", onAction = viewModel::load, isError = true)
-                comments == null -> HiqeoSkeleton(area, spacing = 24.dp) { repeat(4) { SkeletonRow(36.dp) } }
+                comments == null -> HiqeoLoading("Memuat komentar…", Modifier.fillMaxSize())
                 comments.isEmpty() -> HiqeoStateView(R.drawable.ic_lucide_message_square, "Belum ada komentar", "Tulis komentar pertama lewat kolom di bawah.", area)
                 else -> LazyColumn(
                     Modifier.fillMaxSize().hiqeoContentWidth(),
@@ -281,7 +281,7 @@ fun JejakCommentsScreen(onBack: () -> Unit, onOpenProfile: (String) -> Unit, vie
                             }
                         } else {
                             LaunchedEffect(comments.first().id) { viewModel.loadOlder() }
-                            HiqeoSkeleton(Modifier.padding(vertical = 14.dp)) { SkeletonRow(36.dp) }
+                            HiqeoLoadingRow("Memuat komentar sebelumnya…", Modifier.padding(vertical = 14.dp))
                         }
                     }
                 }
@@ -330,7 +330,7 @@ private fun CommentRow(comment: JejakCommentDto, onProfile: () -> Unit, actions:
     val author = comment.author
     val time = remember(comment.id) { parseServerInstant(comment.createdAt)?.let { relativeTime(it, Instant.now(), ZoneId.systemDefault()) } }
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
-        Avatar(comment.avatarUrl, author.label, 36.dp, Modifier.padding(top = 4.dp), plusRim = comment.hasPlusRim, onClick = onProfile, onClickLabel = "Buka profil ${author.label}")
+        Avatar(comment.avatarUrl, author.label, 36.dp, Modifier.padding(top = 4.dp), plusRim = comment.hasPlusRim, planId = comment.plusPlanId, onClick = onProfile, onClickLabel = "Buka profil ${author.label}")
         Column(Modifier.weight(1f)) {
             Row(Modifier.clickable(role = Role.Button, onClickLabel = "Buka profil", onClick = onProfile), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
                 Text(author.label, Modifier.weight(1f, fill = false), style = hiqeoText(13.5, FontWeight.Bold), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)

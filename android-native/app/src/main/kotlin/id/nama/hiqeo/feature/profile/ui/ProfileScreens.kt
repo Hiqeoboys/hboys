@@ -127,9 +127,9 @@ import id.nama.hiqeo.ui.components.GradientCard
 import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoButtonVariant
 import id.nama.hiqeo.ui.components.HiqeoIconButton
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.components.HiqeoPillButton
 import id.nama.hiqeo.ui.components.HiqeoPullToRefresh
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.HiqeoTabHeader
 import id.nama.hiqeo.ui.components.HiqeoTextButton
@@ -671,7 +671,7 @@ fun PublicProfileScreen(
         val area = Modifier.hiqeoContentWidth().padding(horizontal = 16.dp, vertical = 12.dp)
         when {
             p == null -> when (state.error) {
-                null -> HiqeoSkeleton(area, rows = 4, rowHeight = 96.dp)
+                null -> HiqeoLoading("Memuat profil…", Modifier.weight(1f))
                 PublicProfileError.NotFound -> HiqeoStateView(R.drawable.ic_lucide_user, "Profil tidak ditemukan", "Akun ini mungkin sudah dihapus pemiliknya.", area, actionLabel = "Kembali", onAction = onBack)
                 PublicProfileError.Unreachable -> HiqeoStateView(R.drawable.ic_lucide_wifi_off, "Profil belum bisa dimuat", "Periksa sinyal lalu coba lagi.", area, actionLabel = "Coba lagi", onAction = viewModel::load, isError = true)
             }
@@ -691,8 +691,8 @@ fun PublicProfileScreen(
                     Modifier.fillMaxSize(),
                     header = {
                         Column(Modifier.hiqeoContentWidth().padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 8.dp)) {
-                            Identity(p.avatarUrl, p.label, p.username?.let { "@$it" }, p.isOfficial, p.hasPlusRim, null, 84.dp, { viewing = true }) {
-                                if (p.hasPlusRim) PlanBadge(null)
+                            Identity(p.avatarUrl, p.label, p.username?.let { "@$it" }, p.isOfficial, p.hasPlusRim, p.plusPlanId, 84.dp, { viewing = true }) {
+                                if (p.hasPlusRim) PlanBadge(p.plusPlanId)
                             }
                             if (relation != Relation.None) FriendAction(state.friendStatus, relation, viewModel::addFriend, onSignIn, onOpenPlans, onOpenFriends)
                             if (p.canViewStats) {

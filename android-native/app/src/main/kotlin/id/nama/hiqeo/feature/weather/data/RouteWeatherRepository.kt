@@ -14,7 +14,9 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.time.Instant
 import java.time.LocalDateTime
+import java.time.temporal.ChronoUnit
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -60,6 +62,14 @@ class RouteWeatherRepository internal constructor(
         .callTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
 
+    /** Prakiraan terakhir per jalur, supaya halaman cuaca yang dibuka dari Beranda langsung terisi. */
+    private val memory = ConcurrentHashMap<String, Recent>()
+
+    /** Hasilnya bergantung pada masukan dan jam ini, jadi keduanya ikut dibandingkan. */
+    private data class Input(val routeName: String, val basecampElevationM: Double, val summitElevationM: Double, val hour: LocalDateTime)
+
+    private class Recent(val input: Input, val result: RouteWeatherResult)
+
     suspend fun load(pack: MountainPack, trail: MapTrail, forceRefresh: Boolean = false): RouteWeatherResult {
         val cachedGpx = gpx?.loadCached(trail.id)
         val highPt = cachedGpx?.summitPoint
@@ -90,6 +100,10 @@ class RouteWeatherRepository internal constructor(
         forceRefresh: Boolean = false,
     ): RouteWeatherResult {
         val key = weatherCacheKey(trailId)
+        val input = Input(routeName, basecampElevationM, summitElevationM, nowLocal().truncatedTo(ChronoUnit.HOURS))
+        if (!forceRefresh) {
+            memory[key]?.takeIf { it.input == input && cache.isFresh(it.result.savedAtUtc.toEpochMilli(), CACHE_TTL_MS) }?.let { return it.result }
+        }
         val url = buildForecastUrl(coord, endpointUrl)
         val entry = cache.get(key = key, userId = null, ttlMillis = if (forceRefresh) 0L else CACHE_TTL_MS) {
             fetchForecastJson(url, routeName, basecampElevationM, summitElevationM)
@@ -108,7 +122,9 @@ class RouteWeatherRepository internal constructor(
         } catch (e: RouteWeatherException) {
             throw ApiException(502, "OPEN_METEO_INVALID", e.message ?: "Data cuaca tidak valid.")
         }
-        return RouteWeatherResult(forecast = forecast, fromCache = entry.fromCache, savedAtUtc = savedAt)
+        val result = RouteWeatherResult(forecast = forecast, fromCache = entry.fromCache, savedAtUtc = savedAt)
+        memory[key] = Recent(input, result.copy(fromCache = true))
+        return result
     }
 
     private suspend fun fetchForecastJson(

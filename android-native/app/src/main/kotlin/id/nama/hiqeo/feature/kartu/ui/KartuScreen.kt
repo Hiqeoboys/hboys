@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -82,10 +81,9 @@ import id.nama.hiqeo.ui.BackTopBar
 import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoButtonVariant
 import id.nama.hiqeo.ui.components.HiqeoIconButton
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.LightStatusBarIcons
-import id.nama.hiqeo.ui.components.SkeletonBlock
 import id.nama.hiqeo.ui.components.SnackbarEffect
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.glass.LocalHazeState
@@ -170,7 +168,7 @@ internal fun KartuEditor(state: KartuUiState, onBack: () -> Unit, actions: Kartu
                 } else null,
             )
             when {
-                state.loading -> EditorSkeleton()
+                state.loading -> HiqeoLoading("Menyiapkan kartu…", Modifier.weight(1f))
                 subject == null -> HiqeoStateView(
                     R.drawable.ic_lucide_image,
                     "Kartu tidak bisa dibuat",
@@ -220,7 +218,7 @@ private fun EditorBody(state: KartuUiState, subject: KartuSubject, actions: Kart
 private fun CardPreview(state: KartuUiState, onEdit: ((KartuStyle) -> KartuStyle) -> Unit, modifier: Modifier) = Box(modifier, contentAlignment = Alignment.Center) {
     val layer = state.layer
     if (layer == null) {
-        HiqeoSkeleton(Modifier.aspectRatio(state.style.ratio.aspect(null))) { SkeletonBlock(Modifier.fillMaxSize(), 4.dp) }
+        HiqeoLoading("Menggambar kartu…")
         return@Box
     }
     val haptic = LocalHapticFeedback.current
@@ -347,15 +345,6 @@ private fun ExportButtons(state: KartuUiState, actions: KartuActions) = Row(
         "Bagikan", actions.share, Modifier.weight(1f), enabled = ready, loading = state.exporting == KartuExport.Share, minHeight = 52.dp,
         leading = { Icon(painterResource(R.drawable.ic_lucide_share_2), null, Modifier.size(18.dp)) },
     )
-}
-
-/** Mengikuti susunan editor: kartu, panel alat, lalu tombol. */
-@Composable
-private fun EditorSkeleton() = HiqeoSkeleton(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), spacing = 12.dp) {
-    Box(Modifier.fillMaxWidth().weight(1f), Alignment.Center) { SkeletonBlock(Modifier.aspectRatio(0.8f), 4.dp) }
-    SkeletonBlock(Modifier.fillMaxWidth().height(PANEL_HEIGHT - 12.dp))
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(HiqeoMetrics.buttonPairGap)) { repeat(2) { SkeletonBlock(Modifier.weight(1f).height(52.dp), 26.dp) } }
-    Spacer(Modifier.height(0.dp))
 }
 
 /** Tinggi tetap supaya kartu tidak melompat saat alat diganti; hanya panel Teks dengan dua kolom dan warna kustom yang lebih tinggi. */

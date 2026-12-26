@@ -80,10 +80,10 @@ import id.nama.hiqeo.ui.components.GlassSheetPanel
 import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoButtonVariant
 import id.nama.hiqeo.ui.components.HiqeoDialog
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.components.HiqeoOutlinedField
 import id.nama.hiqeo.ui.components.HiqeoPillButton
 import id.nama.hiqeo.ui.components.HiqeoSearchField
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.OfficialBadge
 import id.nama.hiqeo.ui.components.SegmentedSelector
@@ -286,7 +286,7 @@ private fun EmergencyContactsBody(viewModel: EmergencyContactsViewModel, onSignI
     }
 
     when {
-        loadedContacts == null || loadedHiqeo == null || (empty && !state.synced) -> HiqeoSkeleton(rows = 2, rowHeight = 60.dp)
+        loadedContacts == null || loadedHiqeo == null || (empty && !state.synced) -> HiqeoLoading("Memuat kontak darurat…")
         empty -> if (!adding) {
             HiqeoStateView(
                 R.drawable.ic_lucide_phone_call,
@@ -509,7 +509,7 @@ private fun AccountSearch(viewModel: EmergencyContactsViewModel, signedIn: Boole
 private fun AccountRow(user: UserSummaryDto, enabled: Boolean, onInvite: () -> Unit) {
     val c = LocalHiqeoColors.current
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        Avatar(user.avatarUrl, user.label, 42.dp, plusRim = user.hasPlusRim)
+        Avatar(user.avatarUrl, user.label, 42.dp, plusRim = user.hasPlusRim, planId = user.plusPlanId)
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(user.label, Modifier.weight(1f, fill = false), style = hiqeoText(14.5, FontWeight.Bold), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)

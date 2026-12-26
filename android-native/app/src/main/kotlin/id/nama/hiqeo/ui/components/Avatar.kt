@@ -41,8 +41,9 @@ import id.nama.hiqeo.ui.theme.PlusJakartaSans
 
 /**
  * Port `HiqeoUserAvatar`: foto bulat dengan inisial (atau ikon orang) sebagai cadangan. Hanya URL https yang dimuat
- * (lewat klien Coil tanpa token). [plusRim] + [planId] memilih bingkai [avatarBorderFor]; bingkai boleh melewati [size]
- * seperti `Clip.none` Flutter, dan bergerak hanya bila [size] > 40 dp. [fill] dan [ink] = `backgroundColor`/`textColor`.
+ * (lewat klien Coil tanpa token). [plusRim] + [planId] memilih bingkai [avatarBorderFor], jadi keduanya selalu diisi
+ * bersama; bingkai boleh melewati [size] seperti `Clip.none` Flutter, dan bergerak hanya bila [size] > 40 dp.
+ * [fill] dan [ink] = `backgroundColor`/`textColor`.
  */
 @Composable
 fun Avatar(
@@ -88,7 +89,7 @@ fun Avatar(
 }
 
 /** Lebar bingkai di luar foto [size] pada tiap sisi: jarak minimal supaya bingkai tidak menimpa teks di sebelahnya. */
-fun avatarFrameOverflow(size: Dp, plusRim: Boolean, planId: String? = null): Dp = avatarBorderFor(plusRim, planId)?.let { size * ((it.scale - 1f) / 2) } ?: 0.dp
+fun avatarFrameOverflow(size: Dp, plusRim: Boolean, planId: String?): Dp = avatarBorderFor(plusRim, planId)?.let { size * ((it.scale - 1f) / 2) } ?: 0.dp
 
 @Composable
 private fun BoxScope.BorderFrame(border: AvatarBorder, photo: Dp, compact: Boolean, animated: Boolean) {

@@ -75,8 +75,8 @@ import id.nama.hiqeo.ui.components.GradientCard
 import id.nama.hiqeo.ui.components.HiqeoChip
 import id.nama.hiqeo.ui.components.HiqeoDialog
 import id.nama.hiqeo.ui.components.HiqeoIconButton
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.components.HiqeoPullToRefresh
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.LocalHiqeoSnackbar
 import id.nama.hiqeo.ui.components.MeshInk
 import id.nama.hiqeo.ui.components.MeshPalette
@@ -284,7 +284,7 @@ private fun DetailContent(
             }
             Spacer(Modifier.height(16.dp))
             if (pack == null) {
-                HiqeoSkeleton(rows = 3, rowHeight = 128.dp)
+                HiqeoLoading("Memuat detail gunung…")
                 return@Column
             }
             val selected = state.selected

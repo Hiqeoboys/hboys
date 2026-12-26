@@ -11,7 +11,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -27,7 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -45,7 +44,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,7 +69,7 @@ import id.nama.hiqeo.feature.tracking.domain.formatTimer
 import id.nama.hiqeo.feature.tracking.domain.isUsableCoordinate
 import id.nama.hiqeo.feature.trails.domain.TrackPoint
 import id.nama.hiqeo.ui.components.HiqeoChip
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
@@ -183,12 +181,12 @@ fun HistoryTab(all: List<TrackingSession>?, list: LazyListState, padding: Paddin
     }
     LazyColumn(Modifier.fillMaxSize().hiqeoContentWidth(), list, padding) {
         item(key = "filter") {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp), Arrangement.spacedBy(8.dp)) {
-                HistoryFilter.entries.forEach { HiqeoChip(it.label, filter == it, { filter = it }, large = true) }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp).selectableGroup(), Arrangement.spacedBy(8.dp)) {
+                HistoryFilter.entries.forEach { HiqeoChip(it.label, filter == it, { filter = it }, Modifier.weight(1f), large = true, fill = true) }
             }
         }
         if (sessions == null) {
-            item(key = "loading") { HiqeoSkeleton(Modifier.padding(top = 12.dp), rows = 4, rowHeight = 84.dp) }
+            item(key = "loading") { HiqeoLoading("Memuat riwayat…") }
             return@LazyColumn
         }
         if (sessions.isNotEmpty() || onImportStrava != null) item(key = "total") {

@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.components.insetBorder
 import id.nama.hiqeo.R
 import id.nama.hiqeo.core.format.formatClock
@@ -79,7 +80,6 @@ import id.nama.hiqeo.ui.components.DotMatrixText
 import id.nama.hiqeo.ui.components.GooeySelector
 import id.nama.hiqeo.ui.components.GradientCard
 import id.nama.hiqeo.ui.components.HiqeoButton
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.HiqeoTextButton
 import id.nama.hiqeo.ui.components.MeshInk
@@ -104,7 +104,7 @@ fun EstimasiScreen(onBack: () -> Unit, viewModel: EstimateViewModel = hiltViewMo
     val state by viewModel.state.collectAsStateWithLifecycle()
     when (val s = state) {
         is EstimateState.Loaded -> EstimasiContent(s.route, onBack)
-        EstimateState.Loading -> PlusPage(ESTIMATE_TITLE, onBack) { HiqeoSkeleton(rows = 5, rowHeight = 88.dp) }
+        EstimateState.Loading -> PlusPage(ESTIMATE_TITLE, onBack) { HiqeoLoading("Menghitung estimasi…") }
         // Katalog ikut di dalam aplikasi, jadi "coba lagi" tidak akan mengubah hasilnya.
         EstimateState.NotFound -> PlusPage(ESTIMATE_TITLE, onBack) {
             HiqeoStateView(

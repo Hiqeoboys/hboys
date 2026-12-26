@@ -37,4 +37,15 @@ class DotMatrixGlyphTest {
         // '-' = baris 3 penuh; glyph kedua dimulai pada indeks 1.
         assertEquals((0 until 5).map { Triple(1, it, 3) }, dotMatrixCells(" -"))
     }
+
+    @Test
+    fun rodaOdometerMajuSaatNaikDanMundurSaatTurun() {
+        assertEquals(1, wheelPosition("8", 0) - wheelPosition("7", 0))
+        assertEquals(-3, wheelPosition("12", 0) - wheelPosition("15", 0))
+        assertEquals("Puluhan yang sama tidak berputar", wheelPosition("12", 1), wheelPosition("15", 1))
+        val blank = wheelPosition("", 0)
+        assertEquals("Tempat kosong menunjuk spasi", blank, wheelPosition("9", 1))
+        assertEquals("Karakter asing menunjuk spasi", blank, wheelPosition("x", 0))
+        assertEquals(blank - 1, wheelPosition("-3", 1))
+    }
 }

@@ -95,12 +95,11 @@ import id.nama.hiqeo.feature.social.domain.socialTimeShort
 import id.nama.hiqeo.ui.components.GlassSheetHost
 import id.nama.hiqeo.ui.components.GooeySelector
 import id.nama.hiqeo.ui.components.HiqeoDialog
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.components.HiqeoOutlinedField
 import id.nama.hiqeo.ui.components.HiqeoPullToRefresh
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.HiqeoTabHeader
-import id.nama.hiqeo.ui.components.SkeletonRow
 import id.nama.hiqeo.ui.components.SnackbarEffect
 import id.nama.hiqeo.ui.components.TelemetrySurface
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
@@ -350,9 +349,7 @@ private fun LazyListScope.communityItems(
         list == null && state.message != null -> item(key = "error") {
             HiqeoStateView(R.drawable.ic_lucide_wifi_off, "Komunitas belum bisa dimuat", state.message, actionLabel = "Coba lagi", onAction = onRetry, isError = true)
         }
-        list == null -> item(key = "loading") {
-            HiqeoSkeleton(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), spacing = 34.dp) { repeat(5) { SkeletonRow(48.dp) } }
-        }
+        list == null -> item(key = "loading") { HiqeoLoading("Memuat komunitas…") }
         list.items.isEmpty() -> item(key = "empty") {
             HiqeoStateView(
                 R.drawable.ic_lucide_users,

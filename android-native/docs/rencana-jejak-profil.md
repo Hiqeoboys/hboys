@@ -234,7 +234,7 @@ Aturan kirim:
 
 | Keadaan | Tampilan |
 |---|---|
-| Memuat | `HiqeoSkeleton` mengikuti susunan postingan |
+| Memuat | `HiqeoLoading` (dulu `HiqeoSkeleton`; diganti di Batch 10) |
 | Tamu | Ajakan masuk dengan tombol |
 | Kosong | "Belum ada Jejak. Bagikan yang pertama." dengan tombol |
 | Tanpa sinyal, ada cache | Isi terakhir dengan keterangan offline |

@@ -59,12 +59,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.glass.glassSource
 import dev.chrisbanes.haze.rememberHazeState
 import id.nama.hiqeo.R
@@ -82,10 +82,8 @@ import id.nama.hiqeo.feature.social.domain.chatTime
 import id.nama.hiqeo.feature.social.domain.dropDuplicateMentions
 import id.nama.hiqeo.feature.social.domain.parseServerInstant
 import id.nama.hiqeo.ui.components.GlassSheetHost
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.HiqeoTextButton
-import id.nama.hiqeo.ui.components.SkeletonBlock
 import id.nama.hiqeo.ui.glass.LiquidGlassSurface
 import id.nama.hiqeo.ui.glass.LocalHazeState
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
@@ -565,7 +563,7 @@ private fun ChatDialogs(panel: ChatPanel?, roomName: String, target: CommunityMe
 /** Isi ruang tanpa pesan: memuat, gagal, atau belum ada percakapan. */
 @Composable
 private fun EmptyRoom(state: ChatUiState, canChat: Boolean, onRetry: () -> Unit, modifier: Modifier) {
-    if (state.loading) return ChatSkeleton(modifier)
+    if (state.loading) return HiqeoLoading("Memuat pesan…", modifier.fillMaxSize())
     Box(modifier.fillMaxSize().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
         when {
             state.loadFailed -> HiqeoStateView(R.drawable.ic_material_wifi_off, "Pesan belum bisa dimuat", "Periksa koneksi internetmu lalu coba lagi.", actionLabel = "Coba lagi", onAction = onRetry, isError = true)
@@ -619,33 +617,3 @@ private fun LockedBar(grace: Boolean, modifier: Modifier, onUpgrade: () -> Unit)
 private val BAR_HEIGHT: Dp = 52.dp
 private val REPLY_BAR_SPACE = 64.dp
 private const val HIGHLIGHT_MS = 1_600L
-
-/** Gelembung kosong dari bawah, tempat pesan terbaru akan muncul. */
-@Composable
-private fun ChatSkeleton(modifier: Modifier) {
-    val room = chatRoomColors()
-    Box(modifier.fillMaxSize().padding(horizontal = CHAT_SIDE), contentAlignment = Alignment.BottomCenter) {
-        HiqeoSkeleton(spacing = 11.dp) {
-            SKELETON_BUBBLES.forEach { (mine, width, height) ->
-                if (mine) {
-                    SkeletonBlock(Modifier.align(Alignment.End).fillMaxWidth(width).height(height), color = room.outgoingFill)
-                } else {
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        SkeletonBlock(Modifier.padding(horizontal = 7.dp).size(30.dp), 15.dp, room.incomingFill)
-                        Spacer(Modifier.width(8.dp))
-                        SkeletonBlock(Modifier.fillMaxWidth(width).height(height), color = room.incomingFill)
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** Pesan sendiri atau bukan, porsi lebar, dan tinggi. */
-private val SKELETON_BUBBLES = listOf(
-    Triple(false, 0.62f, 74.dp),
-    Triple(true, 0.46f, 46.dp),
-    Triple(false, 0.74f, 92.dp),
-    Triple(false, 0.5f, 56.dp),
-    Triple(true, 0.68f, 66.dp),
-)

@@ -15,6 +15,8 @@ import id.nama.hiqeo.testAead
 import id.nama.hiqeo.testDataStore
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -60,5 +62,14 @@ class EstimateViewModelTest {
         val route = (settled(pack.id, trail.id) as EstimateState.Loaded).route
         assertEquals("${pack.name} · ${trail.name}", route.name)
         assertTrue(route.metrics.distanceM > 0)
+    }
+
+    @Test
+    fun katalogYangSudahDibacaLangsungTampilTanpaKeadaanMemuat() {
+        assertNull(catalog.loadedPacks)
+        val pack = runBlocking { catalog.packs().first() }
+        assertSame(pack, catalog.loadedPacks!!.first())
+        val viewModel = EstimateViewModel(SavedStateHandle(mapOf("mountainId" to pack.id, "trailId" to pack.pack.trails.first().id)), catalog, GpxRepository(api, tmp.newFolder()))
+        assertTrue(viewModel.state.value is EstimateState.Loaded)
     }
 }

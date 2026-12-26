@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -115,6 +114,8 @@ import id.nama.hiqeo.feature.weather.domain.postsForDay
 import id.nama.hiqeo.ui.components.DotMatrixText
 import id.nama.hiqeo.ui.components.GooeySelector
 import id.nama.hiqeo.ui.components.GradientCard
+import id.nama.hiqeo.ui.components.HiqeoLoading
+import id.nama.hiqeo.ui.components.HiqeoLoadingRow
 import id.nama.hiqeo.ui.components.HiqeoTextButton
 import id.nama.hiqeo.ui.components.MeshInk
 import id.nama.hiqeo.ui.components.MeshPalette
@@ -154,7 +155,7 @@ internal fun CuacaRuteContent(state: CuacaRuteState, onBack: () -> Unit, onRefre
         val result = state.result
         when {
             result != null -> Forecast(state, result, now, onRefresh)
-            state.loading -> ForecastSkeleton()
+            state.loading -> HiqeoLoading("Memuat prakiraan cuaca…")
             else -> PlusEmptyState(
                 "Cuaca belum tersedia",
                 state.error ?: "Prakiraan cuaca rute belum bisa dimuat. Periksa koneksi internet lalu coba lagi agar tersimpan untuk dipakai offline.",
@@ -203,44 +204,8 @@ private fun ColumnScope.Attribution(state: CuacaRuteState, result: RouteWeatherR
         Spacer(Modifier.width(8.dp))
         HiqeoTextButton("Perbarui", onRefresh, enabled = !state.loading, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp))
     }
-    if (state.loading) LoadingRow("Memperbarui prakiraan...", 14.dp, Modifier.padding(top = 12.dp))
+    if (state.loading) HiqeoLoadingRow("Memperbarui prakiraan…", Modifier.padding(top = 12.dp))
     if (state.error != null) PlusNotice("${state.error} Data tersimpan tetap dipakai.", R.drawable.ic_lucide_triangle_alert, Modifier.padding(top = 12.dp))
-}
-
-@Composable
-private fun LoadingRow(text: String, size: Dp, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        CircularProgressIndicator(Modifier.size(size), color = LocalHiqeoColors.current.primary, strokeWidth = 2.dp)
-        Spacer(Modifier.width(10.dp))
-        Text(text, style = MaterialTheme.typography.bodySmall, color = LocalHiqeoColors.current.textSecondary)
-    }
-}
-
-@Composable
-private fun ColumnScope.ForecastSkeleton() {
-    val c = LocalHiqeoColors.current
-    val bar = c.hairline.copy(alpha = 0.75f)
-    @Composable
-    fun Bar(width: Dp, height: Dp, radius: Dp = 4.dp) = Box(Modifier.size(width, height).background(bar, RoundedCornerShape(radius)))
-    Column(
-        Modifier.padding(top = 8.dp).fillMaxWidth().height(136.dp).background(c.secondary.copy(alpha = 0.35f), RoundedCornerShape(26.dp)).padding(20.dp),
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Bar(120.dp, 11.dp)
-        Spacer(Modifier.height(14.dp))
-        Bar(100.dp, 36.dp, 8.dp)
-        Spacer(Modifier.height(12.dp))
-        Bar(170.dp, 11.dp)
-    }
-    OpenCanvasDivider(verticalSpacing = 26.dp)
-    repeat(3) {
-        if (it > 0) OpenCanvasDivider()
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Bar(116.dp, 14.dp)
-            Bar(68.dp, 14.dp)
-        }
-    }
-    LoadingRow("Memuat prakiraan cuaca rute...", 16.dp, Modifier.padding(top = 24.dp))
 }
 
 /** Indeks hari yang bisa dipilih. Hari yang sudah lewat di prakiraan tersimpan dilewati, kecuali tidak ada hari lain. */

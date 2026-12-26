@@ -30,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -52,6 +53,7 @@ import com.mapbox.maps.extension.style.layers.generated.circleLayer
 import id.nama.hiqeo.R
 import id.nama.hiqeo.core.geo.LatLng
 import id.nama.hiqeo.core.network.internetAvailability
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.hiqeoText
 
@@ -71,8 +73,10 @@ internal fun TrailPreviewMap(points: List<LatLng>, trailName: String, saved: Boo
     val key = PreviewKey(points, satellite, attempt)
     val issue = failure?.takeIf { it.first == key }?.second?.let { mapIssue(it == MapLoadingErrorType.STYLE, it != MapLoadingErrorType.STYLE, online, saved) }
     LaunchedEffect(online) { if (online && failure?.first == key) attempt++ }
+    /** Sampai gaya pertama siap, tempatnya hanya berisi keterangan memuat, bukan kotak kosong. */
+    var ready by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(20.dp)
-    Box(modifier.fillMaxWidth().height(204.dp).clip(shape).background(LocalHiqeoColors.current.secondary)) {
+    Box(modifier.fillMaxWidth().height(204.dp).clip(shape)) {
         AndroidView(
             // TextureView: SurfaceView tidak ikut terpotong sudut bulat maupun terbawa gulir halaman.
             factory = {
@@ -84,7 +88,10 @@ internal fun TrailPreviewMap(points: List<LatLng>, trailName: String, saved: Boo
                         when (error.type) {
                             MapLoadingErrorType.STYLE -> {
                                 failure = shown to error.type
-                                loadBlankStyle { style -> style.drawPreviewRoute(shown.points) }
+                                loadBlankStyle { style ->
+                                    style.drawPreviewRoute(shown.points)
+                                    ready = true
+                                }
                                 fitPreview(shown.points, top = 58) // Rute tidak tertutup pil penjelasan.
                             }
                             MapLoadingErrorType.TILE, MapLoadingErrorType.SOURCE -> failure = shown to error.type
@@ -93,15 +100,16 @@ internal fun TrailPreviewMap(points: List<LatLng>, trailName: String, saved: Boo
                     }
                 }
             },
-            modifier = Modifier.fillMaxSize(),
-            update = { it.showPreview(key) },
+            modifier = Modifier.fillMaxSize().alpha(if (ready) 1f else 0f),
+            update = { it.showPreview(key) { ready = true } },
             onRelease = { it.onDestroy() },
         )
-        Box(Modifier.fillMaxSize().clickable(onClickLabel = "Buka peta $trailName", role = Role.Button, onClick = onOpen).border(0.75.dp, LocalHiqeoColors.current.hairline, shape))
+        if (!ready) HiqeoLoading("Memuat peta jalur…", Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().clickable(onClickLabel = "Buka peta $trailName", role = Role.Button, onClick = onOpen).border(0.75.dp, if (ready) LocalHiqeoColors.current.hairline else Color.Transparent, shape))
         if (issue != null) {
             PreviewPill(issue.title, R.drawable.ic_lucide_wifi_off, Modifier.align(Alignment.TopStart).padding(10.dp).semantics { liveRegion = LiveRegionMode.Polite })
         }
-        MapPillButton(if (satellite) "Satelit" else "Default", if (satellite) "Ganti ke peta default" else "Ganti ke peta satelit", Modifier.align(Alignment.BottomEnd).padding(6.dp)) {
+        if (ready) MapPillButton(if (satellite) "Satelit" else "Default", if (satellite) "Ganti ke peta default" else "Ganti ke peta satelit", Modifier.align(Alignment.BottomEnd).padding(6.dp)) {
             satellite = !satellite
         }
     }
@@ -130,10 +138,13 @@ private fun PreviewPill(label: String, @DrawableRes icon: Int, modifier: Modifie
 
 private data class PreviewKey(val points: List<LatLng>, val satellite: Boolean, val attempt: Int)
 
-private fun MapView.showPreview(key: PreviewKey) {
+private fun MapView.showPreview(key: PreviewKey, onReady: () -> Unit) {
     if (getTag(R.id.map_style_tag) == key) return
     setTag(R.id.map_style_tag, key)
-    loadTrailStyle(key.satellite) { it.drawPreviewRoute(key.points) }
+    loadTrailStyle(key.satellite) {
+        it.drawPreviewRoute(key.points)
+        onReady()
+    }
     fitPreview(key.points, top = 30)
 }
 

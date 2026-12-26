@@ -10,6 +10,10 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import id.nama.hiqeo.R
+import id.nama.hiqeo.core.plus.ANNUAL_PLANS
+import id.nama.hiqeo.core.plus.LIFETIME_PLANS
+import id.nama.hiqeo.core.plus.STUDENT_PLANS
+import id.nama.hiqeo.core.plus.normalizePlanId
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -21,25 +25,15 @@ enum class AvatarBorder(@param:DrawableRes val asset: Int, val scale: Float, val
     Student(R.drawable.avatar_border_student, 1.36f, 0.85f),
 }
 
-private val ULTIMA_PLANS = setOf("lifetime", "founding", "founder", "ultima", "plus_ultima", "plus_founding")
-private val ANNUAL_PLANS = setOf("annual", "tahunan", "yearly", "plus_annual")
-
-// `student_alam` adalah id paket pelajar di `GET /v1/plus/config`; daftar Flutter belum memuatnya.
-private val STUDENT_PLANS = setOf("student_annual", "mahasiswa", "student", "pelajar", "plus_student", "student_alam")
-
 /**
- * Port `_resolveBorderTier`: [plusRim] = `has_plus_rim` server atau Plus aktif milik sendiri. Tanpa [planId] server
- * hanya menjamin rim, yang di Flutter tampil sebagai bingkai tahunan. Paket Starter memakai avatar polos.
+ * [plusRim] = `has_plus_rim` server atau Plus aktif milik sendiri; paketnya dikenali lewat set yang sama dengan server.
+ * Paket Starter memakai avatar polos seperti Flutter. Paket yang tidak diketahui juga polos: bingkai tidak pernah ditebak.
  */
-fun avatarBorderFor(plusRim: Boolean, planId: String? = null): AvatarBorder? {
-    if (!plusRim) return null
-    val plan = planId?.trim()?.lowercase().orEmpty()
-    return when {
-        plan.isEmpty() || plan in ANNUAL_PLANS -> AvatarBorder.Annual
-        plan in ULTIMA_PLANS -> AvatarBorder.Ultima
-        plan in STUDENT_PLANS -> AvatarBorder.Student
-        else -> null
-    }
+fun avatarBorderFor(plusRim: Boolean, planId: String?): AvatarBorder? = if (!plusRim) null else when (normalizePlanId(planId)) {
+    in LIFETIME_PLANS -> AvatarBorder.Ultima
+    in STUDENT_PLANS -> AvatarBorder.Student
+    in ANNUAL_PLANS -> AvatarBorder.Annual
+    else -> null
 }
 
 /** `_ultimaObsidianInkFilter`: tinta naga hitam dibalik jadi krem pucat di tema gelap. */

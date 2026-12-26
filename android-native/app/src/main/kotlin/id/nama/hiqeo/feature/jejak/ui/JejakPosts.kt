@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -65,8 +66,9 @@ import id.nama.hiqeo.ui.components.Avatar
 import id.nama.hiqeo.ui.components.DotMatrixText
 import id.nama.hiqeo.ui.components.GradientCard
 import id.nama.hiqeo.ui.components.HiqeoDialog
+import id.nama.hiqeo.ui.components.HiqeoLoading
+import id.nama.hiqeo.ui.components.HiqeoLoadingRow
 import id.nama.hiqeo.ui.components.HiqeoPillButton
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.MenuAction
 import id.nama.hiqeo.ui.components.MeshInk
@@ -76,9 +78,6 @@ import id.nama.hiqeo.ui.components.OpenCanvasDivider
 import id.nama.hiqeo.ui.components.OverflowMenu
 import id.nama.hiqeo.ui.components.PhotoCounter
 import id.nama.hiqeo.ui.components.PhotoPagerViewer
-import id.nama.hiqeo.ui.components.SkeletonBlock
-import id.nama.hiqeo.ui.components.SkeletonLines
-import id.nama.hiqeo.ui.components.SkeletonRow
 import id.nama.hiqeo.ui.components.scaleDownToWidth
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.hiqeoText
@@ -158,14 +157,14 @@ fun JejakPromptHost(prompts: JejakPrompts, list: JejakList) {
 /** Tujuan dari sebuah postingan. [onProfile] null: daftarnya sudah berada di profil penulisnya, jadi baris penulis tidak ditampilkan. */
 class JejakLinks(val onProfile: ((String) -> Unit)?, val onMountain: (String) -> Unit, val onComments: (JejakPostDto) -> Unit)
 
-/** Isi daftar Jejak: kerangka, galat, keadaan kosong ([empty]), postingan, dan halaman berikutnya. */
+/** Isi daftar Jejak: memuat, galat, keadaan kosong ([empty]), postingan, dan halaman berikutnya. */
 fun LazyListScope.jejakItems(state: JejakListState, list: JejakList, prompts: JejakPrompts, myId: String?, links: JejakLinks, empty: @Composable () -> Unit) {
     val posts = state.posts
     when {
         posts == null && state.error != null -> item(key = "jejak_error") {
             HiqeoStateView(R.drawable.ic_lucide_wifi_off, "Jejak belum bisa dimuat", state.error, Modifier.padding(top = 8.dp), actionLabel = "Coba lagi", onAction = list::refresh, isError = true)
         }
-        posts == null -> item(key = "jejak_loading") { JejakSkeleton(author = links.onProfile != null) }
+        posts == null -> item(key = "jejak_loading") { HiqeoLoading("Memuat Jejak…") }
         posts.isEmpty() -> item(key = "jejak_empty") { empty() }
         else -> {
             if (state.offline) item(key = "jejak_offline") {
@@ -183,20 +182,9 @@ fun LazyListScope.jejakItems(state: JejakListState, list: JejakList, prompts: Je
                     }
                 } else {
                     LaunchedEffect(state.nextCursor) { list.loadMore() }
-                    JejakSkeleton(author = links.onProfile != null, posts = 1)
+                    HiqeoLoadingRow("Memuat Jejak berikutnya…", Modifier.padding(vertical = 20.dp))
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun JejakSkeleton(author: Boolean, posts: Int = 2) = HiqeoSkeleton(Modifier.padding(vertical = 16.dp), spacing = 28.dp) {
-    repeat(posts) {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            if (author) SkeletonRow(40.dp)
-            SkeletonLines()
-            SkeletonBlock(Modifier.fillMaxWidth().height(180.dp), 20.dp)
         }
     }
 }
@@ -231,7 +219,7 @@ private fun JejakHeader(post: JejakPostDto, mine: Boolean, onProfile: ((String) 
             MetaLine(meta, post.isHidden, Modifier.weight(1f))
         } else {
             Row(Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = "Buka profil") { onProfile(post.authorId) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Avatar(post.avatarUrl, author.label, 40.dp, plusRim = post.hasPlusRim)
+                Avatar(post.avatarUrl, author.label, 40.dp, plusRim = post.hasPlusRim, planId = post.plusPlanId)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -286,17 +274,32 @@ private fun Caption(text: String) {
 private fun JejakPhoto(photo: JejakMediaDto, count: Int, author: String, onClick: () -> Unit) {
     val c = LocalHiqeoColors.current
     var broken by remember(photo.id) { mutableStateOf(false) }
+    var loading by remember(photo.id) { mutableStateOf(true) }
     Box(
         Modifier
             .fillMaxWidth()
             .aspectRatio(jejakPhotoRatio(photo))
             .clip(RoundedCornerShape(20.dp))
-            .background(c.secondary)
+            .background(if (broken) c.secondary else Color.Transparent)
             .clickable(role = Role.Button, onClickLabel = "Lihat foto", onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         if (broken) Icon(painterResource(R.drawable.ic_material_broken_image), contentDescription = null, Modifier.size(28.dp), tint = c.textSecondary)
-        AsyncImage(photo.publicUrl, if (count > 1) "Foto Jejak $author, 1 dari $count" else "Foto Jejak $author", Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onError = { broken = true }, onSuccess = { broken = false })
+        if (loading) HiqeoLoading("Memuat foto…", Modifier.fillMaxSize())
+        AsyncImage(
+            photo.publicUrl,
+            if (count > 1) "Foto Jejak $author, 1 dari $count" else "Foto Jejak $author",
+            Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+            onError = {
+                broken = true
+                loading = false
+            },
+            onSuccess = {
+                broken = false
+                loading = false
+            },
+        )
         if (count > 1) PhotoCounter(1, count, Modifier.align(Alignment.TopEnd).padding(10.dp).clearAndSetSemantics {})
     }
 }

@@ -42,8 +42,8 @@ import id.nama.hiqeo.core.format.formatKm
 import id.nama.hiqeo.feature.map.domain.MountainDownloadStatus
 import id.nama.hiqeo.feature.map.domain.MountainPack
 import id.nama.hiqeo.ui.components.HiqeoChip
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.components.HiqeoSearchField
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.HiqeoTabColumn
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
@@ -62,7 +62,7 @@ fun MountainListScreen(onOpen: (String) -> Unit, viewModel: MountainListViewMode
         item(key = "provinces") { ProvinceChips(state.provinces, state.province, viewModel::setProvince, Modifier.padding(top = 12.dp)) }
         if (!state.online) item(key = "offline") { OfflineBanner(Modifier.padding(top = 12.dp)) }
         when {
-            state.loading -> item(key = "loading") { HiqeoSkeleton(Modifier.padding(top = 18.dp), rows = 5, rowHeight = 88.dp) }
+            state.loading -> item(key = "loading") { HiqeoLoading("Memuat daftar gunung…") }
             state.visible.isEmpty() -> item(key = "empty") {
                 val searching = state.query.isNotBlank()
                 val empty = emptyCatalog(searching, state.province)

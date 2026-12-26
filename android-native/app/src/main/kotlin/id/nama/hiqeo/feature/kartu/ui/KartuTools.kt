@@ -141,7 +141,7 @@ private fun PresetPanel(presets: List<KartuPreset>, style: KartuStyle, photoAspe
                     Box(Modifier.border(2.dp, if (selected) c.textPrimary else Color.Transparent, frame).padding(4.dp)) {
                         val slot = Modifier.within(if (style.ratio.aspect(photoAspect) >= 1f) 80.dp else 96.dp, style.ratio.aspect(photoAspect)).clip(RoundedCornerShape(3.dp))
                         val thumb = thumbs[preset]
-                        if (thumb != null) Image(thumb, null, slot) else Box(slot.background(c.secondary))
+                        if (thumb != null) Image(thumb, null, slot) else Box(slot)
                     }
                 }
                 Text(

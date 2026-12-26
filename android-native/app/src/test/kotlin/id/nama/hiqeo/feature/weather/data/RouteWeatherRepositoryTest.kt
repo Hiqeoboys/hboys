@@ -12,6 +12,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -122,6 +123,24 @@ class RouteWeatherRepositoryTest {
         val stale = repo.loadForTarget("merbabu_selo", "Merbabu", LatLng(-7.45, 110.44), 1800.0, 3142.0)
         assertTrue(stale.fromCache)
         assertEquals(first.savedAtUtc, stale.savedAtUtc)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun prakiraanSegarDibacaDariMemoriTanpaDisk() = runBlocking {
+        server.enqueue(MockResponse().setBody(validBody))
+        val target = suspend { repo.loadForTarget("merbabu_selo", "Merbabu", LatLng(-7.45, 110.44), 1800.0, 3142.0) }
+        val first = target()
+        val again = target()
+        assertSame(first.forecast, again.forecast)
+        assertTrue("Ditandai sebagai data tersimpan, seperti hasil baca disk", again.fromCache)
+        // Ketinggian dari GPX baru tersedia: suhunya dihitung ulang, bukan memakai hasil lama.
+        val corrected = repo.loadForTarget("merbabu_selo", "Merbabu", LatLng(-7.45, 110.44), 1900.0, 3000.0)
+        assertEquals(3000.0, corrected.forecast.summitElevationM!!, 0.0)
+        assertEquals(1, server.requestCount)
+        // Tarik-segarkan selalu ke server.
+        server.enqueue(MockResponse().setBody(validBody))
+        assertFalse(repo.loadForTarget("merbabu_selo", "Merbabu", LatLng(-7.45, 110.44), 1800.0, 3142.0, forceRefresh = true).fromCache)
         assertEquals(2, server.requestCount)
     }
 }

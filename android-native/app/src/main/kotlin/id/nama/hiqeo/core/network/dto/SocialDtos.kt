@@ -17,6 +17,7 @@ data class FriendshipDto(
     @SerialName("avatar_url") val avatarUrl: String? = null,
     @SerialName("is_official") val isOfficial: Boolean = false,
     @SerialName("has_plus_rim") val hasPlusRim: Boolean = false,
+    @SerialName("plus_plan_id") val plusPlanId: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
 ) {
     val label: String

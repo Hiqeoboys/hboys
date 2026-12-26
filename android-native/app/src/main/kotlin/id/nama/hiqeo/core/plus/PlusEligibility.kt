@@ -10,11 +10,14 @@ internal val LIFETIME_PLANS = setOf(
     "lifetime", "founding", "founder", "ultima", "plus_ultima", "plus_founding", "lifetime_ultima", "hiqeo_plus_ultima", "hiqeo_plus_lifetime",
 )
 
-internal val SOCIAL_PLANS = setOf(
+internal val STUDENT_PLANS = setOf(
     "student", "student_annual", "student_yearly", "student_alam", "mahasiswa", "mahasiswa_tahunan", "pelajar", "pelajar_tahunan",
-    "plus_student", "plus_student_annual", "plus_student_yearly", "hiqeo_plus_student", "annual", "tahunan", "yearly", "plus_annual",
-    "plus_yearly", "hiqeo_plus_annual",
-) + LIFETIME_PLANS
+    "plus_student", "plus_student_annual", "plus_student_yearly", "hiqeo_plus_student",
+)
+
+internal val ANNUAL_PLANS = setOf("annual", "tahunan", "yearly", "plus_annual", "plus_yearly", "hiqeo_plus_annual")
+
+internal val SOCIAL_PLANS = STUDENT_PLANS + ANNUAL_PLANS + LIFETIME_PLANS
 
 internal val KNOWN_PLUS_PLANS = SOCIAL_PLANS + setOf(
     "starter", "trip_pass_3d", "plus_starter", "single", "single_hike", "one_time", "ticket", "1x", "alam_monthly", "monthly", "monthly_starter",

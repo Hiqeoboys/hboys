@@ -56,10 +56,10 @@ import id.nama.hiqeo.feature.plus.domain.StudentStatus
 import id.nama.hiqeo.feature.plus.domain.studentFormErrors
 import id.nama.hiqeo.ui.components.GlassSheetHost
 import id.nama.hiqeo.ui.components.HiqeoButton
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.components.HiqeoOutlinedField
 import id.nama.hiqeo.ui.components.HiqeoPillButton
 import id.nama.hiqeo.ui.components.HiqeoSheet
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.HiqeoTextButton
 import id.nama.hiqeo.ui.components.MenuRow
@@ -67,7 +67,6 @@ import id.nama.hiqeo.ui.components.MeshInk
 import id.nama.hiqeo.ui.components.MeshPalette
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
 import id.nama.hiqeo.ui.components.SegmentedSelector
-import id.nama.hiqeo.ui.components.SkeletonBlock
 import id.nama.hiqeo.ui.components.SnackbarEffect
 import id.nama.hiqeo.ui.components.TelemetrySurface
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
@@ -130,10 +129,7 @@ fun StudentVerificationScreen(onBack: () -> Unit, onSignIn: () -> Unit, onContin
                 null -> when {
                     !state.signedIn -> PlusEmptyState("Masuk akun dulu", "Status pelajar menempel ke akunmu, jadi verifikasinya butuh akun Hiqeo.", R.drawable.ic_lucide_user, "Masuk akun", onSignIn)
                     state.loadError != null -> HiqeoStateView(R.drawable.ic_lucide_wifi_off, "Status belum bisa dimuat", state.loadError.orEmpty(), actionLabel = "Periksa lagi", onAction = viewModel::refresh, isError = true)
-                    else -> HiqeoSkeleton {
-                        SkeletonBlock(Modifier.fillMaxWidth().height(52.dp))
-                        SkeletonBlock(Modifier.fillMaxWidth().height(150.dp))
-                    }
+                    else -> HiqeoLoading("Memeriksa status pelajar…")
                 }
                 is StudentStatus.Approved -> ApprovedCard(status)
                 is StudentStatus.Pending -> {

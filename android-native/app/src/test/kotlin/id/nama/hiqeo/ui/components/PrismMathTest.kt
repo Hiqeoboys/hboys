@@ -1,5 +1,6 @@
 package id.nama.hiqeo.ui.components
 
+import id.nama.hiqeo.core.plus.SOCIAL_PLANS
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -26,12 +27,20 @@ class PrismMathTest {
 
     @Test
     fun bingkaiAvatarSesuaiPaket() {
-        assertNull(avatarBorderFor(false, "annual"))
-        assertEquals(AvatarBorder.Annual, avatarBorderFor(true))
-        assertEquals(AvatarBorder.Annual, avatarBorderFor(true, " Annual "))
-        assertEquals(AvatarBorder.Ultima, avatarBorderFor(true, "founding"))
-        assertEquals(AvatarBorder.Student, avatarBorderFor(true, "student_annual"))
-        assertNull(avatarBorderFor(true, "starter"))
+        // Setiap ID yang diberi bingkai server (`FULL_SOCIAL_PLANS` di backend/src/utils/plus.ts).
+        val plans = mapOf(
+            AvatarBorder.Student to listOf(
+                "student", "student_annual", "student_yearly", "student_alam", "mahasiswa", "mahasiswa_tahunan", "pelajar", "pelajar_tahunan",
+                "plus_student", "plus_student_annual", "plus_student_yearly", "hiqeo_plus_student",
+            ),
+            AvatarBorder.Annual to listOf("annual", "tahunan", "yearly", "plus_annual", "plus_yearly", "hiqeo_plus_annual", " Annual "),
+            AvatarBorder.Ultima to listOf("ultima", "founding", "lifetime", "plus_ultima", " Founder "),
+        )
+        plans.forEach { (border, ids) -> ids.forEach { assertEquals(it, border, avatarBorderFor(true, it)) } }
+        assertEquals("Tidak ada paket sosial tanpa bingkai", emptyList<String>(), SOCIAL_PLANS.filter { avatarBorderFor(true, it) == null })
+        // Starter memakai avatar polos; paket yang tidak diketahui tidak pernah ditebak sebagai Tahunan.
+        listOf("starter", "trip_pass_3d", "alam_monthly", "free", "paket_baru", "", null).forEach { assertNull("$it", avatarBorderFor(true, it)) }
+        plans.values.flatten().forEach { assertNull(it, avatarBorderFor(false, it)) }
     }
 
     @Test

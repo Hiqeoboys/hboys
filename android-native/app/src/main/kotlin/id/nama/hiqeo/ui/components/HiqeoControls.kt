@@ -99,9 +99,10 @@ fun <T> SegmentedSelector(options: List<T>, selected: T, onSelect: (T) -> Unit, 
  * Pil filter (`_ChapterChip` Flutter, pengganti `FilterChip`): tinggi visual 34 dp, area sentuh minimal 48 dp,
  * terpilih = `primary`/`onPrimary`, semantik `selected`, tekan skala 0,97, haptik `SegmentTick`. Label tidak dipotong.
  * [large] = chip provinsi `mountain_list_page`: tinggi visual 44 dp, teks 13,5 sp, dan label nonaktif `textPrimary`.
+ * [fill] = lebarnya ditentukan induk (`weight`): labelnya di tengah dan menyusut bila tidak muat, tidak membungkus.
  */
 @Composable
-fun HiqeoChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, large: Boolean = false) {
+fun HiqeoChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, large: Boolean = false, fill: Boolean = false) {
     val c = LocalHiqeoColors.current
     val haptic = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
@@ -117,11 +118,12 @@ fun HiqeoChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: M
                 onClick()
             }
             .insetBorder(if (large) 1.dp else 0.9.dp, if (selected) c.primary else c.hairline, CircleShape)
-            .padding(horizontal = if (large) 16.dp else 14.dp, vertical = 5.dp),
+            .padding(horizontal = if (fill) 8.dp else if (large) 16.dp else 14.dp, vertical = 5.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
+            if (fill) Modifier.scaleDownToWidth() else Modifier,
             style = if (large) CHIP_TEXT.copy(fontSize = 13.5.sp) else CHIP_TEXT,
             color = if (selected) c.onPrimary else if (large) c.textPrimary else c.textSecondary,
         )

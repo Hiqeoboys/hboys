@@ -114,8 +114,8 @@ import id.nama.hiqeo.ui.components.GradientCard
 import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoButtonVariant
 import id.nama.hiqeo.ui.components.HiqeoChip
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.components.HiqeoSheet
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoSwitch
 import id.nama.hiqeo.ui.components.MeshInk
 import id.nama.hiqeo.ui.components.MetricCell
@@ -160,7 +160,7 @@ fun RecapScreen(onBack: () -> Unit, onStartActivity: () -> Unit, onOpenPlans: ()
 private fun RecapPage(ui: RecapUi, onBack: () -> Unit, onStartActivity: () -> Unit, onOpenPlans: () -> Unit, viewModel: RecapViewModel) {
     when (val state = ui) {
         RecapUi.Locked -> PlusLockedPage(TITLE, "Lihat setahun langkahmu sebagai punggungan gunung, dari hari terberat sampai titik tertinggi, lalu bagikan posternya.", onBack, onOpenPlans)
-        RecapUi.Loading -> PlusPage(TITLE, onBack) { HiqeoSkeleton(rows = 3, rowHeight = 220.dp) }
+        RecapUi.Loading -> PlusPage(TITLE, onBack) { HiqeoLoading("Menyusun rekap…") }
         RecapUi.Failed -> PlusPage(TITLE, onBack) {
             PlusEmptyState("Rekap belum bisa dibuka", "Riwayat aktivitas belum dapat dibaca.", R.drawable.ic_lucide_circle_alert, "Coba lagi", viewModel::retry)
         }
@@ -699,7 +699,7 @@ private fun VideoPreview(file: File, modifier: Modifier) {
 private fun PosterPreview(poster: Bitmap?, modifier: Modifier) {
     val c = LocalHiqeoColors.current
     val shape = RoundedCornerShape(22.dp)
-    Box(modifier.width(236.dp).aspectRatio(POSTER_WIDTH.toFloat() / POSTER_HEIGHT).dropShadow(shape, HiqeoShadow.telemetry(c.isDark)).clip(shape).background(c.secondary)) {
-        if (poster != null) Image(poster.asImageBitmap(), "Pratinjau poster rekap", Modifier.fillMaxSize())
-    }
+    val frame = modifier.width(236.dp).aspectRatio(POSTER_WIDTH.toFloat() / POSTER_HEIGHT)
+    if (poster == null) return HiqeoLoading("Menggambar poster…", frame)
+    Image(poster.asImageBitmap(), "Pratinjau poster rekap", frame.dropShadow(shape, HiqeoShadow.telemetry(c.isDark)).clip(shape))
 }

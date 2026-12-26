@@ -14,6 +14,8 @@ Lokasi berkas relatif terhadap `app/src/main/kotlin/id/nama/hiqeo/`. Nomor baris
 
 **Status 25 Desember 2026 (2):** Batch 8 (Lacak, Beranda, Analitik, Riwayat, Kartu, Profil publik, dan Cuaca Rute) selesai di kode, menunggu uji di HP fisik.
 
+**Status 26 Desember 2026:** Batch 10 (kartu cuaca Beranda, pemuatan, bingkai paket, centang admin, dan saringan Riwayat) selesai di kode, menunggu pemasangan backend dan uji di HP fisik. Kerangka bertonal dari Batch 2 sampai 5 diganti `HiqeoLoading`, dan tombol SOS di header Beranda dihapus.
+
 ## Ringkasan
 
 - **Tidak ada rute stub.** Ke-30 rute di `ui/HiqeoNavHost.kt` membuka layar sungguhan. Yang belum ada adalah fitur Flutter tertentu (bagian 2).
@@ -51,7 +53,7 @@ Status: `Belum Ada UI / Stub`, `Masih Polos`, `Perlu Polish Lanjutan`, `Sudah Ma
 
 | Layar / komponen | Status | Celah spesifik | Prioritas |
 |---|---|---|---|
-| Beranda: `feature/home/ui/BerandaScreen.kt` | Sudah Matang | Batch 4: tombol SOS di header, tarik-untuk-segarkan, kartu tanpa sesi membuka tab Lacak, dan tombol Panduan memakai Plus Jakarta Sans. **[cek di HP]** | Rendah |
+| Beranda: `feature/home/ui/BerandaScreen.kt` | Sudah Matang | Batch 4: tarik-untuk-segarkan, kartu tanpa sesi membuka tab Lacak, dan tombol Panduan memakai Plus Jakarta Sans. **[cek di HP]** | Rendah |
 | Kartu cuaca Beranda | Sudah Matang | Batch 8: berganti sendiri tiap 3 detik tanpa titik penanda (menggantikan geser manual Batch 4). Batch 4: gunung yang direncanakan di halaman pertama, dan keadaan memuat serta gagal. Angka karangan Flutter dihapus. **[cek di HP]** | Rendah |
 | Notifikasi: `feature/notifications/ui/NotificationsScreen.kt` | Sudah Matang | Batch 2: tamu mendapat tombol "Masuk". Batch 3: kerangka baris dan `HiqeoPullToRefresh`. Item tanpa tujuan tidak memberi respons saat diketuk. | Rendah |
 | Siap Naik: `feature/preparation/ui/SiapNaikScreen.kt` | Sudah Matang | Header dibuat sendiri (21 sp), bukan `BackTopBar`. `OpenCanvasChip` menggandakan `HiqeoChip`. | Rendah |
@@ -256,7 +258,7 @@ Berkas: `ui/components/`, lalu pemakainya.
 
 - [x] Satu gaya sheet: Lencana, Strava, dan Bandingkan segmen pindah ke `GlassSheetHost`.
 - [x] Satu gaya dialog dengan varian destruktif (hapus peta, akun, kontak, teman, pesan; "Akhiri tanpa simpan").
-- [x] `HiqeoSkeleton` menggantikan spinner satu halaman di Pencapaian, Notifikasi, P3K, Sosial, dan chat.
+- [x] `HiqeoSkeleton` menggantikan spinner satu halaman di Pencapaian, Notifikasi, P3K, Sosial, dan chat. (Diganti `HiqeoLoading` di Batch 10.)
 - [x] `SnackbarEffect` selalu mengosongkan pesan saat tampil.
 - [x] Target sentuh di bawah 44 dp dinaikkan ke 48 dp; teks di bawah 11 sp dinaikkan ke 11 sp.
 - [x] `HiqeoPullToRefresh` di Notifikasi dan indikator Leaderboard.
@@ -277,7 +279,7 @@ Ukuran selesai (terpenuhi): `ModalBottomSheet(` tidak ada lagi di `app/src/main`
 2. Snackbar saat sheet Strava terbuka: tampil di atas tirai.
 3. Dialog hapus peta, akun, kontak, teman, dan pesan: merah terbaca di kedua tema, getar saat dikonfirmasi.
 4. Dialog dengan keyboard terbuka (hapus akun, Lapor, buat komunitas) dan dialog tanggal lahir di layar pendek: tombol tetap terjangkau.
-5. Kerangka di Pencapaian, Notifikasi, P3K, Sosial, dan chat pada jaringan lambat: tidak melompat saat isi datang.
+5. Pemuatan di Pencapaian, Notifikasi, P3K, Sosial, dan chat pada jaringan lambat: lihat Batch 10.
 6. Pesan yang sama dua kali berturut-turut, lalu putar layar: muncul dua kali dan tidak terulang.
 7. Tarik untuk segarkan di Notifikasi dan Leaderboard, termasuk pindah kategori saat memuat.
 8. Teks 11 sp pada skala huruf 0,9 dan 1,3 di Beranda, Detail Riwayat, Cuaca, dan header chat.
@@ -312,7 +314,7 @@ Ukuran selesai (terpenuhi): tidak ada lagi keadaan gagal atau kosong tanpa jalan
 
 **[cek di HP]** untuk Batch 4:
 
-1. Tombol SOS di header Beranda: satu ketukan membuka layar SOS dan tidak langsung mengirim. Lonceng di sebelahnya tidak salah tekan.
+1. (Tombol SOS di header Beranda dihapus di Batch 10; SOS dibuka dari "Fitur Lainnya".)
 2. Tarik Beranda ke bawah saat online dan mode pesawat. Geser kartu cuaca ke samping: halaman tidak ikut bergulir dan ketukan membuka gunung yang tampil.
 3. Pilih jalur di Siapkan Pendakian, lalu kembali ke Beranda: gunung itu ada di halaman pertama kartu cuaca.
 4. Pilih gunung & jalur: cari sambil keyboard terbuka di layar 360 dp, lalu saring provinsi.
@@ -622,6 +624,29 @@ Sebelum uji:
 11. Papan ketik di layar Komentar dan Jejak baru tidak menutup kolom isian.
 12. Skala huruf 1,3 dan 1,5, tema terang dan gelap, dan TalkBack di tab Profil dan menu titik tiga.
 13. Kembali dari layar penuh ke setiap tab, lewat tombol di layar dan tombol Kembali HP: tab tujuan memudar masuk sekali, tanpa berkedip.
+
+### Batch 10: Beranda, pemuatan, dan identitas — kode selesai, menunggu pemasangan backend dan uji di HP fisik
+
+- [x] Beranda: tombol SOS di header dihapus. Kartu cuaca diam, hanya teks dan suhunya yang bergulir, dan jeda 3 detik dihitung setelah gulungan berhenti.
+- [x] Semua kerangka bertonal diganti `HiqeoLoading`: polos, baru terlihat setelah 300 ms, dan menyebut apa yang dimuat.
+- [x] Katalog, GPX, dan prakiraan yang sudah pernah dibaca tampil tanpa jeda.
+- [x] Bingkai avatar mengikuti paket tiap pengguna.
+- [x] Centang admin di semua daftar (`officialSql` di backend).
+- [x] Saringan Riwayat terbagi rata selebar isi.
+
+Sebelum uji: pasang backend. Tanpa itu centang admin belum muncul di Sosial. Tidak ada migrasi baru.
+
+**[cek di HP]** untuk Batch 10:
+
+1. Beranda selama 20 detik: kartu tidak bergerak, teks dan suhu bergulir halus, dan tiap gunung diam 3 detik penuh. Ulangi dengan animasi Android dimatikan.
+2. Suhu minus dan perpindahan dari satu ke dua digit di kartu cuaca.
+3. SOS terbuka dari Beranda lewat "Fitur Lainnya".
+4. Dari kartu cuaca ke Cuaca Rute, dan dari Beranda ke Peta Gunung: isi langsung tampil tanpa kartu kosong.
+5. Jaringan lambat: Sosial, Peringkat, chat, Notifikasi, dan Profil publik hanya menampilkan animasi dan teks memuat.
+6. Pratinjau peta di Detail Gunung dan foto Jejak saat dimuat, di kedua tema.
+7. Sosial (Jejak, komentar, chat, Peringkat) dan Daftar Teman: akun Pelajar, Tahunan, Ultima, Starter, dan gratis tampil dengan bingkai masing-masing.
+8. Akun admin bercentang di Jejak, komentar, chat, Peringkat, Teman, dan Profil publik.
+9. Saringan Riwayat di 360 dp, di layar lebar, dan dengan skala huruf 1,3.
 
 Urutan yang disarankan: 1, 2, 3, 4, 5, 6. Batch 3 sebelum 4 supaya layar sekunder langsung memakai komponen yang sudah seragam.
 

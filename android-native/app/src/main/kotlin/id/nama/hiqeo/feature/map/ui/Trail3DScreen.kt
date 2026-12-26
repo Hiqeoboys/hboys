@@ -11,30 +11,22 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewClientCompat
 import id.nama.hiqeo.R
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -54,10 +46,7 @@ fun Trail3DScreen(onBack: () -> Unit, onOpen2D: () -> Unit, viewModel: TrailView
     val c = LocalHiqeoColors.current
     Box(Modifier.fillMaxSize()) {
         when (val s = state) {
-            TrailLoadState.Loading -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator(Modifier.size(32.dp).clearAndSetSemantics {}, color = c.primary, strokeWidth = 3.dp)
-                Text("Memuat jalur…", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
-            }
+            TrailLoadState.Loading -> HiqeoLoading("Memuat jalur…", Modifier.fillMaxSize())
             is TrailLoadState.Failed -> MapStateView(R.drawable.ic_lucide_map_pin_off, "Jalur belum bisa dimuat", s.message, "Coba lagi", viewModel::load)
             is TrailLoadState.Loaded -> {
                 var rendererGone by remember { mutableStateOf(false) }

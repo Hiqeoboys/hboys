@@ -49,14 +49,13 @@ import id.nama.hiqeo.feature.tracking.domain.formatDistanceValue
 import id.nama.hiqeo.feature.tracking.domain.formatElevationValue
 import id.nama.hiqeo.feature.tracking.domain.formatTimer
 import id.nama.hiqeo.ui.components.HiqeoButton
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.components.HiqeoPillButton
 import id.nama.hiqeo.ui.components.HiqeoSheet
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.HiqeoTextButton
 import id.nama.hiqeo.ui.components.MenuRow
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
-import id.nama.hiqeo.ui.components.SkeletonRow
 import id.nama.hiqeo.ui.components.TelemetrySurface
 import id.nama.hiqeo.ui.theme.HiqeoSpacing
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
@@ -145,7 +144,7 @@ fun StravaImportSheet(
 
             when {
                 // Status Strava belum diketahui; galatnya sudah tampil di baris atas.
-                state.quota == null -> if (state.loading || state.errorMessage == null) HiqeoSkeleton { repeat(3) { SkeletonRow(38.dp) } }
+                state.quota == null -> if (state.loading || state.errorMessage == null) HiqeoLoading("Memeriksa Strava…")
                 state.oauthNotConfiguredMessage != null -> {
                     HiqeoStateView(R.drawable.ic_material_cloud_off, "Strava belum tersedia", state.oauthNotConfiguredMessage!!)
                 }
@@ -168,7 +167,7 @@ fun StravaImportSheet(
                         onAction = viewModel::refresh,
                     )
                     if (state.loading && state.activities.isEmpty()) {
-                        HiqeoSkeleton { repeat(3) { SkeletonRow(38.dp) } }
+                        HiqeoLoading("Memuat aktivitas Strava…")
                     } else if (state.activities.isEmpty()) {
                         HiqeoStateView(R.drawable.ic_lucide_activity, "Belum ada aktivitas", "Belum ada aktivitas Strava terbaru.")
                     } else {

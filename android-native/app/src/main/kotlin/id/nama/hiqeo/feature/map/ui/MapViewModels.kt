@@ -102,7 +102,7 @@ class MountainListViewModel @Inject constructor(
     plus: PlusRepository,
     @ApplicationContext context: Context,
 ) : ViewModel() {
-    private val packs = MutableStateFlow<List<MountainPack>?>(null)
+    private val packs = MutableStateFlow(catalog.loadedPacks)
     private val filter = MutableStateFlow("" to (null as String?))
     private val refreshing = MutableStateFlow(false)
 
@@ -113,19 +113,27 @@ class MountainListViewModel @Inject constructor(
 
     val state: StateFlow<MountainListUiState> = combine(offlinePacks, filter, context.internetAvailability(), refreshing) { (all, slotHolder), (q, prov), online, refreshing ->
         MountainListUiState(all == null, all.orEmpty(), q, prov, slotHolder, online, refreshing)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MountainListUiState())
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        MountainListUiState(packs.value == null, packs.value.orEmpty().map { it.withOfflineStatus(offline.downloaded.value, offline.states.value) }),
+    )
 
     init {
-        refresh()
+        viewModelScope.launch { reload() }
     }
 
     fun refresh() {
         viewModelScope.launch {
-            refreshing.value = packs.value != null
-            packs.value = catalog.packs()
-            offline.refresh()
+            refreshing.value = true
+            reload()
             refreshing.value = false
         }
+    }
+
+    private suspend fun reload() {
+        packs.value = catalog.packs()
+        offline.refresh()
     }
 
     /** Isi kolom cari. Bukan dari [state]: nilainya terlambat satu putaran, dan huruf hilang saat mengetik cepat. */
@@ -195,7 +203,7 @@ class MountainDetailViewModel @Inject constructor(
     tokenStore: TokenStore,
 ) : ViewModel() {
     private val mountainId: String = checkNotNull(savedStateHandle["mountainId"])
-    private val pack = MutableStateFlow<MountainPack?>(null)
+    private val pack = MutableStateFlow(catalog.loadedPacks?.firstOrNull { it.id == mountainId })
     private val guides = MutableStateFlow<Map<String, TrailGuideDto>>(emptyMap())
     /** Byte per trailId dari Mapbox. Estimasi lokal tidak ditampilkan: hasilnya 9 MB untuk unduhan yang ternyata 110 MB. */
     private val estimates = MutableStateFlow<Map<String, Long>>(emptyMap())
@@ -208,15 +216,15 @@ class MountainDetailViewModel @Inject constructor(
 
     private val offlineSnapshot = combine(offline.sizes, offline.states, hasPlus) { sizes, states, _ -> OfflineSnapshot(sizes, states, guard.slotHolder(sizes.keys)) }
 
-    private val rows = combine(pack, guides, estimates, offlineSnapshot) { p, g, est, snapshot ->
-        p?.pack?.trails.orEmpty().map { t ->
-            val key = downloadKeyFor(mountainId, t.id)
-            val stored = snapshot.sizes[key]
-            TrailRow(
-                t, g[t.id], stored ?: est[t.id], stored != null, snapshot.states[key],
-                locked = snapshot.slotHolder != null && snapshot.slotHolder != key,
-            )
-        }
+    private val rows = combine(pack, guides, estimates, offlineSnapshot, ::rowsFor)
+
+    private fun rowsFor(p: MountainPack?, g: Map<String, TrailGuideDto>, est: Map<String, Long>, snapshot: OfflineSnapshot): List<TrailRow> = p?.pack?.trails.orEmpty().map { t ->
+        val key = downloadKeyFor(mountainId, t.id)
+        val stored = snapshot.sizes[key]
+        TrailRow(
+            t, g[t.id], stored ?: est[t.id], stored != null, snapshot.states[key],
+            locked = snapshot.slotHolder != null && snapshot.slotHolder != key,
+        )
     }
 
     private val insight: Flow<TrailInsight?> = combine(pack, selectedTrailId, reloads) { p, id, reload ->
@@ -256,7 +264,13 @@ class MountainDetailViewModel @Inject constructor(
             hasPlus = plus,
             refreshing = refreshing,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MountainDetailUiState())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initialState())
+
+    /** Katalog yang sudah di memori langsung tampil; status slot dan cuaca menyusul dari [state]. */
+    private fun initialState(): MountainDetailUiState {
+        val trails = rowsFor(pack.value, emptyMap(), emptyMap(), OfflineSnapshot(offline.sizes.value, offline.states.value, slotHolder = null))
+        return MountainDetailUiState(pack.value, trails, offline.isConfigured, trails.firstOrNull())
+    }
 
     fun selectTrail(trailId: String) {
         selectedTrailId.value = trailId

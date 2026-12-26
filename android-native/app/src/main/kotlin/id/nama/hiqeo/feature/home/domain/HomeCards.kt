@@ -9,6 +9,9 @@ import id.nama.hiqeo.feature.weather.domain.WeatherCondition
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 
 // Logika murni kartu Beranda: port dari beranda_page.dart, last_trip_summary_card.dart, dan home_route_weather_card.dart.
 
@@ -88,4 +91,12 @@ fun homeWeatherPages(packs: List<MountainPack>, plan: SoloHikePlan?, readings: M
         val reading = readings[trail.id]
         HomeWeatherPage(pack.id, trail.id, shortMountainName(pack.name), reading, failed = reading == null && trail.id in readings)
     }.take(HOME_WEATHER_PAGES)
+}
+
+const val WEATHER_HOLD_MS = 3_000L
+
+/** Menunggu gulungan berhenti ([rolling] = false), baru menghitung jeda. Selama [paused] (TalkBack) jedanya diulang. */
+suspend fun awaitWeatherTurn(rolling: Flow<Boolean>, paused: () -> Boolean) {
+    rolling.first { !it }
+    do delay(WEATHER_HOLD_MS) while (paused())
 }

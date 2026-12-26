@@ -1,5 +1,6 @@
 package id.nama.hiqeo.feature.auth
 
+import id.nama.hiqeo.core.network.dto.ProfileDto
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -103,5 +104,16 @@ class UsernamePolicyTest {
         assertEquals(0, left("2026-05-03T12:00:00Z"))
         // Username lama yang melanggar aturan boleh langsung diperbaiki.
         assertEquals(0, left("2026-05-10T11:00:00Z", name = "a"))
+    }
+
+    @Test
+    fun adminAndOfficialAccountsShowTheBadge() {
+        fun badge(role: String = "user", official: Boolean = false, username: String = "kallopsia") = ProfileDto(id = "u", username = username, role = role, isOfficial = official).showsOfficialBadge
+        assertTrue(badge(role = "admin"))
+        assertTrue(badge(role = " Admin "))
+        assertTrue(badge(official = true))
+        assertTrue(badge(username = "@Hiqeo"))
+        assertFalse(badge())
+        assertFalse(badge(role = "moderator"))
     }
 }

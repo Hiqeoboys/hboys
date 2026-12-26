@@ -5,6 +5,13 @@ import id.nama.hiqeo.feature.map.data.GpxCatalog
 import id.nama.hiqeo.feature.preparation.domain.SoloHikePlan
 import id.nama.hiqeo.feature.weather.domain.WeatherCondition
 import java.io.File
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -66,5 +73,27 @@ class HomeCardsTest {
         assertEquals(loading.trailId, pages[0].trailId)
         assertEquals(null to true, pages[1].reading to pages[1].failed)
         assertEquals(reading to false, pages[2].reading to pages[2].failed)
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun jedaCuacaDihitungSetelahGulunganSelesai() = runTest {
+        val rolling = MutableStateFlow(true)
+        launch {
+            delay(740)
+            rolling.value = false
+        }
+        awaitWeatherTurn(rolling) { false }
+        assertEquals(740 + WEATHER_HOLD_MS, currentTime)
+        // Halaman pertama (atau gerak dikurangi) tidak bergulir, jadi hanya jedanya yang ditunggu.
+        awaitWeatherTurn(rolling) { false }
+        assertEquals(740 + 2 * WEATHER_HOLD_MS, currentTime)
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun kartuCuacaTidakBergantiSelamaTalkBackAktif() = runTest {
+        awaitWeatherTurn(flowOf(false)) { currentTime < 4 * WEATHER_HOLD_MS }
+        assertEquals(4 * WEATHER_HOLD_MS, currentTime)
     }
 }

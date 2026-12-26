@@ -90,7 +90,8 @@ class TrailMapViewModel @Inject constructor(
     private val attempts = MutableStateFlow(0)
 
     val route: StateFlow<TrailLoadState> = combine(trailId, attempts) { id, _ -> id }.transformLatest { id ->
-        emit(TrailLoadState.Loading)
+        // Rute tersimpan tampil dulu; versi server menggantikannya bila berbeda.
+        emit(gpx.loadCached(id)?.let(TrailLoadState::Loaded) ?: TrailLoadState.Loading)
         emit(gpx.loadState(id))
     }.stateIn(viewModelScope, SharingStarted.Eagerly, TrailLoadState.Loading)
 

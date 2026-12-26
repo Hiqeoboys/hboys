@@ -117,13 +117,13 @@ import id.nama.hiqeo.ui.components.Avatar
 import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoButtonVariant
 import id.nama.hiqeo.ui.components.HiqeoDialog
+import id.nama.hiqeo.ui.components.HiqeoLoadingRow
 import id.nama.hiqeo.ui.components.HiqeoLogo
 import id.nama.hiqeo.ui.components.HiqeoPillButton
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoSwitch
 import id.nama.hiqeo.ui.components.LocalHiqeoSnackbar
+import id.nama.hiqeo.ui.components.OfficialBadge
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
-import id.nama.hiqeo.ui.components.SkeletonRow
 import id.nama.hiqeo.ui.components.SnackbarEffect
 import id.nama.hiqeo.ui.components.TelemetrySurface
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
@@ -710,12 +710,15 @@ private fun BlockedUsers(state: BlockedUsersState, onRetry: () -> Unit, onUnbloc
             note("Daftarnya belum bisa dimuat. Periksa sinyal lalu coba lagi.")
             HiqeoPillButton("Coba lagi", onRetry, Modifier.padding(top = 8.dp))
         }
-        users == null -> HiqeoSkeleton { SkeletonRow(36.dp) }
+        users == null -> HiqeoLoadingRow("Memuat daftar blokir…", Modifier.padding(vertical = 8.dp))
         users.isEmpty() -> note("Belum ada yang diblokir. Kamu bisa memblokir pendaki dari menu titik tiga di profil, Jejak, atau komentarnya.")
         else -> users.forEach { user ->
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                Avatar(user.avatarUrl, user.label, 36.dp)
-                Text(user.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Avatar(user.avatarUrl, user.label, 36.dp, plusRim = user.hasPlusRim, planId = user.plusPlanId)
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Text(user.label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (user.isOfficial) OfficialBadge(Modifier.padding(start = 5.dp), 15.dp)
+                }
                 HiqeoPillButton("Buka blokir", { onUnblock(user) }, enabled = state.busy == null)
             }
         }

@@ -1,6 +1,5 @@
 package id.nama.hiqeo.feature.achievements.ui
 
-import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -97,14 +96,12 @@ import id.nama.hiqeo.ui.components.GradientCard
 import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoButtonVariant
 import id.nama.hiqeo.ui.components.HiqeoIconButton
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.MeshInk
 import id.nama.hiqeo.ui.components.MeshPalette
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
 import id.nama.hiqeo.ui.components.SheetHandle
-import id.nama.hiqeo.ui.components.SkeletonBlock
-import id.nama.hiqeo.ui.components.SkeletonRow
 import id.nama.hiqeo.ui.components.SnackbarEffect
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.components.insetBorder
@@ -201,7 +198,7 @@ internal fun AchievementsContent(snapshot: AchievementSnapshot?, onBack: () -> U
                 )
             }
             if (snapshot == null) {
-                AchievementsSkeleton()
+                HiqeoLoading("Memuat pencapaian…", Modifier.weight(1f))
                 return@Column
             }
             val badges = snapshot.badges.filter {
@@ -247,16 +244,6 @@ internal fun AchievementsContent(snapshot: AchievementSnapshot?, onBack: () -> U
                 }
             }
         }
-    }
-}
-
-/** Mengikuti susunan halaman: hero streak, tiga lencana pilihan, lalu baris koleksi. */
-@Composable
-private fun AchievementsSkeleton() {
-    HiqeoSkeleton(Modifier.hiqeoContentWidth().padding(start = 20.dp, top = 4.dp, end = 20.dp), spacing = 26.dp) {
-        SkeletonBlock(Modifier.fillMaxWidth().height(332.dp), 28.dp)
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceAround) { repeat(MAX_PINNED_BADGES) { SkeletonBlock(Modifier.size(58.dp), 29.dp) } }
-        repeat(3) { SkeletonRow(54.dp) }
     }
 }
 

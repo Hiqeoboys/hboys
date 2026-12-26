@@ -1,10 +1,15 @@
 package id.nama.hiqeo.ui.components
 
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.Transition
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -25,6 +30,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /** Glyph 5×7 `DotMatrixPainter.glyphs`: 7 baris 5-bit, bit 4 = kolom kiri. Karakter lain digambar sebagai spasi. */
@@ -91,6 +97,60 @@ fun DotMatrixText(
 }
 
 private const val MAX_SCALE = 1.6f
+
+/** Isi tiap roda odometer: angka naik = roda maju, angka turun = roda mundur. */
+private const val WHEEL = "- 0123456789"
+
+/** Posisi roda ke-[slot] dari kanan untuk [text]; tempat yang tidak terisi menunjuk spasi. */
+internal fun wheelPosition(text: String, slot: Int): Int = WHEEL.indexOf(text.getOrElse(text.length - 1 - slot) { ' ' }.takeIf { it in WHEEL } ?: ' ')
+
+private const val MIN_WHEELS = 2
+
+/**
+ * [DotMatrixText] yang angkanya bergulir vertikal seperti odometer. Hanya roda yang angkanya berubah yang berputar.
+ * [text] berupa bilangan bulat atau kosong, rata kanan; [spec] diberi nomor roda dari kanan.
+ */
+@Composable
+fun <S> Transition<S>.DotMatrixOdometer(
+    text: (S) -> String,
+    spec: (slot: Int) -> FiniteAnimationSpec<Float>,
+    modifier: Modifier = Modifier,
+    dot: Dp = 3.dp,
+    gap: Dp = 1.1.dp,
+    letterSpacing: Dp = 3.2.dp,
+    color: Color = LocalContentColor.current,
+) {
+    val scale = LocalDensity.current.fontScale.coerceIn(1f, MAX_SCALE)
+    val d = dot * scale
+    val g = gap * scale
+    val ls = letterSpacing * scale
+    val glyphWidth = d * 5 + g * 4
+    val count = maxOf(MIN_WHEELS, text(currentState).length, text(targetState).length)
+    val wheels = List(count) { slot -> key(slot) { animateFloat({ spec(slot) }, "wheel$slot") { wheelPosition(text(it), slot).toFloat() } } }
+    Spacer(
+        modifier
+            .size(glyphWidth * count + ls * (count - 1), d * 7 + g * 6)
+            .clipToBounds()
+            .drawWithCache {
+                val dotPx = d.toPx()
+                val step = dotPx + g.toPx()
+                val advance = glyphWidth.toPx() + ls.toPx()
+                val corner = CornerRadius(dotPx * 0.28f)
+                val dotSize = Size(dotPx, dotPx)
+                val glyphs = WHEEL.map { char -> dotMatrixCells("$char").map { (_, col, row) -> Offset(col * step, row * step) } }
+                onDrawBehind {
+                    wheels.forEachIndexed { slot, wheel ->
+                        val first = floor(wheel.value).toInt()
+                        for (glyph in first..first + 1) {
+                            // Jarak antarangka di roda = tinggi angka (7 baris) ditambah satu baris kosong.
+                            val shift = Offset((count - 1 - slot) * advance, (glyph - wheel.value) * 8 * step)
+                            glyphs.getOrNull(glyph)?.forEach { drawRoundRect(color, topLeft = it + shift, size = dotSize, cornerRadius = corner) }
+                        }
+                    }
+                }
+            },
+    )
+}
 
 /** `FittedBox(scaleDown)`: diukur tanpa batas lebar, lalu dikecilkan bila tidak muat (angka matriks titik tidak bisa membungkus). */
 fun Modifier.scaleDownToWidth(): Modifier = this then ScaleDownElement

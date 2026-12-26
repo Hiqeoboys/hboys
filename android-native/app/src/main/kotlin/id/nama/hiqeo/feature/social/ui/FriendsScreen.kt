@@ -57,10 +57,10 @@ import id.nama.hiqeo.ui.BackTopBar
 import id.nama.hiqeo.ui.components.Avatar
 import id.nama.hiqeo.ui.components.HiqeoButtonVariant
 import id.nama.hiqeo.ui.components.HiqeoDialog
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.components.HiqeoPillButton
 import id.nama.hiqeo.ui.components.HiqeoPullToRefresh
 import id.nama.hiqeo.ui.components.HiqeoSearchField
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.OfficialBadge
 import id.nama.hiqeo.ui.components.SnackbarEffect
@@ -244,7 +244,7 @@ fun FriendsScreen(
                 if (state.isEmpty && query.isBlank()) {
                     item(key = "empty") {
                         when {
-                            state.loading -> HiqeoSkeleton(Modifier.padding(top = 20.dp), rows = 4, rowHeight = 56.dp)
+                            state.loading -> HiqeoLoading("Memuat daftar teman…")
                             state.loadFailed -> HiqeoStateView(R.drawable.ic_lucide_wifi_off, "Daftar teman belum bisa dimuat", "Periksa koneksi internetmu, lalu coba lagi.", actionLabel = "Coba lagi", onAction = viewModel::refresh, isError = true)
                             else -> HiqeoStateView(R.drawable.ic_lucide_user_plus, "Belum ada teman", "Cari username pendaki di atas untuk mulai berteman.")
                         }
@@ -286,7 +286,7 @@ private fun LazyListScope.searchResults(query: String, results: FriendSearch, st
     } else {
         items(users, key = { "search-${it.id}" }) { user ->
             fun of(list: List<FriendshipDto>) = list.firstOrNull { it.otherId == user.id }
-            PersonRow(user.avatarUrl, user.label, user.username, user.isOfficial, user.hasPlusRim, { onOpenProfile(user.id) }) {
+            PersonRow(user.avatarUrl, user.label, user.username, user.isOfficial, user.hasPlusRim, user.plusPlanId, { onOpenProfile(user.id) }) {
                 val incoming = of(state.incoming)
                 when {
                     of(state.accepted) != null -> RelationNote("Teman")
@@ -328,11 +328,11 @@ private fun RequestCard(f: FriendshipDto, enabled: Boolean, onOpen: () -> Unit, 
 
 @Composable
 private fun PersonRow(f: FriendshipDto, onOpen: () -> Unit, actions: @Composable RowScope.() -> Unit) =
-    PersonRow(f.avatarUrl, f.label, f.username, f.isOfficial, f.hasPlusRim, onOpen, actions)
+    PersonRow(f.avatarUrl, f.label, f.username, f.isOfficial, f.hasPlusRim, f.plusPlanId, onOpen, actions)
 
 /** Avatar dan nama membuka profil, aksi di kanan. Nama pengguna dilewati bila sudah menjadi labelnya. */
 @Composable
-private fun PersonRow(avatarUrl: String?, label: String, username: String?, official: Boolean, plusRim: Boolean, onOpen: () -> Unit, actions: @Composable RowScope.() -> Unit) {
+private fun PersonRow(avatarUrl: String?, label: String, username: String?, official: Boolean, plusRim: Boolean, planId: String?, onOpen: () -> Unit, actions: @Composable RowScope.() -> Unit) {
     val c = LocalHiqeoColors.current
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         Row(
@@ -341,7 +341,7 @@ private fun PersonRow(avatarUrl: String?, label: String, username: String?, offi
             Arrangement.spacedBy(12.dp),
             Alignment.CenterVertically,
         ) {
-            Avatar(avatarUrl, label, 42.dp, plusRim = plusRim)
+            Avatar(avatarUrl, label, 42.dp, plusRim = plusRim, planId = planId)
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(label, Modifier.weight(1f, fill = false), style = hiqeoText(14.5, FontWeight.Bold), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -110,8 +110,8 @@ import id.nama.hiqeo.ui.components.DotMatrixText
 import id.nama.hiqeo.ui.components.GradientCard
 import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoButtonVariant
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.components.HiqeoPillButton
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.HiqeoTextButton
 import id.nama.hiqeo.ui.components.MeshInk
@@ -181,7 +181,7 @@ fun HistoryDetailScreen(
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         BackTopBar(if (s == null) "" else if (s.isJogging && !s.isStravaImport) "Detail Jogging" else historyTitle(s), onBack)
         if (detail == null) {
-            HiqeoSkeleton(Modifier.hiqeoContentWidth().padding(16.dp), rows = 3, rowHeight = 132.dp)
+            HiqeoLoading("Memuat detail sesi…", Modifier.weight(1f))
             return@Column
         }
         if (s == null || detail.replay == null || detail.report == null) {

@@ -56,6 +56,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import id.nama.hiqeo.R
+import id.nama.hiqeo.core.plus.ANNUAL_PLANS
+import id.nama.hiqeo.core.plus.LIFETIME_PLANS
 import id.nama.hiqeo.core.plus.PLUS_GRACE_DAYS
 import id.nama.hiqeo.core.plus.PlusAccess
 import id.nama.hiqeo.core.plus.PlusAccessState
@@ -64,9 +66,9 @@ import id.nama.hiqeo.core.plus.PlusPlan
 import id.nama.hiqeo.core.plus.PlusPlansResult
 import id.nama.hiqeo.core.plus.PlusRepository
 import id.nama.hiqeo.core.plus.SOCIAL_PLANS
+import id.nama.hiqeo.core.plus.STUDENT_PLANS
 import id.nama.hiqeo.core.plus.SubscriptionRepository
 import id.nama.hiqeo.core.plus.SubscriptionResult
-import id.nama.hiqeo.core.plus.isLifetimePlan
 import id.nama.hiqeo.core.plus.normalizePlanId
 import id.nama.hiqeo.feature.profile.ui.openPrivacyPolicy
 import id.nama.hiqeo.feature.auth.AuthRepository
@@ -192,9 +194,10 @@ internal enum class PlanKind(val label: String, val title: String, val palette: 
 internal fun planKind(planId: String?): PlanKind? = when (normalizePlanId(planId)) {
     "starter", "trip_pass_3d" -> PlanKind.Starter
     "alam_monthly", "monthly" -> PlanKind.Monthly
-    "student_alam", "student_annual", "student", "mahasiswa", "pelajar" -> PlanKind.Student
-    "annual", "tahunan", "yearly" -> PlanKind.Annual
-    else -> if (isLifetimePlan(planId)) PlanKind.Founding else null
+    in STUDENT_PLANS -> PlanKind.Student
+    in ANNUAL_PLANS -> PlanKind.Annual
+    in LIFETIME_PLANS -> PlanKind.Founding
+    else -> null
 }
 
 /** K8: server belum memeriksa status pelajar saat pembelian, jadi Paket Pelajar ditahan di sini. */

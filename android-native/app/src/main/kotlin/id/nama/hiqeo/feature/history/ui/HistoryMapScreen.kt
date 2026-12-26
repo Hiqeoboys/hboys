@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -103,6 +102,7 @@ import id.nama.hiqeo.feature.tracking.domain.formatDistanceValue
 import id.nama.hiqeo.feature.tracking.domain.formatElevationValue
 import id.nama.hiqeo.feature.tracking.domain.formatPaceValue
 import id.nama.hiqeo.feature.tracking.domain.formatTimer
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.components.ScaleDownText
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.glass.LocalVisualEffectPolicy
@@ -129,7 +129,7 @@ fun HistoryMapScreen(onBack: () -> Unit, viewModel: HistoryMapViewModel = hiltVi
 internal fun HistoryMapMessage(state: HistoryMapState, isLocal: Boolean, onBack: () -> Unit, onRetry: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         when (state) {
-            HistoryMapState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center).semantics { contentDescription = "Memuat peta rute" }, color = LocalHiqeoColors.current.primary)
+            HistoryMapState.Loading -> HiqeoLoading("Memuat peta rute…", Modifier.fillMaxSize())
             HistoryMapState.Missing -> MapStateView(
                 R.drawable.ic_lucide_map_pin_off,
                 "Rute tidak bisa ditampilkan",

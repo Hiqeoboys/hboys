@@ -53,7 +53,7 @@ import id.nama.hiqeo.feature.plus.domain.subscriptionEntries
 import id.nama.hiqeo.feature.profile.ui.backupStatus
 import id.nama.hiqeo.ui.components.DotMatrixText
 import id.nama.hiqeo.ui.components.HiqeoButton
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
+import id.nama.hiqeo.ui.components.HiqeoLoadingRow
 import id.nama.hiqeo.ui.components.LocalHiqeoSnackbar
 import id.nama.hiqeo.ui.components.MenuRow
 import id.nama.hiqeo.ui.components.MeshInk
@@ -236,7 +236,7 @@ internal fun ManageSubscriptionContent(
             MenuRow(R.drawable.ic_lucide_cloud, "Cadangan cloud", onOpenBackup, subtitle = backupStatus(lastBackup, isActivePlus(user.isPlus, user.plusPlanId, user.plusExpiresAt)))
         }
         when (history) {
-            HistoryState.Loading -> if (user != null) HiqeoSkeleton(Modifier.padding(top = HiqeoSpacing.lg), rows = 2)
+            HistoryState.Loading -> if (user != null) HiqeoLoadingRow("Memuat riwayat langganan…", Modifier.padding(top = HiqeoSpacing.lg))
             HistoryState.Failed -> PlusNotice(
                 "Riwayat langganan belum bisa dimuat.",
                 R.drawable.ic_lucide_wifi_off,

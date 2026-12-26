@@ -67,11 +67,10 @@ import id.nama.hiqeo.feature.notifications.data.NotificationsRepository
 import id.nama.hiqeo.feature.safety.application.SosLocationProvider
 import id.nama.hiqeo.feature.social.domain.parseServerInstant
 import id.nama.hiqeo.ui.BackTopBar
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.components.HiqeoPullToRefresh
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.HiqeoTextButton
-import id.nama.hiqeo.ui.components.SkeletonRow
 import id.nama.hiqeo.ui.components.SnackbarEffect
 import id.nama.hiqeo.ui.components.hiqeoContentWidth
 import id.nama.hiqeo.ui.theme.HiqeoColors
@@ -252,9 +251,7 @@ internal fun NotificationsContent(
             trailing = if (items.any { !it.isRead }) ({ HiqeoTextButton("Baca semua", onMarkAllRead, color = c.primary, contentPadding = PaddingValues(horizontal = 8.dp)) }) else null,
         )
         if (loading && items.isEmpty()) {
-            HiqeoSkeleton(Modifier.hiqeoContentWidth().padding(start = HiqeoSpacing.lg, top = HiqeoSpacing.sm, end = HiqeoSpacing.lg), spacing = HiqeoSpacing.sm) {
-                repeat(6) { SkeletonRow(42.dp, Modifier.border(1.dp, c.hairline, RoundedCornerShape(20.dp)).padding(14.dp)) }
-            }
+            HiqeoLoading("Memuat notifikasi…", Modifier.weight(1f))
             return@Column
         }
         HiqeoPullToRefresh(loading, onRefresh, Modifier.fillMaxSize()) {

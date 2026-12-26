@@ -33,12 +33,10 @@ import id.nama.hiqeo.feature.weather.domain.postsForDay
 import id.nama.hiqeo.feature.weather.domain.weatherPosts
 import id.nama.hiqeo.ui.components.GlassSheetPanel
 import id.nama.hiqeo.ui.components.HiqeoButton
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
 import id.nama.hiqeo.ui.components.SheetHandle
-import id.nama.hiqeo.ui.components.SkeletonBlock
-import id.nama.hiqeo.ui.components.SkeletonLines
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
 import id.nama.hiqeo.ui.theme.hiqeoText
 import id.nama.hiqeo.ui.theme.tabular
@@ -71,10 +69,7 @@ internal fun BoxScope.WeatherGlanceSheet(routeName: String, weather: WeatherGlan
     val c = LocalHiqeoColors.current
     GlanceSheet("Cuaca Rute per Pos", routeName, "Buka Prakiraan Lengkap", onOpenFull) {
         when (weather) {
-            WeatherGlance.Loading -> HiqeoSkeleton {
-                SkeletonBlock(Modifier.fillMaxWidth().height(44.dp), 14.dp)
-                repeat(3) { SkeletonLines() }
-            }
+            WeatherGlance.Loading -> HiqeoLoading("Memuat cuaca rute…")
             WeatherGlance.Unavailable -> HiqeoStateView(
                 R.drawable.ic_material_cloud_off,
                 "Prakiraan belum tersimpan",

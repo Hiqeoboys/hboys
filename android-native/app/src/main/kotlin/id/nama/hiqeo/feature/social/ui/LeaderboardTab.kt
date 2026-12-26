@@ -65,15 +65,13 @@ import id.nama.hiqeo.feature.tracking.sync.FlushResult
 import id.nama.hiqeo.feature.tracking.sync.HikeSyncer
 import id.nama.hiqeo.ui.components.Avatar
 import id.nama.hiqeo.ui.components.GradientCard
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.components.HiqeoStateView
 import id.nama.hiqeo.ui.components.HiqeoTextButton
 import id.nama.hiqeo.ui.components.MeshInk
 import id.nama.hiqeo.ui.components.MeshPalette
 import id.nama.hiqeo.ui.components.OfficialBadge
 import id.nama.hiqeo.ui.components.ScaleDownText
-import id.nama.hiqeo.ui.components.SkeletonBlock
-import id.nama.hiqeo.ui.components.SkeletonRow
 import id.nama.hiqeo.ui.components.TelemetrySurface
 import id.nama.hiqeo.ui.components.insetBorder
 import id.nama.hiqeo.ui.theme.LocalHiqeoColors
@@ -248,12 +246,7 @@ internal fun LazyListScope.leaderboardItems(
         Spacer(Modifier.height(14.dp))
     }
     when (val s = state.status) {
-        LeaderboardStatus.Loading -> item(key = "lb_loading") {
-            HiqeoSkeleton(spacing = 8.dp) {
-                SkeletonBlock(Modifier.fillMaxWidth().height(64.dp), 20.dp)
-                repeat(5) { SkeletonRow(38.dp, Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) }
-            }
-        }
+        LeaderboardStatus.Loading -> item(key = "lb_loading") { HiqeoLoading("Memuat peringkat…") }
         LeaderboardStatus.SignedOut -> item(key = "lb_state") {
             HiqeoStateView(R.drawable.ic_lucide_log_in, "Masuk akun diperlukan", "Masuk dengan akunmu untuk melihat dan memperbarui papan peringkat.", actionLabel = "Masuk", onAction = onSignIn)
         }

@@ -8,7 +8,7 @@ Detail implementasi historis Fase 1–5 diarsipkan di `docs/arsip-fase-1-5.md`. 
 
 - Sumber kebenaran hanya dua: kode `../app/lib/` dan kontrak `../backend/src/routes`. `../app/README.md` dan `README.md` di root sudah usang — jangan ubah dan abaikan.
 - Jangan port: `packages/mesh_protocol`, `supabase/`, `features/settings` dan `features/sharing` (folder kosong), dan klaim chat E2E (chat tidak terenkripsi di kode Flutter).
-- Backend tidak diubah. Native mengikuti kontrak backend yang ada. Pengecualian yang disetujui: `GET /v1/profiles/{userId}/hikes/{hikeId}/route` dan `has_route` di `recent_hikes` (Batch 6B), serta migrasi `0027` dan endpoint Jejak, komentar, dan blokir (lihat "Jejak dan Profil baru").
+- Backend tidak diubah. Native mengikuti kontrak backend yang ada. Pengecualian yang disetujui: `GET /v1/profiles/{userId}/hikes/{hikeId}/route` dan `has_route` di `recent_hikes` (Batch 6B), migrasi `0027` dan endpoint Jejak, komentar, dan blokir (lihat "Jejak dan Profil baru"), serta `officialSql` untuk centang admin (lihat "Beranda, pemuatan, dan identitas").
 - Satu modul Gradle `:app`, paket feature-first: `core/`, `data/`, `feature/<nama>/`, `ui/`. Modul baru hanya bila waktu build menuntut.
 - Logika domain murni (GPS filter, auto-pause, kalori, `geo_utils`, guidance, username policy, Plus, segmen, Kartu) di-port 1:1. Kasus uji Dart dipakai ulang sebagai tes Kotlin.
 - Fase dianggap selesai bila `./gradlew :app:checkDevDebugAarMetadata assembleDevDebug testDevDebugUnitTest lint` hijau, ditambah satu uji manual di emulator.
@@ -89,7 +89,7 @@ Kotlin 2.4 (built-in Kotlin AGP 9), AGP 9.5, Gradle 9.7, Compose BOM, Navigation
 ### Fase 8: Polish UI (Prism)
 
 - Tema (8A): `hiqeoColorScheme(colors)` mengisi seluruh peran M3 dari token Hiqeo; ripple alfa 0,08; splash `Theme.Hiqeo.Launch`; latar per rute `backgroundPageFor`. Ikon Lucide (`ic_lucide_*.xml`, 129 ikon) dihasilkan `tools/sync-lucide-icons.mjs` dari nama `LucideIcons.<nama>` di `../app/lib` (paket `lucide-static` diunduh manual ke folder sementara; tidak ada dependensi build). Ikon baru hanya lewat skrip itu.
-- Komponen bersama (8B, `ui/components/`): `HiqeoButton`/`HiqeoButtonPair`/`HiqeoIconButton`, `HiqeoTabHeader`/`HiqeoTabColumn`/`hiqeoContentWidth`, `TelemetrySurface` (berbingkai atau Open Canvas) + `OpenCanvasDivider`, `GradientCard` + `MeshPalette` (22 palet) + `MeshInk`, `DotMatrixText`, `HiqeoStateView`, `SegmentedSelector`, `HiqeoChip`, `HiqeoSearchField`, `HiqeoSwitch`, `MenuRow`, `HiqeoSheet`, `HiqeoDialog`, `SnackbarEffect` (satu `HiqeoSnackbarHost` di `HiqeoNavHost`), `HiqeoLogo`, `HiqeoSkeleton`. Layar baru memakai komponen ini, bukan `AlertDialog`/`TextButton`/`OutlinedButton`/`FilterChip` M3.
+- Komponen bersama (8B, `ui/components/`): `HiqeoButton`/`HiqeoButtonPair`/`HiqeoIconButton`, `HiqeoTabHeader`/`HiqeoTabColumn`/`hiqeoContentWidth`, `TelemetrySurface` (berbingkai atau Open Canvas) + `OpenCanvasDivider`, `GradientCard` + `MeshPalette` (22 palet) + `MeshInk`, `DotMatrixText`, `HiqeoStateView`, `SegmentedSelector`, `HiqeoChip`, `HiqeoSearchField`, `HiqeoSwitch`, `MenuRow`, `HiqeoSheet`, `HiqeoDialog`, `SnackbarEffect` (satu `HiqeoSnackbarHost` di `HiqeoNavHost`), `HiqeoLogo`, `HiqeoLoading`. Layar baru memakai komponen ini, bukan `AlertDialog`/`TextButton`/`OutlinedButton`/`FilterChip` M3.
 - Tab utama (8C): Beranda baru (`BerandaScreen` + `BerandaViewModel` hanya-baca, `greetingForHour`), Profil, Peta, Lacak, dan Sosial memakai `HiqeoTabColumn`; Peringkat jadi bagian daftar Sosial (`leaderboardItems`).
 - Alur inti (8D): Siap Naik, Lacak Live, Detail Gunung, Peta Jalur/3D (`MapTopBar`, `GlassTier.OverMap`), SOS, P3K, Kontak Darurat, overlay SOS sekitar. `SlideToConfirm` memakai `systemGestureExclusion`, ketuk = dialog konfirmasi yang sama dengan TalkBack, dan haptik sekali di ambang 0,85.
 - Layar sekunder (8E): Riwayat, detail riwayat + segmen, Pencapaian, Kartu, Paywall, Akun + onboarding, Pengaturan, Notifikasi, Teman, Profil publik, ruang chat, Panduan Pemula, Strava, Cuaca. Pesan ViewModel tampil lewat snackbar. Form memakai label terlihat, `KeyboardOptions`, dan inset IME lewat `safeDrawingPadding`/sheet.
@@ -193,7 +193,7 @@ Status dan daftar uji HP ada di `docs/audit-ui-tersisa.md`. Tanpa endpoint, tabe
 - Sheet hanya lewat `GlassSheetHost`; `ModalBottomSheet` tidak dipakai. `HiqeoSheet` adalah isi berjudul di dalamnya: gagang dan judul tetap, isi bergulir. Jangan menaruh daftar bergulir lain di dalamnya.
 - Dialog hanya lewat `HiqeoDialog` (tombol bertumpuk 52 dp, hanya isi yang bergulir). Aksi hapus memakai `destructive = true`; pilihan kedua yang berbahaya memakai `secondaryDestructive = true`.
 - `SnackbarEffect(message, onShown)` mengosongkan pesan tepat saat tampil (`showEach`). Pemuatan otomatis yang gagal jangan mengisi pesan berulang; lihat `SocialViewModel.refresh(manual)`.
-- Kerangka mengikuti susunan isi: `HiqeoSkeleton { … }` dengan `SkeletonBlock`, `SkeletonRow`, dan `SkeletonLines`. `HiqeoSkeleton(rows, rowHeight)` untuk daftar kartu polos.
+- Pemuatan memakai `HiqeoLoading`, bukan kerangka kartu (lihat "Beranda, pemuatan, dan identitas").
 - Tarik-untuk-segarkan memakai `HiqeoPullToRefresh`. `LeaderboardUiState.refreshing` hanya menyala untuk muat ulang kategori yang sedang tampil.
 - Teks paling kecil 11 sp; `minFontSize` di bawah itu hanya batas penyusutan otomatis. Baris yang bisa diketuk minimal 48 dp.
 - Tes yang merender layar beranimasi tanpa akhir wajib memakai `ShadowChoreographer.setPaused(true)` + `setFrameDelay`; tanpa itu Looper Robolectric berputar selamanya.
@@ -202,8 +202,8 @@ Status dan daftar uji HP ada di `docs/audit-ui-tersisa.md`. Tanpa endpoint, tabe
 
 Status dan daftar uji HP ada di `docs/audit-ui-tersisa.md`. Tanpa endpoint, tabel, atau dependensi baru.
 
-- Kartu cuaca Beranda memakai `homeWeatherPages` (`feature/home/domain/HomeCards.kt`): gunung yang direncanakan dulu, maksimal 5 halaman, berganti sendiri tiap 3 detik tanpa titik penanda. Berhenti saat tab tersembunyi atau TalkBack aktif, dan berganti tanpa animasi saat gerak dikurangi. Jangan mengisi angka cuaca sebelum prakiraan asli ada.
-- Tombol SOS di header Beranda hanya membuka layar SOS; pengiriman tetap lewat `SlideToConfirm`.
+- Kartu cuaca Beranda memakai `homeWeatherPages` (`feature/home/domain/HomeCards.kt`): gunung yang direncanakan dulu, maksimal 5 halaman, berganti sendiri tanpa titik penanda. Berhenti saat tab tersembunyi atau TalkBack aktif, dan berganti tanpa animasi saat gerak dikurangi. Jangan mengisi angka cuaca sebelum prakiraan asli ada.
+- Header Beranda hanya memuat tombol notifikasi. SOS dibuka dari "Fitur Lainnya".
 - Daftar gunung disaring lewat `List<MountainPack>.matching` dan `ProvinceChips`, dipakai tab Peta dan `MountainPicker`.
 - Profil publik membedakan `PublicProfileError.NotFound` dan `Unreachable`. Muat ulang yang gagal mempertahankan profil yang sudah tampil.
 - `FRIEND_AWAITS_ME` adalah satu-satunya teks status pertemanan yang bisa diketuk (membuka Teman), di profil publik dan sheet pengirim chat. Status lain di profil publik berupa ikon di kanan atas (`friendIcon`).
@@ -300,6 +300,30 @@ Urutan pemasangan: migrasi `0027_jejak_privacy_comments_and_blocks.sql`, lalu ba
 - Setiap `ReportDialog` untuk seorang pengguna memberi `blockName`, sehingga dialognya menawarkan "Blokir juga". Laporan yang sudah diterima tidak diulang bila blokirnya gagal (`blockAfterReport`).
 - `jejak_visibility` (`everyone`, `friends`, `none`) berlaku untuk semua Jejak akun, termasuk yang lama. Nilai per Jejak (`public`, `friends`) hanya bisa mempersempitnya.
 - Belum disaring: pratinjau pesan terakhir di daftar komunitas, titik unread, dan Peringkat masih bisa menampilkan pengguna yang diblokir. Suka dan komentar tidak mengirim notifikasi.
+
+### Beranda, pemuatan, dan identitas (Desember 2026)
+
+Daftar uji HP ada di `docs/audit-ui-tersisa.md` (Batch 10). Tanpa endpoint, tabel, atau dependensi baru.
+
+Kartu cuaca Beranda:
+
+- Kartu dan gradiennya diam. Yang bergulir hanya nama gunung, kondisi, dan suhu (`RollingLine`, `DotMatrixOdometer`).
+- `awaitWeatherTurn` menunggu gulungan berhenti dulu, lalu menghitung `WEATHER_HOLD_MS`. Jangan memakai `delay` tetap sejak awal gulungan.
+
+Pemuatan:
+
+- `HiqeoLoading(text)` baru terlihat setelah 300 ms, tanpa kartu atau blok bertonal, dan teksnya menyebut apa yang dimuat. `HiqeoLoadingRow` untuk satu baris di dalam kartu. Jangan membuat kerangka kartu lagi.
+- Data yang sudah pernah dibaca tampil sejak frame pertama: `MountainCatalogRepository.loadedPacks`, memori di `GpxRepository.loadCached`, dan memori di `RouteWeatherRepository`. ViewModel memakainya sebagai nilai awal `stateIn`, bukan `loading = true`.
+- `GpxRepository` wajib tetap satu instans, dan berkas GPX hanya ditulis lewat `load`; memorinya juga mencatat berkas yang belum ada.
+- Peta Jalur menampilkan rute tersimpan dulu, lalu menggantinya dengan versi server.
+
+Bingkai dan centang:
+
+- Bingkai avatar dipilih dari `plus_plan_id`, bukan dari `has_plus_rim` saja. DTO baru yang memuat pengguna wajib membawa keduanya dan `is_official`. Paket yang kosong atau tidak dikenal mendapat avatar polos, tidak pernah ditebak sebagai Tahunan. Starter juga polos: server tidak memberinya bingkai dan Flutter tidak punya gambarnya.
+- Daftar paket hanya ada di `PlusEligibility.kt` (`STUDENT_PLANS`, `ANNUAL_PLANS`, `LIFETIME_PLANS`), dan dipakai bingkai serta Paywall.
+- Akun admin tidak punya `is_official` di database. Server menggabungkan keduanya lewat `officialSql` (`backend/src/utils/visibility.ts`); kueri baru yang mengirim `is_official` pengguna wajib memakainya. Aplikasi cukup membaca `isOfficial`.
+
+`ScreenStateTest` menyusun layar sungguhan di 360 dp dengan jam buatan untuk jeda cuaca, gradien yang diam, pemuatan singkat, dan lebar saringan Riwayat.
 
 ### Inventaris endpoint
 

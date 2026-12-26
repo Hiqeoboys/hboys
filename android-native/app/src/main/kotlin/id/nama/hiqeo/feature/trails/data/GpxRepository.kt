@@ -8,6 +8,8 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.util.Optional
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPInputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -19,7 +21,12 @@ import kotlinx.coroutines.withContext
  * menimpa cache, jadi data rusak tidak pernah mengganti cache yang baik.
  */
 class GpxRepository(private val api: CatalogApi, private val dir: File) {
-    suspend fun load(trailId: String): TrackRoute = withContext(Dispatchers.IO) {
+    /** Hasil baca [dir], supaya layar yang dibuka lagi tidak menunggu disk dan parse. Kosong = berkasnya belum ada. */
+    private val memory = ConcurrentHashMap<String, Optional<TrackRoute>>()
+
+    suspend fun load(trailId: String): TrackRoute = fetch(trailId).also { memory[trailId] = Optional.of(it) }
+
+    private suspend fun fetch(trailId: String): TrackRoute = withContext(Dispatchers.IO) {
         // trailId dipakai sebagai nama berkas: cegah path traversal dan cocokkan regex backend.
         require(TRAIL_ID.matches(trailId)) { "trailId tidak valid: $trailId" }
         val gpxFile = File(dir, "$trailId.gpx")
@@ -58,12 +65,16 @@ class GpxRepository(private val api: CatalogApi, private val dir: File) {
         parse(gpxFile.readText(), trailId)
     }
 
-    /** Membaca rute dari cache disk saja tanpa panggilan jaringan; null bila belum ada atau rusak. */
-    suspend fun loadCached(trailId: String): TrackRoute? = withContext(Dispatchers.IO) {
-        if (!TRAIL_ID.matches(trailId)) return@withContext null
-        val gpxFile = File(dir, "$trailId.gpx")
-        if (!gpxFile.exists()) return@withContext null
-        runCatching { parse(gpxFile.readText(), trailId) }.getOrNull()
+    /** Membaca rute tanpa panggilan jaringan: dari memori (tanpa jeda), lalu disk; null bila belum ada atau rusak. */
+    suspend fun loadCached(trailId: String): TrackRoute? {
+        if (!TRAIL_ID.matches(trailId)) return null
+        memory[trailId]?.let { return it.orElse(null) }
+        val stored = withContext(Dispatchers.IO) {
+            val gpxFile = File(dir, "$trailId.gpx")
+            if (gpxFile.exists()) runCatching { parse(gpxFile.readText(), trailId) }.getOrNull() else null
+        }
+        // [load] yang selesai lebih dulu tidak ditimpa hasil baca yang lebih tua.
+        return (memory.putIfAbsent(trailId, Optional.ofNullable(stored)) ?: Optional.ofNullable(stored)).orElse(null)
     }
 
     private fun parse(xml: String, trailId: String) =

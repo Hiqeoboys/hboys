@@ -83,6 +83,7 @@ data class UserSummaryDto(
     @SerialName("avatar_url") val avatarUrl: String? = null,
     @SerialName("is_official") val isOfficial: Boolean = false,
     @SerialName("has_plus_rim") val hasPlusRim: Boolean = false,
+    @SerialName("plus_plan_id") val plusPlanId: String? = null,
 ) {
     val label: String get() = fullName?.trim()?.takeIf { it.isNotEmpty() } ?: "@${username.orEmpty()}"
 }
@@ -119,6 +120,7 @@ data class PublicProfileDto(
     @SerialName("avatar_url") val avatarUrl: String? = null,
     @SerialName("is_official") val isOfficial: Boolean = false,
     @SerialName("has_plus_rim") val hasPlusRim: Boolean = false,
+    @SerialName("plus_plan_id") val plusPlanId: String? = null,
     @SerialName("stats_visibility") val statsVisibility: String? = null,
     @SerialName("can_view_stats") val canViewStats: Boolean = false,
     @SerialName("blocked_by_me") val blockedByMe: Boolean = false,

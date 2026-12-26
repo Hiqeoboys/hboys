@@ -8,15 +8,18 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Transition
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -65,9 +68,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -85,11 +90,13 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -100,6 +107,8 @@ import id.nama.hiqeo.R
 import id.nama.hiqeo.feature.auth.showsOfficialBadge
 import id.nama.hiqeo.feature.home.domain.HomeWeatherPage
 import id.nama.hiqeo.feature.home.domain.SlopeZone
+import id.nama.hiqeo.feature.home.domain.WEATHER_HOLD_MS
+import id.nama.hiqeo.feature.home.domain.awaitWeatherTurn
 import id.nama.hiqeo.feature.home.domain.greetingForHour
 import id.nama.hiqeo.feature.home.domain.kartuBarHeights
 import id.nama.hiqeo.feature.home.domain.shortMountainName
@@ -111,9 +120,9 @@ import id.nama.hiqeo.feature.plus.ui.PlusGatewaySheet
 import id.nama.hiqeo.feature.plus.ui.PlusGraceWarningCard
 import id.nama.hiqeo.feature.preparation.domain.SoloHikePlan
 import id.nama.hiqeo.feature.safety.ui.EmergencyContactsSheet
-import id.nama.hiqeo.feature.safety.ui.SOS_RED
 import id.nama.hiqeo.feature.weather.domain.WeatherCondition
 import id.nama.hiqeo.ui.components.Avatar
+import id.nama.hiqeo.ui.components.DotMatrixOdometer
 import id.nama.hiqeo.ui.components.DotMatrixText
 import id.nama.hiqeo.ui.components.GlassSheetHost
 import id.nama.hiqeo.ui.components.GradientCard
@@ -303,24 +312,7 @@ private fun Header(state: BerandaState, onOpen: (BerandaLink) -> Unit) {
             }
         }
         Spacer(Modifier.width(8.dp))
-        SosButton { onOpen(BerandaLink.Sos) }
         BellButton(state.hasUnread) { onOpen(BerandaLink.Notifikasi) }
-    }
-}
-
-/**
- * Pintasan SOS satu ketukan; di Flutter SOS baru terlihat setelah "Fitur Lainnya" dibuka. Hanya membuka layar SOS:
- * pengirimannya tetap lewat geser konfirmasi di sana.
- */
-@Composable
-private fun SosButton(onClick: () -> Unit) {
-    Box(
-        Modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = "Buka SOS Darurat", role = Role.Button, onClick = onClick).semantics { contentDescription = "SOS Darurat" },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(Modifier.size(44.dp).background(SOS_RED, CircleShape).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-            Text("SOS", style = hiqeoText(12.5, FontWeight.ExtraBold, spacing = 0.2), color = Color.White, maxLines = 1)
-        }
     }
 }
 
@@ -597,26 +589,31 @@ private fun GuideCard(onClick: () -> Unit) {
 }
 
 /**
- * Port `HomeRouteWeatherCard`: gunungnya berganti sendiri tiap 3 detik dan tidak bisa digeser, jadi tidak ada titik penunjuk.
- * Dengan TalkBack pergantiannya berhenti supaya tidak memotong bacaan; gunung lain dibuka lewat aksi kustom.
+ * Port `HomeRouteWeatherCard`: gunungnya berganti sendiri dan tidak bisa digeser, jadi tidak ada titik penunjuk. Kartunya
+ * diam; hanya nama gunung, kondisi, dan suhu yang bergulir seperti odometer, lalu jeda [WEATHER_HOLD_MS] dimulai setelah
+ * gulungannya benar-benar berhenti. Dengan TalkBack pergantiannya berhenti supaya tidak memotong bacaan; gunung lain
+ * dibuka lewat aksi kustom.
  */
 @Composable
 private fun RouteWeatherCard(pages: List<HomeWeatherPage>, onShow: (trailId: String, retry: Boolean) -> Unit, onOpen: (HomeWeatherPage) -> Unit) {
     var index by rememberSaveable { mutableIntStateOf(0) }
+    var forward by remember { mutableStateOf(true) }
     val current = index.coerceIn(pages.indices)
     val page = pages[current]
     val reading = page.reading
     val active = LocalTabActive.current
-    val reduceMotion = LocalVisualEffectPolicy.current.reduceMotion
     val context = LocalContext.current
+    val roll = updateTransition(page, label = "weather")
     LaunchedEffect(page.trailId) { onShow(page.trailId, false) }
-    LaunchedEffect(current, pages.size, active) {
+    LaunchedEffect(page, pages.size, active) {
         if (!active || pages.size < 2) return@LaunchedEffect
         val accessibility = context.getSystemService(AccessibilityManager::class.java)
-        do delay(WEATHER_HOLD_MS) while (accessibility?.isTouchExplorationEnabled == true)
+        awaitWeatherTurn(snapshotFlow { roll.currentState != page }) { accessibility?.isTouchExplorationEnabled == true }
+        forward = true
         index = (current + 1) % pages.size
     }
     fun goTo(target: Int) = CustomAccessibilityAction(if (target > current) "Gunung berikutnya" else "Gunung sebelumnya") {
+        forward = target > current
         index = target
         true
     }
@@ -633,59 +630,76 @@ private fun RouteWeatherCard(pages: List<HomeWeatherPage>, onShow: (trailId: Str
         },
         onClick = { if (page.failed) onShow(page.trailId, true) else onOpen(page) },
         onClickLabel = if (page.failed) "Coba lagi" else "Buka cuaca rute",
-        padding = PaddingValues(vertical = 18.dp),
+        padding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
         animatePalette = true,
-    ) {
-        AnimatedContent(
-            pages[current],
-            Modifier.fillMaxWidth().clearAndSetSemantics {},
-            transitionSpec = {
-                if (reduceMotion) {
-                    EnterTransition.None togetherWith ExitTransition.None
-                } else {
-                    slideInHorizontally(tween(WEATHER_SLIDE_MS, easing = HiqeoMotion.standard)) { it } togetherWith
-                        slideOutHorizontally(tween(WEATHER_SLIDE_MS, easing = HiqeoMotion.standard)) { -it }
-                }
-            },
-            contentKey = { it.trailId },
-            label = "weatherPage",
-        ) { WeatherPage(it) }
-    }
+    ) { WeatherReading(page, roll, forward) }
 }
 
 @Composable
-private fun WeatherPage(page: HomeWeatherPage) {
-    val reading = page.reading
-    // Jarak tepi ikut bergeser bersama isinya, jadi geserannya terpotong tepat di tepi kartu.
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun WeatherReading(page: HomeWeatherPage, roll: Transition<HomeWeatherPage>, forward: Boolean) {
+    val reduceMotion = LocalVisualEffectPolicy.current.reduceMotion
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clearAndSetSemantics {}, verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("CUACA RUTE · ${page.label.uppercase()}", style = hiqeoText(11.0, FontWeight.Bold, spacing = 0.7), color = MeshInk.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val overline = hiqeoText(11.0, FontWeight.Bold, spacing = 0.7)
+            Row {
+                Text("CUACA RUTE · ", style = overline, color = MeshInk.secondary, maxLines = 1)
+                roll.RollingLine(forward, 0, reduceMotion, Modifier.weight(1f), { it.label.uppercase() }, overline, MeshInk.secondary)
+            }
             Spacer(Modifier.height(6.dp))
-            Text(
-                when {
-                    reading != null -> reading.condition.label
-                    page.failed -> "Belum tersedia, coba lagi"
-                    else -> "Memuat cuaca…"
-                },
-                style = hiqeoText(14.5, FontWeight.Bold),
-                color = MeshInk.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            roll.RollingLine(forward, 1, reduceMotion, Modifier.fillMaxWidth(), { it.conditionText }, hiqeoText(14.5, FontWeight.Bold), MeshInk.primary)
         }
         Spacer(Modifier.width(14.dp))
-        when {
-            reading != null -> {
-                DotMatrixText("${reading.temperatureC}", dot = 3.1.dp, gap = 1.dp, letterSpacing = 3.dp, color = MeshInk.primary)
-                Text("°C", Modifier.align(Alignment.Top).padding(start = 4.dp, top = 1.dp), style = hiqeoText(12.5, FontWeight.Bold), color = MeshInk.primary)
-            }
-            page.failed -> Icon(painterResource(R.drawable.ic_lucide_refresh_cw), null, Modifier.size(22.dp), tint = MeshInk.primary)
+        if (page.failed) {
+            Icon(painterResource(R.drawable.ic_lucide_refresh_cw), null, Modifier.size(22.dp), tint = MeshInk.primary)
+        } else {
+            roll.DotMatrixOdometer(
+                text = { page -> page.reading?.temperatureC?.toString().orEmpty() },
+                spec = { slot -> if (reduceMotion) snap() else tween(WEATHER_ROLL_MS, (2 + slot) * WEATHER_ROLL_STAGGER_MS, HiqeoMotion.standard) },
+                dot = 3.1.dp,
+                gap = 1.dp,
+                letterSpacing = 3.dp,
+                color = MeshInk.primary,
+            )
+            // Tempatnya tetap ada selama suhu belum datang, supaya angkanya tidak bergeser.
+            Text("°C", Modifier.align(Alignment.Top).padding(start = 4.dp, top = 1.dp), style = hiqeoText(12.5, FontWeight.Bold), color = if (page.reading != null) MeshInk.primary else Color.Transparent)
         }
     }
 }
 
-private const val WEATHER_HOLD_MS = 3_000L
-private const val WEATHER_SLIDE_MS = 600
+/** Satu baris teks yang bergulir vertikal di dalam tingginya sendiri: naik saat maju, turun saat mundur. */
+@Composable
+private fun Transition<HomeWeatherPage>.RollingLine(
+    forward: Boolean,
+    order: Int,
+    reduceMotion: Boolean,
+    modifier: Modifier,
+    text: (HomeWeatherPage) -> String,
+    style: TextStyle,
+    color: Color,
+) {
+    AnimatedContent(
+        modifier.clipToBounds(),
+        transitionSpec = {
+            val spec = tween<IntOffset>(WEATHER_ROLL_MS, order * WEATHER_ROLL_STAGGER_MS, HiqeoMotion.standard)
+            val step = if (forward) 1 else -1
+            when {
+                reduceMotion -> EnterTransition.None togetherWith ExitTransition.None
+                else -> slideInVertically(spec) { it * step } togetherWith slideOutVertically(spec) { -it * step }
+            } using null
+        },
+        contentKey = { it.trailId to text(it) },
+    ) { Text(text(it), Modifier.fillMaxWidth(), style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+}
+
+private const val WEATHER_ROLL_MS = 600
+private const val WEATHER_ROLL_STAGGER_MS = 70
+
+private val HomeWeatherPage.conditionText: String
+    get() = when {
+        reading != null -> reading.condition.label
+        failed -> "Belum tersedia, coba lagi"
+        else -> "Memuat cuaca…"
+    }
 
 private val WeatherCondition.homePalette: MeshPalette
     get() = when (this) {

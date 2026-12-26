@@ -3,8 +3,13 @@ package id.nama.hiqeo.core.network
 import id.nama.hiqeo.core.auth.StoredSession
 import id.nama.hiqeo.core.auth.TokenStore
 import id.nama.hiqeo.core.network.dto.AchievementSyncRequest
+import id.nama.hiqeo.core.network.dto.CommunityMemberDto
 import id.nama.hiqeo.core.network.dto.FriendRequestBody
+import id.nama.hiqeo.core.network.dto.FriendshipDto
 import id.nama.hiqeo.core.network.dto.GoogleLoginRequest
+import id.nama.hiqeo.core.network.dto.JejakCommentDto
+import id.nama.hiqeo.core.network.dto.JejakPostDto
+import id.nama.hiqeo.core.network.dto.LeaderboardEntryDto
 import id.nama.hiqeo.core.network.dto.PresignRequest
 import id.nama.hiqeo.core.network.dto.PublicProfileEnvelope
 import id.nama.hiqeo.core.network.dto.RecentHikeDto
@@ -15,8 +20,11 @@ import id.nama.hiqeo.core.network.dto.LogoutRequest
 import id.nama.hiqeo.core.network.dto.ProfilePatch
 import id.nama.hiqeo.core.network.dto.RegisterRequest
 import id.nama.hiqeo.core.network.dto.TokenPairResponse
+import id.nama.hiqeo.core.network.dto.UserSummaryDto
 import id.nama.hiqeo.testAead
 import id.nama.hiqeo.testDataStore
+import id.nama.hiqeo.ui.components.AvatarBorder
+import id.nama.hiqeo.ui.components.avatarBorderFor
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.time.LocalDate
@@ -233,5 +241,33 @@ class DtoContractTest {
              "student_institution_domain":null,"created_at":"2026-01-01T00:00:00.000Z",
              "updated_at":"2026-01-01T00:00:00.000Z","field_baru":1}}
         """.trimIndent()
+    }
+
+    /** Bingkai avatar dipilih dari `plus_plan_id`; DTO yang membuangnya membuat semua orang tampil sebagai paket Tahunan. */
+    @Test
+    fun everySocialRowKeepsPlanAndOfficialBadge() {
+        val marks = """"is_official":true,"has_plus_rim":true,"plus_plan_id":"student_annual""""
+        val post = hiqeoJson.decodeFromString<JejakPostDto>("""{"id":"p","author_id":"u",$marks}""")
+        val comment = hiqeoJson.decodeFromString<JejakCommentDto>("""{"id":"c","post_id":"p","author_id":"u","content":"halo",$marks}""")
+        val friend = hiqeoJson.decodeFromString<FriendshipDto>("""{"id":"f","requester_id":"u","addressee_id":"v","status":"accepted",$marks}""")
+        val profile = hiqeoJson.decodeFromString<PublicProfileEnvelope>("""{"profile":{"id":"u",$marks}}""").profile
+        val summary = hiqeoJson.decodeFromString<UserSummaryDto>("""{"id":"u",$marks}""")
+        val member = hiqeoJson.decodeFromString<CommunityMemberDto>("""{"user_id":"u",$marks}""")
+        val entry = hiqeoJson.decodeFromString<LeaderboardEntryDto>("""{"rank_pos":1,"user_id":"u",$marks}""")
+        val rows = listOf(
+            Triple(post.isOfficial, post.hasPlusRim, post.plusPlanId),
+            post.author.run { Triple(isOfficial, hasPlusRim, plusPlanId) },
+            Triple(comment.isOfficial, comment.hasPlusRim, comment.plusPlanId),
+            comment.author.run { Triple(isOfficial, hasPlusRim, plusPlanId) },
+            Triple(friend.isOfficial, friend.hasPlusRim, friend.plusPlanId),
+            Triple(profile.isOfficial, profile.hasPlusRim, profile.plusPlanId),
+            Triple(summary.isOfficial, summary.hasPlusRim, summary.plusPlanId),
+            Triple(member.isOfficial, member.hasPlusRim, member.plusPlanId),
+            Triple(entry.isOfficial, entry.hasPlusRim, entry.plusPlanId),
+        )
+        rows.forEachIndexed { i, (official, rim, plan) ->
+            assertTrue("baris $i", official)
+            assertEquals("baris $i", AvatarBorder.Student, avatarBorderFor(rim, plan))
+        }
     }
 }

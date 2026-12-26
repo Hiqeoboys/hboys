@@ -83,12 +83,11 @@ import id.nama.hiqeo.ui.components.GradientCard
 import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoButtonVariant
 import id.nama.hiqeo.ui.components.HiqeoChip
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.components.HiqeoSheet
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.MeshInk
 import id.nama.hiqeo.ui.components.MeshPalette
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
-import id.nama.hiqeo.ui.components.SkeletonBlock
 import id.nama.hiqeo.ui.components.TwoColumnRow
 import id.nama.hiqeo.ui.components.scaleDownToWidth
 import id.nama.hiqeo.ui.glass.LocalVisualEffectPolicy
@@ -160,13 +159,7 @@ internal fun AnalyticsContent(
             Text("${filter.range.description} · ${filter.activity.label}", style = MaterialTheme.typography.bodySmall, color = LocalHiqeoColors.current.textSecondary)
             Spacer(Modifier.height(16.dp))
             when (ui) {
-                AnalyticsUi.Loading, AnalyticsUi.Locked -> HiqeoSkeleton {
-                    SkeletonBlock(Modifier.fillMaxWidth().height(124.dp), radius = 26.dp)
-                    repeat(3) {
-                        Spacer(Modifier.height(24.dp))
-                        SkeletonBlock(Modifier.fillMaxWidth().height(150.dp))
-                    }
-                }
+                AnalyticsUi.Loading, AnalyticsUi.Locked -> HiqeoLoading("Menghitung analitik…")
                 AnalyticsUi.Failed -> PlusEmptyState("Analitik belum bisa dibuka", "Riwayat aktivitas belum dapat dibaca.", R.drawable.ic_lucide_circle_alert, "Coba lagi", onRetry)
                 is AnalyticsUi.Ready -> ReadyContent(ui, chosen.shownIn(ui.filter.activity), onStartActivity, onCompare) {
                     chosen = it

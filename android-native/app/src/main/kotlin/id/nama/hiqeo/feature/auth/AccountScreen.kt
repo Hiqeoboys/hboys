@@ -71,10 +71,10 @@ import id.nama.hiqeo.ui.components.GlassSheetHost
 import id.nama.hiqeo.ui.components.HiqeoButton
 import id.nama.hiqeo.ui.components.HiqeoButtonVariant
 import id.nama.hiqeo.ui.components.HiqeoDialog
+import id.nama.hiqeo.ui.components.HiqeoLoading
 import id.nama.hiqeo.ui.components.HiqeoLogo
 import id.nama.hiqeo.ui.components.HiqeoOutlinedField
 import id.nama.hiqeo.ui.components.HiqeoPillButton
-import id.nama.hiqeo.ui.components.HiqeoSkeleton
 import id.nama.hiqeo.ui.components.HiqeoTextButton
 import id.nama.hiqeo.ui.components.OfficialBadge
 import id.nama.hiqeo.ui.components.OpenCanvasDivider
@@ -212,7 +212,7 @@ private fun ColumnScope.AccountDetails(
     val type = MaterialTheme.typography
     val user = state.user
     if (user == null) {
-        HiqeoSkeleton(rows = 5)
+        HiqeoLoading("Memuat akun…")
         return
     }
     val username = user.username

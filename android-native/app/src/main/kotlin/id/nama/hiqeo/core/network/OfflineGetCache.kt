@@ -21,6 +21,8 @@ import kotlinx.serialization.json.long
 class OfflineGetCache(private val dir: File, private val json: Json, private val now: () -> Long = System::currentTimeMillis) {
     class Entry(val payload: JsonElement, val savedAtMillis: Long, val fromCache: Boolean)
 
+    fun isFresh(savedAtMillis: Long, ttlMillis: Long): Boolean = now() - savedAtMillis in 0 until ttlMillis
+
     suspend fun get(
         key: String,
         userId: String? = null,
@@ -32,10 +34,7 @@ class OfflineGetCache(private val dir: File, private val json: Json, private val
         val file = File(if (userId == null) dir else File(dir, "$PRIVATE_DIR/$userId"), "$key.json")
         if (ttlMillis > 0L) {
             val cached = withContext(Dispatchers.IO) { read(file) }
-            if (cached != null) {
-                val age = now() - cached.savedAtMillis
-                if (age in 0 until ttlMillis) return cached
-            }
+            if (cached != null && isFresh(cached.savedAtMillis, ttlMillis)) return cached
         }
         return try {
             val payload = fetch()

@@ -45,10 +45,11 @@ data class JejakPostDto(
     @SerialName("avatar_url") val avatarUrl: String? = null,
     @SerialName("is_official") val isOfficial: Boolean = false,
     @SerialName("has_plus_rim") val hasPlusRim: Boolean = false,
+    @SerialName("plus_plan_id") val plusPlanId: String? = null,
     val session: JejakSessionDto? = null,
     val media: List<JejakMediaDto> = emptyList(),
 ) {
-    val author: UserSummaryDto get() = UserSummaryDto(authorId, username, fullName, avatarUrl, isOfficial, hasPlusRim)
+    val author: UserSummaryDto get() = UserSummaryDto(authorId, username, fullName, avatarUrl, isOfficial, hasPlusRim, plusPlanId)
 }
 
 /** [canView] false: pemiliknya menutup Jejak dari pembuka profil, atau ia diblokir pembuka profil. */
@@ -73,8 +74,9 @@ data class JejakCommentDto(
     @SerialName("avatar_url") val avatarUrl: String? = null,
     @SerialName("is_official") val isOfficial: Boolean = false,
     @SerialName("has_plus_rim") val hasPlusRim: Boolean = false,
+    @SerialName("plus_plan_id") val plusPlanId: String? = null,
 ) {
-    val author: UserSummaryDto get() = UserSummaryDto(authorId, username, fullName, avatarUrl, isOfficial, hasPlusRim)
+    val author: UserSummaryDto get() = UserSummaryDto(authorId, username, fullName, avatarUrl, isOfficial, hasPlusRim, plusPlanId)
 }
 
 @Serializable
